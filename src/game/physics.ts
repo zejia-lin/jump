@@ -1,4 +1,5 @@
 import { sfx } from './audio';
+import { getSectorDifficulty } from './data/biomes';
 import { getCharacter } from './data/characters';
 import {
   clamp,
@@ -139,7 +140,8 @@ export function createInitialPlayer(level: LevelState, run: RunState): PlayerSta
     tacticalCooldown: 0,
     tacticalMaxCooldown: char.tacticalSkillCooldown * run.mods.cooldownMult,
     fireCooldown: 0,
-    invulnTimer: 0.6,
+    invulnTimer: 0,
+    hazardTickTimer: 0,
     chillTimer: 0,
     aegisShieldHp: 0,
     aegisTimer: 0,
@@ -342,7 +344,8 @@ export function damagePlayer(
   onAegisPop?: () => void,
   onShieldBreak?: () => void
 ): boolean {
-  if (player.eaten || player.invulnTimer > 0 || amount <= 0) return false;
+  if (player.eaten || amount <= 0) return false;
+  player.invulnTimer = 0;
 
   // Reset shield regeneration delay (Volt faster, Frost Mint -35%)
   const baseDelay = run.characterId === 'volt' ? 2.2 : 3.5;
@@ -363,7 +366,6 @@ export function damagePlayer(
       onAegisPop?.();
     }
     if (remaining <= 0) {
-      player.invulnTimer = 0.78;
       sfx.shieldBlock();
       addScreenShake(level, 5, 0.14);
       spawnParticles(level, player.x, player.y, 14, '#a29bfe', 70, 220, 4, 7, 'diamond');
@@ -400,7 +402,6 @@ export function damagePlayer(
     }
 
     if (remaining <= 0) {
-      player.invulnTimer = brokeShield ? 0.95 : 0.7;
       const away = normalize(player.x - sourceX, player.y - sourceY);
       player.grounded = false;
       player.planetId = null;
@@ -412,7 +413,6 @@ export function damagePlayer(
 
   // 3. Remaining damage deducts from HP
   run.hp = Math.max(0, run.hp - remaining);
-  player.invulnTimer = 1.2;
   sfx.hurt();
   addScreenShake(level, 9, 0.25);
   level.hitstopTimer = 0.05;
@@ -480,6 +480,7 @@ export function updatePlayerPhysics(
 
   // Cooldowns & status timers
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
+  player.hazardTickTimer = Math.max(0, player.hazardTickTimer - dt);
   if (player.tacticalCooldown > 0) player.tacticalCooldown = Math.max(0, player.tacticalCooldown - dt);
   if (player.fireCooldown > 0) player.fireCooldown = Math.max(0, player.fireCooldown - dt);
   if (player.landedNewPlanetTimer > 0) {
@@ -571,15 +572,20 @@ export function updatePlayerPhysics(
     player.stayOnPlanetTimer += dt;
     player.peakAltitude = 0;
 
-    // Hot molten planet burns grounded player!
-    if (activeGround.kind === 'molten' && activeGround.moltenState === 'hot') {
+    // Hot molten planet burns grounded player (per-hazard tick guard, NOT global invuln)
+    if (
+      activeGround.kind === 'molten' &&
+      activeGround.moltenState === 'hot' &&
+      player.hazardTickTimer <= 0
+    ) {
+      player.hazardTickTimer = 0.5;
       damagePlayer(
         level,
         player,
         run,
         activeGround.x,
         activeGround.y,
-        1,
+        getSectorDifficulty(level.sectorIndex).mediumDmg,
         hooks?.onAegisPop,
         hooks?.onShieldBreak
       );
@@ -894,19 +900,17 @@ export function updatePlayerPhysics(
       level.planets.find((p) => p.kind === 'start') ??
       level.planets[0];
 
-    // Costs 1 shield (or 1 HP if shield <= 0)
-    if (player.invulnTimer <= 0) {
-      damagePlayer(
-        level,
-        player,
-        run,
-        player.x,
-        player.y,
-        1,
-        hooks?.onAegisPop,
-        hooks?.onShieldBreak
-      );
-    }
+    // Deal tiered light damage and rescue safely back to lastSafePlanetId
+    damagePlayer(
+      level,
+      player,
+      run,
+      player.x,
+      player.y,
+      getSectorDifficulty(level.sectorIndex).lightDmg,
+      hooks?.onAegisPop,
+      hooks?.onShieldBreak
+    );
 
     const pt = pointOnPlanetAtAngle(safePlanet, player.lastSafeAngle, player.radius + 2);
     player.x = pt.x;
