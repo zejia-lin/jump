@@ -1,4 +1,4 @@
-import type { RecipeTriggerResult, RelicDef, SeasoningKind, ShopItem } from './types';
+import type { RelicDef, ShopItem } from './types';
 
 export interface ClickRect {
   id: string;
@@ -16,9 +16,6 @@ export interface UiState {
   shopItems: ShopItem[];
   lastStageSummary: {
     diamondsEarned: number;
-    grade: 'C' | 'B' | 'A' | 'S';
-    seasonings: SeasoningKind[];
-    recipes: RecipeTriggerResult[];
     kills: number;
   } | null;
   muted: boolean;

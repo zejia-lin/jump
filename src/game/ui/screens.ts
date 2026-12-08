@@ -1,10 +1,4 @@
-import {
-  evaluateFeedingAlchemy,
-  getBiomePalette,
-  getSectorDifficulty,
-  getShopSeasoningSynergyHint,
-  SEASONINGS,
-} from '../data/biomes';
+import { getBiomePalette, getSectorDifficulty } from '../data/biomes';
 import { CHARACTERS, getCharacter } from '../data/characters';
 import {
   getEffectiveMpCost,
@@ -77,28 +71,28 @@ const NODE_META: Record<
     short: '普通',
     icon: '✦',
     color: '#5cf2ff',
-    desc: '经典绕星跳跃与常规守卫，收集调味料喂食终点巨兽后可获得星际遗物与金币。',
+    desc: '经典绕星跳跃与常规守卫，击败敌人并跃入终点巨兽口中，可获得星际遗物与金币。',
   },
   elite: {
     name: '高危精英星系',
     short: '精英',
     icon: '☠',
     color: '#ff5e7e',
-    desc: '招牌精英怪镇守！击败必掉大量蓝球、金币与高概率武器/调味料，稀有遗物爆率大增。',
+    desc: '招牌精英怪镇守！击败必掉大量蓝球、金币与高概率武器，稀有遗物爆率大增。',
   },
   treasure: {
     name: '补给星群',
     short: '补给',
     icon: '★',
     color: '#ffd166',
-    desc: '富含金币、武器掉落与调味料的富饶星群，低风险高收益，适合整备构筑。',
+    desc: '富含金币与武器掉落的富饶星群，低风险高收益，适合整备构筑。',
   },
   shop: {
     name: '星际驿站商店',
     short: '商店',
     icon: '◈',
     color: '#55efc4',
-    desc: '五大服务齐聚：买武器、嵌星核芯片、购调味料、生存补给、回收旧武器！',
+    desc: '四大服务齐聚：买武器、嵌星核芯片、生存补给、回收旧武器！',
   },
   boss: {
     name: '星域巨兽首领',
@@ -616,7 +610,7 @@ function drawMiniTitleDiorama(
   ctx.fill();
   ctx.stroke();
 
-  // Floating seasonings & diamonds around orbit
+  // Floating stars & diamonds around orbit
   for (let i = 0; i < 3; i++) {
     const a = -time * 0.65 + i * ((Math.PI * 2) / 3);
     const ox = Math.cos(a) * radius * 1.32;
@@ -747,11 +741,11 @@ function renderTitleScreen(
   ctx.fillText('THEY NEED TO BE FED', cx, 68);
 
   // ROGUE 2.0 Badge Pill
-  const badgeW = 340;
+  const badgeW = 410;
   drawPill(ctx, cx - badgeW / 2, 102, badgeW, 30, 'rgba(20, 10, 38, 0.88)', '#5cf2ff', 2);
-  ctx.font = `900 14px ${FONT_DISPLAY}`;
+  ctx.font = `900 13.5px ${FONT_DISPLAY}`;
   ctx.fillStyle = '#5cf2ff';
-  ctx.fillText('ROGUE 2.0  //  星轨跳跃 × 24 武器 × 7 角色', cx, 117.5);
+  ctx.fillText('2.0 · 7角色 / 24武器 / 动态星系 / 星核改装', cx, 117.5);
   ctx.restore();
 
   // Animated Diorama in Center
@@ -1266,7 +1260,7 @@ function renderMapScreen(
   ctx.fillStyle = '#ffffff';
   ctx.fillText(`${run.diamonds}`, statX + 12, 34);
 
-  // Equipped Weapons & Carried Seasonings on second line of top bar
+  // Equipped Weapons on second line of top bar
   let wX = Math.max(330, topW * 0.34);
   ctx.font = `700 11px ${FONT_SANS}`;
   for (let i = 0; i < run.weapons.length; i++) {
@@ -1281,14 +1275,7 @@ function renderMapScreen(
     ctx.fillText(label, wX + lw / 2, 60);
     wX += lw + 6;
   }
-  let row2EndX = wX;
-  if (run.carriedSeasonings.length > 0) {
-    const sTxt = `调味: ${run.carriedSeasonings.map((s) => SEASONINGS[s].icon).join('')}`;
-    ctx.fillStyle = '#ffeaa7';
-    ctx.textAlign = 'left';
-    ctx.fillText(sTxt, wX + 4, 60);
-    row2EndX = wX + 4 + ctx.measureText(sTxt).width;
-  }
+  const row2EndX = wX;
 
   // Right-aligned Difficulty Level Badge + Enemy Damage / Rarity Progression Hint
   const topRightX = 16 + topW - 12;
@@ -1537,24 +1524,6 @@ function renderMapScreen(
       6
     );
 
-    if (run.nextStageEnemyHpCut) {
-      drawPill(
-        ctx,
-        detX + 18,
-        detY + detH - 118,
-        detailW - 36,
-        28,
-        'rgba(255, 99, 72, 0.2)',
-        '#ff6348',
-        1.3
-      );
-      ctx.font = `800 11.5px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffb8a8';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('🔥🔥 炽辣食谱生效：下关敌怪 -25% 血量', detX + detailW / 2, detY + detH - 104);
-    }
-
     // Enter Button
     const eBtnX = detX + 18;
     const eBtnY = detY + detH - 72;
@@ -1590,7 +1559,7 @@ function renderMapScreen(
 }
 
 // ============================================================================
-// Screen 4: REWARD (Feeding Alchemy Settlement + 3 Relic Choices)
+// Screen 4: REWARD (Stage Clear Celebration + 3 Relic Choices)
 // ============================================================================
 
 function renderRewardScreen(
@@ -1608,12 +1577,11 @@ function renderRewardScreen(
   const cx = width / 2;
   const sum = ui.lastStageSummary;
 
-  // Top Feeding Alchemy Settlement Header
-  const headerW = Math.min(width - 48, 920);
-  const hasRecipes = (sum?.recipes.length ?? 0) > 0;
-  const headerH = hasRecipes ? 156 : 112;
+  // Clean Celebratory Header
+  const headerW = Math.min(width - 48, 760);
+  const headerH = sum ? 104 : 74;
   const headerX = cx - headerW / 2;
-  const headerY = 24;
+  const headerY = 26;
 
   drawPanel(
     ctx,
@@ -1628,102 +1596,49 @@ function renderRewardScreen(
     true
   );
 
-  // Huge Grade Badge on Left
-  const grade = sum?.grade ?? 'B';
-  const gradeColor =
-    grade === 'S'
-      ? '#ffd166'
-      : grade === 'A'
-        ? '#5cf2ff'
-        : grade === 'B'
-          ? '#2ed573'
-          : '#dfe6e9';
-
-  const gCx = headerX + 56;
-  const gCy = headerY + 56;
-  ctx.beginPath();
-  ctx.arc(gCx, gCy, 36, 0, Math.PI * 2);
-  ctx.fillStyle = `${gradeColor}22`;
-  ctx.fill();
-  ctx.strokeStyle = gradeColor;
-  ctx.lineWidth = 3.5;
-  ctx.stroke();
-
-  ctx.font = `900 34px ${FONT_DISPLAY}`;
-  ctx.fillStyle = gradeColor;
+  // Celebratory Title
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(grade, gCx, gCy - 2);
-  ctx.font = `800 10px ${FONT_SANS}`;
+  ctx.font = `900 24px ${FONT_SANS}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('风味评级', gCx, gCy + 24);
+  const titleY = sum ? headerY + 34 : headerY + headerH / 2;
+  ctx.fillText('巨兽吃饱了！选择 1 项星际进化', cx, titleY, headerW - 64);
 
-  // Title & Summary Stats
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `900 22px ${FONT_SANS}`;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('巨兽喂食结算 · 挑选 1 项星际遗物', headerX + 112, headerY + 18);
+  // Subtle decorative stars flanking header
+  const starPulse = 1 + 0.12 * Math.sin(time * 5.2);
+  drawStarIcon(ctx, headerX + 34, titleY, 9 * starPulse, 4 * starPulse, 4, '#ffd166');
+  drawStarIcon(
+    ctx,
+    headerX + headerW - 34,
+    titleY,
+    9 * starPulse,
+    4 * starPulse,
+    4,
+    '#ffd166'
+  );
 
+  // Compact Stage Loot & Kills Pill
   if (sum) {
-    const sIcons =
-      sum.seasonings.length > 0
-        ? sum.seasonings.map((s) => SEASONINGS[s].icon).join(' ')
-        : '原味（未携带调味料）';
+    const pillText = `本关收获 +${sum.diamondsEarned} ◆  ·  击杀 ${sum.kills}`;
     ctx.font = `800 13px ${FONT_SANS}`;
-    ctx.fillStyle = '#9ceeff';
-    ctx.fillText(
-      `本关获得 +${sum.diamondsEarned} ◆   ·   击败敌怪 ${sum.kills}   ·   喂食风味：${sIcons}`,
-      headerX + 112,
-      headerY + 52,
-      headerW - 130
+    const pillW = Math.min(headerW - 48, Math.max(240, ctx.measureText(pillText).width + 38));
+    const pillH = 28;
+    const pillX = cx - pillW / 2;
+    const pillY = headerY + 60;
+    drawPill(
+      ctx,
+      pillX,
+      pillY,
+      pillW,
+      pillH,
+      'rgba(92, 242, 255, 0.14)',
+      '#5cf2ff',
+      1.4
     );
-  }
-
-  // Triggered Hidden Recipes Pills
-  if (sum && sum.recipes.length > 0) {
-    const recY = headerY + 86;
-    const recCount = sum.recipes.length;
-    const recW = Math.min(280, (headerW - 130 - (recCount - 1) * 10) / recCount);
-    for (let i = 0; i < recCount; i++) {
-      const r = sum.recipes[i];
-      const rx = headerX + 112 + i * (recW + 10);
-      drawPanel(
-        ctx,
-        rx,
-        recY,
-        recW,
-        56,
-        10,
-        'rgba(255, 255, 255, 0.08)',
-        r.color,
-        1.6,
-        false
-      );
-      ctx.font = `900 12.5px ${FONT_SANS}`;
-      ctx.fillStyle = r.color;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(`${r.icon} ${r.name}`, rx + 10, recY + 7, recW - 20);
-
-      ctx.font = `700 10.5px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(r.effectText, rx + 10, recY + 25, recW - 20);
-
-      ctx.font = `600 9.5px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.fillText(r.desc, rx + 10, recY + 40, recW - 20);
-    }
-  } else {
-    ctx.font = `700 11.5px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 234, 167, 0.78)';
-    ctx.textAlign = 'left';
-    ctx.fillText(
-      '炼金提示：集齐 🔥+🔥 / ❄️+✨ / ⚡+🔥 / ⚡+❄️ / ✨+✨ 或四种全齐喂食巨兽，可触发隐藏食谱大奖！',
-      headerX + 112,
-      headerY + 80,
-      headerW - 130
-    );
+    ctx.fillStyle = '#d8fbff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pillText, cx, pillY + pillH / 2 + 0.5, pillW - 18);
   }
 
   // 3 Relic Cards
@@ -1890,19 +1805,6 @@ function drawShopItemCard(
     item.shelf === 'mod' && activeWeapon !== undefined && activeWeapon.mods.length >= 2;
   const buyable = !item.sold && canAfford && !modSlotsFull;
 
-  // Live seasoning recipe synergy check for seasoning rack cards
-  let seasoningHint: string | null = null;
-  let seasoningCompletesRecipe = false;
-  if (item.shelf === 'seasoning' && item.seasoningKind && !item.sold) {
-    seasoningHint = getShopSeasoningSynergyHint(run.carriedSeasonings, item.seasoningKind);
-    const beforeIds = evaluateFeedingAlchemy(run.carriedSeasonings, 1).recipes.map((r) => r.id);
-    const afterRecipes = evaluateFeedingAlchemy(
-      [...run.carriedSeasonings, item.seasoningKind],
-      1
-    ).recipes;
-    seasoningCompletesRecipe = afterRecipes.some((r) => !beforeIds.includes(r.id));
-  }
-
   drawPanel(
     ctx,
     x,
@@ -1914,18 +1816,14 @@ function drawShopItemCard(
       ? 'rgba(14, 10, 24, 0.5)'
       : active
         ? 'rgba(30, 18, 56, 0.96)'
-        : seasoningCompletesRecipe
-          ? 'rgba(34, 22, 46, 0.92)'
-          : 'rgba(18, 11, 34, 0.88)',
+        : 'rgba(18, 11, 34, 0.88)',
     item.sold
       ? 'rgba(255, 255, 255, 0.12)'
       : active
         ? '#ffffff'
-        : seasoningCompletesRecipe
-          ? '#ffd166'
-          : item.color,
-    active ? 2.5 : seasoningCompletesRecipe ? 2.2 : 1.5,
-    (active || seasoningCompletesRecipe) && !item.sold
+        : item.color,
+    active ? 2.5 : 1.5,
+    active && !item.sold
   );
 
   // Sold overlay badge
@@ -2100,7 +1998,7 @@ function drawShopItemCard(
   // Description
   ctx.font = `700 10.5px ${FONT_SANS}`;
   ctx.fillStyle = '#e5dff5';
-  const maxLines = item.shelf === 'weapon' || seasoningHint ? 2 : 3;
+  const maxLines = item.shelf === 'weapon' ? 2 : 3;
   drawWrappedText(ctx, item.desc, x + 10, bodyY, w - 20, 14, 'left', maxLines);
 
   // Subtext / warning footer inside card
@@ -2110,32 +2008,6 @@ function drawShopItemCard(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.fillText('当前武器芯片已满 (2/2)，请切武', x + 10, y + h - 7, w - 20);
-  } else if (seasoningHint) {
-    if (seasoningCompletesRecipe) {
-      const pillH = 20;
-      const pillY = y + h - pillH - 6;
-      drawPill(
-        ctx,
-        x + 8,
-        pillY,
-        w - 16,
-        pillH,
-        'rgba(255, 209, 102, 0.22)',
-        '#ffd166',
-        1.4
-      );
-      ctx.font = `900 10.5px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffd166';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`★ ${seasoningHint}`, x + w / 2, pillY + pillH / 2 + 0.5, w - 26);
-    } else {
-      ctx.font = `700 10px ${FONT_SANS}`;
-      ctx.fillStyle = buyable ? '#ffeaa7' : 'rgba(255, 234, 167, 0.62)';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(seasoningHint, x + 10, y + h - 7, w - 20);
-    }
   } else if (item.subText) {
     ctx.font = `700 10px ${FONT_SANS}`;
     ctx.fillStyle = buyable ? '#ffeaa7' : 'rgba(255, 255, 255, 0.5)';
@@ -2217,18 +2089,6 @@ function renderShopScreen(
 
   ctx.fillStyle = '#70a1ff';
   ctx.fillText(`💧${Math.floor(run.mp)}/${run.maxMp}`, sx, svY);
-  sx += 78;
-
-  if (run.carriedSeasonings.length > 0 && sx < slotsStartX - 40) {
-    ctx.font = `800 11.5px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffeaa7';
-    ctx.fillText(
-      `调味: ${run.carriedSeasonings.map((s) => SEASONINGS[s].icon).join('')}`,
-      sx,
-      svY,
-      slotsStartX - sx - 10
-    );
-  }
 
   for (let i = 0; i < 2; i++) {
     const wx = slotsStartX + i * (slotW + 8);
@@ -2356,27 +2216,25 @@ function renderShopScreen(
   ctx.fillText('[Shift / Q]', swapBtnX + swapBtnW / 2, 60);
 
   // =========================================================================
-  // Middle 4 Shelves (2-Row Structured Grid)
+  // Middle 3 Crisp Shelves (2-Row Spacious Grid: Weapons + Mods / Supplies)
   // =========================================================================
   const shelvesTopY = 100;
   const footerY = height - 102;
   const shelvesAvailH = footerY - shelvesTopY - 12;
   const rowGap = 14;
-  const row1H = Math.floor(shelvesAvailH * 0.56);
+  const row1H = Math.floor((shelvesAvailH - rowGap) * 0.56);
   const row2H = shelvesAvailH - row1H - rowGap;
   const row2Y = shelvesTopY + row1H + rowGap;
 
   // Group items with their original indices in ui.shopItems
   const weaponsShelf: { item: ShopItem; idx: number }[] = [];
   const modsShelf: { item: ShopItem; idx: number }[] = [];
-  const seasoningShelf: { item: ShopItem; idx: number }[] = [];
   const supplyShelf: { item: ShopItem; idx: number }[] = [];
 
   for (let i = 0; i < ui.shopItems.length; i++) {
     const it = ui.shopItems[i];
     if (it.shelf === 'weapon') weaponsShelf.push({ item: it, idx: i });
     else if (it.shelf === 'mod') modsShelf.push({ item: it, idx: i });
-    else if (it.shelf === 'seasoning') seasoningShelf.push({ item: it, idx: i });
     else supplyShelf.push({ item: it, idx: i });
   }
 
@@ -2427,9 +2285,9 @@ function renderShopScreen(
     }
   };
 
-  // Row 1: Weapons (54% width) + Star Core Mods (46% width)
+  // Row 1: Weapons (2 cards, 46% width) + Star Core Mods (3 cards, 54% width)
   const colGap = 14;
-  const r1LeftW = Math.floor((contentW - colGap) * 0.54);
+  const r1LeftW = Math.floor((contentW - colGap) * 0.46);
   const r1RightW = contentW - colGap - r1LeftW;
   drawShelfContainer(
     '⚔ 武器货架（24 武器池 · 对比当前手持）',
@@ -2441,7 +2299,7 @@ function renderShopScreen(
     weaponsShelf
   );
   drawShelfContainer(
-    '❖ 星核改装台（直接镶嵌到当前操作武器 · 上限 2 槽）',
+    '❖ 星核改装台（3 枚随机芯片 · 镶嵌至当前武器 · 上限 2 槽）',
     '#74f2ff',
     margin + r1LeftW + colGap,
     shelvesTopY,
@@ -2450,24 +2308,13 @@ function renderShopScreen(
     modsShelf
   );
 
-  // Row 2: Seasonings (40% width) + Survival Supplies (60% width)
-  const r2LeftW = Math.floor((contentW - colGap) * 0.4);
-  const r2RightW = contentW - colGap - r2LeftW;
-  drawShelfContainer(
-    '🌶 星际调味架（带入下关凑食谱）',
-    '#ff9f43',
-    margin,
-    row2Y,
-    r2LeftW,
-    row2H,
-    seasoningShelf
-  );
+  // Row 2: Survival Supplies & Relics (3 cards, full width)
   drawShelfContainer(
     '♥ 生存补给与稀有遗物',
     '#ff6b81',
-    margin + r2LeftW + colGap,
+    margin,
     row2Y,
-    r2RightW,
+    contentW,
     row2H,
     supplyShelf
   );

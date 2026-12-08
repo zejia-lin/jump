@@ -1,4 +1,3 @@
-import { SEASONINGS } from '../data/biomes';
 import { RARITY_META, WEAPONS } from '../data/weapons';
 import { clamp, isPlanetSolid, pointOnPlanetAtAngle } from '../math';
 import type {
@@ -10,7 +9,6 @@ import type {
   Pickup,
   Planet,
   PlayerState,
-  SeasoningKind,
   SpikeHazard,
   WeaponCategory,
   WormholePortal,
@@ -1903,110 +1901,8 @@ export function renderSpikes(
 }
 
 // ============================================================================
-// 5. PICKUPS (Diamond, MP Orb, Heart, 4 Distinct Seasonings)
+// 5. PICKUPS (Diamond, MP Orb, Heart)
 // ============================================================================
-
-function renderSeasoningPickup(
-  ctx: CanvasRenderingContext2D,
-  kind: SeasoningKind,
-  time: number,
-  bobPhase: number
-): void {
-  const def = SEASONINGS[kind];
-  const pulse = 1 + 0.12 * Math.sin(time * 5.2 + bobPhase);
-
-  // Outer glowing aura
-  ctx.beginPath();
-  ctx.arc(0, 0, 15 * pulse, 0, TWO_PI);
-  ctx.fillStyle = def.color;
-  ctx.globalAlpha = 0.24;
-  ctx.fill();
-
-  // Crisp rotating accent ring
-  ctx.save();
-  ctx.rotate(time * 2.2 + bobPhase);
-  ctx.beginPath();
-  ctx.arc(0, 0, 12.2, 0, TWO_PI);
-  ctx.strokeStyle = def.color;
-  ctx.globalAlpha = 0.72;
-  ctx.lineWidth = 1.7;
-  ctx.setLineDash([5, 5]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-
-  ctx.globalAlpha = 1;
-
-  // Distinct geometric silhouette per Seasoning
-  if (kind === 'spicy') {
-    // 🔥 Fiery teardrop crystal
-    ctx.beginPath();
-    ctx.moveTo(0, -11.5);
-    ctx.bezierCurveTo(8, -4, 9.5, 5.5, 0, 10.5);
-    ctx.bezierCurveTo(-9.5, 5.5, -8, -4, 0, -11.5);
-    ctx.closePath();
-    ctx.fillStyle = '#ff6348';
-    ctx.fill();
-    ctx.strokeStyle = '#fff5e6';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(0, -5);
-    ctx.bezierCurveTo(4, -1, 4.5, 4, 0, 6.8);
-    ctx.bezierCurveTo(-4.5, 4, -4, -1, 0, -5);
-    ctx.closePath();
-    ctx.fillStyle = '#ffd166';
-    ctx.fill();
-  } else if (kind === 'volt_pop') {
-    // ⚡ Electric gold lightning bolt inside dark medallion
-    ctx.beginPath();
-    ctx.arc(0, 0, 10, 0, TWO_PI);
-    ctx.fillStyle = '#1f1633';
-    ctx.fill();
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(1.5, -8);
-    ctx.lineTo(-4.5, 0.5);
-    ctx.lineTo(0.5, 0.5);
-    ctx.lineTo(-2, 8);
-    ctx.lineTo(5, -1);
-    ctx.lineTo(0, -1);
-    ctx.closePath();
-    ctx.fillStyle = '#ffd166';
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 0.9;
-    ctx.stroke();
-  } else if (kind === 'frost_mint') {
-    // ❄️ Hexagonal frost crystal
-    drawRegularPolygon(ctx, 0, 0, 10, 6, Math.PI / 6);
-    ctx.fillStyle = '#14334d';
-    ctx.fill();
-    ctx.strokeStyle = '#74f2ff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.strokeStyle = '#e8fcff';
-    ctx.lineWidth = 1.5;
-    drawSnowflakeGlyph(ctx, 6.8);
-  } else {
-    // ✨ Radiant golden 4-point star
-    drawFourPointStar(ctx, 0, 0, 12.2 * pulse, 4.4 * pulse);
-    ctx.fillStyle = '#ffeaa7';
-    ctx.fill();
-    ctx.strokeStyle = '#ff9f43';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    drawFourPointStar(ctx, 0, 0, 6.2, 2.2);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-  }
-}
 
 function renderPickup(
   ctx: CanvasRenderingContext2D,
@@ -2114,8 +2010,6 @@ function renderPickup(
     ctx.arc(-4.2, -4.2, 2.0, 0, TWO_PI);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.fill();
-  } else if (pk.kind === 'seasoning') {
-    renderSeasoningPickup(ctx, pk.seasoningKind ?? 'star_gold', time, pk.bobPhase);
   }
 
   ctx.restore();
