@@ -469,7 +469,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '🔥',
     color: '#ff6348',
     price: 12,
-    desc: '攻击附带持续灼烧（携带炽辣粉时灼烧伤害翻倍）。',
+    desc: '攻击附带持续灼烧伤害，每秒造成额外火焰折磨。',
   },
   rapid_shield: {
     id: 'rapid_shield',
