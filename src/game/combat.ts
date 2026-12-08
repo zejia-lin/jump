@@ -1596,6 +1596,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     }
   }
 
+  m.bossFireTimer *= 1.18;
   m.bossPatternIndex = (pattern + 1) % 3;
   m.bossTelegraph = 0;
 }
@@ -1622,7 +1623,7 @@ export function updateCombatAndWorld(
   }
   if (run.shieldRegenDelay <= 0 && run.shield < run.maxShield && !player.eaten) {
     run.shieldRegenAccum += dt;
-    const regenInterval = 0.65 / Math.max(0.25, run.mods.shieldRegenSpeedMult);
+    const regenInterval = 0.55 / Math.max(0.25, run.mods.shieldRegenSpeedMult);
     if (run.shieldRegenAccum >= regenInterval) {
       run.shieldRegenAccum -= regenInterval;
       run.shield = Math.min(run.maxShield, run.shield + 1);

@@ -1408,9 +1408,10 @@ export class GameEngine {
       level.nodeKind === 'boss' ? 7 : level.nodeKind === 'elite' ? 4 : 2;
     run.diamonds += clearBonus;
     run.stagesCleared += 1;
-    // Feeding refills Shield and restores 35% MP
+    // Feeding refills Shield, heals +1 HP, and restores 50% MP
+    run.hp = Math.min(run.maxHp, run.hp + 1);
     run.shield = run.maxShield;
-    run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.35));
+    run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.5));
 
     this.ui.lastStageSummary = {
       diamondsEarned: level.diamondsCollected + clearBonus,
