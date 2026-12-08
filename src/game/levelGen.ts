@@ -36,10 +36,10 @@ interface BossConfig {
 }
 
 const BOSS_CONFIGS: BossConfig[] = [
-  { id: 'glutton_prime', name: '贪食原初巨兽', hp: 520, coreCount: 3, coreHp: 140 },
-  { id: 'frost_whale', name: '冰冠巨鲸', hp: 820, coreCount: 4, coreHp: 210 },
-  { id: 'forge_tyrant', name: '锻炉暴君', hp: 1220, coreCount: 4, coreHp: 290 },
-  { id: 'void_god', name: '噬星古神', hp: 1700, coreCount: 5, coreHp: 380 },
+  { id: 'glutton_prime', name: '贪食原初巨兽', hp: 440, coreCount: 3, coreHp: 115 },
+  { id: 'frost_whale', name: '冰冠巨鲸', hp: 680, coreCount: 4, coreHp: 170 },
+  { id: 'forge_tyrant', name: '锻炉暴君', hp: 980, coreCount: 4, coreHp: 230 },
+  { id: 'void_god', name: '噬星古神', hp: 1350, coreCount: 5, coreHp: 300 },
 ];
 
 interface SafeZones {
@@ -447,7 +447,7 @@ export function generateLevel(
     kind === 'elite_twin_oracle';
 
   const scaleFireInterval = (base: number): number =>
-    Math.max(1.55, base / diff.enemyFireRateMult);
+    Math.max(1.85, base / diff.enemyFireRateMult);
 
   const createEnemy = (
     p: Planet,
@@ -1526,7 +1526,7 @@ export function generateLevel(
       // End Planet (Monster Planet): 0 spikes, 2 guardians well away from the friendly monster (|angleDiff| > 1.15)!
       if (isEnd) {
         if (nodeKind !== 'treasure') {
-          const eliteNodeMult = nodeKind === 'elite' ? 1.15 : 1;
+          const eliteNodeMult = nodeKind === 'elite' ? 1.08 : 1;
           const guardianCount = 2;
           const placedAngles: number[] = [];
           let firstKind: EnemyKind | null = null;
@@ -1592,7 +1592,7 @@ export function generateLevel(
         continue;
       }
 
-      const eliteNodeMult = nodeKind === 'elite' ? 1.15 : 1;
+      const eliteNodeMult = nodeKind === 'elite' ? 1.08 : 1;
       const unstableSurface = p.kind === 'crumble' || p.kind === 'phase';
 
       if (eliteHostIds.has(p.id)) {

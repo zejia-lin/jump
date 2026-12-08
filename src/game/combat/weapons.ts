@@ -347,6 +347,30 @@ export function registerKill(
     });
   }
 
+  // Conditional heart drop when player is injured (reduces attrition frustration)
+  if (run.hp < run.maxHp) {
+    const heartChance = isBossCore ? 0.5 : tier === 'elite' ? 0.35 : 0.06;
+    if (Math.random() < heartChance) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 48 + Math.random() * 60;
+      level.pickups.push({
+        id: nextCombatId(),
+        kind: 'heart',
+        x,
+        y,
+        planetId: -1,
+        angle: 0,
+        altitude: 0,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        freeFlying: true,
+        collected: false,
+        bobPhase: Math.random() * Math.PI * 2,
+        value: 1,
+      });
+    }
+  }
+
   // Elite special loot: rare weapon drop (26%)
   if (tier === 'elite') {
     const nearest = selectGravityPlanet(level, x, y, null);

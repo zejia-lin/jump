@@ -352,7 +352,7 @@ export function damagePlayer(
   if (player.eaten || player.invulnTimer > 0 || amount <= 0) return false;
 
   // Reset shield regeneration delay (Volt faster)
-  run.shieldRegenDelay = run.characterId === 'volt' ? 2.2 : 3.5;
+  run.shieldRegenDelay = run.characterId === 'volt' ? 1.8 : 2.8;
   run.shieldRegenAccum = 0;
 
   let remaining = amount;
