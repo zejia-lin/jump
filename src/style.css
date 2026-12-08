@@ -20,3 +20,336 @@ body,
   width: 100%;
   height: 100%;
 }
+
+/* ============================================================================
+   Developer Cheat Mode Toggle & Floating Drawer
+   ============================================================================ */
+
+.dev-toggle-btn {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 1000;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(92, 242, 255, 0.35);
+  background: rgba(16, 15, 28, 0.72);
+  color: rgba(214, 244, 255, 0.86);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.dev-toggle-btn:hover,
+.dev-toggle-btn.is-active {
+  background: rgba(22, 24, 46, 0.94);
+  border-color: #5cf2ff;
+  color: #5cf2ff;
+}
+
+.dev-toggle-btn:active {
+  transform: translateY(1px);
+}
+
+.dev-panel {
+  position: fixed;
+  left: 12px;
+  bottom: 46px;
+  z-index: 1000;
+  width: 328px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 66px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid rgba(92, 242, 255, 0.34);
+  background: rgba(15, 14, 26, 0.91);
+  color: #eef4ff;
+  font-size: 12px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.dev-panel.is-hidden {
+  display: none;
+}
+
+.dev-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dev-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dev-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #5cf2ff;
+}
+
+.dev-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(92, 242, 255, 0.14);
+  border: 1px solid rgba(92, 242, 255, 0.32);
+  color: #b8f6ff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.dev-close-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #c8d6e5;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.dev-close-btn:hover {
+  background: rgba(255, 94, 126, 0.25);
+  color: #ff859e;
+}
+
+.dev-summary {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: #a9b8d4;
+  background: rgba(0, 0, 0, 0.22);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dev-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.dev-body::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dev-body::-webkit-scrollbar-thumb {
+  background: rgba(92, 242, 255, 0.28);
+  border-radius: 3px;
+}
+
+.dev-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.dev-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffd166;
+  letter-spacing: 0.4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dev-section-title::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: #ffd166;
+}
+
+.dev-vitals-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dev-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dev-label {
+  flex: 0 0 74px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.dev-pair {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dev-slash {
+  color: #6c7a96;
+  font-weight: 700;
+}
+
+.dev-input,
+.dev-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(9, 10, 20, 0.82);
+  color: #f3f7ff;
+  font-size: 11.5px;
+  font-family: inherit;
+  outline: none;
+  user-select: text;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.dev-input:focus,
+.dev-select:focus {
+  border-color: #5cf2ff;
+  box-shadow: 0 0 0 2px rgba(92, 242, 255, 0.16);
+}
+
+.dev-select option,
+.dev-select optgroup {
+  background: #161526;
+  color: #eef4ff;
+}
+
+.dev-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 2px 0;
+}
+
+.dev-toggle-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #dbe6ff;
+  cursor: pointer;
+}
+
+.dev-toggle-item input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  accent-color: #5cf2ff;
+  cursor: pointer;
+}
+
+.dev-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.dev-boss-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.dev-btn {
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.1s ease, background 0.14s ease;
+}
+
+.dev-btn:hover {
+  filter: brightness(1.12);
+}
+
+.dev-btn:active {
+  transform: translateY(1px);
+}
+
+.dev-btn-full {
+  width: 100%;
+}
+
+.dev-btn-primary {
+  background: rgba(92, 242, 255, 0.18);
+  border-color: rgba(92, 242, 255, 0.55);
+  color: #8bf7ff;
+}
+
+.dev-btn-secondary {
+  background: rgba(162, 155, 254, 0.18);
+  border-color: rgba(162, 155, 254, 0.52);
+  color: #d2ceff;
+}
+
+.dev-btn-accent {
+  background: rgba(46, 213, 115, 0.18);
+  border-color: rgba(46, 213, 115, 0.52);
+  color: #86f7b5;
+}
+
+.dev-btn-danger {
+  background: rgba(255, 94, 126, 0.18);
+  border-color: rgba(255, 94, 126, 0.52);
+  color: #ff9cb0;
+}
+
+.dev-toast {
+  min-height: 0;
+  max-height: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  font-size: 11px;
+  color: #5cf2ff;
+  background: rgba(92, 242, 255, 0.1);
+  border-top: 0 solid rgba(92, 242, 255, 0.2);
+  transition: max-height 0.18s ease, padding 0.18s ease;
+}
+
+.dev-toast.is-visible {
+  max-height: 38px;
+  padding: 6px 12px;
+  border-top-width: 1px;
+}
