@@ -490,11 +490,6 @@ export function updatePlayerPhysics(
       barrel.ny = pt.ny;
     }
   }
-  for (const ring of level.boostRings) {
-    if (ring.cooldown > 0) {
-      ring.cooldown = Math.max(0, ring.cooldown - dt);
-    }
-  }
 
   // Update visual squash/stretch spring back
   player.squashX = lerp(player.squashX, 1, Math.min(1, dt * 14));
@@ -997,29 +992,6 @@ export function updatePlayerPhysics(
           addFloatingText(level, otherPt.x, otherPt.y - 24, '虫洞跃迁!', other.color, 1.15);
           break;
         }
-      }
-    }
-  }
-
-  // Directional Star Boost Ring slingshot
-  if (!player.eaten) {
-    for (const ring of level.boostRings) {
-      if (
-        ring.cooldown <= 0 &&
-        Math.hypot(player.x - ring.x, player.y - ring.y) < ring.radius + player.radius
-      ) {
-        player.vx = Math.cos(ring.angle) * ring.boostSpeed;
-        player.vy = Math.sin(ring.angle) * ring.boostSpeed;
-        ring.cooldown = 0.55;
-        player.grounded = false;
-        player.planetId = null;
-        player.airJumpsLeft = run.mods.extraJumps;
-        player.squashX = 0.68;
-        player.squashY = 1.4;
-        sfx.bounce();
-        spawnParticles(level, ring.x, ring.y, 16, '#ffd166', 70, 240, 3, 7, 'diamond');
-        addFloatingText(level, ring.x, ring.y - 22, '星环弹射!', '#ffd166', 1.15);
-        break;
       }
     }
   }
