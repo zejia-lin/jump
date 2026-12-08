@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, resolve } from 'node:path';
+import { networkInterfaces } from 'node:os';
+import { extname, join, resolve, sep } from 'node:path';
 import { buildStatic } from './build.mjs';
 
 const MIME_TYPES = {
@@ -9,14 +10,30 @@ const MIME_TYPES = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
 };
 
-const { fileCount, distDir } = buildStatic();
+function getLanIpv4Addresses() {
+  const interfaces = networkInterfaces();
+  const addresses = [];
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) continue;
+    for (const info of entries) {
+      const isIPv4 = info.family === 'IPv4' || info.family === 4;
+      if (isIPv4 && !info.internal) {
+        addresses.push(info.address);
+      }
+    }
+  }
+  return addresses;
+}
+
+const { fileCount, publicCount, distDir } = buildStatic();
 const port = Number(process.env.PORT || 5173);
-const host = process.env.HOST || '127.0.0.1';
+const host = process.env.HOST || '0.0.0.0';
 
 const server = createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
@@ -24,7 +41,7 @@ const server = createServer((req, res) => {
   const target = resolve(distDir, relPath);
 
   // Prevent directory traversal outside distDir
-  if (!target.startsWith(distDir)) {
+  if (target !== distDir && !target.startsWith(`${distDir}${sep}`)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
     return;
@@ -50,6 +67,14 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Built ${fileCount} modules -> ${distDir}`);
-  console.log(`Game server running at http://localhost:${port}/`);
+  console.log(`Built ${fileCount} modules (+ ${publicCount} public assets) -> ${distDir}`);
+  console.log(`Local:   http://localhost:${port}/`);
+  const lanIps = getLanIpv4Addresses();
+  if (host === '0.0.0.0' || host === '::') {
+    for (const ip of lanIps) {
+      console.log(`Network: http://${ip}:${port}/`);
+    }
+  } else if (host !== '127.0.0.1' && host !== 'localhost') {
+    console.log(`Network: http://${host}:${port}/`);
+  }
 });

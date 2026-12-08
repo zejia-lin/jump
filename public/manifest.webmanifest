@@ -1,0 +1,19 @@
+{
+  "name": "THEY NEED TO BE FED // ROGUE",
+  "short_name": "Fed Rogue",
+  "description": "360° gravity roguelike platformer inspired by They Need to Be Fed.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#14121d",
+  "theme_color": "#14121d",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

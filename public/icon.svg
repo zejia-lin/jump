@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="They Need to Be Fed Rogue Icon">
+  <defs>
+    <linearGradient id="sunsetBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff6f61" />
+      <stop offset="58%" stop-color="#ff9d6c" />
+      <stop offset="100%" stop-color="#ffca7a" />
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#fff0c2" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#ff6f61" stop-opacity="0" />
+    </radialGradient>
+    <clipPath id="mouthClip">
+      <path d="M150 304 Q256 410 362 304 Q256 332 150 304 Z" />
+    </clipPath>
+  </defs>
+
+  <!-- Sunset Sky Backdrop -->
+  <rect width="512" height="512" fill="url(#sunsetBg)" />
+  <rect width="512" height="512" fill="url(#sunGlow)" />
+
+  <!-- Subtle Gravity Orbit Ring -->
+  <circle cx="256" cy="284" r="206" fill="none" stroke="#fff7e6" stroke-opacity="0.28" stroke-width="5" stroke-dasharray="16 14" />
+
+  <!-- Floating Diamond Prey Above Planet -->
+  <polygon points="256,42 278,76 256,110 234,76" fill="#fff7d6" />
+  <polygon points="256,52 270,76 256,100 242,76" fill="#ffdf73" />
+
+  <!-- Small Geometric Sky Accents -->
+  <circle cx="96" cy="112" r="8" fill="#fff7e6" fill-opacity="0.72" />
+  <circle cx="420" cy="126" r="6" fill="#fff7e6" fill-opacity="0.64" />
+  <polygon points="402,80 410,94 402,108 394,94" fill="#fff7e6" fill-opacity="0.58" />
+
+  <!-- Iconic Hungry Monster Planet (#1d1626) -->
+  <g>
+    <!-- Geometric Crown Tufts -->
+    <polygon points="154,166 130,114 198,142" fill="#1d1626" />
+    <polygon points="358,166 382,114 314,142" fill="#1d1626" />
+    <polygon points="222,130 256,96 290,130" fill="#1d1626" />
+
+    <!-- Main Planet Body -->
+    <circle cx="256" cy="284" r="162" fill="#1d1626" />
+    <circle cx="256" cy="284" r="162" fill="none" stroke="#312442" stroke-width="8" />
+
+    <!-- Big Expressive White Eyes -->
+    <circle cx="196" cy="240" r="40" fill="#ffffff" />
+    <circle cx="316" cy="240" r="40" fill="#ffffff" />
+
+    <!-- Eager Pupils Looking Slightly Up Toward the Diamond -->
+    <circle cx="204" cy="232" r="17" fill="#1d1626" />
+    <circle cx="308" cy="232" r="17" fill="#1d1626" />
+
+    <!-- Crisp Eye Catchlights -->
+    <circle cx="212" cy="224" r="6" fill="#ffffff" />
+    <circle cx="316" cy="224" r="6" fill="#ffffff" />
+
+    <!-- Jagged Hungry Smile -->
+    <path d="M150 304 Q256 410 362 304 Q256 332 150 304 Z" fill="#ff545e" />
+    <g clip-path="url(#mouthClip)">
+      <!-- Upper Sharp Teeth -->
+      <polygon points="154,302 184,344 214,310" fill="#ffffff" />
+      <polygon points="214,310 242,354 270,312" fill="#ffffff" />
+      <polygon points="270,312 298,352 326,308" fill="#ffffff" />
+      <polygon points="326,308 346,340 360,302" fill="#ffffff" />
+      <!-- Lower Sharp Teeth -->
+      <polygon points="184,368 206,336 228,382" fill="#ffffff" />
+      <polygon points="236,386 256,342 276,386" fill="#ffffff" />
+      <polygon points="284,382 306,336 328,368" fill="#ffffff" />
+    </g>
+    <path d="M150 304 Q256 410 362 304 Q256 332 150 304 Z" fill="none" stroke="#1d1626" stroke-width="6" stroke-linejoin="round" />
+  </g>
+</svg>
