@@ -8,14 +8,110 @@ export type GameScreen =
   | 'CHAR_SELECT'
   | 'MAP'
   | 'PLAYING'
+  | 'PAUSED'
   | 'REWARD'
   | 'SHOP'
+  | 'SECTOR3_CHOICE'
   | 'VICTORY'
   | 'GAME_OVER';
 
-export type CharacterId = 'pulse' | 'blade' | 'chrono' | 'volt';
-export type WeaponId = 'pulse_blaster' | 'orbit_glaive' | 'starburst_scatter' | 'arc_zapper';
-export type TacticalSkillId = 'gravity_nova' | 'phantom_slash' | 'chrono_field' | 'aegis_overdrive';
+export type CharacterId =
+  | 'pulse'
+  | 'blade'
+  | 'chrono'
+  | 'volt'
+  | 'singularity'
+  | 'stareye'
+  | 'flare';
+
+export type TacticalSkillId =
+  | 'gravity_nova'
+  | 'phantom_slash'
+  | 'chrono_field'
+  | 'aegis_overdrive'
+  | 'singularity_beacon'
+  | 'wingman_salvo'
+  | 'supernova_blast';
+
+export type WeaponId =
+  // A. Melee / Parry (5)
+  | 'phase_blade'
+  | 'quake_hammer'
+  | 'cyclone_ring'
+  | 'recoil_shield_blade'
+  | 'star_katana'
+  // B. Rapid / Bow (5)
+  | 'pulse_blaster'
+  | 'twin_pulse_rifle'
+  | 'recoil_crossbow'
+  | 'stardust_gatling'
+  | 'gravity_starbow'
+  // C. Scatter / Blast (4)
+  | 'starburst_scatter'
+  | 'firework_cannon'
+  | 'core_flamethrower'
+  | 'pulse_rocket'
+  // D. Laser / Arc / Rail (4)
+  | 'arc_zapper'
+  | 'prism_cannon'
+  | 'plasma_beam'
+  | 'orbital_railgun'
+  // E. Gravity / Orbit Special (6)
+  | 'orbit_glaive'
+  | 'orbit_rivet'
+  | 'stardust_staff'
+  | 'satellite_gun'
+  | 'magnet_chain'
+  | 'micro_blackhole';
+
+export type WeaponCategory = 'melee' | 'rapid' | 'blast' | 'laser' | 'gravity';
+export type WeaponRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+
+export type StarCoreModId =
+  | 'parry_mana'
+  | 'orbit_wrap'
+  | 'jet_recoil'
+  | 'planet_overload'
+  | 'split_stardust'
+  | 'lightweight'
+  | 'pierce_prism'
+  | 'ember_burn'
+  | 'rapid_shield'
+  | 'jump_pulse';
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  category: WeaponCategory;
+  minRarity: WeaponRarity;
+  maxRarity: WeaponRarity;
+  mpCost: number; // per shot or per second when continuous
+  continuous?: boolean;
+  melee?: boolean;
+  damage: number;
+  fireInterval: number; // seconds between shots (or tick interval for continuous)
+  range: number;
+  color: string;
+  desc: string;
+  jumpSynergy: string;
+  earlyDropWeight?: number; // higher weight in Sector 1
+}
+
+export interface WeaponInstance {
+  uid: number;
+  weaponId: WeaponId;
+  rarity: WeaponRarity;
+  mods: StarCoreModId[]; // max 2
+}
+
+export interface StarCoreModDef {
+  id: StarCoreModId;
+  name: string;
+  icon: string;
+  color: string;
+  price: number;
+  desc: string;
+}
 
 export interface CharacterDef {
   id: CharacterId;
@@ -24,20 +120,58 @@ export interface CharacterDef {
   accentColor: string;
   eyeColor: string;
   maxHp: number;
+  maxShield: number;
+  maxMp: number;
   moveSpeed: number;
   jumpForce: number;
   weaponId: WeaponId;
-  weaponName: string;
-  weaponDesc: string;
   tacticalSkillId: TacticalSkillId;
   tacticalSkillName: string;
   tacticalSkillCooldown: number;
   tacticalSkillDesc: string;
+  passiveName: string;
+  passiveDesc: string;
+}
+
+export type BiomeId = 'candy_nebula' | 'cryo_core' | 'molten_forge' | 'void_abyss';
+
+export type SeasoningKind = 'spicy' | 'volt_pop' | 'frost_mint' | 'star_gold';
+
+export interface SeasoningDef {
+  id: SeasoningKind;
+  name: string;
+  icon: string;
+  color: string;
+  buffDesc: string;
+  price: number;
+}
+
+export interface RecipeTriggerResult {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  desc: string;
+  effectText: string;
 }
 
 export type PlanetShape = 'circle' | 'rounded_box';
-export type PlanetKind = 'normal' | 'crumble' | 'bounce' | 'ice' | 'moving' | 'monster' | 'start';
+export type PlanetKind =
+  | 'normal'
+  | 'start'
+  | 'monster'
+  | 'crumble'
+  | 'bounce'
+  | 'ice'
+  | 'rotating'
+  | 'orbiting'
+  | 'molten'
+  | 'phase'
+  | 'singularity';
+
 export type CrumbleState = 'solid' | 'shaking' | 'collapsed';
+export type MoltenState = 'cool' | 'warning' | 'hot';
+export type PhaseState = 'solid' | 'fading' | 'ghost';
 
 export interface Planet {
   id: number;
@@ -48,10 +182,10 @@ export interface Planet {
   prevX: number;
   prevY: number;
   shape: PlanetShape;
-  radius: number; // for circle
-  halfW: number; // for rounded_box
-  halfH: number; // for rounded_box
-  cornerR: number; // for rounded_box
+  radius: number;
+  halfW: number;
+  halfH: number;
+  cornerR: number;
   rotation: number;
   prevRotation: number;
   spinSpeed: number;
@@ -59,7 +193,11 @@ export interface Planet {
   gravityStrength: number;
   kind: PlanetKind;
 
-  // Moving planet orbit
+  // Orbiting satellite / binary motion
+  orbitParentId: number | null;
+  orbitRadius: number;
+  orbitSpeed: number;
+  orbitAngle: number;
   moveAmpX: number;
   moveAmpY: number;
   moveFreq: number;
@@ -72,22 +210,39 @@ export interface Planet {
   respawnDuration: number;
   respawnFlash: number;
 
-  // Visual helpers
+  // Molten pulse planet state (Sector 3)
+  moltenState: MoltenState;
+  moltenTimer: number;
+
+  // Phase blink planet state (Sector 4)
+  phaseState: PhaseState;
+  phaseTimer: number;
+
+  // Frozen overlay (Boss 2 P2)
+  frozenOverlayTimer: number;
+
   isBranch?: boolean;
   seed: number;
 }
 
 export interface SurfaceSample {
-  distance: number; // signed distance from surface
+  distance: number;
   closest: Vec2;
-  normal: Vec2; // outward unit normal
-  tangentCW: Vec2; // clockwise unit tangent
+  normal: Vec2;
+  tangentCW: Vec2;
+}
+
+export interface RaycastHit {
+  distance: number;
+  point: Vec2;
+  normal: Vec2;
+  planetId: number;
 }
 
 export interface SpikeHazard {
   id: number;
   planetId: number;
-  angle: number; // angle around planet center in planet local space
+  angle: number;
   widthAngle: number;
   count: number;
   destructible: boolean;
@@ -95,45 +250,69 @@ export interface SpikeHazard {
   dead: boolean;
 }
 
-export type EnemyKind = 'crawler' | 'turret' | 'crystal' | 'spitter' | 'laser_tower' | 'bomber';
+export type EnemyTier = 'normal' | 'elite';
+
+export type EnemyKind =
+  | 'crystal'
+  // 12 Normal archetypes (+ paired shadow_blink for #12)
+  | 'crawler'
+  | 'spitter'
+  | 'laser_tower'
+  | 'sniper_bee'
+  | 'ice_beetle'
+  | 'frost_cannon'
+  | 'bomber'
+  | 'gravity_jelly'
+  | 'spark_bug'
+  | 'turret'
+  | 'repair_bee'
+  | 'phase_worm'
+  | 'shadow_blink'
+  // 6 Elite archetypes
+  | 'elite_slime'
+  | 'elite_frost_tower'
+  | 'elite_shield_captain'
+  | 'elite_roller_mech'
+  | 'elite_missile_carrier'
+  | 'elite_twin_oracle';
+
+export type BossId = 'glutton_prime' | 'frost_whale' | 'forge_tyrant' | 'void_god';
 
 export interface Enemy {
   id: number;
   kind: EnemyKind;
-  planetId: number;
-  angle: number; // local angle on planet
-  dir: number; // +1 CW, -1 CCW
+  tier: EnemyTier;
+  planetId: number; // -1 for free-hovering space enemies (sniper_bee, gravity_jelly, repair_bee, missile_carrier)
+  angle: number;
+  dir: number;
   speed: number;
   x: number;
   y: number;
+  homeX: number;
+  homeY: number;
+  vx: number;
+  vy: number;
   nx: number;
   ny: number;
   radius: number;
   hp: number;
   maxHp: number;
+  shieldHp: number; // temporary shield from repair_bee or missile_carrier
   fireTimer: number;
   fireInterval: number;
-  chargeProgress: number; // 0..1 visual attack telegraph before firing
-  aimAngle: number; // locked telegraph aim angle (used by laser_tower / spitter)
+  chargeProgress: number;
+  aimAngle: number;
+  aiState: 'idle' | 'charge' | 'dash' | 'recover' | 'phased' | 'rolling' | 'sweeping';
+  aiTimer: number;
+  burnTimer: number;
+  burnDps: number;
+  vulnTimer: number; // extra damage taken (e.g. Supernova)
+  slowTimer: number; // from orbit rivet mine
+  pairId: number; // links twin oracles
   hitFlash: number;
   stunTimer: number;
   dead: boolean;
   rewardDiamonds: number;
-}
-
-export interface BeamHazard {
-  id: number;
-  sourceId: number; // enemy id or -1 for boss
-  x: number;
-  y: number;
-  angle: number;
-  length: number;
-  width: number;
-  phase: 'telegraph' | 'firing';
-  timer: number;
-  maxTimer: number;
-  color: string;
-  dead: boolean;
 }
 
 export interface MonsterCore {
@@ -151,28 +330,35 @@ export interface MonsterCore {
 
 export interface Monster {
   planetId: number;
-  angle: number; // local angle on monster planet
+  angle: number;
   x: number;
   y: number;
   nx: number;
   ny: number;
   radius: number;
-  mouthOpen: number; // 0..1
-  chompAnim: number; // 0..1 when eating player
+  mouthOpen: number;
+  chompAnim: number;
   isBoss: boolean;
+  bossId: BossId | null;
   bossName: string;
+  bossHp: number;
+  bossMaxHp: number;
+  bossPhase: 1 | 2;
   cores: MonsterCore[];
   bossFireTimer: number;
   bossPhaseAngle: number;
-  bossPatternIndex: number; // 0: spiral volley, 1: aimed fan, 2: twin telegraphed beams
-  bossTelegraph: number; // 0..1 pre-attack glow
+  bossPatternIndex: number;
+  bossTelegraph: number;
+  bossTideSign: number; // Sector 4 gravity tide wave
   vulnerable: boolean;
   fed: boolean;
+  feedReaction: 'none' | 'flame' | 'burp' | 'sparkle';
 }
 
 export interface Pickup {
   id: number;
-  kind: 'diamond' | 'flavor' | 'heart';
+  kind: 'diamond' | 'mp_orb' | 'heart' | 'seasoning';
+  seasoningKind?: SeasoningKind;
   x: number;
   y: number;
   planetId: number;
@@ -186,10 +372,77 @@ export interface Pickup {
   value: number;
 }
 
+export interface DroppedWeapon {
+  id: number;
+  weapon: WeaponInstance;
+  planetId: number;
+  angle: number;
+  altitude: number;
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+  bobPhase: number;
+}
+
+export interface BeamHazard {
+  id: number;
+  sourceId: number; // enemy id or -1 for boss
+  x: number;
+  y: number;
+  angle: number;
+  sweepSpeed: number; // rad/s while firing (e.g., Frost Tower, Boss 2/3)
+  length: number;
+  actualLength: number; // clipped by raycastPlanets!
+  width: number;
+  phase: 'telegraph' | 'firing';
+  timer: number;
+  maxTimer: number;
+  color: string;
+  dead: boolean;
+}
+
+export interface SurfaceWave {
+  id: number;
+  fromPlayer: boolean;
+  planetId: number;
+  angle: number;
+  dir: number; // +1 CW, -1 CCW
+  speed: number; // rad/s
+  life: number;
+  maxLife: number;
+  damage: number;
+  radius: number;
+  color: string;
+  hitIds: Set<number>;
+  dead: boolean;
+}
+
 export interface Projectile {
   id: number;
   fromPlayer: boolean;
-  kind: 'pulse' | 'glaive' | 'scatter' | 'arc' | 'missile' | 'boss_orb' | 'spread_orb' | 'mortar';
+  kind:
+    | 'pulse'
+    | 'glaive'
+    | 'scatter'
+    | 'bolt'
+    | 'arrow'
+    | 'firework'
+    | 'firework_sub'
+    | 'flame'
+    | 'rocket'
+    | 'rivet'
+    | 'staff_orb'
+    | 'katana_wave'
+    | 'meteor'
+    | 'stardust'
+    | 'missile'
+    | 'boss_orb'
+    | 'spread_orb'
+    | 'mortar'
+    | 'sniper_shot'
+    | 'frost_shard'
+    | 'gear_shot';
   x: number;
   y: number;
   vx: number;
@@ -205,7 +458,94 @@ export interface Projectile {
   spin: number;
   color: string;
   trail: Vec2[];
+  parryable: boolean; // true for solid enemy orbs/missiles/mortars/shards
+  cleaveProjectiles?: boolean; // true for katana_wave
+  burn?: boolean;
+  chill?: boolean;
+  orbitWrap?: boolean; // StarCoreMod: orbit_wrap
+  orbitingPlanetId?: number | null;
+  orbitRemaining?: number;
+  splitStardust?: boolean; // StarCoreMod: split_stardust
+  subCount?: number; // firework sub bombs
+  blastRadius?: number;
   dead: boolean;
+}
+
+export interface PlayerSummon {
+  id: number;
+  kind: 'beacon' | 'defense_orb' | 'wingman' | 'mine' | 'supernova_zone';
+  x: number;
+  y: number;
+  planetId: number;
+  orbitAngle: number;
+  orbitRadius: number;
+  timer: number;
+  maxTimer: number;
+  fireTimer: number;
+  radius: number;
+  damage: number;
+  color: string;
+  dead: boolean;
+}
+
+export interface BlackHole {
+  id: number;
+  fromPlayer: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  pullRadius: number;
+  timer: number;
+  maxTimer: number;
+  damage: number;
+  overloaded: boolean;
+  dead: boolean;
+}
+
+export interface OrbitSatellite {
+  id: number;
+  planetId: number;
+  orbitAngle: number;
+  orbitDist: number;
+  x: number;
+  y: number;
+  migrating: boolean;
+  damage: number;
+  color: string;
+  dead: boolean;
+}
+
+export interface TetherBeam {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  width: number;
+  kind: 'magnet' | 'plasma' | 'repair' | 'oracle';
+}
+
+export interface LaserRayFx {
+  points: Vec2[];
+  timer: number;
+  duration: number;
+  width: number;
+  color: string;
+  piercing?: boolean;
+}
+
+export interface MeleeSwingFx {
+  x: number;
+  y: number;
+  angle: number;
+  arc: number; // 2*PI for 360 whirlwind
+  radius: number;
+  timer: number;
+  duration: number;
+  color: string;
+  kind: 'blade' | 'hammer' | 'ring' | 'shield' | 'katana';
 }
 
 export interface SlashEffect {
@@ -216,7 +556,7 @@ export interface SlashEffect {
   timer: number;
   duration: number;
   color: string;
-  kind: 'nova' | 'slash' | 'emp' | 'dash_blast' | 'chrono' | 'mortar_blast';
+  kind: 'nova' | 'slash' | 'emp' | 'chrono' | 'mortar_blast' | 'supernova' | 'jump_pulse' | 'blackhole_boom';
 }
 
 export interface LightningBolt {
@@ -252,7 +592,7 @@ export interface FloatingText {
 }
 
 export interface LockTarget {
-  kind: 'enemy' | 'missile' | 'boss_core';
+  kind: 'enemy' | 'missile' | 'boss_core' | 'boss_body';
   id: number;
   x: number;
   y: number;
@@ -272,13 +612,14 @@ export interface PlayerModifiers {
   homingBonus: number;
   magnetRadius: number;
   critChance: number;
-  dashExplosion: boolean;
   killCdRefund: number;
   crumbleDelayBonus: number;
-  stageShield: boolean;
-  vampireKills: number; // heal 1 hp every N kills (0 = off)
+  blueShield: boolean; // 星盾缓冲（破盾防溢出扣血）
+  vampireKills: number;
   flavorBonusMult: number;
   lockRangeBonus: number;
+  mpRegenBonus: number;
+  shieldRegenSpeedMult: number;
 }
 
 export type RelicRarity = 'common' | 'rare' | 'epic';
@@ -299,8 +640,8 @@ export type MapNodeKind = 'normal' | 'elite' | 'treasure' | 'shop' | 'boss';
 
 export interface MapNode {
   id: string;
-  layer: number; // 0..4 within sector
-  lane: number; // 0..2 vertical/horizontal position
+  layer: number;
+  lane: number;
   kind: MapNodeKind;
   nextIds: string[];
   cleared: boolean;
@@ -308,22 +649,27 @@ export interface MapNode {
 }
 
 export interface SectorMap {
-  sectorIndex: number; // 0, 1, 2
+  sectorIndex: number; // 0..3 (3 = extra Void Abyss!)
   nodes: MapNode[];
   currentNodeId: string | null;
 }
 
-export interface ShopOffer {
+export interface ShopItem {
   id: string;
-  kind: 'relic' | 'heal' | 'max_hp' | 'weapon_swap';
+  shelf: 'weapon' | 'mod' | 'seasoning' | 'supply';
   name: string;
   desc: string;
+  subText?: string;
   price: number;
   color: string;
+  icon: string;
   tag: string;
   sold: boolean;
+  weapon?: WeaponInstance;
+  modId?: StarCoreModId;
+  seasoningKind?: SeasoningKind;
+  supplyKind?: 'heal' | 'max_shield' | 'max_mp' | 'relic';
   relicId?: string;
-  weaponId?: WeaponId;
 }
 
 export interface PlayerState {
@@ -332,9 +678,9 @@ export interface PlayerState {
   vx: number;
   vy: number;
   radius: number;
-  nx: number; // current up normal
+  nx: number;
   ny: number;
-  facing: number; // +1 CW, -1 CCW
+  facing: number;
   grounded: boolean;
   planetId: number | null;
   gravityPlanetId: number | null;
@@ -346,44 +692,62 @@ export interface PlayerState {
   airJumpsLeft: number;
   jumpHeld: boolean;
 
-  // Dash (shared mobility skill)
-  dashCooldown: number;
-  dashMaxCooldown: number;
-  dashTimer: number;
-  dashDirX: number;
-  dashDirY: number;
+  // Orbit Flow (星跃节奏) signals
+  justJumped: boolean;
+  peakAltitude: number;
+  landedNewPlanetTimer: number; // >0 after jumping to a new planet (1.6s window)
+  landedFirstHitReady: boolean; // consumed on first attack after landing on a new planet
+  lastLandedPlanetId: number | null;
+  stayOnPlanetTimer: number; // for Singularity passive
+  pulseBoostTimer: number; // Pulse passive buff
+  stareyeBoostTimer: number; // Stareye passive buff
+  shotsFiredCount: number; // Stareye 4th shot tracker
+  mpSpentAccum: number; // Flare 25-MP meteor tracker
+  voltChargeBonus: boolean; // Volt shield regen bonus shot
+  wingmanTimer: number; // Stareye active skill duration
+  gatlingHeat: number; // 0..1 ramp
+  railChargeTimer: number; // Orbital railgun ground charge
+  plasmaTargetId: number | null;
+  plasmaRampStack: number; // 0..5
+  cycloneActive: boolean;
 
-  // Tactical skill (character unique)
+  // Cooldowns & status
   tacticalCooldown: number;
   tacticalMaxCooldown: number;
-
-  // Combat & survivability
-  weaponId: WeaponId;
   fireCooldown: number;
   invulnTimer: number;
-  shieldActive: boolean;
-  shieldTimer: number; // >0 if timed Aegis shield
-  aegisActive: boolean;
+  chillTimer: number;
+  aegisShieldHp: number; // extra temporary shield from Volt active skill
+  aegisTimer: number;
 
   // Animation
   runCycle: number;
   squashX: number;
   squashY: number;
   scarfTrail: Vec2[];
-  dashGhosts: { x: number; y: number; nx: number; ny: number; alpha: number }[];
   eaten: boolean;
 }
 
 export interface LevelState {
   sectorIndex: number;
+  biomeId: BiomeId;
   nodeKind: MapNodeKind;
   planets: Planet[];
   spikes: SpikeHazard[];
   enemies: Enemy[];
   monster: Monster;
   pickups: Pickup[];
+  droppedWeapons: DroppedWeapon[];
+  nearbyWeapon: DroppedWeapon | null;
   projectiles: Projectile[];
   beams: BeamHazard[];
+  surfaceWaves: SurfaceWave[];
+  summons: PlayerSummon[];
+  blackHoles: BlackHole[];
+  orbitSatellites: OrbitSatellite[];
+  tethers: TetherBeam[];
+  laserRays: LaserRayFx[];
+  meleeSwings: MeleeSwingFx[];
   slashes: SlashEffect[];
   lightnings: LightningBolt[];
   particles: Particle[];
@@ -394,10 +758,9 @@ export interface LevelState {
   boundsMinY: number;
   boundsMaxY: number;
 
-  chronoTimer: number; // >0 slows world
+  chronoTimer: number;
   timeElapsed: number;
-  flavorCollected: number;
-  flavorTotal: number;
+  seasonings: SeasoningKind[]; // collected in current stage (plus pre-bought from shop)
   diamondsCollected: number;
   killsInStage: number;
   stageCompleteTimer: number;
@@ -407,26 +770,42 @@ export interface LevelState {
   shakeTime: number;
   shakeIntensity: number;
   hitstopTimer: number;
+  mpFlashTimer: number;
 }
 
 export interface RunState {
   characterId: CharacterId;
-  sectorIndex: number;
-  totalSectors: number;
+  sectorIndex: number; // 0..3
+  mainSectors: number; // 3 main sectors (+ 4th bonus Void Abyss)
+  inVoidAbyss: boolean;
   hp: number;
   maxHp: number;
+  shield: number;
+  maxShield: number;
+  shieldRegenDelay: number; // countdown since last damage
+  shieldRegenAccum: number;
+  mp: number;
+  maxMp: number;
   diamonds: number;
   totalKills: number;
   vampireCounter: number;
   stagesCleared: number;
-  weaponId: WeaponId;
+  weapons: WeaponInstance[]; // 1..2 weapons
+  activeWeaponIdx: number; // 0 or 1
+  nextWeaponUid: number;
+  carriedSeasonings: SeasoningKind[]; // bought in shop, carried into next stage!
+  nextStageEnemyHpCut: boolean; // from Double Spicy recipe!
+  nextStageBonusRarity: number; // from Volt+Spicy recipe!
   relicCounts: Record<string, number>;
   mods: PlayerModifiers;
   sectorMap: SectorMap;
+  shopRerollCost: number;
 }
 
-export interface WorldPalette {
+export interface BiomePalette {
+  id: BiomeId;
   name: string;
+  subtitle: string;
   skyTop: string;
   skyBottom: string;
   bgShape: string;
@@ -437,10 +816,16 @@ export interface WorldPalette {
   bounceRim: string;
   iceFill: string;
   iceRim: string;
+  moltenFill: string;
+  moltenRim: string;
+  phaseFill: string;
+  phaseRim: string;
+  singularityFill: string;
+  singularityRim: string;
   spikeFill: string;
   monsterBody: string;
   monsterBelly: string;
   diamondColor: string;
-  flavorColor: string;
+  mpOrbColor: string;
   accent: string;
 }

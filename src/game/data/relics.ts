@@ -11,25 +11,41 @@ export function createDefaultModifiers(): PlayerModifiers {
     extraProjectiles: 0,
     pierceBonus: 0,
     homingBonus: 0,
-    magnetRadius: 95,
+    magnetRadius: 110,
     critChance: 0.08,
-    dashExplosion: false,
     killCdRefund: 0,
     crumbleDelayBonus: 0,
-    stageShield: false,
+    blueShield: false,
     vampireKills: 0,
     flavorBonusMult: 1,
     lockRangeBonus: 0,
+    mpRegenBonus: 0,
+    shieldRegenSpeedMult: 1,
   };
 }
 
 export const RELICS: RelicDef[] = [
   {
+    id: 'blue_shield',
+    name: '星盾缓冲（蓝盾）',
+    rarity: 'epic',
+    tag: '生存',
+    desc: '破盾那一击的溢出伤害不会扣减血量，并立即 +1 护盾上限。',
+    icon: '🛡️',
+    color: '#48dbfb',
+    maxStacks: 1,
+    apply: (run) => {
+      run.mods.blueShield = true;
+      run.maxShield += 1;
+      run.shield = run.maxShield;
+    },
+  },
+  {
     id: 'double_jump',
     name: '羽翼星靴',
     rarity: 'rare',
     tag: '机动',
-    desc: '获得额外 1 次空中跳跃，跨星容错大增。',
+    desc: '获得额外 1 次空中跳跃，跨星游击与躲激光容错大增。',
     icon: '🪽',
     color: '#5cf2ff',
     maxStacks: 2,
@@ -42,7 +58,7 @@ export const RELICS: RelicDef[] = [
     name: '分裂弹匣',
     rarity: 'epic',
     tag: '武器',
-    desc: '主武器每次额外发射 +1 枚弹体（电弧改为 +1 连锁目标）。',
+    desc: '投射物武器每次额外 +1 发弹体（电弧 +1 连锁，近战 +15% 伤害）。',
     icon: '✦',
     color: '#ff9f43',
     maxStacks: 2,
@@ -55,7 +71,7 @@ export const RELICS: RelicDef[] = [
     name: '引力追踪核',
     rarity: 'rare',
     tag: '武器',
-    desc: '子弹大幅增强对锁定目标的曲线追踪能力，伤害 +15%。',
+    desc: '大幅增强子弹曲线追踪能力，全武器伤害 +15%。',
     icon: '◎',
     color: '#48dbfb',
     maxStacks: 2,
@@ -69,7 +85,7 @@ export const RELICS: RelicDef[] = [
     name: '穿星弹头',
     rarity: 'rare',
     tag: '武器',
-    desc: '弹体穿透 +1 个目标，且无视轻度弹道衰减。',
+    desc: '所有弹体穿透 +1 个目标。',
     icon: '➤',
     color: '#ff6b81',
     maxStacks: 2,
@@ -82,12 +98,12 @@ export const RELICS: RelicDef[] = [
     name: '超频扳机',
     rarity: 'common',
     tag: '武器',
-    desc: '主武器射速 +24%。',
+    desc: '主副武器攻速与挥速 +22%。',
     icon: '⚡',
     color: '#ffeaa7',
     maxStacks: 4,
     apply: (run) => {
-      run.mods.fireRateMult += 0.24;
+      run.mods.fireRateMult += 0.22;
     },
   },
   {
@@ -95,12 +111,12 @@ export const RELICS: RelicDef[] = [
     name: '高能压缩核',
     rarity: 'common',
     tag: '武器',
-    desc: '所有武器与技能伤害 +28%。',
+    desc: '所有武器与技能伤害 +25%。',
     icon: '◆',
     color: '#ff7675',
     maxStacks: 4,
     apply: (run) => {
-      run.mods.damageMult += 0.28;
+      run.mods.damageMult += 0.25;
     },
   },
   {
@@ -108,7 +124,7 @@ export const RELICS: RelicDef[] = [
     name: '冷却电容',
     rarity: 'rare',
     tag: '技能',
-    desc: '位移技与战术技冷却时间缩短 20%。',
+    desc: '角色主动技能冷却时间缩短 20%。',
     icon: '⏱',
     color: '#a29bfe',
     maxStacks: 3,
@@ -117,29 +133,46 @@ export const RELICS: RelicDef[] = [
     },
   },
   {
-    id: 'dash_explosion',
-    name: '爆裂残影',
-    rarity: 'epic',
-    tag: '位移',
-    desc: '相位冲刺起点引爆星尘炸弹，震伤敌人并清除周围子弹。',
-    icon: '✹',
-    color: '#ff5e7e',
-    maxStacks: 1,
-    apply: (run) => {
-      run.mods.dashExplosion = true;
-    },
-  },
-  {
     id: 'kill_cycle',
     name: '收割循环',
     rarity: 'rare',
     tag: '技能',
-    desc: '每击杀 1 名敌人或炮台，立即返还 0.8 秒双技能冷却。',
+    desc: '每击杀 1 名敌人，返还 0.9 秒主动技能冷却并回复 5 蓝量。',
     icon: '↻',
     color: '#55efc4',
     maxStacks: 2,
     apply: (run) => {
-      run.mods.killCdRefund += 0.8;
+      run.mods.killCdRefund += 0.9;
+    },
+  },
+  {
+    id: 'mana_well',
+    name: '星辉涌泉',
+    rarity: 'rare',
+    tag: '蓝量',
+    desc: '最大蓝量 +40，且每秒自动缓回 +3.5 蓝量。',
+    icon: '💧',
+    color: '#54a0ff',
+    maxStacks: 3,
+    apply: (run) => {
+      run.maxMp += 40;
+      run.mp = Math.min(run.maxMp, run.mp + 40);
+      run.mods.mpRegenBonus += 3.5;
+    },
+  },
+  {
+    id: 'shield_turbine',
+    name: '星壳电容',
+    rarity: 'common',
+    tag: '生存',
+    desc: '护盾上限 +1，护盾脱战回充速度 +35%。',
+    icon: '⬡',
+    color: '#74f2ff',
+    maxStacks: 3,
+    apply: (run) => {
+      run.maxShield += 1;
+      run.shield = run.maxShield;
+      run.mods.shieldRegenSpeedMult += 0.35;
     },
   },
   {
@@ -153,19 +186,6 @@ export const RELICS: RelicDef[] = [
     maxStacks: 3,
     apply: (run) => {
       run.mods.critChance = Math.min(0.85, run.mods.critChance + 0.2);
-    },
-  },
-  {
-    id: 'stage_aegis',
-    name: '星壳护膜',
-    rarity: 'epic',
-    tag: '生存',
-    desc: '每次进入新星系自动获得 1 层免费护盾，抵挡一次伤害。',
-    icon: '⬡',
-    color: '#74b9ff',
-    maxStacks: 1,
-    apply: (run) => {
-      run.mods.stageShield = true;
     },
   },
   {
@@ -200,7 +220,7 @@ export const RELICS: RelicDef[] = [
     name: '碎星稳固器',
     rarity: 'common',
     tag: '探索',
-    desc: '碎裂星崩塌延迟 +0.9 秒，且跑速 +10%。',
+    desc: '碎裂星崩塌延迟 +0.9 秒，且移速 +10%。',
     icon: '⛨',
     color: '#ffbe76',
     maxStacks: 2,
@@ -214,7 +234,7 @@ export const RELICS: RelicDef[] = [
     name: '贪婪引力场',
     rarity: 'common',
     tag: '收益',
-    desc: '大幅扩大钻石与调味果吸附范围，喂食结算奖励 +35%。',
+    desc: '扩大金币/蓝球/调味吸附范围，喂食食谱奖励 +35%。',
     icon: '🧲',
     color: '#00d2d3',
     maxStacks: 2,

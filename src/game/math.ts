@@ -1,4 +1,4 @@
-import type { Planet, SurfaceSample, Vec2 } from './types';
+import type { Planet, RaycastHit, SurfaceSample, Vec2 } from './types';
 
 export function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -35,9 +35,14 @@ export function angleDiff(a: number, b: number): number {
   return d;
 }
 
+export function isPlanetSolid(p: Planet): boolean {
+  if (p.kind === 'crumble' && p.crumbleState === 'collapsed') return false;
+  if (p.kind === 'phase' && p.phaseState === 'ghost') return false;
+  return true;
+}
+
 /**
  * Unified signed distance & closest surface point for Circle and Oriented Rounded Box planets.
- * Works seamlessly around rounded corners with continuous surface normal!
  */
 export function samplePlanetSurface(planet: Planet, px: number, py: number): SurfaceSample {
   if (planet.shape === 'circle') {
@@ -82,14 +87,12 @@ export function samplePlanetSurface(planet: Planet, px: number, py: number): Sur
   let signedDist: number;
 
   if (rLen > 1e-5) {
-    // Outside inner core rectangle
     localNx = rx / rLen;
     localNy = ry / rLen;
     localCx = qx + localNx * cr;
     localCy = qy + localNy * cr;
     signedDist = rLen - cr;
   } else {
-    // Deep inside inner core rectangle: push out to nearest face
     const distToX = innerW - Math.abs(lx);
     const distToY = innerH - Math.abs(ly);
     if (distToX < distToY) {
@@ -107,7 +110,6 @@ export function samplePlanetSurface(planet: Planet, px: number, py: number): Sur
     }
   }
 
-  // Transform back to world space
   const wCos = Math.cos(planet.rotation);
   const wSin = Math.sin(planet.rotation);
   const normal = {
@@ -128,9 +130,83 @@ export function samplePlanetSurface(planet: Planet, px: number, py: number): Sur
 }
 
 /**
- * Given a planet and a local polar angle (radians), finds the surface point and outward normal
- * along that ray from the planet center.
+ * Exact raycast against all solid planets (circles & oriented rounded boxes).
+ * Powers natural laser cover (planets & orbiting moons block beams!) and Star Prism Cannon reflection!
  */
+export function raycastPlanets(
+  planets: Planet[],
+  ox: number,
+  oy: number,
+  dx: number,
+  dy: number,
+  maxDist: number,
+  ignorePlanetId: number | null = null
+): RaycastHit | null {
+  const dir = normalize(dx, dy);
+  let best: RaycastHit | null = null;
+  let bestDist = maxDist;
+
+  for (const p of planets) {
+    if (!isPlanetSolid(p) || p.id === ignorePlanetId) continue;
+
+    // Fast bounding sphere reject
+    const outerR = planetOuterRadius(p) + 2;
+    const toCx = p.x - ox;
+    const toCy = p.y - oy;
+    const proj = toCx * dir.x + toCy * dir.y;
+    if (proj < -outerR || proj - outerR > bestDist) continue;
+    const perpSq = toCx * toCx + toCy * toCy - proj * proj;
+    if (perpSq > outerR * outerR) continue;
+
+    if (p.shape === 'circle') {
+      const rSq = p.radius * p.radius;
+      if (perpSq > rSq) continue;
+      const thc = Math.sqrt(Math.max(0, rSq - perpSq));
+      const t = proj - thc;
+      if (t >= 2 && t < bestDist) {
+        const hx = ox + dir.x * t;
+        const hy = oy + dir.y * t;
+        const n = normalize(hx - p.x, hy - p.y);
+        bestDist = t;
+        best = { distance: t, point: { x: hx, y: hy }, normal: n, planetId: p.id };
+      }
+    } else {
+      // Sphere-trace SDF for oriented rounded box (converges in <= 18 iterations with sub-pixel accuracy)
+      let t = Math.max(2, proj - outerR);
+      const tMax = Math.min(bestDist, proj + outerR);
+      for (let step = 0; step < 22 && t < tMax; step++) {
+        const px = ox + dir.x * t;
+        const py = oy + dir.y * t;
+        const s = samplePlanetSurface(p, px, py);
+        if (s.distance <= 0.75) {
+          bestDist = t;
+          best = { distance: t, point: { x: px, y: py }, normal: s.normal, planetId: p.id };
+          break;
+        }
+        t += Math.max(1.2, s.distance);
+      }
+    }
+  }
+
+  return best;
+}
+
+export function pointToSegmentDist(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
+}
+
 export function pointOnPlanetAtAngle(
   planet: Planet,
   localAngle: number,
@@ -153,17 +229,11 @@ export function pointOnPlanetAtAngle(
   };
 }
 
-/**
- * Approximate outer radius of a planet for spacing & generation checks.
- */
 export function planetOuterRadius(planet: Planet): number {
   if (planet.shape === 'circle') return planet.radius;
   return Math.hypot(planet.halfW, planet.halfH);
 }
 
-/**
- * Deterministic seeded PRNG (Mulberry32)
- */
 export function createRng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
