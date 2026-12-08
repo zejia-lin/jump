@@ -1238,7 +1238,7 @@ function renderStarClusterMinimap(
     }
   }
 
-  // 2.5 Faint Paired Wormhole Portals (cyan rings) & Directional Boost Rings on Star Radar
+  // 2.5 Faint Paired Wormhole Portals (cyan rings) on Star Radar
   if (level.portals && level.portals.length > 0) {
     ctx.save();
     const pairMap = new Map<number, { x: number; y: number; color: string }[]>();
@@ -1271,29 +1271,6 @@ function renderStarClusterMinimap(
       ctx.globalAlpha = 0.72;
       ctx.lineWidth = 1.25;
       ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  if (level.boostRings && level.boostRings.length > 0) {
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const ring of level.boostRings) {
-      const rx = toX(ring.x);
-      const ry = toY(ring.y);
-      ctx.save();
-      ctx.translate(rx, ry);
-      ctx.rotate(ring.angle);
-      ctx.strokeStyle = '#ffd166';
-      ctx.globalAlpha = 0.62;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.moveTo(-2.2, -2.3);
-      ctx.lineTo(1.8, 0);
-      ctx.lineTo(-2.2, 2.3);
-      ctx.stroke();
-      ctx.restore();
     }
     ctx.restore();
   }

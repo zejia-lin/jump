@@ -2,7 +2,6 @@ import { RARITY_META, WEAPONS } from '../data/weapons';
 import { clamp, isPlanetSolid, pointOnPlanetAtAngle } from '../math';
 import type {
   BiomePalette,
-  BoostRing,
   DroppedWeapon,
   ExplosiveBarrel,
   LevelState,
@@ -2140,145 +2139,13 @@ export function renderPortals(
   }
 }
 
-function renderBoostRing(
-  ctx: CanvasRenderingContext2D,
-  ring: BoostRing,
-  time: number
-): void {
-  const r = Math.max(18, ring.radius);
-  const ready = ring.cooldown <= 0.01;
-  const alphaMult = ready ? 1 : 0.48;
-  const pulse = 0.5 + 0.5 * Math.sin(time * 7.5 + ring.id * 1.4);
-
-  ctx.save();
-  ctx.translate(ring.x, ring.y);
-  ctx.rotate(ring.angle);
-  ctx.globalAlpha = alphaMult;
-
-  // Faint forward launch slipstream cone along +x so slingshot trajectory is immediately readable
-  const coneGrad = ctx.createLinearGradient(-r * 0.4, 0, r * 2.2, 0);
-  coneGrad.addColorStop(0, 'rgba(0, 245, 212, 0.24)');
-  coneGrad.addColorStop(0.55, 'rgba(255, 209, 102, 0.14)');
-  coneGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.25, -r * 0.78);
-  ctx.lineTo(r * 2.2, -r * 0.24);
-  ctx.lineTo(r * 2.2, r * 0.24);
-  ctx.lineTo(-r * 0.25, r * 0.78);
-  ctx.closePath();
-  ctx.fillStyle = coneGrad;
-  ctx.fill();
-
-  // Outer golden-cyan halo ring (foreshortened gate ellipse facing +x)
-  ctx.save();
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.46, r * 1.02, 0, 0, TWO_PI);
-  ctx.strokeStyle = 'rgba(0, 245, 212, 0.24)';
-  ctx.lineWidth = 8.5;
-  ctx.stroke();
-
-  // Rear cyan arch half
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.46, r * 1.02, 0, Math.PI * 0.5, Math.PI * 1.5);
-  ctx.strokeStyle = '#120d1d';
-  ctx.lineWidth = 6.2;
-  ctx.stroke();
-  ctx.strokeStyle = '#00f5d4';
-  ctx.lineWidth = 3.4;
-  ctx.stroke();
-
-  // Twin curved top & bottom golden-cyan energy wing arches flanking aperture
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.48, side * r * 0.55);
-    ctx.quadraticCurveTo(0, side * (r * 1.24 + pulse * 2.2), r * 0.68, side * r * 0.72);
-    ctx.strokeStyle = '#120d1d';
-    ctx.lineWidth = 7.4;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 4.2;
-    ctx.stroke();
-
-    ctx.strokeStyle = '#fff9db';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Glowing cyan energy nodes at arch tips
-    ctx.beginPath();
-    ctx.arc(r * 0.68, side * r * 0.72, 3.4, 0, TWO_PI);
-    ctx.fillStyle = '#00f5d4';
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-  }
-
-  // Front golden arch half
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.46, r * 1.02, 0, -Math.PI * 0.5, Math.PI * 0.5);
-  ctx.strokeStyle = '#120d1d';
-  ctx.lineWidth = 6.2;
-  ctx.stroke();
-  ctx.strokeStyle = '#ffd166';
-  ctx.lineWidth = 3.4;
-  ctx.stroke();
-  ctx.restore();
-
-  // Animated triple forward speed chevrons (>>>) pulsing along launch arrow (+x)
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const wave = (time * 3.8) % 3;
-  for (let i = 0; i < 3; i++) {
-    const cx = -r * 0.34 + i * (r * 0.58);
-    const distFromWave = Math.min(Math.abs(wave - i), 3 - Math.abs(wave - i));
-    const highlight = clamp(1 - distFromWave * 0.9, 0, 1);
-    const sz = r * (0.32 + highlight * 0.08);
-
-    // Dark ink backing for sharp visibility
-    ctx.strokeStyle = 'rgba(14, 10, 28, 0.85)';
-    ctx.globalAlpha = alphaMult * (0.55 + highlight * 0.45);
-    ctx.lineWidth = 5.4;
-    ctx.beginPath();
-    ctx.moveTo(cx - sz * 0.6, -sz);
-    ctx.lineTo(cx + sz * 0.55, 0);
-    ctx.lineTo(cx - sz * 0.6, sz);
-    ctx.stroke();
-
-    // Vivid golden-cyan pulsing chevron
-    ctx.strokeStyle = highlight > 0.55 ? '#ffffff' : i % 2 === 0 ? '#00f5d4' : '#ffd166';
-    ctx.globalAlpha = alphaMult * (0.45 + highlight * 0.55);
-    ctx.lineWidth = 2.6 + highlight * 0.8;
-    ctx.beginPath();
-    ctx.moveTo(cx - sz * 0.6, -sz);
-    ctx.lineTo(cx + sz * 0.55, 0);
-    ctx.lineTo(cx - sz * 0.6, sz);
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-export function renderBoostRings(
-  ctx: CanvasRenderingContext2D,
-  level: LevelState
-): void {
-  if (!level.boostRings || level.boostRings.length === 0) return;
-  const time = level.timeElapsed;
-  for (const ring of level.boostRings) {
-    renderBoostRing(ctx, ring, time);
-  }
-}
-
 export function renderPickups(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
   palette: BiomePalette
 ): void {
-  // Interactive space components: Paired Wormhole Portals & Directional Star Boost Rings
+  // Interactive space components: Paired Wormhole Portals
   renderPortals(ctx, level);
-  renderBoostRings(ctx, level);
 
   const time = level.timeElapsed;
   for (const pk of level.pickups) {
