@@ -2,6 +2,7 @@ import { sfx } from '../audio';
 import { SEASONING_LIST } from '../data/biomes';
 import {
   getEffectiveMpCost,
+  getWeaponCritChance,
   getWeaponDamage,
   getWeaponDef,
   RARITY_META,
@@ -95,9 +96,11 @@ export function rollDamage(
   base: number,
   run: RunState,
   bonusCritChance = 0,
-  forceCrit = false
+  forceCrit = false,
+  inst?: WeaponInstance
 ): { amount: number; crit: boolean } {
-  const crit = forceCrit || Math.random() < clamp(run.mods.critChance + bonusCritChance, 0, 0.95);
+  const weaponCrit = getWeaponCritChance(inst ?? getActiveWeapon(run), run);
+  const crit = forceCrit || Math.random() < clamp(weaponCrit + bonusCritChance, 0, 0.95);
   const amount = Math.round(base * run.mods.damageMult * (crit ? 1.75 : 1));
   return { amount: Math.max(1, amount), crit };
 }
@@ -269,13 +272,14 @@ export function registerKill(
   y: number,
   rewardDiamonds: number,
   tier: EnemyTier = 'normal',
-  kind?: EnemyKind
+  kind?: EnemyKind,
+  isBossCore = false
 ): void {
   level.killsInStage += 1;
   run.totalKills += 1;
 
   const hasStarGold = level.seasonings.includes('star_gold');
-  const totalDiamonds = rewardDiamonds + (hasStarGold ? (tier === 'elite' ? 4 : 2) : 0);
+  const totalDiamonds = rewardDiamonds + (hasStarGold ? (tier === 'elite' ? 3 : 1) : 0);
 
   // Drop collectible diamonds
   for (let i = 0; i < totalDiamonds; i++) {
@@ -298,14 +302,21 @@ export function registerKill(
     });
   }
 
-  // Drop MP orbs (more from elites, crystals, or with star_gold seasoning)
+  // Tighter MP orb economy: normal 38% (70% w/ star_gold) x1 (8 MP); elite x2 (10 MP); boss core x1 (10 MP)
   let mpDropCount = 0;
-  if (tier === 'elite') {
-    mpDropCount = 3 + (hasStarGold ? 2 : 0);
+  let mpOrbValue = 8;
+  if (isBossCore) {
+    mpDropCount = 1;
+    mpOrbValue = 10;
+  } else if (tier === 'elite') {
+    mpDropCount = 2 + (hasStarGold ? 1 : 0);
+    mpOrbValue = 10;
   } else if (kind === 'crystal') {
-    mpDropCount = 1 + (hasStarGold ? 1 : 0);
-  } else if (Math.random() < (hasStarGold ? 0.92 : 0.52)) {
-    mpDropCount = hasStarGold ? 2 : 1;
+    mpDropCount = 1;
+    mpOrbValue = 8;
+  } else if (Math.random() < (hasStarGold ? 0.7 : 0.38)) {
+    mpDropCount = 1;
+    mpOrbValue = 8;
   }
   for (let i = 0; i < mpDropCount; i++) {
     const a = Math.random() * Math.PI * 2;
@@ -323,7 +334,7 @@ export function registerKill(
       freeFlying: true,
       collected: false,
       bobPhase: Math.random() * Math.PI * 2,
-      value: 12,
+      value: mpOrbValue,
     });
   }
 
@@ -462,7 +473,7 @@ export function applyDamageToEnemy(
     effectiveBase *= 1.35;
   }
 
-  const { amount, crit } = rollDamage(effectiveBase, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false);
+  const { amount, crit } = rollDamage(effectiveBase, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false, activeInst);
 
   let remaining = amount;
   if (e.shieldHp > 0 && !opts.ignoreShield) {
@@ -651,7 +662,8 @@ export function applyDamageToCore(
   const core = level.monster.cores.find((c) => c.id === coreId && !c.dead);
   if (!core) return;
 
-  const { amount, crit } = rollDamage(baseDmg, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false);
+  const activeInst = getActiveWeapon(run);
+  const { amount, crit } = rollDamage(baseDmg, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false, activeInst);
   core.hp -= amount;
   core.hitFlash = 0.15;
   // Spillover damage also chips Boss HP!
@@ -671,7 +683,6 @@ export function applyDamageToCore(
   );
   spawnParticles(level, core.x, core.y, 7, '#ff9ff3', 60, 180, 3, 6, 'diamond');
 
-  const activeInst = getActiveWeapon(run);
   if (opts.allowSplitStardust && hasMod(activeInst, 'split_stardust')) {
     spawnSplitStardust(level, core.x, core.y, baseDmg, '#ff9ff3');
   }
@@ -681,7 +692,7 @@ export function applyDamageToCore(
     sfx.enemyDie();
     addScreenShake(level, 8, 0.24);
     spawnParticles(level, core.x, core.y, 22, '#ff6b81', 80, 280, 4, 9, 'diamond');
-    registerKill(level, player, run, core.x, core.y, 5, 'normal');
+    registerKill(level, player, run, core.x, core.y, 2, 'normal', undefined, true);
 
     // Core break deals chunk damage to Boss HP
     if (level.monster.isBoss && level.monster.bossHp > 0) {
@@ -738,7 +749,8 @@ export function applyDamageToBossBody(
   // If cores are still alive, body takes 75% damage (encourages breaking cores too!)
   const aliveCores = m.cores.some((c) => !c.dead);
   const mult = aliveCores ? 0.78 : 1.0;
-  const { amount, crit } = rollDamage(baseDmg * mult, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false);
+  const activeInst = getActiveWeapon(run);
+  const { amount, crit } = rollDamage(baseDmg * mult, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false, activeInst);
 
   m.bossHp = Math.max(0, m.bossHp - amount);
   sfx.hit(crit);
@@ -752,7 +764,6 @@ export function applyDamageToBossBody(
   );
   spawnParticles(level, m.x, m.y, crit ? 8 : 4, crit ? '#ffd166' : '#ff6b81', 50, 160, 2, 5);
 
-  const activeInst = getActiveWeapon(run);
   if (opts.allowSplitStardust && hasMod(activeInst, 'split_stardust')) {
     spawnSplitStardust(level, m.x, m.y, baseDmg, '#ff9ff3');
   }
@@ -950,14 +961,73 @@ function getAimDir(player: PlayerState, target: LockTarget | null): Vec2 {
 
 function applyAirRecoil(player: PlayerState, dir: Vec2, impulse: number, level: LevelState, color: string): void {
   if (player.grounded) return;
-  player.vx -= dir.x * impulse;
-  player.vy -= dir.y * impulse;
+  const scaled = impulse * 0.82;
+  player.vx -= dir.x * scaled;
+  player.vy -= dir.y * scaled;
   const spd = Math.hypot(player.vx, player.vy);
   if (spd > 740) {
     player.vx = (player.vx / spd) * 740;
     player.vy = (player.vy / spd) * 740;
   }
   spawnParticles(level, player.x + dir.x * 10, player.y + dir.y * 10, 6, color, 40, 140, 2, 5);
+}
+
+function getMeleeCenterAngle(
+  level: LevelState,
+  player: PlayerState,
+  radius: number
+): number {
+  const searchRange = radius * 1.45;
+  let bestDist = searchRange;
+  let bestX: number | null = null;
+  let bestY: number | null = null;
+
+  const considerThreat = (tx: number, ty: number, tr: number): void => {
+    const dx = tx - player.x;
+    const dy = ty - player.y;
+    const rawDist = Math.hypot(dx, dy);
+    const edgeDist = rawDist - tr;
+    if (edgeDist > bestDist) return;
+    // Never aim straight down into the planet beneath the player's feet
+    if (player.grounded && rawDist > 1e-3) {
+      const upDot = (dx * player.nx + dy * player.ny) / rawDist;
+      if (upDot < -0.6) return;
+    }
+    bestDist = edgeDist;
+    bestX = tx;
+    bestY = ty;
+  };
+
+  for (const e of level.enemies) {
+    if (e.dead || e.aiState === 'phased') continue;
+    considerThreat(e.x, e.y, e.radius);
+  }
+
+  if (level.monster.isBoss && !level.monster.vulnerable) {
+    for (const c of level.monster.cores) {
+      if (c.dead) continue;
+      considerThreat(c.x, c.y, c.radius);
+    }
+    if (level.monster.bossHp > 0) {
+      considerThreat(level.monster.x, level.monster.y, level.monster.radius);
+    }
+  }
+
+  for (const p of level.projectiles) {
+    if (p.dead || p.fromPlayer || !p.parryable) continue;
+    considerThreat(p.x, p.y, p.radius);
+  }
+
+  if (bestX !== null && bestY !== null) {
+    return Math.atan2(bestY - player.y, bestX - player.x);
+  }
+
+  const tangentCW = { x: -player.ny, y: player.nx };
+  const dir = normalize(
+    tangentCW.x * player.facing + player.nx * 0.35,
+    tangentCW.y * player.facing + player.ny * 0.35
+  );
+  return Math.atan2(dir.y, dir.x);
 }
 
 function applyGentleAirGlide(level: LevelState, player: PlayerState, dt: number, dampingPower = 0.18): void {
@@ -994,6 +1064,7 @@ function performMeleeArc(
     forceCrit?: boolean;
     bonusCrit?: number;
     allowAirBounce?: boolean;
+    isEmergency?: boolean;
   } = {}
 ): number {
   const isFullCircle = arc >= Math.PI * 1.99;
@@ -1003,10 +1074,11 @@ function performMeleeArc(
     angle: aimAngle,
     arc,
     radius,
-    timer: kind === 'ring' ? 0.14 : 0.18,
-    duration: kind === 'ring' ? 0.14 : 0.18,
+    timer: kind === 'ring' ? 0.14 : 0.19,
+    duration: kind === 'ring' ? 0.14 : 0.19,
     color,
     kind,
+    followPlayer: true,
   });
 
   const inArc = (tx: number, ty: number, tr: number): boolean => {
@@ -1028,7 +1100,7 @@ function performMeleeArc(
         breakFrontShield: opts.breakFrontShield,
         forceCrit: opts.forceCrit,
         bonusCrit: opts.bonusCrit,
-        allowSplitStardust: true,
+        allowSplitStardust: !opts.isEmergency,
       });
     }
   }
@@ -1041,7 +1113,7 @@ function performMeleeArc(
         applyDamageToCore(level, player, run, c.id, damage, {
           forceCrit: opts.forceCrit,
           bonusCrit: opts.bonusCrit,
-          allowSplitStardust: true,
+          allowSplitStardust: !opts.isEmergency,
         });
       }
     }
@@ -1049,7 +1121,7 @@ function performMeleeArc(
       applyDamageToBossBody(level, player, run, damage, {
         forceCrit: opts.forceCrit,
         bonusCrit: opts.bonusCrit,
-        allowSplitStardust: true,
+        allowSplitStardust: !opts.isEmergency,
       });
     }
   }
@@ -1094,11 +1166,39 @@ function performMeleeArc(
     }
   }
 
-  if (hasMod(inst, 'jet_recoil') && !player.grounded && !isFullCircle) {
+  if (!opts.isEmergency && hasMod(inst, 'jet_recoil') && !player.grounded && !isFullCircle) {
     applyAirRecoil(player, { x: Math.cos(aimAngle), y: Math.sin(aimAngle) }, 135, level, '#ff9f43');
   }
 
   return parried;
+}
+
+function performEmergencySwipe(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  inst: WeaponInstance
+): void {
+  if (player.fireCooldown > 0) return;
+  player.fireCooldown = 0.42;
+  sfx.shoot('melee');
+  const swipeRadius = 56;
+  const swipeAngle = getMeleeCenterAngle(level, player, swipeRadius);
+  performMeleeArc(
+    level,
+    player,
+    run,
+    inst,
+    player.x,
+    player.y,
+    swipeAngle,
+    Math.PI * 1.35,
+    swipeRadius,
+    10,
+    '#bfe8ff',
+    'blade',
+    { knockback: 75, isEmergency: true }
+  );
 }
 
 function fireChainLightning(
@@ -1438,8 +1538,9 @@ export function fireWeapon(
   }
 
   if (inst.weaponId === 'core_flamethrower' && !player.grounded && (mpCost === 0 || run.mp >= 0.2)) {
-    player.vx -= dir.x * 540 * dt;
-    player.vy -= dir.y * 540 * dt;
+    const airThrust = 540 * 0.82;
+    player.vx -= dir.x * airThrust * dt;
+    player.vy -= dir.y * airThrust * dt;
     const spd = Math.hypot(player.vx, player.vy);
     if (spd > 680) {
       player.vx = (player.vx / spd) * 680;
@@ -1495,6 +1596,7 @@ export function fireWeapon(
     if (player.grounded) {
       if (mpCost > 0 && run.mp < mpCost) {
         spendMp(level, player, run, mpCost);
+        performEmergencySwipe(level, player, run, inst);
         return;
       }
       player.railChargeTimer += dt * rateMult;
@@ -1514,6 +1616,7 @@ export function fireWeapon(
   // Compute MP cost for this trigger
   const shotMpCost = def.continuous ? mpCost * def.fireInterval : mpCost;
   if (!spendMp(level, player, run, shotMpCost)) {
+    performEmergencySwipe(level, player, run, inst);
     return;
   }
 
@@ -1564,7 +1667,9 @@ export function fireWeapon(
     case 'phase_blade': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('melee');
-      const arc = player.grounded ? Math.PI * 0.95 : Math.PI * 2;
+      const swingR = def.range * meleeRangeMult;
+      const arc = player.grounded ? Math.PI * 1.45 : Math.PI * 2;
+      const meleeAngle = getMeleeCenterAngle(level, player, swingR);
       performMeleeArc(
         level,
         player,
@@ -1572,9 +1677,9 @@ export function fireWeapon(
         inst,
         player.x,
         player.y,
-        baseAngle,
+        meleeAngle,
         arc,
-        def.range * meleeRangeMult,
+        swingR,
         Math.round(baseDmg * meleeDmgMult),
         def.color,
         'blade',
@@ -1588,6 +1693,8 @@ export function fireWeapon(
       sfx.shoot('heavy');
       addScreenShake(level, 5.5, 0.14);
       const dmg = Math.round(baseDmg * meleeDmgMult);
+      const swingR = def.range * meleeRangeMult;
+      const meleeAngle = getMeleeCenterAngle(level, player, swingR);
       performMeleeArc(
         level,
         player,
@@ -1595,9 +1702,9 @@ export function fireWeapon(
         inst,
         player.x,
         player.y,
-        baseAngle,
-        Math.PI * 1.05,
-        def.range * meleeRangeMult,
+        meleeAngle,
+        Math.PI * 1.45,
+        swingR,
         dmg,
         def.color,
         'hammer',
@@ -1649,6 +1756,8 @@ export function fireWeapon(
     case 'recoil_shield_blade': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('melee');
+      const swingR = def.range * meleeRangeMult;
+      const meleeAngle = getMeleeCenterAngle(level, player, swingR);
       performMeleeArc(
         level,
         player,
@@ -1656,9 +1765,9 @@ export function fireWeapon(
         inst,
         player.x,
         player.y,
-        baseAngle,
-        Math.PI * 1.25,
-        def.range * meleeRangeMult,
+        meleeAngle,
+        Math.PI * 1.45,
+        swingR,
         Math.round(baseDmg * meleeDmgMult),
         def.color,
         'shield',
@@ -1679,6 +1788,8 @@ export function fireWeapon(
       const isIai = firstHit;
       const dmg = Math.round(baseDmg * meleeDmgMult * (isIai ? 1.45 : 1));
       const waveColor = isIai ? '#ff2e63' : def.color;
+      const swingR = def.range * meleeRangeMult * 0.85;
+      const meleeAngle = getMeleeCenterAngle(level, player, swingR);
       performMeleeArc(
         level,
         player,
@@ -1686,9 +1797,9 @@ export function fireWeapon(
         inst,
         player.x,
         player.y,
-        baseAngle,
-        Math.PI * 1.0,
-        def.range * meleeRangeMult * 0.85,
+        meleeAngle,
+        Math.PI * 1.45,
+        swingR,
         Math.round(dmg * 0.7),
         waveColor,
         'katana',
@@ -1756,8 +1867,6 @@ export function fireWeapon(
       const perpX = -dir.y;
       const perpY = dir.x;
       const total = 2 + extra;
-      const airCritMult = !player.grounded ? 1.0 + run.mods.critChance : 1; // effective 2x crit feel in air
-      const dmgBoost = !player.grounded && Math.random() < run.mods.critChance ? Math.round(baseDmg * 1.75) : baseDmg;
       for (let i = 0; i < total; i++) {
         const lane = i - (total - 1) / 2;
         const a = baseAngle + (total > 2 ? lane * 0.06 : 0);
@@ -1768,7 +1877,7 @@ export function fireWeapon(
           vx: Math.cos(a) * 610,
           vy: Math.sin(a) * 610,
           radius: stareyeFourth ? 6.5 : 4.5,
-          damage: airCritMult > 1 ? dmgBoost : baseDmg,
+          damage: baseDmg,
           life: 0.9,
           maxLife: 0.9,
           gravityFactor: 0.18,
@@ -1787,7 +1896,6 @@ export function fireWeapon(
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.12;
         const a = baseAngle + spread;
-        const critDmg = forceCrit || Math.random() < 0.28 ? Math.round(baseDmg * 1.45) : baseDmg;
         makePlayerProj(level, inst, run, {
           kind: 'bolt',
           x: player.x + Math.cos(a) * 16,
@@ -1795,7 +1903,7 @@ export function fireWeapon(
           vx: Math.cos(a) * 720,
           vy: Math.sin(a) * 720,
           radius: 5.5,
-          damage: critDmg,
+          damage: forceCrit ? Math.round(baseDmg * 1.5) : baseDmg,
           life: 0.85,
           maxLife: 0.85,
           gravityFactor: 0.12,
