@@ -1,5 +1,5 @@
 import { sfx } from './audio';
-import { evaluateFeedingAlchemy, SEASONINGS } from './data/biomes';
+import { evaluateFeedingAlchemy, getSectorDifficulty, SEASONINGS } from './data/biomes';
 import { getWeaponCritChance, getWeaponDef, RARITY_META } from './data/weapons';
 import {
   clamp,
@@ -86,6 +86,7 @@ function detonateMortar(
   run: RunState,
   x: number,
   y: number,
+  damage: number,
   onAegisPop: () => void,
   onShieldBreak: () => void
 ): void {
@@ -103,7 +104,7 @@ function detonateMortar(
   sfx.mortarPop();
   spawnParticles(level, x, y, 12, '#ff9f43', 45, 165, 3, 6, 'circle');
   if (!player.eaten && Math.hypot(player.x - x, player.y - y) <= blastRadius) {
-    damagePlayer(level, player, run, x, y, 1, onAegisPop, onShieldBreak);
+    damagePlayer(level, player, run, x, y, damage, onAegisPop, onShieldBreak);
   }
 }
 
@@ -351,8 +352,11 @@ function spawnEnemyProjectile(
   level: LevelState,
   base: Omit<Projectile, 'id' | 'fromPlayer' | 'pierce' | 'hitIds' | 'spin' | 'trail' | 'dead'>
 ): void {
+  const speedMult = getSectorDifficulty(level.sectorIndex).enemyProjSpeedMult;
   level.projectiles.push({
     ...base,
+    vx: base.vx * speedMult,
+    vy: base.vy * speedMult,
     id: nextCombatId(),
     fromPlayer: false,
     pierce: 0,
@@ -366,6 +370,8 @@ function spawnEnemyProjectile(
 function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: number): void {
   const host = findPlanetById(level, planetId);
   if (!host) return;
+  const diff = getSectorDifficulty(level.sectorIndex);
+  const miniHp = Math.round(35 * diff.enemyHpMult);
   const pt = pointOnPlanetAtAngle(host, angle, 12);
   level.enemies.push({
     id: nextCombatId(),
@@ -384,8 +390,8 @@ function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: numbe
     nx: pt.nx,
     ny: pt.ny,
     radius: 12,
-    hp: 34,
-    maxHp: 34,
+    hp: miniHp,
+    maxHp: miniHp,
     shieldHp: 0,
     fireTimer: 99,
     fireInterval: 99,
@@ -400,12 +406,15 @@ function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: numbe
     pairId: 0,
     hitFlash: 0,
     stunTimer: 0.25,
+    contactCooldown: 0.25,
     dead: false,
     rewardDiamonds: 1,
   });
 }
 
 function spawnRepairBeeForBoss(level: LevelState, x: number, y: number): void {
+  const diff = getSectorDifficulty(level.sectorIndex);
+  const beeHp = Math.round(46 * diff.enemyHpMult);
   level.enemies.push({
     id: nextCombatId(),
     kind: 'repair_bee',
@@ -423,8 +432,8 @@ function spawnRepairBeeForBoss(level: LevelState, x: number, y: number): void {
     nx: 0,
     ny: -1,
     radius: 14,
-    hp: 46,
-    maxHp: 46,
+    hp: beeHp,
+    maxHp: beeHp,
     shieldHp: 12,
     fireTimer: 1.2,
     fireInterval: 2.8,
@@ -439,6 +448,7 @@ function spawnRepairBeeForBoss(level: LevelState, x: number, y: number): void {
     pairId: 0,
     hitFlash: 0,
     stunTimer: 0,
+    contactCooldown: 0.25,
     dead: false,
     rewardDiamonds: 2,
   });
@@ -454,6 +464,7 @@ function updateEnemyAI(
   onAegisPop: () => void,
   onShieldBreak: () => void
 ): void {
+  const diff = getSectorDifficulty(level.sectorIndex);
   const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
 
   // Free-hovering space enemies (planetId === -1)
@@ -492,7 +503,7 @@ function updateEnemyAI(
             vx: aim.x * 430,
             vy: aim.y * 430,
             radius: 5.5,
-            damage: 1,
+            damage: diff.mediumDmg,
             life: 2.2,
             maxLife: 2.2,
             gravityFactor: 0,
@@ -595,7 +606,7 @@ function updateEnemyAI(
               vx: Math.cos(a) * 155,
               vy: Math.sin(a) * 155,
               radius: 7,
-              damage: 1,
+              damage: diff.mediumDmg,
               life: 3.8,
               maxLife: 3.8,
               gravityFactor: 0,
@@ -613,7 +624,7 @@ function updateEnemyAI(
               vx: Math.cos(a) * 185,
               vy: Math.sin(a) * 185,
               radius: 6.5,
-              damage: 1,
+              damage: diff.lightDmg,
               life: 2.8,
               maxLife: 2.8,
               gravityFactor: 0,
@@ -680,7 +691,7 @@ function updateEnemyAI(
             vx: Math.cos(a) * 175,
             vy: Math.sin(a) * 175,
             radius: 6.5,
-            damage: 1,
+            damage: diff.lightDmg,
             life: 2.8,
             maxLife: 2.8,
             gravityFactor: 0,
@@ -721,7 +732,7 @@ function updateEnemyAI(
             vx: Math.cos(a) * 175,
             vy: Math.sin(a) * 175,
             radius: 6.5,
-            damage: 1,
+            damage: diff.lightDmg,
             life: 2.7,
             maxLife: 2.7,
             gravityFactor: 0,
@@ -760,7 +771,7 @@ function updateEnemyAI(
           vx: aim.x * 152,
           vy: aim.y * 152,
           radius: 7,
-          damage: 1,
+          damage: diff.mediumDmg,
           life: 3.6,
           maxLife: 3.6,
           gravityFactor: 0,
@@ -821,6 +832,8 @@ function updateEnemyAI(
             phase: 'telegraph',
             timer: 0.95,
             maxTimer: 0.95,
+            damage: diff.mediumDmg,
+            hitCooldown: 0,
             color: '#ff4d6d',
             dead: false,
           });
@@ -857,7 +870,7 @@ function updateEnemyAI(
           vx: lobDir.x * 235,
           vy: lobDir.y * 235,
           radius: 8,
-          damage: 1,
+          damage: diff.mediumDmg,
           life: 2.6,
           maxLife: 2.6,
           gravityFactor: 0.72,
@@ -878,7 +891,7 @@ function updateEnemyAI(
       e.aiTimer -= eDt;
       if (e.aiTimer <= 0 || (!player.eaten && Math.hypot(player.x - e.x, player.y - e.y) < 36)) {
         e.dead = true;
-        detonateMortar(level, player, run, e.x, e.y, onAegisPop, onShieldBreak);
+        detonateMortar(level, player, run, e.x, e.y, diff.mediumDmg, onAegisPop, onShieldBreak);
       }
       return; // Skip planet re-projection while flying in self-destruct lunge!
     } else if (e.aiState === 'charge') {
@@ -919,7 +932,7 @@ function updateEnemyAI(
             vx: Math.cos(a) * 165,
             vy: Math.sin(a) * 165,
             radius: 6.5,
-            damage: 1,
+            damage: diff.lightDmg,
             life: 2.5,
             maxLife: 2.5,
             gravityFactor: 0,
@@ -959,7 +972,7 @@ function updateEnemyAI(
             vx: Math.cos(a) * 200,
             vy: Math.sin(a) * 200,
             radius: 6,
-            damage: 1,
+            damage: diff.lightDmg,
             life: 2.5,
             maxLife: 2.5,
             gravityFactor: 0,
@@ -996,7 +1009,7 @@ function updateEnemyAI(
             vx: Math.cos(a) * 200,
             vy: Math.sin(a) * 200,
             radius: 7,
-            damage: 1,
+            damage: diff.lightDmg,
             life: 2.6,
             maxLife: 2.6,
             gravityFactor: 0.65,
@@ -1046,6 +1059,8 @@ function updateEnemyAI(
             phase: 'telegraph',
             timer: 1.0,
             maxTimer: 1.0,
+            damage: diff.heavyDmg,
+            hitCooldown: 0,
             color: '#74f2ff',
             dead: false,
           });
@@ -1072,7 +1087,7 @@ function updateEnemyAI(
         if (e.fireTimer <= 0) {
           e.fireTimer = e.fireInterval;
           e.chargeProgress = 0;
-          spawnSurfaceWaves(level, e.planetId, e.angle, 1, 1.45, '#74f2ff', false, 2.3);
+          spawnSurfaceWaves(level, e.planetId, e.angle, diff.heavyDmg, 1.45, '#74f2ff', false, 2.3);
           e.aiState = 'dash';
           e.aiTimer = 0.7;
           sfx.shoot('heavy');
@@ -1133,8 +1148,22 @@ function updateEnemyAI(
                 width: 8,
                 kind: 'oracle',
               });
-              if (!player.eaten && pointToSegmentDist(player.x, player.y, e.x, e.y, twin.x, twin.y) < player.radius + 5) {
-                damagePlayer(level, player, run, (e.x + twin.x) * 0.5, (e.y + twin.y) * 0.5, 1, onAegisPop, onShieldBreak);
+              if (
+                !player.eaten &&
+                (e.contactCooldown ?? 0) <= 0 &&
+                pointToSegmentDist(player.x, player.y, e.x, e.y, twin.x, twin.y) < player.radius + 5
+              ) {
+                damagePlayer(
+                  level,
+                  player,
+                  run,
+                  (e.x + twin.x) * 0.5,
+                  (e.y + twin.y) * 0.5,
+                  diff.heavyDmg,
+                  onAegisPop,
+                  onShieldBreak
+                );
+                e.contactCooldown = 0.45;
               }
             } else {
               // Blocked by a solid planet/moon: clip tether cleanly from each oracle to the planet silhouette!
@@ -1152,9 +1181,20 @@ function updateEnemyAI(
               }
               if (
                 !player.eaten &&
+                (e.contactCooldown ?? 0) <= 0 &&
                 pointToSegmentDist(player.x, player.y, e.x, e.y, hitA.point.x, hitA.point.y) < player.radius + 5
               ) {
-                damagePlayer(level, player, run, hitA.point.x, hitA.point.y, 1, onAegisPop, onShieldBreak);
+                damagePlayer(
+                  level,
+                  player,
+                  run,
+                  hitA.point.x,
+                  hitA.point.y,
+                  diff.heavyDmg,
+                  onAegisPop,
+                  onShieldBreak
+                );
+                e.contactCooldown = 0.45;
               }
 
               const hitB = raycastPlanets(level.planets, twin.x, twin.y, -dirX, -dirY, segDist, null);
@@ -1173,9 +1213,20 @@ function updateEnemyAI(
                 }
                 if (
                   !player.eaten &&
+                  (twin.contactCooldown ?? 0) <= 0 &&
                   pointToSegmentDist(player.x, player.y, twin.x, twin.y, hitB.point.x, hitB.point.y) < player.radius + 5
                 ) {
-                  damagePlayer(level, player, run, hitB.point.x, hitB.point.y, 1, onAegisPop, onShieldBreak);
+                  damagePlayer(
+                    level,
+                    player,
+                    run,
+                    hitB.point.x,
+                    hitB.point.y,
+                    diff.heavyDmg,
+                    onAegisPop,
+                    onShieldBreak
+                  );
+                  twin.contactCooldown = 0.45;
                 }
               }
             }
@@ -1195,7 +1246,7 @@ function updateEnemyAI(
           vx: aim.x * 195,
           vy: aim.y * 195,
           radius: 7,
-          damage: 1,
+          damage: diff.lightDmg,
           life: 2.8,
           maxLife: 2.8,
           gravityFactor: 0,
@@ -1223,6 +1274,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
   const monsterPlanet = findPlanetById(level, m.planetId);
   if (!monsterPlanet) return;
 
+  const diff = getSectorDifficulty(level.sectorIndex);
   const isP2 = m.bossPhase === 2;
   const pattern = ((m.bossPatternIndex % 3) + 3) % 3;
   const aimToPlayer = Math.atan2(player.y - monsterPlanet.y, player.x - monsterPlanet.x);
@@ -1256,6 +1308,8 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       phase: 'telegraph',
       timer: telegraphDur,
       maxTimer: telegraphDur,
+      damage: diff.heavyDmg,
+      hitCooldown: 0,
       color,
       dead: false,
     });
@@ -1274,7 +1328,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           vx: Math.cos(oa) * (isP2 ? 168 : 148),
           vy: Math.sin(oa) * (isP2 ? 168 : 148),
           radius: 8,
-          damage: 1,
+          damage: diff.heavyDmg,
           life: 3.6,
           maxLife: 3.6,
           gravityFactor: 0,
@@ -1304,7 +1358,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           vx: Math.cos(oa) * 190,
           vy: Math.sin(oa) * 190,
           radius: 7,
-          damage: 1,
+          damage: diff.heavyDmg,
           life: 3.2,
           maxLife: 3.2,
           gravityFactor: 0,
@@ -1325,11 +1379,20 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
   } else if (bossId === 'frost_whale') {
     if (pattern === 0) {
       // Expanding planet surface ice waves on nearby planets + central planet
-      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, 1, 1.8, '#74f2ff', false, 2.4);
+      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, diff.heavyDmg, 1.8, '#74f2ff', false, 2.4);
       for (const p of level.planets) {
         if (p.id !== monsterPlanet.id && isPlanetSolid(p)) {
           if (isP2) p.frozenOverlayTimer = 4.5;
-          spawnSurfaceWaves(level, p.id, Math.atan2(player.y - p.y, player.x - p.x) + Math.PI, 1, 1.2, '#74f2ff', false, 2.0);
+          spawnSurfaceWaves(
+            level,
+            p.id,
+            Math.atan2(player.y - p.y, player.x - p.x) + Math.PI,
+            diff.heavyDmg,
+            1.2,
+            '#74f2ff',
+            false,
+            2.0
+          );
         }
       }
       sfx.shoot('heavy');
@@ -1361,7 +1424,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           vx: Math.cos(oa) * 185,
           vy: Math.sin(oa) * 185,
           radius: 7,
-          damage: 1,
+          damage: diff.lightDmg,
           life: 3.3,
           maxLife: 3.3,
           gravityFactor: 0,
@@ -1387,7 +1450,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           vx: Math.cos(oa) * 155,
           vy: Math.sin(oa) * 155,
           radius: 7.5,
-          damage: 1,
+          damage: diff.mediumDmg,
           life: 3.8,
           maxLife: 3.8,
           gravityFactor: 0,
@@ -1413,7 +1476,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           vx: Math.cos(oa) * 205,
           vy: Math.sin(oa) * 205,
           radius: 8,
-          damage: 1,
+          damage: diff.mediumDmg,
           life: 3.0,
           maxLife: 3.0,
           gravityFactor: 0.45,
@@ -1422,7 +1485,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           parryable: true,
         });
       }
-      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, 1, 1.8, '#ff9f43', false, 2.7);
+      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, diff.heavyDmg, 1.8, '#ff9f43', false, 2.7);
       sfx.shoot('heavy');
       m.bossFireTimer = isP2 ? 1.85 : 2.35;
     } else {
@@ -1449,7 +1512,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
         pullRadius: 185,
         timer: 2.2,
         maxTimer: 2.2,
-        damage: 1,
+        damage: diff.heavyDmg,
         overloaded: false,
         dead: false,
       });
@@ -1484,7 +1547,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           vx: Math.cos(oa) * 165,
           vy: Math.sin(oa) * 165,
           radius: 7.5,
-          damage: 1,
+          damage: i % 3 === 0 ? diff.mediumDmg : diff.heavyDmg,
           life: 3.6,
           maxLife: 3.6,
           gravityFactor: 0,
@@ -1509,6 +1572,7 @@ export function updateCombatAndWorld(
   dt: number,
   worldScale: number
 ): void {
+  const diff = getSectorDifficulty(level.sectorIndex);
   const onAegisPop = () => triggerAegisEmp(level, player, run);
   const onShieldBreak = () => triggerChronoFold(level, player, run);
 
@@ -1564,6 +1628,7 @@ export function updateCombatAndWorld(
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
     if (e.vulnTimer > 0) e.vulnTimer = Math.max(0, e.vulnTimer - dt);
     if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+    e.contactCooldown = Math.max(0, (e.contactCooldown ?? 0) - dt);
 
     // Burn DoT (from ember_burn mod, spicy seasoning, or flamethrower)
     if (e.burnTimer > 0) {
@@ -1606,16 +1671,19 @@ export function updateCombatAndWorld(
     if (e.dead) continue;
 
     // Contact damage with player (crystals & phased enemies don't hurt)
-    if (e.kind !== 'crystal' && e.aiState !== 'phased' && !player.eaten) {
+    if (e.kind !== 'crystal' && e.aiState !== 'phased' && !player.eaten && (e.contactCooldown ?? 0) <= 0) {
       const dist = Math.hypot(player.x - e.x, player.y - e.y);
       if (dist < player.radius + e.radius - 3) {
-        damagePlayer(level, player, run, e.x, e.y, 1, onAegisPop, onShieldBreak);
+        const contactDmg = e.tier === 'elite' ? diff.heavyDmg : diff.lightDmg;
+        damagePlayer(level, player, run, e.x, e.y, contactDmg, onAegisPop, onShieldBreak);
+        e.contactCooldown = 0.48;
       }
     }
   }
 
   // ===== 4. UPDATE SPIKES =====
-  if (!player.eaten) {
+  if (!player.eaten && player.hazardTickTimer <= 0) {
+    let hitSpike = false;
     for (const s of level.spikes) {
       if (s.dead) continue;
       const host = findPlanetById(level, s.planetId);
@@ -1625,10 +1693,13 @@ export function updateCombatAndWorld(
         const offset = (i - (s.count - 1) / 2) * (s.widthAngle / Math.max(1, s.count - 1));
         const pt = pointOnPlanetAtAngle(host, s.angle + offset, 9);
         if (Math.hypot(player.x - pt.x, player.y - pt.y) < player.radius + 7) {
-          damagePlayer(level, player, run, pt.x, pt.y, 1, onAegisPop, onShieldBreak);
+          damagePlayer(level, player, run, pt.x, pt.y, diff.lightDmg, onAegisPop, onShieldBreak);
+          player.hazardTickTimer = 0.48;
+          hitSpike = true;
           break;
         }
       }
+      if (hitSpike) break;
     }
   }
 
@@ -1653,8 +1724,13 @@ export function updateCombatAndWorld(
         c.x = monsterPlanet.x + Math.cos(a) * c.orbitDist;
         c.y = monsterPlanet.y + Math.sin(a) * c.orbitDist;
 
-        if (!player.eaten && Math.hypot(player.x - c.x, player.y - c.y) < player.radius + c.radius - 2) {
-          damagePlayer(level, player, run, c.x, c.y, 1, onAegisPop, onShieldBreak);
+        if (
+          !player.eaten &&
+          player.hazardTickTimer <= 0 &&
+          Math.hypot(player.x - c.x, player.y - c.y) < player.radius + c.radius - 2
+        ) {
+          damagePlayer(level, player, run, c.x, c.y, diff.heavyDmg, onAegisPop, onShieldBreak);
+          player.hazardTickTimer = 0.48;
         }
       }
 
@@ -1751,6 +1827,7 @@ export function updateCombatAndWorld(
     }
 
     beam.timer -= dt * worldScale;
+    beam.hitCooldown = Math.max(0, (beam.hitCooldown ?? 0) - dt);
 
     if (beam.phase === 'telegraph') {
       if (beam.timer <= 0) {
@@ -1801,14 +1878,15 @@ export function updateCombatAndWorld(
       if (coverHit && Math.random() < dt * 20) {
         spawnParticles(level, coverHit.point.x, coverHit.point.y, 1, beam.color, 35, 115, 2, 4, 'diamond');
       }
-      if (!player.eaten) {
+      if (!player.eaten && (beam.hitCooldown ?? 0) <= 0) {
         const endX = beam.x + cosA * beam.actualLength;
         const endY = beam.y + sinA * beam.actualLength;
         const hit = closestPointOnSegment(player.x, player.y, beam.x, beam.y, endX, endY);
         if (hit.dist < beam.width * 0.5 + player.radius - 3) {
           const knockX = hit.dist > 1e-3 ? hit.x : beam.x;
           const knockY = hit.dist > 1e-3 ? hit.y : beam.y;
-          damagePlayer(level, player, run, knockX, knockY, 1, onAegisPop, onShieldBreak);
+          damagePlayer(level, player, run, knockX, knockY, beam.damage, onAegisPop, onShieldBreak);
+          beam.hitCooldown = 0.42;
         }
       }
       if (beam.timer <= 0) {
@@ -1877,9 +1955,10 @@ export function updateCombatAndWorld(
         }
       }
       destroyEnemyProjectilesInRadius(level, player, run, pt.x, pt.y, w.radius + 6, w.color, true);
-    } else if (!player.eaten) {
+    } else if (!player.eaten && !w.hitIds.has(-999)) {
       if (Math.hypot(player.x - pt.x, player.y - pt.y) <= w.radius + player.radius - 4) {
-        damagePlayer(level, player, run, pt.x, pt.y, 1, onAegisPop, onShieldBreak);
+        w.hitIds.add(-999);
+        damagePlayer(level, player, run, pt.x, pt.y, w.damage, onAegisPop, onShieldBreak);
       }
     }
   }
@@ -2050,7 +2129,7 @@ export function updateCombatAndWorld(
       }
       if (bh.timer <= 0) {
         bh.dead = true;
-        detonateMortar(level, player, run, bh.x, bh.y, onAegisPop, onShieldBreak);
+        detonateMortar(level, player, run, bh.x, bh.y, bh.damage, onAegisPop, onShieldBreak);
         level.blackHoles.splice(i, 1);
       }
     }
@@ -2089,7 +2168,7 @@ export function updateCombatAndWorld(
 
     if (p.life <= 0) {
       if (p.kind === 'mortar') {
-        detonateMortar(level, player, run, p.x, p.y, onAegisPop, onShieldBreak);
+        detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
       } else if (p.kind === 'firework') {
         detonateFirework(level, p);
       } else if (p.kind === 'rocket' || p.kind === 'meteor') {
@@ -2193,7 +2272,7 @@ export function updateCombatAndWorld(
       }
       if (hitPlanet) {
         if (p.kind === 'mortar') {
-          detonateMortar(level, player, run, p.x, p.y, onAegisPop, onShieldBreak);
+          detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
         } else if (p.kind === 'firework') {
           detonateFirework(level, p);
         } else if (p.kind === 'rocket' || p.kind === 'meteor' || p.kind === 'firework_sub') {
@@ -2382,9 +2461,9 @@ export function updateCombatAndWorld(
           player.chillTimer = Math.max(player.chillTimer, 1.6);
         }
         if (p.kind === 'mortar') {
-          detonateMortar(level, player, run, p.x, p.y, onAegisPop, onShieldBreak);
+          detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
         } else {
-          damagePlayer(level, player, run, p.x, p.y, 1, onAegisPop, onShieldBreak);
+          damagePlayer(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
         }
       }
     }

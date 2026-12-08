@@ -1,5 +1,5 @@
 import { sfx } from '../audio';
-import { SEASONING_LIST } from '../data/biomes';
+import { getSectorDifficulty, SEASONING_LIST } from '../data/biomes';
 import {
   getEffectiveMpCost,
   getWeaponCritChance,
@@ -338,15 +338,15 @@ export function registerKill(
     });
   }
 
-  // Elite guaranteed special loot: high chance weapon drop OR seasoning!
+  // Elite guaranteed special loot: rare weapon drop (26%) OR seasoning!
   if (tier === 'elite') {
     const nearest = selectGravityPlanet(level, x, y, null);
-    if (nearest && Math.random() < 0.72) {
+    if (nearest && Math.random() < 0.26) {
       const localAngle = Math.atan2(y - nearest.y, x - nearest.x) - nearest.rotation;
       const pt = pointOnPlanetAtAngle(nearest, localAngle, 18);
       const exclude = run.weapons.map((w) => w.weaponId);
       const weapon = rollWeaponInstance(
-        ++run.nextWeaponUid,
+        run.nextWeaponUid++,
         level.sectorIndex,
         0.35 + run.nextStageBonusRarity,
         exclude
@@ -601,6 +601,8 @@ export function applyDamageToEnemy(
     if (e.kind === 'elite_slime' && e.planetId >= 0) {
       const host = findPlanetById(level, e.planetId);
       if (host) {
+        const diff = getSectorDifficulty(level.sectorIndex);
+        const miniHp = Math.round(35 * diff.enemyHpMult);
         for (const offset of [-0.36, 0, 0.36]) {
           const ang = e.angle + offset;
           const pt = pointOnPlanetAtAngle(host, ang, 10);
@@ -621,8 +623,8 @@ export function applyDamageToEnemy(
             nx: pt.nx,
             ny: pt.ny,
             radius: 10,
-            hp: 22,
-            maxHp: 22,
+            hp: miniHp,
+            maxHp: miniHp,
             shieldHp: 0,
             fireTimer: 99,
             fireInterval: 99,
@@ -637,6 +639,7 @@ export function applyDamageToEnemy(
             pairId: 0,
             hitFlash: 0.12,
             stunTimer: 0.2,
+            contactCooldown: 0.25,
             dead: false,
             rewardDiamonds: 1,
           });
