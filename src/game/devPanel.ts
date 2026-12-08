@@ -9,6 +9,7 @@ import {
   WEAPONS,
 } from './data/weapons';
 import type { GameEngine } from './engine';
+import type { TouchControls } from './touchControls';
 import type {
   CharacterId,
   GameScreen,
@@ -81,6 +82,7 @@ function stopBubble(target: HTMLElement): void {
 
 export class DevCheatPanel {
   private readonly engine: GameEngine;
+  private readonly touchControls: TouchControls | null;
   private readonly toggleBtn: HTMLButtonElement;
   private readonly panel: HTMLDivElement;
 
@@ -103,6 +105,7 @@ export class DevCheatPanel {
   private readonly diamondsInput: HTMLInputElement;
   private readonly godModeCheck: HTMLInputElement;
   private readonly infiniteMpCheck: HTMLInputElement;
+  private readonly touchSimCheck: HTMLInputElement | null;
   private readonly charSelect: HTMLSelectElement;
 
   // Section 2: Weapon & Star Core Mods
@@ -116,8 +119,9 @@ export class DevCheatPanel {
   private readonly sectorSelect: HTMLSelectElement;
   private readonly nodeKindSelect: HTMLSelectElement;
 
-  constructor(engine: GameEngine) {
+  constructor(engine: GameEngine, touchControls?: TouchControls) {
     this.engine = engine;
+    this.touchControls = touchControls ?? null;
     const root = document.querySelector<HTMLElement>('#app') ?? document.body;
 
     // 1. Floating Toggle Button (bottom-left)
@@ -205,6 +209,21 @@ export class DevCheatPanel {
       this.createToggleLabel('上帝无敌', this.godModeCheck),
       this.createToggleLabel('无限蓝', this.infiniteMpCheck)
     );
+
+    if (this.touchControls) {
+      const tc = this.touchControls;
+      this.touchSimCheck = el('input');
+      this.touchSimCheck.type = 'checkbox';
+      this.touchSimCheck.checked = tc.isForceShow();
+      this.touchSimCheck.addEventListener('change', () => {
+        const next = Boolean(this.touchSimCheck?.checked);
+        tc.setForceShow(next);
+        this.showToast(next ? '已开启模拟手机触控' : '已关闭模拟手机触控');
+      });
+      toggleRow.append(this.createToggleLabel('模拟手机触控', this.touchSimCheck));
+    } else {
+      this.touchSimCheck = null;
+    }
 
     this.charSelect = el('select', 'dev-select');
     for (const c of CHARACTERS) {
@@ -505,6 +524,9 @@ export class DevCheatPanel {
 
     this.godModeCheck.checked = snap.godMode;
     this.infiniteMpCheck.checked = snap.infiniteMp;
+    if (this.touchSimCheck && this.touchControls) {
+      this.touchSimCheck.checked = this.touchControls.isForceShow();
+    }
 
     const run = snap.run;
     if (!run) {

@@ -115,6 +115,12 @@ export class GameEngine {
   private swapWeaponJustPressed = false;
   private pickupJustPressed = false;
 
+  // Virtual Multi-Touch Input State
+  private touchMoveDir: -1 | 0 | 1 = 0;
+  private touchJumpHeld = false;
+  private touchFireHeld = false;
+  private touchControlsEnabled = false;
+
   // Developer Cheat Mode State
   private devGodMode = false;
   private devInfiniteMp = false;
@@ -287,6 +293,9 @@ export class GameEngine {
     sfx.unlock();
 
     if (this.screen === 'PLAYING') {
+      if (e.pointerType === 'touch' || this.touchControlsEnabled) {
+        return;
+      }
       if (e.button === 0) {
         this.mouseLeftDown = true;
       } else if (e.button === 1) {
@@ -317,8 +326,15 @@ export class GameEngine {
   private readonly handleBlur = (): void => {
     this.keys.clear();
     this.mouseLeftDown = false;
+    this.clearTouchHeldInputs();
     this.clearTransientInputs();
   };
+
+  private clearTouchHeldInputs(): void {
+    this.touchMoveDir = 0;
+    this.touchJumpHeld = false;
+    this.touchFireHeld = false;
+  }
 
   private isJumpKey(code: string): boolean {
     return code === 'Space' || code === 'KeyW' || code === 'ArrowUp';
@@ -447,7 +463,7 @@ export class GameEngine {
     }
     const wasJump = this.isJumpKey(e.code);
     this.keys.delete(e.code);
-    if (this.screen === 'PLAYING' && wasJump && !this.isJumpDown()) {
+    if (this.screen === 'PLAYING' && wasJump && !this.isJumpDown() && !this.touchJumpHeld) {
       this.jumpJustReleased = true;
     }
   };
@@ -820,6 +836,7 @@ export class GameEngine {
     this.clearTransientInputs();
     if (screen !== 'PLAYING') {
       this.mouseLeftDown = false;
+      this.clearTouchHeldInputs();
     }
   }
 
@@ -1256,12 +1273,15 @@ export class GameEngine {
 
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const moveDir = (right ? 1 : 0) - (left ? 1 : 0);
+    const moveDir =
+      this.touchMoveDir !== 0
+        ? this.touchMoveDir
+        : (right ? 1 : 0) - (left ? 1 : 0);
 
     const moveInput: MovementInput = {
       moveDir,
       jumpJustPressed: this.jumpJustPressed,
-      jumpHeld: this.isJumpDown(),
+      jumpHeld: this.isJumpDown() || this.touchJumpHeld,
       jumpJustReleased: this.jumpJustReleased,
     };
 
@@ -1299,9 +1319,12 @@ export class GameEngine {
     // 5. Enemies, Bosses, Pickups, Summons, Shield/MP Regen, Monster Feeding & VFX
     updateCombatAndWorld(level, player, run, dt, worldScale);
 
-    // 6. Auto-Lock Weapon Fire (Mouse Left or J/Z — passed every frame for continuous/cooldown decay)
+    // 6. Auto-Lock Weapon Fire (Mouse Left, J/Z, or Virtual Touch Fire — passed every frame)
     const holdingFire =
-      this.mouseLeftDown || this.keys.has('KeyJ') || this.keys.has('KeyZ');
+      this.mouseLeftDown ||
+      this.keys.has('KeyJ') ||
+      this.keys.has('KeyZ') ||
+      this.touchFireHeld;
     fireWeapon(level, player, run, dt, holdingFire);
 
     // Re-enforce dev cheats after combat & weapon fire so lethal hits never kill & MP stays full
@@ -1839,5 +1862,96 @@ export class GameEngine {
     this.ui.rewardChoices = rollRelicChoices(run, 3, 0.3);
     sfx.uiConfirm();
     this.setScreen('REWARD');
+  }
+
+  // ==========================================================================
+  // Virtual Multi-Touch Input API
+  // ==========================================================================
+
+  public setTouchControlsActive(active: boolean): void {
+    this.touchControlsEnabled = active;
+    if (!active) {
+      this.clearTouchHeldInputs();
+    }
+  }
+
+  public setTouchMoveDir(dir: -1 | 0 | 1): void {
+    if (dir !== 0) {
+      sfx.unlock();
+    }
+    this.touchMoveDir = dir;
+  }
+
+  public setTouchJump(down: boolean): void {
+    if (down) {
+      sfx.unlock();
+      if (!this.touchJumpHeld) {
+        this.touchJumpHeld = true;
+        this.jumpJustPressed = true;
+      }
+    } else if (this.touchJumpHeld) {
+      this.touchJumpHeld = false;
+      this.jumpJustReleased = true;
+    }
+  }
+
+  public setTouchFire(down: boolean): void {
+    if (down) {
+      sfx.unlock();
+    }
+    this.touchFireHeld = down;
+  }
+
+  public triggerTouchSkill(): void {
+    sfx.unlock();
+    this.tacticalJustPressed = true;
+  }
+
+  public triggerTouchSwap(): void {
+    sfx.unlock();
+    this.swapWeaponJustPressed = true;
+  }
+
+  public triggerTouchPickup(): void {
+    sfx.unlock();
+    this.pickupJustPressed = true;
+  }
+
+  public triggerTouchPause(): void {
+    sfx.unlock();
+    if (this.screen === 'PLAYING') {
+      this.mouseLeftDown = false;
+      this.clearTouchHeldInputs();
+      this.clearTransientInputs();
+      sfx.uiMove();
+      this.setScreen('PAUSED');
+    } else if (this.screen === 'PAUSED') {
+      sfx.uiMove();
+      this.setScreen('PLAYING');
+    }
+  }
+
+  public getTouchHudState(): {
+    screen: GameScreen;
+    inPlaying: boolean;
+    tacticalCd: number;
+    tacticalMaxCd: number;
+    hasTwoWeapons: boolean;
+    activeWeaponIdx: number;
+    hasNearbyWeapon: boolean;
+    accentColor: string;
+  } {
+    return {
+      screen: this.screen,
+      inPlaying: this.screen === 'PLAYING',
+      tacticalCd: this.player?.tacticalCooldown ?? 0,
+      tacticalMaxCd: this.player?.tacticalMaxCooldown ?? 1,
+      hasTwoWeapons: (this.run?.weapons.length ?? 0) > 1,
+      activeWeaponIdx: this.run?.activeWeaponIdx ?? 0,
+      hasNearbyWeapon: Boolean(this.level?.nearbyWeapon),
+      accentColor: this.run
+        ? getCharacter(this.run.characterId).accentColor
+        : '#5cf2ff',
+    };
   }
 }

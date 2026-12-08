@@ -1,6 +1,7 @@
 import './style.css';
 import { DevCheatPanel } from './game/devPanel';
 import { GameEngine } from './game/engine';
+import { TouchControls } from './game/touchControls';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game-canvas');
 if (!canvas) {
@@ -8,5 +9,6 @@ if (!canvas) {
 }
 
 const engine = new GameEngine(canvas);
-new DevCheatPanel(engine);
+const touchControls = new TouchControls(engine);
+new DevCheatPanel(engine, touchControls);
 engine.start();
