@@ -1,6 +1,6 @@
 /**
- * Lightweight Web Audio API procedural sound synthesizer.
- * Zero external audio assets required; crisp arcade/indie feel matching They Need to Be Fed.
+ * Web Audio API procedural sound synthesizer (v2.0 expanded).
+ * Crisp arcade/indie feedback with zero external audio assets.
  */
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -9,7 +9,9 @@ class SoundEngine {
   private ensureCtx(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
@@ -103,10 +105,14 @@ class SoundEngine {
     this.playTone(140, 70, 0.07, 'sine', 0.09);
   }
 
-  public shoot(weapon: 'pulse' | 'glaive' | 'scatter' | 'arc'): void {
-    switch (weapon) {
+  public orbitFlow(): void {
+    this.playTone(420, 720, 0.1, 'sine', 0.09);
+  }
+
+  public shoot(kind: 'pulse' | 'glaive' | 'scatter' | 'arc' | 'melee' | 'heavy' | 'laser' | 'blackhole'): void {
+    switch (kind) {
       case 'pulse':
-        this.playTone(720, 260, 0.08, 'square', 0.08);
+        this.playTone(720, 260, 0.08, 'square', 0.07);
         break;
       case 'glaive':
         this.playTone(540, 920, 0.12, 'sawtooth', 0.07);
@@ -119,14 +125,47 @@ class SoundEngine {
         this.playTone(1100, 420, 0.09, 'sawtooth', 0.08);
         this.playTone(1500, 700, 0.06, 'square', 0.05, 0.02);
         break;
+      case 'melee':
+        this.playNoise(0.08, 0.11, 2100);
+        this.playTone(460, 200, 0.09, 'triangle', 0.11);
+        break;
+      case 'heavy':
+        this.playNoise(0.14, 0.16, 600);
+        this.playTone(190, 58, 0.18, 'sawtooth', 0.15);
+        break;
+      case 'laser':
+        this.playTone(1240, 560, 0.14, 'sawtooth', 0.1);
+        break;
+      case 'blackhole':
+        this.playTone(220, 85, 0.28, 'sine', 0.16);
+        this.playTone(110, 420, 0.24, 'triangle', 0.1, 0.06);
+        break;
     }
+  }
+
+  public parry(): void {
+    this.playTone(920, 1680, 0.11, 'triangle', 0.14);
+    this.playTone(1380, 2100, 0.08, 'sine', 0.1, 0.03);
+  }
+
+  public weaponSwap(): void {
+    this.playTone(380, 620, 0.07, 'triangle', 0.09);
+  }
+
+  public weaponPickup(): void {
+    this.playTone(440, 660, 0.08, 'triangle', 0.12);
+    this.playTone(660, 990, 0.12, 'sine', 0.12, 0.07);
+  }
+
+  public mpEmpty(): void {
+    this.playTone(180, 120, 0.08, 'square', 0.08);
   }
 
   public hit(crit = false): void {
     if (crit) {
       this.playTone(640, 1220, 0.09, 'triangle', 0.12);
     } else {
-      this.playTone(320, 160, 0.06, 'square', 0.08);
+      this.playTone(320, 160, 0.06, 'square', 0.07);
     }
   }
 
@@ -135,12 +174,7 @@ class SoundEngine {
     this.playNoise(0.11, 0.09, 1400);
   }
 
-  public dash(): void {
-    this.playNoise(0.12, 0.13, 1800);
-    this.playTone(520, 220, 0.13, 'triangle', 0.11);
-  }
-
-  public skill(kind: 'nova' | 'slash' | 'chrono' | 'aegis'): void {
+  public skill(kind: 'nova' | 'slash' | 'chrono' | 'aegis' | 'beacon' | 'wingman' | 'supernova'): void {
     switch (kind) {
       case 'nova':
         this.playTone(150, 520, 0.12, 'sawtooth', 0.14);
@@ -158,17 +192,43 @@ class SoundEngine {
         this.playTone(320, 640, 0.16, 'sine', 0.14);
         this.playTone(480, 960, 0.18, 'triangle', 0.12, 0.07);
         break;
+      case 'beacon':
+        this.playTone(300, 740, 0.18, 'triangle', 0.14);
+        this.playTone(740, 480, 0.16, 'sine', 0.1, 0.08);
+        break;
+      case 'wingman':
+        this.playTone(580, 1160, 0.11, 'square', 0.09);
+        this.playTone(760, 1340, 0.12, 'triangle', 0.1, 0.07);
+        break;
+      case 'supernova':
+        this.playTone(520, 180, 0.22, 'sine', 0.14);
+        this.playTone(180, 62, 0.34, 'sawtooth', 0.18, 0.16);
+        this.playNoise(0.24, 0.15, 900);
+        break;
     }
   }
 
   public diamond(): void {
-    this.playTone(740, 1180, 0.09, 'sine', 0.12);
-    this.playTone(1180, 1560, 0.1, 'triangle', 0.09, 0.05);
+    this.playTone(740, 1180, 0.09, 'sine', 0.11);
+    this.playTone(1180, 1560, 0.1, 'triangle', 0.08, 0.05);
+  }
+
+  public mpOrb(): void {
+    this.playTone(620, 940, 0.08, 'sine', 0.08);
   }
 
   public flavor(): void {
     this.playTone(523, 784, 0.1, 'triangle', 0.13);
     this.playTone(784, 1046, 0.13, 'sine', 0.13, 0.07);
+  }
+
+  public shieldRegen(): void {
+    this.playTone(460, 690, 0.09, 'sine', 0.07);
+  }
+
+  public shieldBreak(): void {
+    this.playTone(520, 160, 0.18, 'sawtooth', 0.15);
+    this.playNoise(0.12, 0.11, 1600);
   }
 
   public hurt(): void {
@@ -191,7 +251,6 @@ class SoundEngine {
   }
 
   public chomp(): void {
-    // Classic playful monster "NOM!" sound
     this.playTone(280, 95, 0.14, 'sawtooth', 0.18);
     this.playNoise(0.1, 0.14, 900);
     this.playTone(440, 660, 0.12, 'triangle', 0.13, 0.18);
