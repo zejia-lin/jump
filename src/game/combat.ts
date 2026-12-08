@@ -2,7 +2,9 @@ import { sfx } from './audio';
 import { evaluateFeedingAlchemy, getSectorDifficulty, SEASONINGS } from './data/biomes';
 import { getWeaponCritChance, getWeaponDef, RARITY_META } from './data/weapons';
 import {
+  angleDiff,
   clamp,
+  dot,
   isPlanetSolid,
   normalize,
   planetOuterRadius,
@@ -24,6 +26,7 @@ import type {
   LevelState,
   LockTarget,
   OrbitSatellite,
+  Planet,
   PlayerState,
   Projectile,
   RunState,
@@ -272,6 +275,21 @@ export function findLockTarget(
 ): LockTarget | null {
   const activeDef = getWeaponDef(getActiveWeapon(run).weaponId);
   const maxRange = Math.max(390, activeDef.range) + run.mods.lockRangeBonus;
+  // Gravity weapons & orbital_railgun lock cleanly behind planets; others heavily prefer clear LOS!
+  const checkLos = activeDef.category !== 'gravity' && activeDef.id !== 'orbital_railgun';
+  const losPenalty = (tx: number, ty: number, dist: number): number => {
+    if (!checkLos || dist <= 16) return 1.0;
+    const blocked = raycastPlanets(
+      level.planets,
+      player.x,
+      player.y,
+      tx - player.x,
+      ty - player.y,
+      dist - 8,
+      null
+    );
+    return blocked ? 2.4 : 1.0;
+  };
 
   let best: LockTarget | null = null;
   let bestScore = Infinity;
@@ -282,7 +300,7 @@ export function findLockTarget(
       if (c.dead) continue;
       const d = Math.hypot(c.x - player.x, c.y - player.y);
       if (d <= maxRange * 1.15) {
-        const score = d * 0.84;
+        const score = d * 0.84 * losPenalty(c.x, c.y, d);
         if (score < bestScore) {
           bestScore = score;
           best = { kind: 'boss_core', id: c.id, x: c.x, y: c.y, radius: c.radius, dist: d };
@@ -292,7 +310,7 @@ export function findLockTarget(
     if (level.monster.bossHp > 0) {
       const d = Math.hypot(level.monster.x - player.x, level.monster.y - player.y);
       if (d <= maxRange * 1.18) {
-        const score = d * 0.9;
+        const score = d * 0.9 * losPenalty(level.monster.x, level.monster.y, d);
         if (score < bestScore) {
           bestScore = score;
           best = {
@@ -328,7 +346,7 @@ export function findLockTarget(
       else if (e.tier === 'elite') priorityMult = 0.93;
       else if (e.kind === 'crystal') priorityMult = 1.12;
 
-      const score = d * priorityMult;
+      const score = d * priorityMult * losPenalty(e.x, e.y, d);
       if (score < bestScore) {
         bestScore = score;
         best = { kind: 'enemy', id: e.id, x: e.x, y: e.y, radius: e.radius, dist: d };
@@ -341,7 +359,7 @@ export function findLockTarget(
     if (p.dead || p.fromPlayer || (p.kind !== 'missile' && p.kind !== 'mortar')) continue;
     const d = Math.hypot(p.x - player.x, p.y - player.y);
     if (d <= maxRange * 0.72) {
-      const score = d * 0.84;
+      const score = d * 0.84 * losPenalty(p.x, p.y, d);
       if (score < bestScore) {
         bestScore = score;
         best = { kind: 'missile', id: p.id, x: p.x, y: p.y, radius: p.radius + 4, dist: d };
@@ -2327,6 +2345,71 @@ export function updateCombatAndWorld(
         }
       }
 
+      // Strong centripetal hug for glaive / rivet / staff_orb close to the planet hosting lockTarget
+      // (or blocking LOS to lockTarget) so Gravity weapons wrap 180° around planets and slice enemies behind them!
+      const isGravitySkimmer = p.kind === 'glaive' || p.kind === 'rivet' || p.kind === 'staff_orb';
+      if (p.fromPlayer && isGravitySkimmer && level.lockTarget) {
+        let hugPlanet: Planet | undefined;
+        let forceHug = false;
+        const distToTarget = Math.hypot(level.lockTarget.x - p.x, level.lockTarget.y - p.y);
+        const losBlock =
+          distToTarget > 12
+            ? raycastPlanets(
+                level.planets,
+                p.x,
+                p.y,
+                level.lockTarget.x - p.x,
+                level.lockTarget.y - p.y,
+                distToTarget - 8,
+                null
+              )
+            : null;
+
+        if (level.lockTarget.kind === 'enemy') {
+          const hostEnemy = level.enemies.find((en) => en.id === level.lockTarget!.id && !en.dead);
+          if (hostEnemy && hostEnemy.planetId >= 0) {
+            const candidate = findPlanetById(level, hostEnemy.planetId);
+            if (candidate && isPlanetSolid(candidate) && samplePlanetSurface(candidate, p.x, p.y).distance < 48) {
+              hugPlanet = candidate;
+              forceHug = samplePlanetSurface(candidate, level.lockTarget.x, level.lockTarget.y).distance < 32 || losBlock !== null;
+            }
+          }
+        } else if (level.lockTarget.kind === 'boss_core' || level.lockTarget.kind === 'boss_body') {
+          const candidate = findPlanetById(level, level.monster.planetId);
+          if (candidate && isPlanetSolid(candidate) && samplePlanetSurface(candidate, p.x, p.y).distance < 48) {
+            hugPlanet = candidate;
+            forceHug = samplePlanetSurface(candidate, level.lockTarget.x, level.lockTarget.y).distance < 32 || losBlock !== null;
+          }
+        }
+
+        // Also hug an intervening solid planet while it actively blocks LOS to lockTarget
+        if ((!hugPlanet || !forceHug) && losBlock) {
+          const blocker = findPlanetById(level, losBlock.planetId);
+          if (blocker && isPlanetSolid(blocker) && samplePlanetSurface(blocker, p.x, p.y).distance < 48) {
+            hugPlanet = blocker;
+            forceHug = true;
+          }
+        }
+
+        if (hugPlanet && forceHug) {
+          const hs = samplePlanetSurface(hugPlanet, p.x, p.y);
+          const spd = Math.hypot(p.vx, p.vy) || 560;
+          const rEff = Math.max(36, planetOuterRadius(hugPlanet) + Math.max(8, hs.distance));
+          const hugMult = p.kind === 'staff_orb' ? 1.2 : 1.45;
+          const aCentripetal = ((spd * spd) / rEff) * hugMult;
+          const aProj = Math.atan2(p.y - hugPlanet.y, p.x - hugPlanet.x);
+          const aTgt = Math.atan2(level.lockTarget.y - hugPlanet.y, level.lockTarget.x - hugPlanet.x);
+          const hugSign = angleDiff(aProj, aTgt) >= 0 ? 1 : -1;
+          p.vx += (-hs.normal.x * aCentripetal + hs.tangentCW.x * hugSign * spd * 2.6) * pDt;
+          p.vy += (-hs.normal.y * aCentripetal + hs.tangentCW.y * hugSign * spd * 2.6) * pDt;
+          const newSpd = Math.hypot(p.vx, p.vy);
+          if (newSpd > 1e-3) {
+            p.vx = (p.vx / newSpd) * spd;
+            p.vy = (p.vy / newSpd) * spd;
+          }
+        }
+      }
+
       // Homing steering
       if (p.homing > 0) {
         let tx: number | null = null;
@@ -2373,11 +2456,20 @@ export function updateCombatAndWorld(
         }
         if (tx !== null && ty !== null) {
           const spd = Math.hypot(p.vx, p.vy) || 200;
+          const distToT = Math.hypot(tx - p.x, ty - p.y);
           const desired = normalize(tx - p.x, ty - p.y);
           const cur = normalize(p.vx, p.vy);
+          // Crisp post-horizon snap for gravity skimmers once clear LOS to a nearby target!
+          let effHoming = p.homing;
+          if (p.fromPlayer && isGravitySkimmer && distToT < 220 && distToT > 12) {
+            const blocked = raycastPlanets(level.planets, p.x, p.y, tx - p.x, ty - p.y, distToT - 8, null);
+            if (!blocked) {
+              effHoming = p.homing * 2.4;
+            }
+          }
           const steered = normalize(
-            cur.x + desired.x * p.homing * pDt,
-            cur.y + desired.y * p.homing * pDt
+            cur.x + desired.x * effHoming * pDt,
+            cur.y + desired.y * effHoming * pDt
           );
           p.vx = steered.x * spd;
           p.vy = steered.y * spd;
@@ -2392,30 +2484,31 @@ export function updateCombatAndWorld(
       for (const pl of level.planets) {
         if (!isPlanetSolid(pl)) continue;
         const s = samplePlanetSurface(pl, p.x, p.y);
-        if (s.distance < p.radius * 0.7) {
-          if (p.kind === 'glaive' || p.kind === 'rivet' || p.kind === 'staff_orb' || p.kind === 'flame') {
+        const touchThreshold = isGravitySkimmer ? p.radius + 3 : p.radius * 0.7;
+        if (s.distance < touchThreshold) {
+          if (isGravitySkimmer) {
+            // True backside orbital skimming: preserve full speed & glide around planet toward lockTarget!
+            const origSpd = Math.hypot(p.vx, p.vy) || 560;
+            p.x = s.closest.x + s.normal.x * (p.radius + 5);
+            p.y = s.closest.y + s.normal.y * (p.radius + 5);
+            let sign: number;
+            if (level.lockTarget) {
+              const aProj = Math.atan2(p.y - pl.y, p.x - pl.x);
+              const aTgt = Math.atan2(level.lockTarget.y - pl.y, level.lockTarget.x - pl.x);
+              sign = angleDiff(aProj, aTgt) >= 0 ? 1 : -1;
+            } else {
+              sign = dot(p.vx, p.vy, s.tangentCW.x, s.tangentCW.y) >= 0 ? 1 : -1;
+            }
+            p.vx = s.tangentCW.x * sign * origSpd;
+            p.vy = s.tangentCW.y * sign * origSpd;
+          } else if (p.kind === 'flame') {
             // Skim smoothly along planet surfaces!
             p.x = s.closest.x + s.normal.x * (p.radius + 2);
             p.y = s.closest.y + s.normal.y * (p.radius + 2);
-            const origSpd = Math.hypot(p.vx, p.vy);
             const vDotN = p.vx * s.normal.x + p.vy * s.normal.y;
             if (vDotN < 0) {
               p.vx -= s.normal.x * vDotN * 1.1;
               p.vy -= s.normal.y * vDotN * 1.1;
-            }
-            if (p.kind === 'glaive' || p.kind === 'rivet' || p.kind === 'staff_orb') {
-              // Preserve full tangential speed so gravity projectiles glide swiftly around planets!
-              const tanDot = p.vx * s.tangentCW.x + p.vy * s.tangentCW.y;
-              if (Math.abs(tanDot) < origSpd * 0.25 && origSpd > 1e-3) {
-                const tanSign = tanDot >= 0 ? 1 : -1;
-                p.vx += s.tangentCW.x * tanSign * origSpd * 0.6;
-                p.vy += s.tangentCW.y * tanSign * origSpd * 0.6;
-              }
-              const newSpd = Math.hypot(p.vx, p.vy);
-              if (newSpd > 1e-3 && origSpd > 1e-3) {
-                p.vx = (p.vx / newSpd) * origSpd;
-                p.vy = (p.vy / newSpd) * origSpd;
-              }
             }
           } else if (p.kind === 'katana_wave' || p.kind === 'meteor') {
             // Katana wave & Sky meteor pass over planets cleanly unless meteor hits target
