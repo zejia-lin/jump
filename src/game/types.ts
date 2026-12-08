@@ -222,17 +222,6 @@ export interface WormholePortal {
   altitude: number;
 }
 
-export interface BoostRing {
-  id: number;
-  x: number;
-  y: number;
-  angle: number; // launch direction (world radians)
-  radius: number;
-  boostSpeed: number;
-  color: string;
-  cooldown: number;
-}
-
 export interface ExplosiveBarrel {
   id: number;
   planetId: number;
@@ -760,7 +749,6 @@ export interface LevelState {
   planets: Planet[];
   spikes: SpikeHazard[];
   portals: WormholePortal[];
-  boostRings: BoostRing[];
   barrels: ExplosiveBarrel[];
   enemies: Enemy[];
   monster: Monster;
