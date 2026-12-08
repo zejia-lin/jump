@@ -1,6 +1,16 @@
 import { sfx } from './audio';
-import { getCharacter, SHARED_DASH_COOLDOWN } from './data/characters';
-import { normalize, pointOnPlanetAtAngle, samplePlanetSurface } from './math';
+import { evaluateFeedingAlchemy, SEASONINGS } from './data/biomes';
+import { getWeaponDef, RARITY_META } from './data/weapons';
+import {
+  clamp,
+  isPlanetSolid,
+  normalize,
+  planetOuterRadius,
+  pointOnPlanetAtAngle,
+  pointToSegmentDist,
+  raycastPlanets,
+  samplePlanetSurface,
+} from './math';
 import {
   addFloatingText,
   addScreenShake,
@@ -9,17 +19,46 @@ import {
   selectGravityPlanet,
   spawnParticles,
 } from './physics';
-import type { LevelState, LockTarget, PlayerState, RunState, Vec2 } from './types';
+import type {
+  Enemy,
+  LevelState,
+  LockTarget,
+  PlayerState,
+  Projectile,
+  RunState,
+} from './types';
+import {
+  handlePlayerJump,
+  handlePlayerLandNewPlanet,
+  triggerAegisEmp,
+  triggerChronoFold,
+  triggerTacticalSkill,
+  updateCharacterPassives,
+  updatePlayerSummons,
+} from './combat/skills';
+import {
+  applyDamageToBossBody,
+  applyDamageToCore,
+  applyDamageToEnemy,
+  cancelBeamsFromSource,
+  destroyEnemyProjectilesInRadius,
+  detonateBlackHole,
+  fireWeapon,
+  getActiveWeapon,
+  grantParryManaIfEquipped,
+  nextCombatId,
+  spawnSplitStardust,
+  spawnSurfaceWaves,
+} from './combat/weapons';
 
-let projIdSeq = 10000;
-
-function cancelBeamsFromSource(level: LevelState, sourceId: number): void {
-  for (const b of level.beams) {
-    if (b.sourceId === sourceId) {
-      b.dead = true;
-    }
-  }
-}
+export {
+  fireWeapon,
+  handlePlayerJump,
+  handlePlayerLandNewPlanet,
+  triggerAegisEmp,
+  triggerChronoFold,
+  triggerTacticalSkill,
+};
 
 function closestPointOnSegment(
   px: number,
@@ -35,7 +74,7 @@ function closestPointOnSegment(
   if (lenSq < 1e-6) {
     return { x: x1, y: y1, dist: Math.hypot(px - x1, py - y1) };
   }
-  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
   const cx = x1 + dx * t;
   const cy = y1 + dy * t;
   return { x: cx, y: cy, dist: Math.hypot(px - cx, py - cy) };
@@ -47,9 +86,10 @@ function detonateMortar(
   run: RunState,
   x: number,
   y: number,
-  onAegisPop: () => void
+  onAegisPop: () => void,
+  onShieldBreak: () => void
 ): void {
-  const blastRadius = 48;
+  const blastRadius = 50;
   level.slashes.push({
     x,
     y,
@@ -63,43 +103,226 @@ function detonateMortar(
   sfx.mortarPop();
   spawnParticles(level, x, y, 12, '#ff9f43', 45, 165, 3, 6, 'circle');
   if (!player.eaten && Math.hypot(player.x - x, player.y - y) <= blastRadius) {
-    damagePlayer(level, player, run, x, y, onAegisPop);
+    damagePlayer(level, player, run, x, y, 1, onAegisPop, onShieldBreak);
   }
 }
 
-export function findLockTarget(level: LevelState, player: PlayerState, run: RunState): LockTarget | null {
-  const maxRange = 375 + run.mods.lockRangeBonus;
+function detonateFirework(level: LevelState, proj: Projectile): void {
+  const subCount = proj.subCount ?? 6;
+  const subDmg = Math.max(8, Math.round(proj.damage * 0.45));
+  const colors = ['#ff6b81', '#ffd166', '#5cf2ff', '#ff9ff3', '#38ef7d'];
+  sfx.mortarPop();
+  spawnParticles(level, proj.x, proj.y, 14, proj.color, 55, 190, 3, 6, 'diamond');
+  for (let i = 0; i < subCount; i++) {
+    const a = (i / subCount) * Math.PI * 2 + Math.random() * 0.25;
+    const spd = 210 + Math.random() * 95;
+    level.projectiles.push({
+      id: nextCombatId(),
+      fromPlayer: true,
+      kind: 'firework_sub',
+      x: proj.x,
+      y: proj.y,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd,
+      radius: 5.5,
+      damage: subDmg,
+      life: 1.15,
+      maxLife: 1.15,
+      gravityFactor: 0.85,
+      homing: 1.2,
+      pierce: 0,
+      hitIds: new Set<number>(),
+      spin: 0,
+      color: colors[i % colors.length],
+      trail: [],
+      parryable: false,
+      burn: proj.burn,
+      blastRadius: 34,
+      dead: false,
+    });
+  }
+}
+
+function detonatePlayerBlast(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  x: number,
+  y: number,
+  radius: number,
+  damage: number,
+  color: string,
+  clearEnemyBullets: boolean
+): void {
+  level.slashes.push({
+    x,
+    y,
+    radius: 10,
+    maxRadius: radius,
+    timer: 0.28,
+    duration: 0.28,
+    color,
+    kind: 'mortar_blast',
+  });
+  sfx.mortarPop();
+  addScreenShake(level, 5.5, 0.14);
+  spawnParticles(level, x, y, 16, color, 55, 210, 3, 7, 'diamond');
+
+  for (const e of level.enemies) {
+    if (e.dead) continue;
+    if (Math.hypot(e.x - x, e.y - y) <= radius + e.radius) {
+      applyDamageToEnemy(level, player, run, e.id, damage, {
+        ignoreShield: true,
+        breakFrontShield: true,
+        sourceX: x,
+        sourceY: y,
+        knockback: 140,
+      });
+    }
+  }
+  if (level.monster.isBoss && !level.monster.vulnerable) {
+    for (const c of level.monster.cores) {
+      if (c.dead) continue;
+      if (Math.hypot(c.x - x, c.y - y) <= radius + c.radius) {
+        applyDamageToCore(level, player, run, c.id, damage, { ignoreShield: true });
+      }
+    }
+    if (
+      level.monster.bossHp > 0 &&
+      Math.hypot(level.monster.x - x, level.monster.y - y) <= radius + level.monster.radius + 10
+    ) {
+      applyDamageToBossBody(level, player, run, damage, { ignoreShield: true });
+    }
+  }
+  if (clearEnemyBullets) {
+    destroyEnemyProjectilesInRadius(level, player, run, x, y, radius, color, true);
+  }
+}
+
+export function swapActiveWeapon(level: LevelState, player: PlayerState, run: RunState): void {
+  if (run.weapons.length <= 1) return;
+  run.activeWeaponIdx = (run.activeWeaponIdx + 1) % run.weapons.length;
+  player.railChargeTimer = 0;
+  player.cycloneActive = false;
+  sfx.weaponSwap();
+
+  const inst = getActiveWeapon(run);
+  const def = getWeaponDef(inst.weaponId);
+  addFloatingText(level, player.x, player.y - 26, def.name, RARITY_META[inst.rarity].color, 1.0);
+}
+
+export function pickupOrSwapDroppedWeapon(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState
+): boolean {
+  const drop = level.nearbyWeapon;
+  if (!drop) return false;
+
+  const idxInLevel = level.droppedWeapons.findIndex((dw) => dw.id === drop.id);
+  if (idxInLevel >= 0) {
+    level.droppedWeapons.splice(idxInLevel, 1);
+  }
+
+  if (run.weapons.length < 2) {
+    run.weapons.push(drop.weapon);
+    run.activeWeaponIdx = run.weapons.length - 1;
+  } else {
+    const slot = clamp(run.activeWeaponIdx, 0, run.weapons.length - 1);
+    const oldWeapon = run.weapons[slot];
+    run.weapons[slot] = drop.weapon;
+
+    // Leave old weapon (with intact mods!) on the planet at the exact same spot!
+    level.droppedWeapons.push({
+      id: nextCombatId(),
+      weapon: oldWeapon,
+      planetId: drop.planetId,
+      angle: drop.angle,
+      altitude: drop.altitude,
+      x: drop.x,
+      y: drop.y,
+      nx: drop.nx,
+      ny: drop.ny,
+      bobPhase: 0,
+    });
+  }
+
+  level.nearbyWeapon = null;
+  player.railChargeTimer = 0;
+  player.cycloneActive = false;
+  sfx.weaponPickup();
+
+  const def = getWeaponDef(drop.weapon.weaponId);
+  const color = RARITY_META[drop.weapon.rarity].color;
+  spawnParticles(level, drop.x, drop.y, 14, color, 50, 175, 3, 6, 'diamond');
+  addFloatingText(level, player.x, player.y - 28, `装备 ${def.name}`, color, 1.1);
+  return true;
+}
+
+export function findLockTarget(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState
+): LockTarget | null {
+  const active = getActiveWeapon(run);
+  const weaponRange = getWeaponDef(active.weaponId).range;
+  const maxRange = clamp(weaponRange + 55, 385, 620) + run.mods.lockRangeBonus;
+
   let best: LockTarget | null = null;
   let bestScore = Infinity;
 
-  // 1. Boss parasitic cores (high priority!)
+  // 1. Boss parasitic cores & Boss body (high priority while not vulnerable!)
   if (level.monster.isBoss && !level.monster.vulnerable) {
     for (const c of level.monster.cores) {
       if (c.dead) continue;
       const d = Math.hypot(c.x - player.x, c.y - player.y);
       if (d <= maxRange * 1.15) {
-        const score = d * 0.85;
+        const score = d * 0.84;
         if (score < bestScore) {
           bestScore = score;
           best = { kind: 'boss_core', id: c.id, x: c.x, y: c.y, radius: c.radius, dist: d };
         }
       }
     }
+    if (level.monster.bossHp > 0) {
+      const d = Math.hypot(level.monster.x - player.x, level.monster.y - player.y);
+      if (d <= maxRange * 1.18) {
+        const score = d * 0.9;
+        if (score < bestScore) {
+          bestScore = score;
+          best = {
+            kind: 'boss_body',
+            id: -1,
+            x: level.monster.x,
+            y: level.monster.y,
+            radius: level.monster.radius + 10,
+            dist: d,
+          };
+        }
+      }
+    }
   }
 
-  // 2. Enemies (all kinds; ranged/laser threats get smart priority)
+  // 2. Enemies (smart threat priority; skip phased enemies)
   for (const e of level.enemies) {
-    if (e.dead) continue;
+    if (e.dead || e.aiState === 'phased') continue;
     const d = Math.hypot(e.x - player.x, e.y - player.y);
     if (d <= maxRange) {
-      const priorityMult =
-        e.kind === 'laser_tower'
-          ? 0.9
-          : e.kind === 'spitter' || e.kind === 'bomber'
-            ? 0.91
-            : e.kind === 'turret'
-              ? 0.92
-              : 1;
+      let priorityMult = 1.0;
+      if (e.kind === 'repair_bee') priorityMult = 0.82;
+      else if (e.kind === 'laser_tower' || e.kind === 'elite_frost_tower' || e.kind === 'elite_twin_oracle')
+        priorityMult = 0.88;
+      else if (
+        e.kind === 'sniper_bee' ||
+        e.kind === 'spitter' ||
+        e.kind === 'bomber' ||
+        e.kind === 'turret' ||
+        e.kind === 'elite_missile_carrier'
+      )
+        priorityMult = 0.91;
+      else if (e.tier === 'elite') priorityMult = 0.93;
+      else if (e.kind === 'crystal') priorityMult = 1.12;
+
       const score = d * priorityMult;
       if (score < bestScore) {
         bestScore = score;
@@ -113,7 +336,7 @@ export function findLockTarget(level: LevelState, player: PlayerState, run: RunS
     if (p.dead || p.fromPlayer || (p.kind !== 'missile' && p.kind !== 'mortar')) continue;
     const d = Math.hypot(p.x - player.x, p.y - player.y);
     if (d <= maxRange * 0.72) {
-      const score = d * 0.82;
+      const score = d * 0.84;
       if (score < bestScore) {
         bestScore = score;
         best = { kind: 'missile', id: p.id, x: p.x, y: p.y, radius: p.radius + 4, dist: d };
@@ -124,476 +347,1100 @@ export function findLockTarget(level: LevelState, player: PlayerState, run: RunS
   return best;
 }
 
-function rollDamage(base: number, run: RunState): { amount: number; crit: boolean } {
-  const crit = Math.random() < run.mods.critChance;
-  const amount = Math.round(base * run.mods.damageMult * (crit ? 1.75 : 1));
-  return { amount: Math.max(1, amount), crit };
+function spawnEnemyProjectile(
+  level: LevelState,
+  base: Omit<Projectile, 'id' | 'fromPlayer' | 'pierce' | 'hitIds' | 'spin' | 'trail' | 'dead'>
+): void {
+  level.projectiles.push({
+    ...base,
+    id: nextCombatId(),
+    fromPlayer: false,
+    pierce: 0,
+    hitIds: new Set<number>(),
+    spin: 0,
+    trail: [],
+    dead: false,
+  });
 }
 
-function registerKill(level: LevelState, player: PlayerState, run: RunState, x: number, y: number, rewardDiamonds: number): void {
-  level.killsInStage += 1;
-  run.totalKills += 1;
-
-  // Drop collectible diamonds
-  for (let i = 0; i < rewardDiamonds; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const spd = 65 + Math.random() * 85;
-    level.pickups.push({
-      id: ++projIdSeq,
-      kind: 'diamond',
-      x,
-      y,
-      planetId: -1,
-      angle: 0,
-      altitude: 0,
-      vx: Math.cos(a) * spd,
-      vy: Math.sin(a) * spd,
-      freeFlying: true,
-      collected: false,
-      bobPhase: Math.random() * Math.PI * 2,
-      value: 1,
-    });
-  }
-
-  // Kill CD refund relic
-  if (run.mods.killCdRefund > 0) {
-    player.dashCooldown = Math.max(0, player.dashCooldown - run.mods.killCdRefund);
-    player.tacticalCooldown = Math.max(0, player.tacticalCooldown - run.mods.killCdRefund);
-  }
-
-  // Vampire kills heal relic
-  if (run.mods.vampireKills > 0) {
-    run.vampireCounter += 1;
-    if (run.vampireCounter >= run.mods.vampireKills) {
-      run.vampireCounter = 0;
-      if (run.hp < run.maxHp) {
-        run.hp += 1;
-        addFloatingText(level, player.x, player.y - 26, '+1 ♥ 嗜血回复', '#ff5e7e', 1.05);
-        spawnParticles(level, player.x, player.y, 10, '#ff5e7e', 50, 140, 3, 6, 'diamond');
-      }
-    }
-  }
+function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: number): void {
+  const host = findPlanetById(level, planetId);
+  if (!host) return;
+  const pt = pointOnPlanetAtAngle(host, angle, 12);
+  level.enemies.push({
+    id: nextCombatId(),
+    kind: 'crawler',
+    tier: 'normal',
+    planetId,
+    angle,
+    dir: Math.random() < 0.5 ? 1 : -1,
+    speed: 1.35,
+    x: pt.x,
+    y: pt.y,
+    homeX: pt.x,
+    homeY: pt.y,
+    vx: 0,
+    vy: 0,
+    nx: pt.nx,
+    ny: pt.ny,
+    radius: 12,
+    hp: 34,
+    maxHp: 34,
+    shieldHp: 0,
+    fireTimer: 99,
+    fireInterval: 99,
+    chargeProgress: 0,
+    aimAngle: 0,
+    aiState: 'idle',
+    aiTimer: 0,
+    burnTimer: 0,
+    burnDps: 0,
+    vulnTimer: 0,
+    slowTimer: 0,
+    pairId: 0,
+    hitFlash: 0,
+    stunTimer: 0.25,
+    dead: false,
+    rewardDiamonds: 1,
+  });
 }
 
-function applyDamageToEnemy(
+function spawnRepairBeeForBoss(level: LevelState, x: number, y: number): void {
+  level.enemies.push({
+    id: nextCombatId(),
+    kind: 'repair_bee',
+    tier: 'normal',
+    planetId: -1,
+    angle: 0,
+    dir: 1,
+    speed: 1.0,
+    x,
+    y,
+    homeX: x,
+    homeY: y,
+    vx: 0,
+    vy: 0,
+    nx: 0,
+    ny: -1,
+    radius: 14,
+    hp: 46,
+    maxHp: 46,
+    shieldHp: 12,
+    fireTimer: 1.2,
+    fireInterval: 2.8,
+    chargeProgress: 0,
+    aimAngle: 0,
+    aiState: 'idle',
+    aiTimer: 0,
+    burnTimer: 0,
+    burnDps: 0,
+    vulnTimer: 0,
+    slowTimer: 0,
+    pairId: 0,
+    hitFlash: 0,
+    stunTimer: 0,
+    dead: false,
+    rewardDiamonds: 2,
+  });
+}
+
+function updateEnemyAI(
+  e: Enemy,
   level: LevelState,
   player: PlayerState,
   run: RunState,
-  enemyId: number,
-  baseDmg: number,
-  stunDur = 0
+  dt: number,
+  eDt: number,
+  onAegisPop: () => void,
+  onShieldBreak: () => void
 ): void {
-  const e = level.enemies.find((en) => en.id === enemyId && !en.dead);
-  if (!e) return;
-  const { amount, crit } = rollDamage(baseDmg, run);
-  e.hp -= amount;
-  e.hitFlash = 0.14;
-  if (stunDur > 0) {
-    e.stunTimer = Math.max(e.stunTimer, stunDur);
-    if (e.kind === 'laser_tower') {
-      cancelBeamsFromSource(level, e.id);
-      e.chargeProgress = 0;
-    }
-  }
-  sfx.hit(crit);
-  addFloatingText(level, e.x, e.y - 16, crit ? `${amount}!` : `${amount}`, crit ? '#ffd166' : '#ffffff', crit ? 1.25 : 0.95);
-  spawnParticles(level, e.x, e.y, crit ? 9 : 5, crit ? '#ffd166' : '#ffffff', 50, 170, 2, 5);
+  const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
 
-  if (e.hp <= 0) {
-    e.dead = true;
-    if (e.kind === 'laser_tower') {
-      cancelBeamsFromSource(level, e.id);
-    }
-    sfx.enemyDie();
-    addScreenShake(level, 4.5, 0.14);
-    spawnParticles(
-      level,
-      e.x,
-      e.y,
-      16,
-      e.kind === 'crystal' ? '#5cf2ff' : '#ff5e7e',
-      70,
-      230,
-      3,
-      7,
-      'diamond'
-    );
-    registerKill(level, player, run, e.x, e.y, e.rewardDiamonds);
-  }
-}
+  // Free-hovering space enemies (planetId === -1)
+  if (e.planetId === -1) {
+    const hoverT = level.timeElapsed * 1.9 + e.id * 1.3;
+    const desiredX = e.homeX + Math.cos(hoverT) * 24;
+    const desiredY = e.homeY + Math.sin(hoverT * 1.25) * 18;
+    e.vx += (desiredX - e.x) * 2.8 * eDt;
+    e.vy += (desiredY - e.y) * 2.8 * eDt;
+    e.vx *= Math.pow(0.22, dt);
+    e.vy *= Math.pow(0.22, dt);
+    e.x += e.vx * eDt;
+    e.y += e.vy * eDt;
+    e.nx = 0;
+    e.ny = -1;
 
-function applyDamageToCore(
-  level: LevelState,
-  player: PlayerState,
-  run: RunState,
-  coreId: number,
-  baseDmg: number
-): void {
-  const core = level.monster.cores.find((c) => c.id === coreId && !c.dead);
-  if (!core) return;
-  const { amount, crit } = rollDamage(baseDmg, run);
-  core.hp -= amount;
-  core.hitFlash = 0.15;
-  sfx.hit(crit);
-  addFloatingText(level, core.x, core.y - 18, crit ? `${amount}!` : `${amount}`, crit ? '#ffd166' : '#ff9ff3', crit ? 1.25 : 1);
-  spawnParticles(level, core.x, core.y, 7, '#ff9ff3', 60, 180, 3, 6, 'diamond');
-
-  if (core.hp <= 0) {
-    core.dead = true;
-    sfx.enemyDie();
-    addScreenShake(level, 8, 0.24);
-    spawnParticles(level, core.x, core.y, 22, '#ff6b81', 80, 280, 4, 9, 'diamond');
-    registerKill(level, player, run, core.x, core.y, 5);
-
-    // Check if all Boss parasitic cores are destroyed!
-    if (level.monster.cores.every((c) => c.dead)) {
-      level.monster.vulnerable = true;
-      level.monster.bossTelegraph = 0;
-      addScreenShake(level, 12, 0.35);
-      addFloatingText(level, level.monster.x, level.monster.y - 54, '护盾破碎! 跳进嘴里喂食!', '#ffd166', 1.4);
-      // Clear enemy projectiles & active beams cleanly
-      for (const p of level.projectiles) {
-        if (!p.fromPlayer) p.dead = true;
+    if (e.kind === 'sniper_bee') {
+      const telegraphWindow = 0.72;
+      if (distPlayer < 620 && !player.eaten) {
+        e.fireTimer -= eDt;
+        if (e.fireTimer <= telegraphWindow) {
+          e.chargeProgress = clamp(1 - e.fireTimer / telegraphWindow, 0, 1);
+          e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
+        } else {
+          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+        }
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.fireInterval;
+          e.chargeProgress = 0;
+          const aim = normalize(player.x - e.x, player.y - e.y);
+          e.aimAngle = Math.atan2(aim.y, aim.x);
+          spawnEnemyProjectile(level, {
+            kind: 'sniper_shot',
+            x: e.x + aim.x * 12,
+            y: e.y + aim.y * 12,
+            vx: aim.x * 430,
+            vy: aim.y * 430,
+            radius: 5.5,
+            damage: 1,
+            life: 2.2,
+            maxLife: 2.2,
+            gravityFactor: 0,
+            homing: 0,
+            color: '#ff4757',
+            parryable: true,
+          });
+          sfx.shoot('pulse');
+        }
+      } else {
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
       }
-      for (const b of level.beams) {
-        b.dead = true;
+    } else if (e.kind === 'gravity_jelly') {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= 0.65) {
+        e.chargeProgress = clamp(1 - e.fireTimer / 0.65, 0, 1);
+      } else {
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 3);
       }
-    }
-  }
-}
-
-export function fireWeapon(level: LevelState, player: PlayerState, run: RunState): void {
-  if (player.eaten || player.fireCooldown > 0) return;
-
-  const chronoBoost = level.chronoTimer > 0 ? 1.35 : 1;
-  const rateMult = run.mods.fireRateMult * chronoBoost;
-
-  // Aim at auto-lock target, or facing tangent if none locked
-  const target = level.lockTarget;
-  const tangentCW = { x: -player.ny, y: player.nx };
-  let dir: Vec2;
-  if (target) {
-    dir = normalize(target.x - player.x, target.y - player.y);
-  } else {
-    dir = normalize(tangentCW.x * player.facing + player.nx * 0.14, tangentCW.y * player.facing + player.ny * 0.14);
-  }
-
-  const baseAngle = Math.atan2(dir.y, dir.x);
-  const extra = run.mods.extraProjectiles;
-
-  if (player.weaponId === 'arc_zapper') {
-    // Instant Chain Lightning!
-    player.fireCooldown = 0.36 / rateMult;
-    sfx.shoot('arc');
-    fireChainLightning(level, player, run, target, 2 + extra);
-    return;
-  }
-
-  if (player.weaponId === 'pulse_blaster') {
-    player.fireCooldown = 0.21 / rateMult;
-    sfx.shoot('pulse');
-    const count = 1 + extra;
-    for (let i = 0; i < count; i++) {
-      const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.14;
-      const a = baseAngle + spread;
-      const speed = 560;
-      level.projectiles.push({
-        id: ++projIdSeq,
-        fromPlayer: true,
-        kind: 'pulse',
-        x: player.x + Math.cos(a) * 14,
-        y: player.y + Math.sin(a) * 14,
-        vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed,
-        radius: 5.5,
-        damage: 14,
-        life: 0.95,
-        maxLife: 0.95,
-        gravityFactor: 0.26,
-        homing: 1.6 + run.mods.homingBonus * 3.0,
-        pierce: run.mods.pierceBonus,
-        hitIds: new Set<number>(),
-        spin: 0,
-        color: '#5cf2ff',
-        trail: [],
-        dead: false,
-      });
-    }
-  } else if (player.weaponId === 'orbit_glaive') {
-    player.fireCooldown = 0.39 / rateMult;
-    sfx.shoot('glaive');
-    const count = 1 + extra;
-    for (let i = 0; i < count; i++) {
-      const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.22;
-      const a = baseAngle + spread;
-      const speed = 440;
-      level.projectiles.push({
-        id: ++projIdSeq,
-        fromPlayer: true,
-        kind: 'glaive',
-        x: player.x + Math.cos(a) * 14,
-        y: player.y + Math.sin(a) * 14,
-        vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed,
-        radius: 9,
-        damage: 20,
-        life: 1.55,
-        maxLife: 1.55,
-        gravityFactor: 0.85, // Curves dramatically around planets!
-        homing: 2.2 + run.mods.homingBonus * 3.2,
-        pierce: 2 + run.mods.pierceBonus,
-        hitIds: new Set<number>(),
-        spin: 0,
-        color: '#ff5e7e',
-        trail: [],
-        dead: false,
-      });
-    }
-  } else if (player.weaponId === 'starburst_scatter') {
-    player.fireCooldown = 0.45 / rateMult;
-    sfx.shoot('scatter');
-    const count = 3 + extra;
-    for (let i = 0; i < count; i++) {
-      const spread = (i - (count - 1) / 2) * 0.19;
-      const a = baseAngle + spread;
-      const speed = 510 + (Math.random() - 0.5) * 40;
-      level.projectiles.push({
-        id: ++projIdSeq,
-        fromPlayer: true,
-        kind: 'scatter',
-        x: player.x + Math.cos(a) * 14,
-        y: player.y + Math.sin(a) * 14,
-        vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed,
-        radius: 5,
-        damage: 11,
-        life: 0.62,
-        maxLife: 0.62,
-        gravityFactor: 0.2,
-        homing: 0.8 + run.mods.homingBonus * 2.5,
-        pierce: run.mods.pierceBonus,
-        hitIds: new Set<number>(),
-        spin: 0,
-        color: '#ffd166',
-        trail: [],
-        dead: false,
-      });
-    }
-  }
-}
-
-function fireChainLightning(
-  level: LevelState,
-  player: PlayerState,
-  run: RunState,
-  initialTarget: LockTarget | null,
-  maxChains: number
-): void {
-  const points: Vec2[] = [{ x: player.x, y: player.y }];
-  const visited = new Set<string>();
-
-  if (!initialTarget) {
-    // Visual spark forward along tangent when no enemy is locked
-    const tangentCW = { x: -player.ny, y: player.nx };
-    points.push({
-      x: player.x + tangentCW.x * player.facing * 115,
-      y: player.y + tangentCW.y * player.facing * 115,
-    });
-    level.lightnings.push({ points, timer: 0.16, duration: 0.16, color: '#a29bfe' });
-    return;
-  }
-
-  let currX = player.x;
-  let currY = player.y;
-  let nextTarget: LockTarget | null = initialTarget;
-
-  for (let hop = 0; hop < maxChains && nextTarget; hop++) {
-    points.push({ x: nextTarget.x, y: nextTarget.y });
-    visited.add(`${nextTarget.kind}:${nextTarget.id}`);
-
-    const dmg = hop === 0 ? 19 : 14;
-    if (nextTarget.kind === 'enemy') {
-      applyDamageToEnemy(level, player, run, nextTarget.id, dmg, 0.25);
-    } else if (nextTarget.kind === 'boss_core') {
-      applyDamageToCore(level, player, run, nextTarget.id, dmg);
-    } else if (nextTarget.kind === 'missile') {
-      const m = level.projectiles.find((p) => p.id === nextTarget!.id && !p.dead);
-      if (m) {
-        m.dead = true;
-        spawnParticles(level, m.x, m.y, 10, '#a29bfe', 50, 170, 3, 6, 'diamond');
+      if (e.fireTimer <= 0 && !player.eaten) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        const pushSign = e.dir >= 0 ? 1 : -1;
+        e.dir = -e.dir; // Alternate push & pull gently!
+        level.slashes.push({
+          x: e.x,
+          y: e.y,
+          radius: 16,
+          maxRadius: 210,
+          timer: 0.4,
+          duration: 0.4,
+          color: pushSign > 0 ? '#74f2ff' : '#c77dff',
+          kind: 'nova',
+        });
+        if (!player.grounded && distPlayer < 240) {
+          const dir = normalize(player.x - e.x, player.y - e.y);
+          player.vx += dir.x * 155 * pushSign;
+          player.vy += dir.y * 155 * pushSign;
+        }
+        for (const p of level.projectiles) {
+          if (p.dead) continue;
+          const dp = Math.hypot(p.x - e.x, p.y - e.y);
+          if (dp < 210) {
+            const dir = normalize(p.x - e.x, p.y - e.y);
+            p.vx += dir.x * 120 * pushSign;
+            p.vy += dir.y * 120 * pushSign;
+          }
+        }
       }
-    }
-
-    currX = nextTarget.x;
-    currY = nextTarget.y;
-
-    // Find next nearby unvisited target within 195px
-    let candidate: LockTarget | null = null;
-    let bestD = 195;
-    for (const e of level.enemies) {
-      if (e.dead || visited.has(`enemy:${e.id}`)) continue;
-      const d = Math.hypot(e.x - currX, e.y - currY);
-      if (d < bestD) {
-        bestD = d;
-        candidate = { kind: 'enemy', id: e.id, x: e.x, y: e.y, radius: e.radius, dist: d };
-      }
-    }
-    if (level.monster.isBoss && !level.monster.vulnerable) {
-      for (const c of level.monster.cores) {
-        if (c.dead || visited.has(`boss_core:${c.id}`)) continue;
-        const d = Math.hypot(c.x - currX, c.y - currY);
+    } else if (e.kind === 'repair_bee') {
+      // Find nearest allied enemy within 330px and project repair tether + temporary shield
+      let ally: Enemy | null = null;
+      let bestD = 330;
+      for (const other of level.enemies) {
+        if (other.dead || other.id === e.id || other.kind === 'crystal' || other.kind === 'repair_bee') continue;
+        const d = Math.hypot(other.x - e.x, other.y - e.y);
         if (d < bestD) {
           bestD = d;
-          candidate = { kind: 'boss_core', id: c.id, x: c.x, y: c.y, radius: c.radius, dist: d };
+          ally = other;
+        }
+      }
+      if (ally) {
+        level.tethers.push({
+          x1: e.x,
+          y1: e.y,
+          x2: ally.x,
+          y2: ally.y,
+          color: '#55efc4',
+          width: 3.5,
+          kind: 'repair',
+        });
+        e.fireTimer -= eDt;
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.fireInterval;
+          ally.shieldHp = Math.min(35, ally.shieldHp + 20);
+          spawnParticles(level, ally.x, ally.y, 7, '#55efc4', 30, 100, 2, 5, 'diamond');
+        }
+      }
+    } else if (e.kind === 'elite_missile_carrier') {
+      const telegraphWindow = 0.75;
+      if (distPlayer < 640 && !player.eaten) {
+        e.fireTimer -= eDt;
+        if (e.fireTimer <= telegraphWindow) {
+          e.chargeProgress = clamp(1 - e.fireTimer / telegraphWindow, 0, 1);
+          e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
+        } else {
+          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+        }
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.fireInterval;
+          e.chargeProgress = 0;
+          const baseAim = Math.atan2(player.y - e.y, player.x - e.x);
+          // 4 homing missiles + 2 flank spread orbs (super satisfying to melee parry!)
+          for (const offset of [-0.55, -0.2, 0.2, 0.55]) {
+            const a = baseAim + offset;
+            spawnEnemyProjectile(level, {
+              kind: 'missile',
+              x: e.x + Math.cos(a) * 16,
+              y: e.y + Math.sin(a) * 16,
+              vx: Math.cos(a) * 155,
+              vy: Math.sin(a) * 155,
+              radius: 7,
+              damage: 1,
+              life: 3.8,
+              maxLife: 3.8,
+              gravityFactor: 0,
+              homing: 1.5,
+              color: '#ff4d6d',
+              parryable: true,
+            });
+          }
+          for (const offset of [-0.78, 0.78]) {
+            const a = baseAim + offset;
+            spawnEnemyProjectile(level, {
+              kind: 'spread_orb',
+              x: e.x + Math.cos(a) * 14,
+              y: e.y + Math.sin(a) * 14,
+              vx: Math.cos(a) * 185,
+              vy: Math.sin(a) * 185,
+              radius: 6.5,
+              damage: 1,
+              life: 2.8,
+              maxLife: 2.8,
+              gravityFactor: 0,
+              homing: 0,
+              color: '#ff9f43',
+              parryable: true,
+            });
+          }
+          sfx.enemySpread();
         }
       }
     }
-    nextTarget = candidate;
+    return;
   }
 
-  level.lightnings.push({ points, timer: 0.2, duration: 0.2, color: '#a29bfe' });
-}
-
-/**
- * Shared Mobility Skill: Phase Dash (共有位移技能)
- */
-export function triggerDash(level: LevelState, player: PlayerState, run: RunState, moveDir: number): void {
-  if (player.eaten || player.dashCooldown > 0 || player.dashTimer > 0) return;
-
-  const dirSign = moveDir !== 0 ? moveDir : player.facing;
-  const tangentCW = { x: -player.ny, y: player.nx };
-  // Slight upward lift so dashing along a planet launches cleanly over hazards/gaps
-  const dashDir = normalize(
-    tangentCW.x * dirSign + player.nx * (player.grounded ? 0.28 : 0.14),
-    tangentCW.y * dirSign + player.ny * (player.grounded ? 0.28 : 0.14)
-  );
-
-  player.dashDirX = dashDir.x;
-  player.dashDirY = dashDir.y;
-  player.dashTimer = 0.16;
-  player.invulnTimer = Math.max(player.invulnTimer, 0.24);
-  player.dashMaxCooldown = SHARED_DASH_COOLDOWN * run.mods.cooldownMult;
-  player.dashCooldown = player.dashMaxCooldown;
-  player.squashX = 1.45;
-  player.squashY = 0.65;
-
-  sfx.dash();
-  spawnParticles(level, player.x, player.y, 12, '#ffffff', 50, 180, 3, 6, 'diamond');
-
-  if (run.mods.dashExplosion) {
-    triggerRadialBlast(level, player, run, player.x, player.y, 130, 26, '#ff5e7e', 'dash_blast', 0.4);
-  }
-}
-
-/**
- * Character-Unique Tactical Skill (角色专属 CD 战术技能)
- */
-export function triggerTacticalSkill(level: LevelState, player: PlayerState, run: RunState): void {
-  if (player.eaten || player.tacticalCooldown > 0) return;
-
-  const char = getCharacter(run.characterId);
-  player.tacticalMaxCooldown = char.tacticalSkillCooldown * run.mods.cooldownMult;
-  player.tacticalCooldown = player.tacticalMaxCooldown;
-
-  switch (char.tacticalSkillId) {
-    case 'gravity_nova': {
-      sfx.skill('nova');
-      addScreenShake(level, 8, 0.22);
-      triggerRadialBlast(level, player, run, player.x, player.y, 180, 38, '#5cf2ff', 'nova', 0.8);
-      addFloatingText(level, player.x, player.y - 26, '重力震荡!', '#5cf2ff', 1.15);
-      break;
+  // Planet-bound enemies
+  const host = findPlanetById(level, e.planetId);
+  if (!host || !isPlanetSolid(host)) {
+    if (e.kind === 'laser_tower' || e.kind === 'elite_frost_tower') {
+      cancelBeamsFromSource(level, e.id);
     }
-    case 'phantom_slash': {
-      sfx.skill('slash');
-      addScreenShake(level, 7, 0.2);
-      triggerRadialBlast(level, player, run, player.x, player.y, 155, 52, '#ff5e7e', 'slash', 0.3);
-      addFloatingText(level, player.x, player.y - 26, '幻影环斩!', '#ff5e7e', 1.15);
-      break;
-    }
-    case 'chrono_field': {
-      sfx.skill('chrono');
-      level.chronoTimer = 3.6;
-      level.slashes.push({
-        x: player.x,
-        y: player.y,
-        radius: 16,
-        maxRadius: 280,
-        timer: 0.42,
-        duration: 0.42,
-        color: '#ffd166',
-        kind: 'chrono',
-      });
-      addFloatingText(level, player.x, player.y - 28, '时空缓滞!', '#ffd166', 1.2);
-      break;
-    }
-    case 'aegis_overdrive': {
-      sfx.skill('aegis');
-      player.shieldActive = true;
-      player.aegisActive = true;
-      player.shieldTimer = 5.0;
-      spawnParticles(level, player.x, player.y, 14, '#a29bfe', 50, 170, 3, 6, 'diamond');
-      addFloatingText(level, player.x, player.y - 28, '过载护盾!', '#a29bfe', 1.15);
-      break;
-    }
-  }
-}
-
-export function triggerAegisEmp(level: LevelState, player: PlayerState, run: RunState): void {
-  sfx.skill('nova');
-  addScreenShake(level, 7, 0.2);
-  triggerRadialBlast(level, player, run, player.x, player.y, 175, 34, '#a29bfe', 'emp', 1.6);
-  addFloatingText(level, player.x, player.y - 28, 'EMP 震荡!', '#a29bfe', 1.15);
-}
-
-function triggerRadialBlast(
-  level: LevelState,
-  player: PlayerState,
-  run: RunState,
-  x: number,
-  y: number,
-  radius: number,
-  damage: number,
-  color: string,
-  kind: 'nova' | 'slash' | 'emp' | 'dash_blast',
-  stunDur: number
-): void {
-  level.slashes.push({
-    x,
-    y,
-    radius: 14,
-    maxRadius: radius,
-    timer: 0.3,
-    duration: 0.3,
-    color,
-    kind,
-  });
-
-  // Damage enemies
-  for (const e of level.enemies) {
-    if (e.dead) continue;
-    if (Math.hypot(e.x - x, e.y - y) <= radius + e.radius) {
-      applyDamageToEnemy(level, player, run, e.id, damage, stunDur);
-    }
+    e.chargeProgress = 0;
+    return;
   }
 
-  // Damage Boss cores
-  if (level.monster.isBoss && !level.monster.vulnerable) {
-    for (const c of level.monster.cores) {
-      if (c.dead) continue;
-      if (Math.hypot(c.x - x, c.y - y) <= radius + c.radius) {
-        applyDamageToCore(level, player, run, c.id, damage);
+  if (e.kind === 'crawler') {
+    const onSamePlanet =
+      !player.eaten && (player.planetId === e.planetId || player.gravityPlanetId === e.planetId);
+    const surging = onSamePlanet && distPlayer <= 120;
+    e.chargeProgress = surging
+      ? Math.min(1, e.chargeProgress + dt * 4.5)
+      : Math.max(0, e.chargeProgress - dt * 3.5);
+    e.angle += e.dir * e.speed * (surging ? 1.35 : 1) * eDt;
+  } else if (e.kind === 'ice_beetle') {
+    if (e.aiState === 'recover') {
+      e.aiTimer -= dt;
+      if (e.aiTimer <= 0) e.aiState = 'idle';
+    } else {
+      e.angle += e.dir * e.speed * eDt;
+    }
+  } else if (e.kind === 'spitter') {
+    const telegraphWindow = 0.65;
+    if (distPlayer < 500 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= telegraphWindow) {
+        e.chargeProgress = clamp(1 - e.fireTimer / telegraphWindow, 0, 1);
+        e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
+      } else {
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+      }
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        const sx = e.x + e.nx * 10;
+        const sy = e.y + e.ny * 10;
+        const baseAim = Math.atan2(player.y - sy, player.x - sx);
+        e.aimAngle = baseAim;
+        for (const offset of [-0.28, 0, 0.28]) {
+          const a = baseAim + offset;
+          spawnEnemyProjectile(level, {
+            kind: 'spread_orb',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 175,
+            vy: Math.sin(a) * 175,
+            radius: 6.5,
+            damage: 1,
+            life: 2.8,
+            maxLife: 2.8,
+            gravityFactor: 0,
+            homing: 0,
+            color: '#ff9f43',
+            parryable: true,
+          });
+        }
+        sfx.enemySpread();
+        spawnParticles(level, sx, sy, 7, '#ff9f43', 35, 110, 2, 5);
+      }
+    } else {
+      e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
+      e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+    }
+  } else if (e.kind === 'frost_cannon') {
+    const telegraphWindow = 0.62;
+    if (distPlayer < 520 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= telegraphWindow) {
+        e.chargeProgress = clamp(1 - e.fireTimer / telegraphWindow, 0, 1);
+        e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
+      } else {
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+      }
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        const sx = e.x + e.nx * 10;
+        const sy = e.y + e.ny * 10;
+        const baseAim = Math.atan2(player.y - sy, player.x - sx);
+        for (let k = 0; k < 4; k++) {
+          const a = baseAim + (k * Math.PI) / 2;
+          spawnEnemyProjectile(level, {
+            kind: 'frost_shard',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 175,
+            vy: Math.sin(a) * 175,
+            radius: 6.5,
+            damage: 1,
+            life: 2.7,
+            maxLife: 2.7,
+            gravityFactor: 0,
+            homing: 0,
+            color: '#74f2ff',
+            parryable: true,
+            chill: true,
+          });
+        }
+        sfx.enemySpread();
+      }
+    } else {
+      e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+    }
+  } else if (e.kind === 'turret') {
+    const telegraphWindow = 0.7;
+    if (distPlayer < 540 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= telegraphWindow) {
+        e.chargeProgress = clamp(1 - e.fireTimer / telegraphWindow, 0, 1);
+        e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
+      } else {
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+      }
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        const sx = e.x + e.nx * 10;
+        const sy = e.y + e.ny * 10;
+        const aim = normalize(player.x - sx, player.y - sy);
+        e.aimAngle = Math.atan2(aim.y, aim.x);
+        spawnEnemyProjectile(level, {
+          kind: 'missile',
+          x: sx,
+          y: sy,
+          vx: aim.x * 152,
+          vy: aim.y * 152,
+          radius: 7,
+          damage: 1,
+          life: 3.6,
+          maxLife: 3.6,
+          gravityFactor: 0,
+          homing: 1.55,
+          color: '#ff4d6d',
+          parryable: true,
+        });
+        spawnParticles(level, sx, sy, 6, '#ffbe76', 35, 100, 2, 4);
+      }
+    } else {
+      e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
+      e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+    }
+  } else if (e.kind === 'laser_tower') {
+    const activeBeam = level.beams.find((b) => !b.dead && b.sourceId === e.id);
+    if (activeBeam) {
+      e.fireTimer = e.fireInterval;
+      e.aimAngle = activeBeam.angle;
+      e.chargeProgress =
+        activeBeam.phase === 'firing'
+          ? 1
+          : clamp(1 - activeBeam.timer / Math.max(0.01, activeBeam.maxTimer), 0, 1);
+    } else {
+      const telegraphWindow = 0.5;
+      if (distPlayer < 560 && !player.eaten) {
+        e.fireTimer -= eDt;
+        if (e.fireTimer <= telegraphWindow) {
+          e.chargeProgress = clamp(1 - e.fireTimer / telegraphWindow, 0, 1);
+          e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
+        } else {
+          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+        }
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.fireInterval;
+          const sx = e.x + e.nx * 12;
+          const sy = e.y + e.ny * 12;
+          const aim = Math.atan2(player.y - sy, player.x - sx);
+          e.aimAngle = aim;
+          level.beams.push({
+            id: nextCombatId(),
+            sourceId: e.id,
+            x: sx,
+            y: sy,
+            angle: aim,
+            sweepSpeed: 0,
+            length: 580,
+            actualLength: 580,
+            width: 14,
+            phase: 'telegraph',
+            timer: 0.95,
+            maxTimer: 0.95,
+            color: '#ff4d6d',
+            dead: false,
+          });
+        }
+      } else {
+        e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
       }
     }
+  } else if (e.kind === 'bomber') {
+    const telegraphWindow = 0.65;
+    if (distPlayer < 540 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= telegraphWindow) {
+        e.chargeProgress = clamp(1 - e.fireTimer / telegraphWindow, 0, 1);
+        e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
+      } else {
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+      }
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        const sx = e.x + e.nx * 14;
+        const sy = e.y + e.ny * 14;
+        const toPlayer = normalize(player.x - sx, player.y - sy);
+        const outDot = toPlayer.x * e.nx + toPlayer.y * e.ny;
+        const lift = outDot < 0.15 ? 0.55 - outDot : 0.42;
+        const lobDir = normalize(toPlayer.x + e.nx * lift, toPlayer.y + e.ny * lift);
+        e.aimAngle = Math.atan2(lobDir.y, lobDir.x);
+        spawnEnemyProjectile(level, {
+          kind: 'mortar',
+          x: sx,
+          y: sy,
+          vx: lobDir.x * 235,
+          vy: lobDir.y * 235,
+          radius: 8,
+          damage: 1,
+          life: 2.6,
+          maxLife: 2.6,
+          gravityFactor: 0.72,
+          homing: 0,
+          color: '#ffbe76',
+          parryable: true,
+        });
+        spawnParticles(level, sx, sy, 6, '#ffbe76', 35, 110, 2, 5);
+      }
+    } else {
+      e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
+      e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+    }
+  } else if (e.kind === 'spark_bug') {
+    if (e.aiState === 'dash') {
+      e.x += e.vx * eDt;
+      e.y += e.vy * eDt;
+      e.aiTimer -= eDt;
+      if (e.aiTimer <= 0 || (!player.eaten && Math.hypot(player.x - e.x, player.y - e.y) < 36)) {
+        e.dead = true;
+        detonateMortar(level, player, run, e.x, e.y, onAegisPop, onShieldBreak);
+      }
+      return; // Skip planet re-projection while flying in self-destruct lunge!
+    } else if (e.aiState === 'charge') {
+      e.aiTimer -= eDt;
+      e.chargeProgress = clamp(1 - e.aiTimer / 0.7, 0, 1);
+      if (e.aiTimer <= 0) {
+        e.aiState = 'dash';
+        e.aiTimer = 0.65;
+        const dir = normalize(player.x - e.x, player.y - e.y);
+        e.vx = dir.x * 340;
+        e.vy = dir.y * 340;
+        sfx.shoot('heavy');
+      }
+    } else {
+      e.angle += e.dir * e.speed * eDt;
+      e.chargeProgress = 0;
+      if (!player.eaten && distPlayer < 175) {
+        e.aiState = 'charge';
+        e.aiTimer = 0.7;
+      }
+    }
+  } else if (e.kind === 'phase_worm') {
+    e.angle += e.dir * e.speed * eDt;
+    e.fireTimer -= eDt;
+    if (e.aiState === 'phased') {
+      e.aiTimer -= eDt;
+      if (e.aiTimer <= 0) {
+        e.aiState = 'idle';
+        // Burst 4-way orbs on unphasing!
+        const sx = e.x + e.nx * 10;
+        const sy = e.y + e.ny * 10;
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2 + level.timeElapsed;
+          spawnEnemyProjectile(level, {
+            kind: 'spread_orb',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 165,
+            vy: Math.sin(a) * 165,
+            radius: 6.5,
+            damage: 1,
+            life: 2.5,
+            maxLife: 2.5,
+            gravityFactor: 0,
+            homing: 0,
+            color: '#c77dff',
+            parryable: true,
+          });
+        }
+        sfx.enemySpread();
+      }
+    } else if (e.fireTimer <= 0 && distPlayer < 520 && !player.eaten) {
+      e.fireTimer = e.fireInterval;
+      e.aiState = 'phased';
+      e.aiTimer = 1.35;
+      spawnParticles(level, e.x, e.y, 8, '#c77dff', 30, 110, 2, 5, 'diamond');
+    }
+  } else if (e.kind === 'shadow_blink') {
+    e.angle += e.dir * e.speed * 0.7 * eDt;
+    if (e.aiTimer > 0) e.aiTimer = Math.max(0, e.aiTimer - dt);
+    if (distPlayer < 520 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= 0.55) {
+        e.chargeProgress = clamp(1 - e.fireTimer / 0.55, 0, 1);
+      }
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        const sx = e.x + e.nx * 10;
+        const sy = e.y + e.ny * 10;
+        const baseAim = Math.atan2(player.y - sy, player.x - sx);
+        for (const offset of [-0.18, 0.18]) {
+          const a = baseAim + offset;
+          spawnEnemyProjectile(level, {
+            kind: 'spread_orb',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 200,
+            vy: Math.sin(a) * 200,
+            radius: 6,
+            damage: 1,
+            life: 2.5,
+            maxLife: 2.5,
+            gravityFactor: 0,
+            homing: 0,
+            color: '#ff3ea5',
+            parryable: true,
+          });
+        }
+        sfx.enemySpread();
+        if (e.aiTimer <= 0) {
+          e.aiTimer = 2.6;
+          e.angle += Math.PI;
+        }
+      }
+    }
+  } else if (e.kind === 'elite_slime') {
+    e.angle += e.dir * e.speed * eDt;
+    if (distPlayer < 560 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= 0.6) e.chargeProgress = clamp(1 - e.fireTimer / 0.6, 0, 1);
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        const sx = e.x + e.nx * 14;
+        const sy = e.y + e.ny * 14;
+        const baseA = Math.atan2(e.ny, e.nx);
+        for (let i = 0; i < 6; i++) {
+          const spread = (i - 2.5) * 0.42;
+          const a = baseA + spread;
+          spawnEnemyProjectile(level, {
+            kind: 'spread_orb',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 200,
+            vy: Math.sin(a) * 200,
+            radius: 7,
+            damage: 1,
+            life: 2.6,
+            maxLife: 2.6,
+            gravityFactor: 0.65,
+            homing: 0,
+            color: '#38ef7d',
+            parryable: true,
+          });
+        }
+        sfx.enemySpread();
+        spawnParticles(level, sx, sy, 10, '#38ef7d', 45, 145, 3, 6);
+      }
+    }
+  } else if (e.kind === 'elite_frost_tower') {
+    const activeBeam = level.beams.find((b) => !b.dead && b.sourceId === e.id);
+    if (activeBeam) {
+      e.fireTimer = e.fireInterval;
+      e.chargeProgress = activeBeam.phase === 'firing' ? 1 : 0.7;
+    } else if (distPlayer < 600 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= 0.6) e.chargeProgress = clamp(1 - e.fireTimer / 0.6, 0, 1);
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        const baseAim = Math.atan2(player.y - e.y, player.x - e.x) + 0.5;
+        for (const offset of [0, Math.PI]) {
+          level.beams.push({
+            id: nextCombatId(),
+            sourceId: e.id,
+            x: e.x + e.nx * 12,
+            y: e.y + e.ny * 12,
+            angle: baseAim + offset,
+            sweepSpeed: 0.85,
+            length: 560,
+            actualLength: 560,
+            width: 15,
+            phase: 'telegraph',
+            timer: 1.0,
+            maxTimer: 1.0,
+            color: '#74f2ff',
+            dead: false,
+          });
+        }
+      }
+    }
+  } else if (e.kind === 'elite_shield_captain') {
+    if (e.aiState === 'recover') {
+      e.aiTimer -= dt;
+      e.chargeProgress = 0;
+      if (e.aiTimer <= 0) e.aiState = 'idle';
+    } else if (e.aiState === 'dash') {
+      e.angle += e.dir * e.speed * 2.5 * eDt;
+      e.aiTimer -= eDt;
+      if (e.aiTimer <= 0) {
+        e.aiState = 'recover';
+        e.aiTimer = 1.9;
+      }
+    } else {
+      e.angle += e.dir * e.speed * eDt;
+      if (distPlayer < 520 && !player.eaten) {
+        e.fireTimer -= eDt;
+        if (e.fireTimer <= 0.65) e.chargeProgress = clamp(1 - e.fireTimer / 0.65, 0, 1);
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.fireInterval;
+          e.chargeProgress = 0;
+          spawnSurfaceWaves(level, e.planetId, e.angle, 1, 1.45, '#74f2ff', false, 2.3);
+          e.aiState = 'dash';
+          e.aiTimer = 0.7;
+          sfx.shoot('heavy');
+        }
+      }
+    }
+  } else if (e.kind === 'elite_roller_mech') {
+    if (e.aiState === 'rolling') {
+      e.angle += e.dir * e.speed * 3.1 * eDt;
+      e.aiTimer -= eDt;
+      if (Math.random() < eDt * 18) {
+        spawnParticles(level, e.x, e.y, 1, '#ff6348', 40, 120, 2, 5);
+      }
+      if (e.aiTimer <= 0) {
+        e.aiState = 'recover';
+        e.aiTimer = 2.0;
+        addFloatingText(level, e.x, e.y - 24, '过热露核!', '#ffd166', 0.95);
+      }
+    } else if (e.aiState === 'recover') {
+      e.aiTimer -= dt;
+      if (e.aiTimer <= 0) e.aiState = 'idle';
+    } else {
+      e.angle += e.dir * e.speed * eDt;
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= 0.6) e.chargeProgress = clamp(1 - e.fireTimer / 0.6, 0, 1);
+      if (e.fireTimer <= 0 && !player.eaten) {
+        e.fireTimer = e.fireInterval;
+        e.chargeProgress = 0;
+        e.aiState = 'rolling';
+        e.aiTimer = 2.2;
+        sfx.shoot('heavy');
+      }
+    }
+  } else if (e.kind === 'elite_twin_oracle') {
+    e.angle += e.dir * e.speed * eDt;
+    // Check paired twin for deadly oracle laser link!
+    if (e.pairId > 0) {
+      const twin = level.enemies.find(
+        (other) => !other.dead && other.id !== e.id && other.pairId === e.pairId
+      );
+      if (twin && e.id < twin.id) {
+        const pulseOn = Math.sin(level.timeElapsed * 2.1) > 0.15;
+        if (pulseOn) {
+          level.tethers.push({
+            x1: e.x,
+            y1: e.y,
+            x2: twin.x,
+            y2: twin.y,
+            color: '#ff3ea5',
+            width: 8,
+            kind: 'oracle',
+          });
+          if (!player.eaten && pointToSegmentDist(player.x, player.y, e.x, e.y, twin.x, twin.y) < player.radius + 5) {
+            damagePlayer(level, player, run, (e.x + twin.x) * 0.5, (e.y + twin.y) * 0.5, 1, onAegisPop, onShieldBreak);
+          }
+        }
+      }
+    }
+    if (distPlayer < 560 && !player.eaten) {
+      e.fireTimer -= eDt;
+      if (e.fireTimer <= 0) {
+        e.fireTimer = e.fireInterval;
+        const aim = normalize(player.x - e.x, player.y - e.y);
+        spawnEnemyProjectile(level, {
+          kind: 'spread_orb',
+          x: e.x + e.nx * 10,
+          y: e.y + e.ny * 10,
+          vx: aim.x * 195,
+          vy: aim.y * 195,
+          radius: 7,
+          damage: 1,
+          life: 2.8,
+          maxLife: 2.8,
+          gravityFactor: 0,
+          homing: 0,
+          color: '#ff3ea5',
+          parryable: true,
+        });
+        sfx.enemySpread();
+      }
+    }
+  } else {
+    e.chargeProgress = 0;
   }
 
-  // Destroy all enemy projectiles (missile, boss_orb, spread_orb, mortar) inside blast!
-  for (const p of level.projectiles) {
-    if (p.dead || p.fromPlayer) continue;
-    if (Math.hypot(p.x - x, p.y - y) <= radius + p.radius) {
-      p.dead = true;
-      spawnParticles(level, p.x, p.y, 7, color, 40, 150, 2, 5, 'diamond');
+  // Re-project planet-bound enemies onto host planet surface
+  const pt = pointOnPlanetAtAngle(host, e.angle, e.radius - 1);
+  e.x = pt.x;
+  e.y = pt.y;
+  e.nx = pt.nx;
+  e.ny = pt.ny;
+}
+
+function fireBossPattern(level: LevelState, player: PlayerState): void {
+  const m = level.monster;
+  const monsterPlanet = findPlanetById(level, m.planetId);
+  if (!monsterPlanet) return;
+
+  const isP2 = m.bossPhase === 2;
+  const pattern = ((m.bossPatternIndex % 3) + 3) % 3;
+  const aimToPlayer = Math.atan2(player.y - monsterPlanet.y, player.x - monsterPlanet.x);
+  const spawnR = planetOuterRadius(monsterPlanet) + 20;
+  const bossId = m.bossId ?? 'glutton_prime';
+
+  if (bossId === 'glutton_prime') {
+    if (pattern === 0) {
+      // Spiral candy volley (P2: double counter-rotating spiral!)
+      const orbCount = isP2 ? 8 : 6;
+      for (let i = 0; i < orbCount; i++) {
+        const oa = m.bossPhaseAngle + (i / orbCount) * Math.PI * 2;
+        spawnEnemyProjectile(level, {
+          kind: 'boss_orb',
+          x: monsterPlanet.x + Math.cos(oa) * spawnR,
+          y: monsterPlanet.y + Math.sin(oa) * spawnR,
+          vx: Math.cos(oa) * (isP2 ? 168 : 148),
+          vy: Math.sin(oa) * (isP2 ? 168 : 148),
+          radius: 8,
+          damage: 1,
+          life: 3.6,
+          maxLife: 3.6,
+          gravityFactor: 0,
+          homing: 0,
+          color: '#ff6b81',
+          parryable: true,
+        });
+      }
+      if (isP2 && level.enemies.filter((e) => !e.dead).length < 4) {
+        const outer = level.planets.find((p) => p.id !== m.planetId && isPlanetSolid(p));
+        if (outer) {
+          spawnMiniSlimeForBoss(level, outer.id, Math.random() * Math.PI * 2);
+          spawnMiniSlimeForBoss(level, outer.id, Math.random() * Math.PI * 2);
+        }
+      }
+      m.bossFireTimer = isP2 ? 1.85 : 2.4;
+    } else if (pattern === 1) {
+      // 5-orb (P2: 7-orb) aimed fan
+      const fanCount = isP2 ? 7 : 5;
+      for (let i = 0; i < fanCount; i++) {
+        const offset = ((i - (fanCount - 1) / 2) / ((fanCount - 1) / 2)) * 0.58;
+        const oa = aimToPlayer + offset;
+        spawnEnemyProjectile(level, {
+          kind: 'spread_orb',
+          x: monsterPlanet.x + Math.cos(oa) * spawnR,
+          y: monsterPlanet.y + Math.sin(oa) * spawnR,
+          vx: Math.cos(oa) * 190,
+          vy: Math.sin(oa) * 190,
+          radius: 7,
+          damage: 1,
+          life: 3.2,
+          maxLife: 3.2,
+          gravityFactor: 0,
+          homing: 0,
+          color: '#ff9f43',
+          parryable: true,
+        });
+      }
+      sfx.enemySpread();
+      m.bossFireTimer = isP2 ? 1.8 : 2.35;
+    } else {
+      // Twin Telegraphed V-Beams
+      for (const offset of [-0.36, 0.36]) {
+        level.beams.push({
+          id: nextCombatId(),
+          sourceId: -1,
+          x: monsterPlanet.x,
+          y: monsterPlanet.y,
+          angle: aimToPlayer + offset,
+          sweepSpeed: 0,
+          length: 620,
+          actualLength: 620,
+          width: 16,
+          phase: 'telegraph',
+          timer: 1.0,
+          maxTimer: 1.0,
+          color: '#ff4d6d',
+          dead: false,
+        });
+      }
+      m.bossFireTimer = isP2 ? 2.2 : 2.85;
+    }
+  } else if (bossId === 'frost_whale') {
+    if (pattern === 0) {
+      // Expanding planet surface ice waves on nearby planets + central planet
+      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, 1, 1.8, '#74f2ff', false, 2.4);
+      for (const p of level.planets) {
+        if (p.id !== monsterPlanet.id && isPlanetSolid(p)) {
+          if (isP2) p.frozenOverlayTimer = 4.5;
+          spawnSurfaceWaves(level, p.id, Math.atan2(player.y - p.y, player.x - p.x) + Math.PI, 1, 1.2, '#74f2ff', false, 2.0);
+        }
+      }
+      sfx.shoot('heavy');
+      m.bossFireTimer = isP2 ? 1.8 : 2.3;
+    } else if (pattern === 1) {
+      // Rotating Cross (P1: 4 beams) / Hex Wheel (P2: 6 beams)
+      const beamCount = isP2 ? 6 : 4;
+      for (let i = 0; i < beamCount; i++) {
+        level.beams.push({
+          id: nextCombatId(),
+          sourceId: -1,
+          x: monsterPlanet.x,
+          y: monsterPlanet.y,
+          angle: m.bossPhaseAngle + (i / beamCount) * Math.PI * 2,
+          sweepSpeed: isP2 ? 0.55 : 0.42,
+          length: 620,
+          actualLength: 620,
+          width: 15,
+          phase: 'telegraph',
+          timer: 1.05,
+          maxTimer: 1.05,
+          color: '#74f2ff',
+          dead: false,
+        });
+      }
+      m.bossFireTimer = isP2 ? 2.5 : 3.0;
+    } else {
+      // Homing frost shard salvo
+      const count = isP2 ? 7 : 5;
+      for (let i = 0; i < count; i++) {
+        const offset = (i - (count - 1) / 2) * 0.24;
+        const oa = aimToPlayer + offset;
+        spawnEnemyProjectile(level, {
+          kind: 'frost_shard',
+          x: monsterPlanet.x + Math.cos(oa) * spawnR,
+          y: monsterPlanet.y + Math.sin(oa) * spawnR,
+          vx: Math.cos(oa) * 185,
+          vy: Math.sin(oa) * 185,
+          radius: 7,
+          damage: 1,
+          life: 3.3,
+          maxLife: 3.3,
+          gravityFactor: 0,
+          homing: 0.75,
+          color: '#74f2ff',
+          parryable: true,
+          chill: true,
+        });
+      }
+      sfx.enemySpread();
+      m.bossFireTimer = isP2 ? 1.75 : 2.35;
+    }
+  } else if (bossId === 'forge_tyrant') {
+    if (pattern === 0) {
+      // 6-missile rain (P2: 8 missiles!)
+      const count = isP2 ? 8 : 6;
+      for (let i = 0; i < count; i++) {
+        const oa = m.bossPhaseAngle + (i / count) * Math.PI * 2;
+        spawnEnemyProjectile(level, {
+          kind: 'missile',
+          x: monsterPlanet.x + Math.cos(oa) * spawnR,
+          y: monsterPlanet.y + Math.sin(oa) * spawnR,
+          vx: Math.cos(oa) * 155,
+          vy: Math.sin(oa) * 155,
+          radius: 7.5,
+          damage: 1,
+          life: 3.8,
+          maxLife: 3.8,
+          gravityFactor: 0,
+          homing: 1.45,
+          color: '#ff6348',
+          parryable: true,
+        });
+      }
+      if (isP2 && level.enemies.filter((e) => !e.dead && e.kind === 'repair_bee').length < 1) {
+        spawnRepairBeeForBoss(level, monsterPlanet.x + 150, monsterPlanet.y - 120);
+      }
+      sfx.enemySpread();
+      m.bossFireTimer = isP2 ? 2.1 : 2.6;
+    } else if (pattern === 1) {
+      // Flaming gear shots + surface waves
+      const count = isP2 ? 8 : 6;
+      for (let i = 0; i < count; i++) {
+        const oa = aimToPlayer + (i - (count - 1) / 2) * 0.25;
+        spawnEnemyProjectile(level, {
+          kind: 'gear_shot',
+          x: monsterPlanet.x + Math.cos(oa) * spawnR,
+          y: monsterPlanet.y + Math.sin(oa) * spawnR,
+          vx: Math.cos(oa) * 205,
+          vy: Math.sin(oa) * 205,
+          radius: 8,
+          damage: 1,
+          life: 3.0,
+          maxLife: 3.0,
+          gravityFactor: 0.45,
+          homing: 0,
+          color: '#ffd166',
+          parryable: true,
+        });
+      }
+      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, 1, 1.8, '#ff9f43', false, 2.7);
+      sfx.shoot('heavy');
+      m.bossFireTimer = isP2 ? 1.85 : 2.35;
+    } else {
+      // Heavy Forge Laser(s) — P2 fires twin sweeping beams!
+      const offsets = isP2 ? [-0.4, 0.4] : [0];
+      for (const offset of offsets) {
+        level.beams.push({
+          id: nextCombatId(),
+          sourceId: -1,
+          x: monsterPlanet.x,
+          y: monsterPlanet.y,
+          angle: aimToPlayer + offset,
+          sweepSpeed: isP2 ? 0.55 : 0,
+          length: 660,
+          actualLength: 660,
+          width: 22,
+          phase: 'telegraph',
+          timer: 1.05,
+          maxTimer: 1.05,
+          color: '#ff9f43',
+          dead: false,
+        });
+      }
+      m.bossFireTimer = isP2 ? 2.3 : 2.8;
+    }
+  } else {
+    // Sector 4 True Boss: Void God
+    if (pattern === 0) {
+      // Launch an enemy Void Black Hole that pulls & pops!
+      const dir = normalize(player.x - monsterPlanet.x, player.y - monsterPlanet.y);
+      level.blackHoles.push({
+        id: nextCombatId(),
+        fromPlayer: false,
+        x: monsterPlanet.x + dir.x * spawnR,
+        y: monsterPlanet.y + dir.y * spawnR,
+        vx: dir.x * 115,
+        vy: dir.y * 115,
+        radius: 22,
+        pullRadius: 185,
+        timer: 2.2,
+        maxTimer: 2.2,
+        damage: 1,
+        overloaded: false,
+        dead: false,
+      });
+      if (isP2) {
+        m.bossTideSign = m.bossTideSign === 0 ? 1 : -m.bossTideSign;
+      }
+      sfx.shoot('blackhole');
+      m.bossFireTimer = isP2 ? 1.9 : 2.4;
+    } else if (pattern === 1) {
+      // Beat-timed telegraphed Void Laser Grid (with safe lanes!)
+      const count = isP2 ? 5 : 4;
+      for (let i = 0; i < count; i++) {
+        level.beams.push({
+          id: nextCombatId(),
+          sourceId: -1,
+          x: monsterPlanet.x,
+          y: monsterPlanet.y,
+          angle: aimToPlayer + (i / count) * Math.PI * 2 + 0.32,
+          sweepSpeed: isP2 ? 0.35 * (m.bossTideSign || 1) : 0,
+          length: 680,
+          actualLength: 680,
+          width: 15,
+          phase: 'telegraph',
+          timer: 1.05,
+          maxTimer: 1.05,
+          color: '#ff3ea5',
+          dead: false,
+        });
+      }
+      m.bossFireTimer = isP2 ? 2.15 : 2.75;
+    } else {
+      // Void Chorus: alternating orbs & missiles
+      const orbCount = isP2 ? 10 : 8;
+      for (let i = 0; i < orbCount; i++) {
+        const oa = m.bossPhaseAngle + (i / orbCount) * Math.PI * 2;
+        spawnEnemyProjectile(level, {
+          kind: i % 3 === 0 ? 'missile' : 'boss_orb',
+          x: monsterPlanet.x + Math.cos(oa) * spawnR,
+          y: monsterPlanet.y + Math.sin(oa) * spawnR,
+          vx: Math.cos(oa) * 165,
+          vy: Math.sin(oa) * 165,
+          radius: 7.5,
+          damage: 1,
+          life: 3.6,
+          maxLife: 3.6,
+          gravityFactor: 0,
+          homing: i % 3 === 0 ? 1.35 : 0,
+          color: i % 3 === 0 ? '#c77dff' : '#ff3ea5',
+          parryable: true,
+        });
+      }
+      sfx.enemySpread();
+      m.bossFireTimer = isP2 ? 1.8 : 2.35;
     }
   }
+
+  m.bossPatternIndex = (pattern + 1) % 3;
+  m.bossTelegraph = 0;
 }
 
 export function updateCombatAndWorld(
@@ -604,268 +1451,129 @@ export function updateCombatAndWorld(
   worldScale: number
 ): void {
   const onAegisPop = () => triggerAegisEmp(level, player, run);
+  const onShieldBreak = () => triggerChronoFold(level, player, run);
 
-  // Update lock-on target
+  // ===== 1. HP / SHIELD / MP RESOURCE LOOP =====
+  if (level.mpFlashTimer > 0) {
+    level.mpFlashTimer = Math.max(0, level.mpFlashTimer - dt);
+  }
+
+  // Shield auto-regen (damagePlayer in physics.ts already sets Volt/Frost-Mint delay)
+  if (run.shieldRegenDelay > 0) {
+    run.shieldRegenDelay = Math.max(0, run.shieldRegenDelay - dt);
+  }
+  if (run.shieldRegenDelay <= 0 && run.shield < run.maxShield && !player.eaten) {
+    run.shieldRegenAccum += dt;
+    const regenInterval = 0.65 / Math.max(0.25, run.mods.shieldRegenSpeedMult);
+    if (run.shieldRegenAccum >= regenInterval) {
+      run.shieldRegenAccum -= regenInterval;
+      run.shield = Math.min(run.maxShield, run.shield + 1);
+      sfx.shieldRegen();
+      spawnParticles(level, player.x, player.y, 6, '#74f2ff', 30, 95, 2, 4, 'diamond');
+      if (run.characterId === 'volt') {
+        player.voltChargeBonus = true;
+        addFloatingText(level, player.x, player.y - 24, '静电蓄能!', '#a29bfe', 0.9);
+      }
+    }
+  } else if (run.shield >= run.maxShield) {
+    run.shieldRegenAccum = 0;
+  }
+
+  // MP natural regen (Flare passive 5 MP/s + relic mpRegenBonus)
+  const mpRegenRate = (run.characterId === 'flare' ? 5 : 0) + run.mods.mpRegenBonus;
+  if (mpRegenRate > 0 && run.mp < run.maxMp && !player.eaten) {
+    run.mp = Math.min(run.maxMp, run.mp + mpRegenRate * dt);
+  }
+
+  // ===== 2. CHARACTER PASSIVES & PLAYER SUMMONS =====
+  updateCharacterPassives(level, player, run, dt);
   level.lockTarget = findLockTarget(level, player, run);
+  updatePlayerSummons(level, player, run, dt);
 
-  // ===== UPDATE ENEMIES =====
+  // Clear non-player tethers (preserve player magnet/plasma tethers from fireWeapon!)
+  for (let i = level.tethers.length - 1; i >= 0; i--) {
+    const k = level.tethers[i].kind;
+    if (k === 'repair' || k === 'oracle') {
+      level.tethers.splice(i, 1);
+    }
+  }
+
+  // ===== 3. UPDATE ENEMIES =====
   for (const e of level.enemies) {
     if (e.dead) continue;
-    const host = findPlanetById(level, e.planetId);
-    if (!host || host.crumbleState === 'collapsed') {
-      if (e.kind === 'laser_tower') {
-        cancelBeamsFromSource(level, e.id);
-      }
-      e.chargeProgress = 0;
-      continue;
-    }
 
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+    if (e.vulnTimer > 0) e.vulnTimer = Math.max(0, e.vulnTimer - dt);
+    if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+
+    // Burn DoT (from ember_burn mod, spicy seasoning, or flamethrower)
+    if (e.burnTimer > 0) {
+      e.burnTimer = Math.max(0, e.burnTimer - dt);
+      const burnTick = e.burnDps * dt;
+      e.hp -= burnTick;
+      if (Math.random() < dt * 9) {
+        spawnParticles(level, e.x, e.y, 1, '#ff6348', 20, 70, 2, 4);
+      }
+      if (e.hp <= 0) {
+        // Trigger clean death handling & drops via applyDamageToEnemy
+        e.hp = 1;
+        applyDamageToEnemy(level, player, run, e.id, 1, { ignoreShield: true });
+        continue;
+      }
+    }
+
     if (e.stunTimer > 0) {
       e.stunTimer = Math.max(0, e.stunTimer - dt);
       e.chargeProgress = 0;
-      if (e.kind === 'laser_tower') {
+      if (e.kind === 'laser_tower' || e.kind === 'elite_frost_tower') {
         cancelBeamsFromSource(level, e.id);
       }
-    } else if (e.kind === 'crawler') {
-      const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
-      const onSamePlanet =
-        !player.eaten && (player.planetId === e.planetId || player.gravityPlanetId === e.planetId);
-      const surging = onSamePlanet && distPlayer <= 115;
-      if (surging) {
-        e.chargeProgress = Math.min(1, e.chargeProgress + dt * 4.5);
-      } else {
-        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 3.5);
-      }
-      const speedMult = surging ? 1.35 : 1;
-      e.angle += e.dir * e.speed * speedMult * dt * worldScale;
-    } else if (e.kind === 'turret') {
-      const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
-      const telegraphWindow = 0.7;
-      if (distPlayer < 520 && !player.eaten) {
-        e.fireTimer -= dt * worldScale;
-        if (e.fireTimer <= telegraphWindow) {
-          e.chargeProgress = Math.min(1, Math.max(0, 1 - e.fireTimer / telegraphWindow));
-          e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
-        } else {
-          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
+      // Still keep planet-bound stunned enemy pinned to moving/rotating planet
+      if (e.planetId >= 0) {
+        const host = findPlanetById(level, e.planetId);
+        if (host && isPlanetSolid(host)) {
+          const pt = pointOnPlanetAtAngle(host, e.angle, e.radius - 1);
+          e.x = pt.x;
+          e.y = pt.y;
+          e.nx = pt.nx;
+          e.ny = pt.ny;
         }
-        if (e.fireTimer <= 0) {
-          e.fireTimer = e.fireInterval;
-          e.chargeProgress = 0;
-          const sx = e.x + e.nx * 10;
-          const sy = e.y + e.ny * 10;
-          const aim = normalize(player.x - sx, player.y - sy);
-          e.aimAngle = Math.atan2(aim.y, aim.x);
-          level.projectiles.push({
-            id: ++projIdSeq,
-            fromPlayer: false,
-            kind: 'missile',
-            x: sx,
-            y: sy,
-            vx: aim.x * 152,
-            vy: aim.y * 152,
-            radius: 7,
-            damage: 1,
-            life: 3.6,
-            maxLife: 3.6,
-            gravityFactor: 0,
-            homing: 1.55,
-            pierce: 0,
-            hitIds: new Set<number>(),
-            spin: 0,
-            color: '#ff4d6d',
-            trail: [],
-            dead: false,
-          });
-          spawnParticles(level, sx, sy, 6, '#ffbe76', 35, 100, 2, 4);
-        }
-      } else {
-        e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
-        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
-      }
-    } else if (e.kind === 'spitter') {
-      const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
-      const telegraphWindow = 0.65;
-      if (distPlayer < 490 && !player.eaten) {
-        e.fireTimer -= dt * worldScale;
-        if (e.fireTimer <= telegraphWindow) {
-          e.chargeProgress = Math.min(1, Math.max(0, 1 - e.fireTimer / telegraphWindow));
-          e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
-        } else {
-          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
-        }
-        if (e.fireTimer <= 0) {
-          e.fireTimer = e.fireInterval;
-          e.chargeProgress = 0;
-          const sx = e.x + e.nx * 10;
-          const sy = e.y + e.ny * 10;
-          const baseAim = Math.atan2(player.y - sy, player.x - sx);
-          e.aimAngle = baseAim;
-          for (const offset of [-0.28, 0, 0.28]) {
-            const a = baseAim + offset;
-            level.projectiles.push({
-              id: ++projIdSeq,
-              fromPlayer: false,
-              kind: 'spread_orb',
-              x: sx,
-              y: sy,
-              vx: Math.cos(a) * 175,
-              vy: Math.sin(a) * 175,
-              radius: 6.5,
-              damage: 1,
-              life: 2.8,
-              maxLife: 2.8,
-              gravityFactor: 0,
-              homing: 0,
-              pierce: 0,
-              hitIds: new Set<number>(),
-              spin: 0,
-              color: '#ff9f43',
-              trail: [],
-              dead: false,
-            });
-          }
-          sfx.enemySpread();
-          spawnParticles(level, sx, sy, 7, '#ff9f43', 35, 110, 2, 5);
-        }
-      } else {
-        e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
-        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
-      }
-    } else if (e.kind === 'laser_tower') {
-      const activeBeam = level.beams.find((b) => !b.dead && b.sourceId === e.id);
-      if (activeBeam) {
-        // Pause fireTimer cleanly while this tower's beam is telegraphing or firing
-        e.fireTimer = e.fireInterval;
-        e.aimAngle = activeBeam.angle;
-        e.chargeProgress =
-          activeBeam.phase === 'firing'
-            ? 1
-            : Math.min(1, Math.max(0, 1 - activeBeam.timer / Math.max(0.01, activeBeam.maxTimer)));
-      } else {
-        const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
-        const telegraphWindow = 0.5;
-        if (distPlayer < 540 && !player.eaten) {
-          e.fireTimer -= dt * worldScale;
-          if (e.fireTimer <= telegraphWindow) {
-            e.chargeProgress = Math.min(1, Math.max(0, 1 - e.fireTimer / telegraphWindow));
-            e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
-          } else {
-            e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
-          }
-          if (e.fireTimer <= 0) {
-            e.fireTimer = e.fireInterval;
-            const sx = e.x + e.nx * 12;
-            const sy = e.y + e.ny * 12;
-            const aim = Math.atan2(player.y - sy, player.x - sx);
-            e.aimAngle = aim;
-            level.beams.push({
-              id: ++projIdSeq,
-              sourceId: e.id,
-              x: sx,
-              y: sy,
-              angle: aim,
-              length: 560,
-              width: 14,
-              phase: 'telegraph',
-              timer: 0.95,
-              maxTimer: 0.95,
-              color: '#ff4d6d',
-              dead: false,
-            });
-          }
-        } else {
-          e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
-          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
-        }
-      }
-    } else if (e.kind === 'bomber') {
-      const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
-      const telegraphWindow = 0.65;
-      if (distPlayer < 520 && !player.eaten) {
-        e.fireTimer -= dt * worldScale;
-        if (e.fireTimer <= telegraphWindow) {
-          e.chargeProgress = Math.min(1, Math.max(0, 1 - e.fireTimer / telegraphWindow));
-          e.aimAngle = Math.atan2(player.y - e.y, player.x - e.x);
-        } else {
-          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
-        }
-        if (e.fireTimer <= 0) {
-          e.fireTimer = e.fireInterval;
-          e.chargeProgress = 0;
-          const sx = e.x + e.nx * 14;
-          const sy = e.y + e.ny * 14;
-          const toPlayer = normalize(player.x - sx, player.y - sy);
-          const outDot = toPlayer.x * e.nx + toPlayer.y * e.ny;
-          const lift = outDot < 0.15 ? 0.55 - outDot : 0.42;
-          const lobDir = normalize(toPlayer.x + e.nx * lift, toPlayer.y + e.ny * lift);
-          e.aimAngle = Math.atan2(lobDir.y, lobDir.x);
-          level.projectiles.push({
-            id: ++projIdSeq,
-            fromPlayer: false,
-            kind: 'mortar',
-            x: sx,
-            y: sy,
-            vx: lobDir.x * 235,
-            vy: lobDir.y * 235,
-            radius: 8,
-            damage: 1,
-            life: 2.6,
-            maxLife: 2.6,
-            gravityFactor: 0.72,
-            homing: 0,
-            pierce: 0,
-            hitIds: new Set<number>(),
-            spin: 0,
-            color: '#ffbe76',
-            trail: [],
-            dead: false,
-          });
-          spawnParticles(level, sx, sy, 6, '#ffbe76', 35, 110, 2, 5);
-        }
-      } else {
-        e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
-        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
       }
     } else {
-      e.chargeProgress = 0;
+      const slowScale = e.slowTimer > 0 ? 0.55 : 1;
+      updateEnemyAI(e, level, player, run, dt, dt * worldScale * slowScale, onAegisPop, onShieldBreak);
     }
 
-    const pt = pointOnPlanetAtAngle(host, e.angle, e.radius - 1);
-    e.x = pt.x;
-    e.y = pt.y;
-    e.nx = pt.nx;
-    e.ny = pt.ny;
+    if (e.dead) continue;
 
-    // Contact damage with player (crystals don't hurt)
-    if (e.kind !== 'crystal' && !player.eaten) {
+    // Contact damage with player (crystals & phased enemies don't hurt)
+    if (e.kind !== 'crystal' && e.aiState !== 'phased' && !player.eaten) {
       const dist = Math.hypot(player.x - e.x, player.y - e.y);
       if (dist < player.radius + e.radius - 3) {
-        damagePlayer(level, player, run, e.x, e.y, onAegisPop);
+        damagePlayer(level, player, run, e.x, e.y, 1, onAegisPop, onShieldBreak);
       }
     }
   }
 
-  // ===== UPDATE SPIKES =====
+  // ===== 4. UPDATE SPIKES =====
   if (!player.eaten) {
     for (const s of level.spikes) {
       if (s.dead) continue;
       const host = findPlanetById(level, s.planetId);
-      if (!host || host.crumbleState === 'collapsed') continue;
+      if (!host || !isPlanetSolid(host)) continue;
 
       for (let i = 0; i < s.count; i++) {
         const offset = (i - (s.count - 1) / 2) * (s.widthAngle / Math.max(1, s.count - 1));
         const pt = pointOnPlanetAtAngle(host, s.angle + offset, 9);
         if (Math.hypot(player.x - pt.x, player.y - pt.y) < player.radius + 7) {
-          damagePlayer(level, player, run, pt.x, pt.y, onAegisPop);
+          damagePlayer(level, player, run, pt.x, pt.y, 1, onAegisPop, onShieldBreak);
           break;
         }
       }
     }
   }
 
-  // ===== UPDATE MONSTER & BOSS =====
+  // ===== 5. UPDATE MONSTER & 4 BOSSES =====
   const monsterPlanet = findPlanetById(level, level.monster.planetId);
   if (monsterPlanet) {
     const m = level.monster;
@@ -875,9 +1583,10 @@ export function updateCombatAndWorld(
     m.nx = mPt.nx;
     m.ny = mPt.ny;
 
-    // Boss cores orbit & Boss cycles 3 telegraphed attack patterns while shielded
     if (m.isBoss && !m.fed) {
-      m.bossPhaseAngle += dt * 0.72 * worldScale;
+      const phaseSpeed = m.bossPhase === 2 ? 1.05 : 0.72;
+      m.bossPhaseAngle += dt * phaseSpeed * worldScale;
+
       for (const c of m.cores) {
         if (c.dead) continue;
         if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt);
@@ -886,7 +1595,7 @@ export function updateCombatAndWorld(
         c.y = monsterPlanet.y + Math.sin(a) * c.orbitDist;
 
         if (!player.eaten && Math.hypot(player.x - c.x, player.y - c.y) < player.radius + c.radius - 2) {
-          damagePlayer(level, player, run, c.x, c.y, onAegisPop);
+          damagePlayer(level, player, run, c.x, c.y, 1, onAegisPop, onShieldBreak);
         }
       }
 
@@ -894,127 +1603,61 @@ export function updateCombatAndWorld(
         const bossTelegraphWindow = 0.7;
         m.bossFireTimer -= dt * worldScale;
         if (!player.eaten && m.bossFireTimer <= bossTelegraphWindow) {
-          m.bossTelegraph = Math.min(1, Math.max(0, 1 - m.bossFireTimer / bossTelegraphWindow));
+          m.bossTelegraph = clamp(1 - m.bossFireTimer / bossTelegraphWindow, 0, 1);
         } else {
           m.bossTelegraph = Math.max(0, m.bossTelegraph - dt * 4);
         }
 
+        // Sector 4 Boss P2 gentle gravity tide wave
+        if (m.bossId === 'void_god' && m.bossPhase === 2 && m.bossTideSign !== 0 && !player.grounded && !player.eaten) {
+          const toCenter = normalize(monsterPlanet.x - player.x, monsterPlanet.y - player.y);
+          player.vx += toCenter.x * 110 * m.bossTideSign * dt * worldScale;
+          player.vy += toCenter.y * 110 * m.bossTideSign * dt * worldScale;
+        }
+
         if (m.bossFireTimer <= 0 && !player.eaten) {
-          const pattern = ((m.bossPatternIndex % 3) + 3) % 3;
-          const aimToPlayer = Math.atan2(player.y - monsterPlanet.y, player.x - monsterPlanet.x);
-
-          if (pattern === 0) {
-            // Pattern 0: Spiral Volley (evenly spaced rotating ring with clear dodgeable gaps)
-            const orbCount = 6 + level.sectorIndex;
-            for (let i = 0; i < orbCount; i++) {
-              const oa = m.bossPhaseAngle + (i / orbCount) * Math.PI * 2;
-              level.projectiles.push({
-                id: ++projIdSeq,
-                fromPlayer: false,
-                kind: 'boss_orb',
-                x: monsterPlanet.x + Math.cos(oa) * (monsterPlanet.radius + 18),
-                y: monsterPlanet.y + Math.sin(oa) * (monsterPlanet.radius + 18),
-                vx: Math.cos(oa) * 148,
-                vy: Math.sin(oa) * 148,
-                radius: 8,
-                damage: 1,
-                life: 3.6,
-                maxLife: 3.6,
-                gravityFactor: 0,
-                homing: 0,
-                pierce: 0,
-                hitIds: new Set<number>(),
-                spin: 0,
-                color: '#ff6b81',
-                trail: [],
-                dead: false,
-              });
-            }
-            m.bossFireTimer = Math.max(1.7, 2.6 - level.sectorIndex * 0.28);
-          } else if (pattern === 1) {
-            // Pattern 1: 5-orb Aimed Fan (±0.52 rad spread)
-            const fanCount = 5;
-            for (let i = 0; i < fanCount; i++) {
-              const offset = ((i - (fanCount - 1) / 2) / ((fanCount - 1) / 2)) * 0.52;
-              const oa = aimToPlayer + offset;
-              level.projectiles.push({
-                id: ++projIdSeq,
-                fromPlayer: false,
-                kind: 'spread_orb',
-                x: monsterPlanet.x + Math.cos(oa) * (monsterPlanet.radius + 18),
-                y: monsterPlanet.y + Math.sin(oa) * (monsterPlanet.radius + 18),
-                vx: Math.cos(oa) * 185,
-                vy: Math.sin(oa) * 185,
-                radius: 7,
-                damage: 1,
-                life: 3.2,
-                maxLife: 3.2,
-                gravityFactor: 0,
-                homing: 0,
-                pierce: 0,
-                hitIds: new Set<number>(),
-                spin: 0,
-                color: '#ff6b81',
-                trail: [],
-                dead: false,
-              });
-            }
-            sfx.enemySpread();
-            m.bossFireTimer = Math.max(1.7, 2.6 - level.sectorIndex * 0.28);
-          } else {
-            // Pattern 2: Twin Telegraphed V-Beams (center gap & outer flanks are safe!)
-            for (const offset of [-0.36, 0.36]) {
-              level.beams.push({
-                id: ++projIdSeq,
-                sourceId: -1,
-                x: monsterPlanet.x,
-                y: monsterPlanet.y,
-                angle: aimToPlayer + offset,
-                length: 580,
-                width: 16,
-                phase: 'telegraph',
-                timer: 1.05,
-                maxTimer: 1.05,
-                color: '#ff4d6d',
-                dead: false,
-              });
-            }
-            m.bossFireTimer = Math.max(2.4, 3.1 - level.sectorIndex * 0.25);
-          }
-
-          m.bossPatternIndex = (pattern + 1) % 3;
-          m.bossTelegraph = 0;
+          fireBossPattern(level, player);
         }
       } else {
         m.bossTelegraph = 0;
       }
     }
 
-    // Mouth opens excitedly as player approaches (iconic They Need to Be Fed detail!)
+    // Mouth opens excitedly as player approaches
     const distToMonster = Math.hypot(player.x - m.x, player.y - m.y);
     const targetOpen = m.fed
       ? 0
       : !m.vulnerable
         ? 0.08
-        : distToMonster < 240
-          ? Math.min(1, 1 - (distToMonster - 40) / 200)
-          : 0.15;
+        : distToMonster < 250
+          ? clamp(1 - (distToMonster - 40) / 210, 0.2, 1)
+          : 0.16;
     m.mouthOpen += (targetOpen - m.mouthOpen) * Math.min(1, dt * 8);
 
-    // Check feeding completion!
-    if (!m.fed && m.vulnerable && !player.eaten && distToMonster < m.radius + player.radius * 0.7) {
+    // Check feeding completion & Feeding Alchemy reaction!
+    if (!m.fed && m.vulnerable && !player.eaten && distToMonster < m.radius + player.radius * 0.78) {
       m.fed = true;
       m.chompAnim = 1;
       player.eaten = true;
       level.stageCompleteTimer = 1.05;
-      for (const b of level.beams) {
-        b.dead = true;
+      for (const b of level.beams) b.dead = true;
+      for (const p of level.projectiles) {
+        if (!p.fromPlayer) p.dead = true;
       }
+
+      const alchemy = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
+      m.feedReaction = alchemy.reaction;
+
       sfx.chomp();
       addScreenShake(level, 10, 0.28);
-      spawnParticles(level, m.x, m.y, 26, '#ffd166', 70, 260, 4, 8, 'diamond');
-      const bonusMsg = level.flavorCollected > 0 ? `真香! 调味 +${level.flavorCollected}` : '啊呜! 喂食成功!';
-      addFloatingText(level, m.x, m.y - 44, bonusMsg, '#ffd166', 1.35);
+      spawnParticles(level, m.x, m.y, 28, '#ffd166', 70, 260, 4, 8, 'diamond');
+      const bonusMsg =
+        alchemy.recipes.length > 0
+          ? `${alchemy.recipes[0].icon} ${alchemy.recipes[0].name}!`
+          : level.seasonings.length > 0
+            ? `美味评级 ${alchemy.grade}! 调味 x${level.seasonings.length}`
+            : '啊呜! 喂食成功!';
+      addFloatingText(level, m.x, m.y - 46, bonusMsg, '#ffd166', 1.35);
     }
 
     if (m.chompAnim > 0) {
@@ -1022,7 +1665,7 @@ export function updateCombatAndWorld(
     }
   }
 
-  // ===== UPDATE BEAMS =====
+  // ===== 6. UPDATE BEAMS WITH PLANET & MOON COVER (raycastPlanets!) =====
   let playedLaserSfxThisFrame = false;
   for (let i = level.beams.length - 1; i >= 0; i--) {
     const beam = level.beams[i];
@@ -1031,15 +1674,16 @@ export function updateCombatAndWorld(
       continue;
     }
 
-    // Keep origin attached to source & cancel immediately if source dies/stuns/collapses
+    let hostPlanetId: number | null = null;
     if (beam.sourceId >= 0) {
       const src = level.enemies.find((en) => en.id === beam.sourceId);
       const srcHost = src ? findPlanetById(level, src.planetId) : undefined;
-      if (!src || src.dead || src.stunTimer > 0 || !srcHost || srcHost.crumbleState === 'collapsed') {
+      if (!src || src.dead || src.stunTimer > 0 || !srcHost || !isPlanetSolid(srcHost)) {
         beam.dead = true;
         level.beams.splice(i, 1);
         continue;
       }
+      hostPlanetId = src.planetId;
       beam.x = src.x + src.nx * 12;
       beam.y = src.y + src.ny * 12;
     } else if (beam.sourceId === -1) {
@@ -1048,6 +1692,7 @@ export function updateCombatAndWorld(
         level.beams.splice(i, 1);
         continue;
       }
+      hostPlanetId = level.monster.planetId;
       if (monsterPlanet) {
         beam.x = monsterPlanet.x;
         beam.y = monsterPlanet.y;
@@ -1058,7 +1703,8 @@ export function updateCombatAndWorld(
 
     if (beam.phase === 'telegraph') {
       if (beam.timer <= 0) {
-        const fireDur = beam.sourceId === -1 ? 0.46 : 0.44;
+        const isSweep = Math.abs(beam.sweepSpeed) > 0.01;
+        const fireDur = isSweep ? 2.8 : beam.sourceId === -1 ? 0.5 : 0.46;
         beam.phase = 'firing';
         beam.timer = fireDur;
         beam.maxTimer = fireDur;
@@ -1069,14 +1715,37 @@ export function updateCombatAndWorld(
         addScreenShake(level, 3.5, 0.12);
       }
     } else {
+      if (beam.sweepSpeed !== 0) {
+        beam.angle += beam.sweepSpeed * dt * worldScale;
+      }
+    }
+
+    // Raycast against all solid planets & orbiting moons for true Laser Cover!
+    const cosA = Math.cos(beam.angle);
+    const sinA = Math.sin(beam.angle);
+    const coverHit = raycastPlanets(
+      level.planets,
+      beam.x,
+      beam.y,
+      cosA,
+      sinA,
+      beam.length,
+      hostPlanetId
+    );
+    beam.actualLength = coverHit ? coverHit.distance : beam.length;
+
+    if (beam.phase === 'firing') {
+      if (coverHit && Math.random() < dt * 20) {
+        spawnParticles(level, coverHit.point.x, coverHit.point.y, 1, beam.color, 35, 115, 2, 4, 'diamond');
+      }
       if (!player.eaten) {
-        const endX = beam.x + Math.cos(beam.angle) * beam.length;
-        const endY = beam.y + Math.sin(beam.angle) * beam.length;
+        const endX = beam.x + cosA * beam.actualLength;
+        const endY = beam.y + sinA * beam.actualLength;
         const hit = closestPointOnSegment(player.x, player.y, beam.x, beam.y, endX, endY);
         if (hit.dist < beam.width * 0.5 + player.radius - 3) {
           const knockX = hit.dist > 1e-3 ? hit.x : beam.x;
           const knockY = hit.dist > 1e-3 ? hit.y : beam.y;
-          damagePlayer(level, player, run, knockX, knockY, onAegisPop);
+          damagePlayer(level, player, run, knockX, knockY, 1, onAegisPop, onShieldBreak);
         }
       }
       if (beam.timer <= 0) {
@@ -1086,7 +1755,245 @@ export function updateCombatAndWorld(
     }
   }
 
-  // ===== UPDATE PROJECTILES =====
+  // ===== 7. UPDATE SURFACE WAVES =====
+  for (let i = level.surfaceWaves.length - 1; i >= 0; i--) {
+    const w = level.surfaceWaves[i];
+    if (w.dead) {
+      level.surfaceWaves.splice(i, 1);
+      continue;
+    }
+    const host = findPlanetById(level, w.planetId);
+    if (!host || !isPlanetSolid(host)) {
+      w.dead = true;
+      level.surfaceWaves.splice(i, 1);
+      continue;
+    }
+    const wDt = w.fromPlayer ? dt : dt * worldScale;
+    w.life -= wDt;
+    w.angle += w.dir * w.speed * wDt;
+    if (w.life <= 0) {
+      w.dead = true;
+      level.surfaceWaves.splice(i, 1);
+      continue;
+    }
+
+    const pt = pointOnPlanetAtAngle(host, w.angle, 10);
+    if (Math.random() < wDt * 18) {
+      spawnParticles(level, pt.x, pt.y, 1, w.color, 20, 80, 2, 4);
+    }
+
+    if (w.fromPlayer) {
+      for (const e of level.enemies) {
+        if (e.dead || w.hitIds.has(e.id)) continue;
+        if (Math.hypot(e.x - pt.x, e.y - pt.y) <= w.radius + e.radius) {
+          w.hitIds.add(e.id);
+          applyDamageToEnemy(level, player, run, e.id, w.damage, {
+            stunDur: 0.45,
+            breakFrontShield: true,
+            sourceX: pt.x,
+            sourceY: pt.y,
+            knockback: 140,
+          });
+        }
+      }
+      if (level.monster.isBoss && !level.monster.vulnerable) {
+        for (const c of level.monster.cores) {
+          if (c.dead || w.hitIds.has(c.id)) continue;
+          if (Math.hypot(c.x - pt.x, c.y - pt.y) <= w.radius + c.radius) {
+            w.hitIds.add(c.id);
+            applyDamageToCore(level, player, run, c.id, w.damage);
+          }
+        }
+        if (
+          level.monster.bossHp > 0 &&
+          !w.hitIds.has(-1) &&
+          Math.hypot(level.monster.x - pt.x, level.monster.y - pt.y) <= w.radius + level.monster.radius + 8
+        ) {
+          w.hitIds.add(-1);
+          applyDamageToBossBody(level, player, run, w.damage);
+        }
+      }
+      destroyEnemyProjectilesInRadius(level, player, run, pt.x, pt.y, w.radius + 6, w.color, true);
+    } else if (!player.eaten) {
+      if (Math.hypot(player.x - pt.x, player.y - pt.y) <= w.radius + player.radius - 4) {
+        damagePlayer(level, player, run, pt.x, pt.y, 1, onAegisPop, onShieldBreak);
+      }
+    }
+  }
+
+  // ===== 8. UPDATE ORBIT SATELLITES =====
+  for (let i = level.orbitSatellites.length - 1; i >= 0; i--) {
+    const sat = level.orbitSatellites[i];
+    if (sat.dead) {
+      level.orbitSatellites.splice(i, 1);
+      continue;
+    }
+    const host = findPlanetById(level, sat.planetId);
+    if (!host || !isPlanetSolid(host)) {
+      const fallback = selectGravityPlanet(level, sat.x, sat.y, null);
+      if (fallback) {
+        sat.planetId = fallback.id;
+        sat.orbitDist = planetOuterRadius(fallback) + 40;
+        sat.migrating = true;
+      } else {
+        sat.dead = true;
+        level.orbitSatellites.splice(i, 1);
+        continue;
+      }
+    }
+    const orbitHost = findPlanetById(level, sat.planetId);
+    if (!orbitHost) continue;
+
+    sat.orbitAngle += dt * 2.85;
+    const tx = orbitHost.x + Math.cos(sat.orbitAngle) * sat.orbitDist;
+    const ty = orbitHost.y + Math.sin(sat.orbitAngle) * sat.orbitDist;
+    if (sat.migrating) {
+      const toT = normalize(tx - sat.x, ty - sat.y);
+      const dist = Math.hypot(tx - sat.x, ty - sat.y);
+      const step = 680 * dt;
+      if (dist <= step + 8) {
+        sat.x = tx;
+        sat.y = ty;
+        sat.migrating = false;
+      } else {
+        sat.x += toT.x * step;
+        sat.y += toT.y * step;
+      }
+    } else {
+      sat.x = tx;
+      sat.y = ty;
+    }
+
+    // Block enemy projectiles
+    let popped = false;
+    for (const p of level.projectiles) {
+      if (p.dead || p.fromPlayer || !p.parryable) continue;
+      if (Math.hypot(p.x - sat.x, p.y - sat.y) <= p.radius + 13) {
+        p.dead = true;
+        popped = true;
+        sfx.shieldBlock();
+        spawnParticles(level, sat.x, sat.y, 10, sat.color, 45, 150, 2, 5, 'diamond');
+        break;
+      }
+    }
+    // Or smash enemies/cores/boss on contact
+    if (!popped) {
+      for (const e of level.enemies) {
+        if (e.dead || e.aiState === 'phased') continue;
+        if (Math.hypot(e.x - sat.x, e.y - sat.y) <= e.radius + 13) {
+          applyDamageToEnemy(level, player, run, e.id, sat.damage, {
+            sourceX: sat.x,
+            sourceY: sat.y,
+            allowSplitStardust: true,
+          });
+          popped = true;
+          spawnParticles(level, sat.x, sat.y, 12, sat.color, 50, 170, 3, 6, 'diamond');
+          break;
+        }
+      }
+    }
+    if (!popped && level.monster.isBoss && !level.monster.vulnerable) {
+      for (const c of level.monster.cores) {
+        if (c.dead) continue;
+        if (Math.hypot(c.x - sat.x, c.y - sat.y) <= c.radius + 13) {
+          applyDamageToCore(level, player, run, c.id, sat.damage);
+          popped = true;
+          break;
+        }
+      }
+      if (!popped && level.monster.bossHp > 0 && Math.hypot(level.monster.x - sat.x, level.monster.y - sat.y) <= level.monster.radius + 14) {
+        applyDamageToBossBody(level, player, run, sat.damage);
+        popped = true;
+      }
+    }
+    if (popped) {
+      sat.dead = true;
+      level.orbitSatellites.splice(i, 1);
+    }
+  }
+
+  // ===== 9. UPDATE BLACK HOLES =====
+  for (let i = level.blackHoles.length - 1; i >= 0; i--) {
+    const bh = level.blackHoles[i];
+    if (bh.dead) {
+      level.blackHoles.splice(i, 1);
+      continue;
+    }
+
+    const bhDt = bh.fromPlayer ? dt : dt * worldScale;
+    bh.timer -= bhDt;
+    bh.x += bh.vx * bhDt;
+    bh.y += bh.vy * bhDt;
+    bh.vx *= Math.pow(0.28, bhDt);
+    bh.vy *= Math.pow(0.28, bhDt);
+
+    if (bh.fromPlayer) {
+      // Pull enemies & absorb parryable enemy projectiles!
+      for (const e of level.enemies) {
+        if (e.dead || e.kind === 'crystal' || e.aiState === 'phased') continue;
+        const d = Math.hypot(e.x - bh.x, e.y - bh.y);
+        if (d <= bh.pullRadius) {
+          if (e.planetId === -1) {
+            const pull = normalize(bh.x - e.x, bh.y - e.y);
+            e.vx += pull.x * 260 * dt;
+            e.vy += pull.y * 260 * dt;
+          } else {
+            const host = findPlanetById(level, e.planetId);
+            if (host) {
+              const targetA = Math.atan2(bh.y - host.y, bh.x - host.x) - host.rotation;
+              let diff = (targetA - e.angle) % (Math.PI * 2);
+              if (diff > Math.PI) diff -= Math.PI * 2;
+              if (diff < -Math.PI) diff += Math.PI * 2;
+              e.angle += clamp(diff, -2.5 * dt, 2.5 * dt);
+            }
+          }
+          // Gentle crush tick
+          if (Math.random() < dt * 4.2) {
+            applyDamageToEnemy(level, player, run, e.id, Math.max(4, Math.round(bh.damage * 0.14)), {
+              ignoreShield: true,
+              sourceX: bh.x,
+              sourceY: bh.y,
+            });
+          }
+        }
+      }
+      for (const p of level.projectiles) {
+        if (p.dead || p.fromPlayer || !p.parryable) continue;
+        const d = Math.hypot(p.x - bh.x, p.y - bh.y);
+        if (d <= bh.pullRadius) {
+          if (d <= bh.radius + p.radius + 6) {
+            p.dead = true;
+            spawnParticles(level, p.x, p.y, 5, '#c77dff', 30, 100, 2, 4, 'diamond');
+          } else {
+            const pull = normalize(bh.x - p.x, bh.y - p.y);
+            p.vx += pull.x * 580 * dt;
+            p.vy += pull.y * 580 * dt;
+          }
+        }
+      }
+      if (bh.timer <= 0) {
+        detonateBlackHole(level, player, run, bh, false);
+        level.blackHoles.splice(i, 1);
+      }
+    } else {
+      // Enemy Void Black Hole (Boss 4): gently pulls airborne player & pops!
+      if (!player.eaten && !player.grounded) {
+        const d = Math.hypot(player.x - bh.x, player.y - bh.y);
+        if (d < bh.pullRadius && d > 18) {
+          const pull = normalize(bh.x - player.x, bh.y - player.y);
+          player.vx += pull.x * 230 * bhDt;
+          player.vy += pull.y * 230 * bhDt;
+        }
+      }
+      if (bh.timer <= 0) {
+        bh.dead = true;
+        detonateMortar(level, player, run, bh.x, bh.y, onAegisPop, onShieldBreak);
+        level.blackHoles.splice(i, 1);
+      }
+    }
+  }
+
+  // ===== 10. UPDATE PROJECTILES =====
   for (let i = level.projectiles.length - 1; i >= 0; i--) {
     const p = level.projectiles[i];
     if (p.dead) {
@@ -1096,11 +2003,39 @@ export function updateCombatAndWorld(
 
     const pDt = p.fromPlayer ? dt : dt * worldScale;
     p.life -= pDt;
+
+    // Star Core Mod: orbit_wrap converts near-expiry player projectile into 2s planet orbit!
+    if (
+      p.fromPlayer &&
+      p.orbitWrap &&
+      !p.orbitingPlanetId &&
+      p.life <= 0.14 &&
+      p.kind !== 'firework' &&
+      p.kind !== 'rocket' &&
+      p.kind !== 'meteor'
+    ) {
+      const host = selectGravityPlanet(level, p.x, p.y, null);
+      if (host && isPlanetSolid(host)) {
+        p.orbitingPlanetId = host.id;
+        p.orbitRemaining = 2.0;
+        p.life = 2.0;
+        p.hitIds.clear();
+        spawnParticles(level, p.x, p.y, 5, '#48dbfb', 30, 95, 2, 4, 'diamond');
+      }
+    }
+
     if (p.life <= 0) {
       if (p.kind === 'mortar') {
-        detonateMortar(level, player, run, p.x, p.y, onAegisPop);
+        detonateMortar(level, player, run, p.x, p.y, onAegisPop, onShieldBreak);
+      } else if (p.kind === 'firework') {
+        detonateFirework(level, p);
+      } else if (p.kind === 'rocket' || p.kind === 'meteor') {
+        detonatePlayerBlast(level, player, run, p.x, p.y, p.blastRadius ?? 80, p.damage, p.color, p.kind === 'rocket');
+      } else if (p.fromPlayer && p.splitStardust) {
+        spawnSplitStardust(level, p.x, p.y, p.damage, p.color);
       }
       p.dead = true;
+      level.projectiles.splice(i, 1);
       continue;
     }
 
@@ -1108,84 +2043,161 @@ export function updateCombatAndWorld(
     p.trail.unshift({ x: p.x, y: p.y });
     if (p.trail.length > 7) p.trail.length = 7;
 
-    // Planetary gravity bending on gravity-affected projectiles (player orbs & bomber mortars)!
-    if (p.gravityFactor > 0) {
-      const gPlanet = selectGravityPlanet(level, p.x, p.y, null);
-      if (gPlanet) {
-        const s = samplePlanetSurface(gPlanet, p.x, p.y);
-        if (s.distance < gPlanet.gravityRadius * 0.9) {
-          p.vx -= s.normal.x * gPlanet.gravityStrength * p.gravityFactor * pDt;
-          p.vy -= s.normal.y * gPlanet.gravityStrength * p.gravityFactor * pDt;
+    // Orbit-wrap motion
+    if (p.orbitingPlanetId) {
+      const host = findPlanetById(level, p.orbitingPlanetId);
+      if (host && isPlanetSolid(host)) {
+        p.orbitRemaining = (p.orbitRemaining ?? 0) - pDt;
+        const r = Math.max(planetOuterRadius(host) + 22, Math.hypot(p.x - host.x, p.y - host.y));
+        const ang = Math.atan2(p.y - host.y, p.x - host.x) + pDt * 3.4;
+        p.x = host.x + Math.cos(ang) * r;
+        p.y = host.y + Math.sin(ang) * r;
+        if (p.orbitRemaining <= 0) {
+          p.dead = true;
+          continue;
         }
+      } else {
+        p.orbitingPlanetId = null;
       }
-    }
-
-    // Homing steering
-    if (p.homing > 0) {
-      let tx: number | null = null;
-      let ty: number | null = null;
-      if (p.fromPlayer && level.lockTarget) {
-        tx = level.lockTarget.x;
-        ty = level.lockTarget.y;
-      } else if (!p.fromPlayer && p.kind === 'missile' && !player.eaten) {
-        tx = player.x;
-        ty = player.y;
-      }
-      if (tx !== null && ty !== null) {
-        const spd = Math.hypot(p.vx, p.vy) || 200;
-        const desired = normalize(tx - p.x, ty - p.y);
-        const cur = normalize(p.vx, p.vy);
-        const steered = normalize(
-          cur.x + desired.x * p.homing * pDt,
-          cur.y + desired.y * p.homing * pDt
-        );
-        p.vx = steered.x * spd;
-        p.vy = steered.y * spd;
-      }
-    }
-
-    p.x += p.vx * pDt;
-    p.y += p.vy * pDt;
-
-    // Collide with planets (glaives skim/bounce lightly off planets instead of dying immediately!)
-    let hitPlanet = false;
-    for (const pl of level.planets) {
-      if (pl.crumbleState === 'collapsed') continue;
-      const s = samplePlanetSurface(pl, p.x, p.y);
-      if (s.distance < p.radius * 0.7) {
-        if (p.kind === 'glaive') {
-          // Orbit glaive skims around planet surfaces!
-          p.x = s.closest.x + s.normal.x * (p.radius + 2);
-          p.y = s.closest.y + s.normal.y * (p.radius + 2);
-          const vDotN = p.vx * s.normal.x + p.vy * s.normal.y;
-          if (vDotN < 0) {
-            p.vx -= s.normal.x * vDotN * 1.4;
-            p.vy -= s.normal.y * vDotN * 1.4;
-          }
-        } else {
-          hitPlanet = true;
-          if (p.kind !== 'mortar') {
-            spawnParticles(level, p.x, p.y, 4, p.color, 30, 100, 2, 4);
+    } else {
+      // Planetary gravity bending
+      if (p.gravityFactor > 0) {
+        const gPlanet = selectGravityPlanet(level, p.x, p.y, null);
+        if (gPlanet) {
+          const s = samplePlanetSurface(gPlanet, p.x, p.y);
+          if (s.distance < gPlanet.gravityRadius * 0.95) {
+            p.vx -= s.normal.x * gPlanet.gravityStrength * p.gravityFactor * pDt;
+            p.vy -= s.normal.y * gPlanet.gravityStrength * p.gravityFactor * pDt;
           }
         }
-        break;
       }
-    }
-    if (hitPlanet) {
-      if (p.kind === 'mortar') {
-        detonateMortar(level, player, run, p.x, p.y, onAegisPop);
+
+      // Homing steering
+      if (p.homing > 0) {
+        let tx: number | null = null;
+        let ty: number | null = null;
+        if (p.fromPlayer && level.lockTarget) {
+          tx = level.lockTarget.x;
+          ty = level.lockTarget.y;
+        } else if (!p.fromPlayer && (p.kind === 'missile' || p.kind === 'frost_shard') && !player.eaten) {
+          tx = player.x;
+          ty = player.y;
+        }
+        if (tx !== null && ty !== null) {
+          const spd = Math.hypot(p.vx, p.vy) || 200;
+          const desired = normalize(tx - p.x, ty - p.y);
+          const cur = normalize(p.vx, p.vy);
+          const steered = normalize(
+            cur.x + desired.x * p.homing * pDt,
+            cur.y + desired.y * p.homing * pDt
+          );
+          p.vx = steered.x * spd;
+          p.vy = steered.y * spd;
+        }
       }
-      p.dead = true;
-      continue;
+
+      p.x += p.vx * pDt;
+      p.y += p.vy * pDt;
+
+      // Collide with solid planets
+      let hitPlanet = false;
+      for (const pl of level.planets) {
+        if (!isPlanetSolid(pl)) continue;
+        const s = samplePlanetSurface(pl, p.x, p.y);
+        if (s.distance < p.radius * 0.7) {
+          if (p.kind === 'glaive' || p.kind === 'rivet' || p.kind === 'flame') {
+            // Skim smoothly along planet surfaces!
+            p.x = s.closest.x + s.normal.x * (p.radius + 2);
+            p.y = s.closest.y + s.normal.y * (p.radius + 2);
+            const vDotN = p.vx * s.normal.x + p.vy * s.normal.y;
+            if (vDotN < 0) {
+              p.vx -= s.normal.x * vDotN * 1.25;
+              p.vy -= s.normal.y * vDotN * 1.25;
+            }
+          } else if (p.kind === 'katana_wave' || p.kind === 'meteor') {
+            // Katana wave & Sky meteor pass over planets cleanly unless meteor hits target
+            if (p.kind === 'meteor') {
+              hitPlanet = true;
+            }
+          } else {
+            hitPlanet = true;
+            if (p.kind !== 'mortar' && p.kind !== 'firework' && p.kind !== 'rocket') {
+              spawnParticles(level, p.x, p.y, 4, p.color, 30, 100, 2, 4);
+            }
+          }
+          break;
+        }
+      }
+      if (hitPlanet) {
+        if (p.kind === 'mortar') {
+          detonateMortar(level, player, run, p.x, p.y, onAegisPop, onShieldBreak);
+        } else if (p.kind === 'firework') {
+          detonateFirework(level, p);
+        } else if (p.kind === 'rocket' || p.kind === 'meteor' || p.kind === 'firework_sub') {
+          detonatePlayerBlast(
+            level,
+            player,
+            run,
+            p.x,
+            p.y,
+            p.blastRadius ?? 42,
+            p.damage,
+            p.color,
+            p.kind === 'rocket'
+          );
+        } else if (p.fromPlayer && p.splitStardust) {
+          spawnSplitStardust(level, p.x, p.y, p.damage, p.color);
+        }
+        p.dead = true;
+        continue;
+      }
     }
 
     if (p.fromPlayer) {
+      // Katana Wave cleaves enemy parryable projectiles along its flight!
+      if (p.cleaveProjectiles) {
+        const cleaved = destroyEnemyProjectilesInRadius(level, player, run, p.x, p.y, p.radius + 8, p.color, true);
+        if (cleaved > 0) sfx.parry();
+      }
+
       // Hit enemies
       for (const e of level.enemies) {
         if (e.dead || p.hitIds.has(e.id)) continue;
         if (Math.hypot(p.x - e.x, p.y - e.y) <= p.radius + e.radius) {
           p.hitIds.add(e.id);
-          applyDamageToEnemy(level, player, run, e.id, p.damage);
+          if (p.kind === 'firework') {
+            detonateFirework(level, p);
+            applyDamageToEnemy(level, player, run, e.id, p.damage, { ignoreShield: true });
+            p.dead = true;
+            break;
+          }
+          if (p.kind === 'rocket' || p.kind === 'meteor') {
+            detonatePlayerBlast(
+              level,
+              player,
+              run,
+              p.x,
+              p.y,
+              p.blastRadius ?? 82,
+              p.damage,
+              p.color,
+              p.kind === 'rocket'
+            );
+            p.dead = true;
+            break;
+          }
+
+          const landed = applyDamageToEnemy(level, player, run, e.id, p.damage, {
+            sourceX: p.x - p.vx * 0.02,
+            sourceY: p.y - p.vy * 0.02,
+            applyBurn: p.burn,
+            allowSplitStardust: p.splitStardust,
+          });
+          if (!landed) {
+            // Blocked by frontal ice shield!
+            p.dead = true;
+            break;
+          }
           if (p.pierce > 0) {
             p.pierce -= 1;
           } else {
@@ -1196,13 +2208,34 @@ export function updateCombatAndWorld(
       }
       if (p.dead) continue;
 
-      // Hit Boss cores
+      // Hit Boss cores & Boss body
       if (level.monster.isBoss && !level.monster.vulnerable) {
         for (const c of level.monster.cores) {
           if (c.dead || p.hitIds.has(c.id)) continue;
           if (Math.hypot(p.x - c.x, p.y - c.y) <= p.radius + c.radius) {
             p.hitIds.add(c.id);
-            applyDamageToCore(level, player, run, c.id, p.damage);
+            if (p.kind === 'firework') {
+              detonateFirework(level, p);
+              applyDamageToCore(level, player, run, c.id, p.damage);
+              p.dead = true;
+              break;
+            }
+            if (p.kind === 'rocket' || p.kind === 'meteor') {
+              detonatePlayerBlast(
+                level,
+                player,
+                run,
+                p.x,
+                p.y,
+                p.blastRadius ?? 82,
+                p.damage,
+                p.color,
+                p.kind === 'rocket'
+              );
+              p.dead = true;
+              break;
+            }
+            applyDamageToCore(level, player, run, c.id, p.damage, { allowSplitStardust: p.splitStardust });
             if (p.pierce > 0) {
               p.pierce -= 1;
             } else {
@@ -1211,16 +2244,50 @@ export function updateCombatAndWorld(
             }
           }
         }
+        if (
+          !p.dead &&
+          level.monster.bossHp > 0 &&
+          !p.hitIds.has(-1) &&
+          Math.hypot(p.x - level.monster.x, p.y - level.monster.y) <= p.radius + level.monster.radius + 8
+        ) {
+          p.hitIds.add(-1);
+          if (p.kind === 'firework') {
+            detonateFirework(level, p);
+            applyDamageToBossBody(level, player, run, p.damage);
+            p.dead = true;
+          } else if (p.kind === 'rocket' || p.kind === 'meteor') {
+            detonatePlayerBlast(
+              level,
+              player,
+              run,
+              p.x,
+              p.y,
+              p.blastRadius ?? 82,
+              p.damage,
+              p.color,
+              p.kind === 'rocket'
+            );
+            p.dead = true;
+          } else {
+            applyDamageToBossBody(level, player, run, p.damage, { allowSplitStardust: p.splitStardust });
+            if (p.pierce > 0) {
+              p.pierce -= 1;
+            } else {
+              p.dead = true;
+            }
+          }
+        }
       }
       if (p.dead) continue;
 
-      // Shoot down enemy missiles & mortars!
+      // Shoot down enemy missiles & mortars (+ parry_mana mod!)
       for (const other of level.projectiles) {
         if (other.dead || other.fromPlayer || (other.kind !== 'missile' && other.kind !== 'mortar')) continue;
         if (Math.hypot(p.x - other.x, p.y - other.y) <= p.radius + other.radius + 4) {
           other.dead = true;
           sfx.hit(false);
           spawnParticles(level, other.x, other.y, 9, '#ffbe76', 50, 180, 3, 6, 'diamond');
+          grantParryManaIfEquipped(level, player, run, 1);
           if (p.pierce > 0) {
             p.pierce -= 1;
           } else {
@@ -1233,16 +2300,19 @@ export function updateCombatAndWorld(
       // Enemy projectile hits player
       if (Math.hypot(p.x - player.x, p.y - player.y) <= p.radius + player.radius - 2) {
         p.dead = true;
+        if (p.chill) {
+          player.chillTimer = Math.max(player.chillTimer, 1.6);
+        }
         if (p.kind === 'mortar') {
-          detonateMortar(level, player, run, p.x, p.y, onAegisPop);
+          detonateMortar(level, player, run, p.x, p.y, onAegisPop, onShieldBreak);
         } else {
-          damagePlayer(level, player, run, p.x, p.y, onAegisPop);
+          damagePlayer(level, player, run, p.x, p.y, 1, onAegisPop, onShieldBreak);
         }
       }
     }
   }
 
-  // ===== UPDATE PICKUPS (Diamonds, Flavor Orbs, Hearts) =====
+  // ===== 11. UPDATE PICKUPS (Diamonds, MP Orbs, Seasonings, Hearts) =====
   for (const pk of level.pickups) {
     if (pk.collected) continue;
     pk.bobPhase += dt * 4.2;
@@ -1262,14 +2332,13 @@ export function updateCombatAndWorld(
       }
     }
 
-    // Magnet pull toward player
     const d = Math.hypot(player.x - pk.x, player.y - pk.y);
     if (!player.eaten && d < run.mods.magnetRadius) {
       pk.freeFlying = true;
       const pull = normalize(player.x - pk.x, player.y - pk.y);
       const speed = 420 * (1 - d / (run.mods.magnetRadius * 1.25));
-      pk.vx = pull.x * Math.max(190, speed);
-      pk.vy = pull.y * Math.max(190, speed);
+      pk.vx = pull.x * Math.max(195, speed);
+      pk.vy = pull.y * Math.max(195, speed);
     }
 
     if (!player.eaten && d < player.radius + 14) {
@@ -1279,11 +2348,18 @@ export function updateCombatAndWorld(
         level.diamondsCollected += pk.value;
         sfx.diamond();
         spawnParticles(level, pk.x, pk.y, 7, '#5cf2ff', 40, 140, 2, 5, 'diamond');
-      } else if (pk.kind === 'flavor') {
-        level.flavorCollected += pk.value;
+      } else if (pk.kind === 'mp_orb') {
+        const gain = pk.value > 0 ? pk.value : 12;
+        run.mp = Math.min(run.maxMp, run.mp + gain);
+        sfx.mpOrb();
+        spawnParticles(level, pk.x, pk.y, 8, '#54a0ff', 40, 140, 2, 5, 'diamond');
+        addFloatingText(level, pk.x, pk.y - 16, `+${gain} MP`, '#54a0ff', 0.95);
+      } else if (pk.kind === 'seasoning' && pk.seasoningKind) {
+        level.seasonings.push(pk.seasoningKind);
+        const sDef = SEASONINGS[pk.seasoningKind];
         sfx.flavor();
-        spawnParticles(level, pk.x, pk.y, 12, '#ffd166', 60, 180, 3, 6, 'diamond');
-        addFloatingText(level, pk.x, pk.y - 16, '美味调味 +1!', '#ffd166', 1.1);
+        spawnParticles(level, pk.x, pk.y, 12, sDef.color, 60, 180, 3, 6, 'diamond');
+        addFloatingText(level, pk.x, pk.y - 18, `${sDef.icon} ${sDef.name}!`, sDef.color, 1.15);
       } else if (pk.kind === 'heart') {
         run.hp = Math.min(run.maxHp, run.hp + 1);
         sfx.flavor();
@@ -1293,7 +2369,17 @@ export function updateCombatAndWorld(
     }
   }
 
-  // ===== UPDATE EFFECTS =====
+  // ===== 12. UPDATE VISUAL EFFECTS =====
+  for (let i = level.laserRays.length - 1; i >= 0; i--) {
+    level.laserRays[i].timer -= dt;
+    if (level.laserRays[i].timer <= 0) level.laserRays.splice(i, 1);
+  }
+
+  for (let i = level.meleeSwings.length - 1; i >= 0; i--) {
+    level.meleeSwings[i].timer -= dt;
+    if (level.meleeSwings[i].timer <= 0) level.meleeSwings.splice(i, 1);
+  }
+
   for (let i = level.slashes.length - 1; i >= 0; i--) {
     const s = level.slashes[i];
     s.timer -= dt;

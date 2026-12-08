@@ -1,0 +1,645 @@
+import { sfx } from '../audio';
+import { getCharacter } from '../data/characters';
+import { getWeaponDef } from '../data/weapons';
+import {
+  clamp,
+  isPlanetSolid,
+  lerp,
+  normalize,
+  planetOuterRadius,
+  pointOnPlanetAtAngle,
+} from '../math';
+import {
+  addFloatingText,
+  addScreenShake,
+  findPlanetById,
+  selectGravityPlanet,
+  spawnParticles,
+} from '../physics';
+import type { LevelState, Planet, PlayerState, RunState } from '../types';
+import {
+  applyDamageToBossBody,
+  applyDamageToCore,
+  applyDamageToEnemy,
+  destroyEnemyProjectilesInRadius,
+  detonateBlackHole,
+  fireWingmanMirroredShot,
+  getActiveWeapon,
+  hasMod,
+  nextCombatId,
+  spawnSurfaceWaves,
+  triggerRadialBlast,
+} from './weapons';
+
+function spawnSingularityDefenseOrb(level: LevelState, player: PlayerState): void {
+  const existing = level.summons.filter((s) => !s.dead && s.kind === 'defense_orb');
+  if (existing.length >= 2) return;
+
+  const host =
+    findPlanetById(level, player.planetId ?? player.gravityPlanetId) ??
+    selectGravityPlanet(level, player.x, player.y, null);
+  const planetId = host ? host.id : -1;
+  const orbitRadius = host ? planetOuterRadius(host) + 34 : 38;
+  const orbitAngle =
+    host !== null
+      ? Math.atan2(player.y - host.y, player.x - host.x) + existing.length * Math.PI
+      : existing.length * Math.PI;
+  const x = host ? host.x + Math.cos(orbitAngle) * orbitRadius : player.x + 36;
+  const y = host ? host.y + Math.sin(orbitAngle) * orbitRadius : player.y;
+
+  level.summons.push({
+    id: nextCombatId(),
+    kind: 'defense_orb',
+    x,
+    y,
+    planetId,
+    orbitAngle,
+    orbitRadius,
+    timer: 18,
+    maxTimer: 18,
+    fireTimer: 0,
+    radius: 12,
+    damage: 26,
+    color: '#ff9f43',
+    dead: false,
+  });
+
+  sfx.orbitFlow();
+  spawnParticles(level, x, y, 8, '#ff9f43', 35, 110, 2, 5, 'diamond');
+  addFloatingText(level, x, y - 20, '防御浮游球!', '#ff9f43', 0.9);
+}
+
+/**
+ * Character-Unique Active Tactical Skills (All 7 Heroes)
+ */
+export function triggerTacticalSkill(level: LevelState, player: PlayerState, run: RunState): void {
+  if (player.eaten || player.tacticalCooldown > 0) return;
+
+  const char = getCharacter(run.characterId);
+  player.tacticalMaxCooldown = char.tacticalSkillCooldown * run.mods.cooldownMult;
+  player.tacticalCooldown = player.tacticalMaxCooldown;
+
+  switch (char.tacticalSkillId) {
+    case 'gravity_nova': {
+      sfx.skill('nova');
+      addScreenShake(level, 8, 0.22);
+      triggerRadialBlast(level, player, run, player.x, player.y, 190, 42, '#5cf2ff', 'nova', 0.85, 0, true);
+      addFloatingText(level, player.x, player.y - 26, '重力震荡!', '#5cf2ff', 1.15);
+      break;
+    }
+
+    case 'phantom_slash': {
+      sfx.skill('slash');
+      addScreenShake(level, 7, 0.2);
+      triggerRadialBlast(level, player, run, player.x, player.y, 168, 58, '#ff5e7e', 'slash', 0.35, 0, true);
+      addFloatingText(level, player.x, player.y - 26, '幻影环斩!', '#ff5e7e', 1.15);
+      break;
+    }
+
+    case 'chrono_field': {
+      sfx.skill('chrono');
+      level.chronoTimer = Math.max(level.chronoTimer, 3.6);
+      level.slashes.push({
+        x: player.x,
+        y: player.y,
+        radius: 16,
+        maxRadius: 280,
+        timer: 0.42,
+        duration: 0.42,
+        color: '#ffd166',
+        kind: 'chrono',
+      });
+      addFloatingText(level, player.x, player.y - 28, '时空缓滞!', '#ffd166', 1.2);
+      break;
+    }
+
+    case 'aegis_overdrive': {
+      sfx.skill('aegis');
+      player.aegisShieldHp = 3;
+      player.aegisTimer = 5.0;
+      spawnParticles(level, player.x, player.y, 16, '#a29bfe', 50, 175, 3, 6, 'diamond');
+      addFloatingText(level, player.x, player.y - 28, '过载护盾 +3!', '#a29bfe', 1.15);
+      break;
+    }
+
+    case 'singularity_beacon': {
+      sfx.skill('beacon');
+      const host =
+        findPlanetById(level, player.planetId ?? player.gravityPlanetId) ??
+        selectGravityPlanet(level, player.x, player.y, null);
+      const bx = player.x + player.nx * 24;
+      const by = player.y + player.ny * 24;
+      const orbitAngle = host ? Math.atan2(by - host.y, bx - host.x) - host.rotation : 0;
+      const orbitRadius = host ? Math.hypot(bx - host.x, by - host.y) : 0;
+
+      // Replace previous beacon if one exists
+      for (const s of level.summons) {
+        if (s.kind === 'beacon') s.dead = true;
+      }
+
+      level.summons.push({
+        id: nextCombatId(),
+        kind: 'beacon',
+        x: bx,
+        y: by,
+        planetId: host ? host.id : -1,
+        orbitAngle,
+        orbitRadius,
+        timer: 6.0,
+        maxTimer: 6.0,
+        fireTimer: 0.3,
+        radius: 118,
+        damage: 22,
+        color: '#ff9f43',
+        dead: false,
+      });
+
+      // Singularity passive also spawns a defense orb on skill cast!
+      spawnSingularityDefenseOrb(level, player);
+      spawnParticles(level, bx, by, 14, '#ff9f43', 45, 160, 3, 6, 'diamond');
+      addFloatingText(level, bx, by - 26, '奇点信标!', '#ff9f43', 1.15);
+      break;
+    }
+
+    case 'wingman_salvo': {
+      sfx.skill('wingman');
+      player.wingmanTimer = 4.0;
+      for (const s of level.summons) {
+        if (s.kind === 'wingman') s.dead = true;
+      }
+      for (const side of [-1, 1]) {
+        level.summons.push({
+          id: nextCombatId(),
+          kind: 'wingman',
+          x: player.x + side * 28,
+          y: player.y,
+          planetId: -1,
+          orbitAngle: side, // stores left/right flank sign
+          orbitRadius: 34,
+          timer: 4.0,
+          maxTimer: 4.0,
+          fireTimer: 0.12,
+          radius: 10,
+          damage: 14,
+          color: '#00f5d4',
+          dead: false,
+        });
+      }
+      spawnParticles(level, player.x, player.y, 14, '#00f5d4', 50, 165, 3, 6, 'diamond');
+      addFloatingText(level, player.x, player.y - 28, '僚机齐射!', '#00f5d4', 1.15);
+      break;
+    }
+
+    case 'supernova_blast': {
+      sfx.skill('supernova');
+      const target = level.lockTarget;
+      const tanCW = { x: -player.ny, y: player.nx };
+      const tx = target ? target.x : player.x + tanCW.x * player.facing * 165;
+      const ty = target ? target.y : player.y + tanCW.y * player.facing * 165;
+
+      level.summons.push({
+        id: nextCombatId(),
+        kind: 'supernova_zone',
+        x: tx,
+        y: ty,
+        planetId: -1,
+        orbitAngle: 0,
+        orbitRadius: 0,
+        timer: 0.5,
+        maxTimer: 0.5,
+        fireTimer: 0,
+        radius: 170,
+        damage: 76,
+        color: '#c77dff',
+        dead: false,
+      });
+
+      spawnParticles(level, tx, ty, 12, '#c77dff', 35, 130, 3, 6, 'diamond');
+      addFloatingText(level, tx, ty - 28, '超新星蓄能!', '#c77dff', 1.15);
+      break;
+    }
+  }
+}
+
+export function triggerAegisEmp(level: LevelState, player: PlayerState, run: RunState): void {
+  sfx.skill('nova');
+  addScreenShake(level, 7.5, 0.22);
+  triggerRadialBlast(level, player, run, player.x, player.y, 185, 38, '#a29bfe', 'emp', 1.6, 0, true);
+  addFloatingText(level, player.x, player.y - 28, 'EMP 震荡!', '#a29bfe', 1.15);
+}
+
+export function triggerChronoFold(level: LevelState, player: PlayerState, run: RunState): void {
+  if (run.characterId !== 'chrono') return;
+  sfx.skill('chrono');
+  level.chronoTimer = Math.max(level.chronoTimer, 1.2);
+  level.slashes.push({
+    x: player.x,
+    y: player.y,
+    radius: 16,
+    maxRadius: 215,
+    timer: 0.34,
+    duration: 0.34,
+    color: '#ffd166',
+    kind: 'chrono',
+  });
+  addFloatingText(level, player.x, player.y - 28, '时间褶皱!', '#ffd166', 1.15);
+}
+
+/**
+ * Jump triggers for weapons & Star Core Mods (Orbit Flow)
+ */
+export function handlePlayerJump(level: LevelState, player: PlayerState, run: RunState): void {
+  player.stayOnPlanetTimer = 0;
+
+  const active = getActiveWeapon(run);
+
+  // Orbit Rivet Jump Synergy: drop a slowing magnetic mine at player's feet!
+  if (active.weaponId === 'orbit_rivet') {
+    const mines = level.summons.filter((s) => !s.dead && s.kind === 'mine');
+    if (mines.length >= 3) {
+      mines[0].dead = true;
+    }
+    const host =
+      findPlanetById(level, player.planetId ?? player.gravityPlanetId) ??
+      selectGravityPlanet(level, player.x, player.y, null);
+    const localAngle = host ? Math.atan2(player.y - host.y, player.x - host.x) - host.rotation : 0;
+    const pt = host ? pointOnPlanetAtAngle(host, localAngle, 9) : { x: player.x, y: player.y };
+    level.summons.push({
+      id: nextCombatId(),
+      kind: 'mine',
+      x: pt.x,
+      y: pt.y,
+      planetId: host ? host.id : -1,
+      orbitAngle: localAngle,
+      orbitRadius: 9,
+      timer: 8.0,
+      maxTimer: 8.0,
+      fireTimer: 0,
+      radius: 48,
+      damage: 24,
+      color: '#ff9f43',
+      dead: false,
+    });
+    spawnParticles(level, pt.x, pt.y, 7, '#ff9f43', 30, 100, 2, 4, 'diamond');
+  }
+
+  // Cyclone Ring jump burst
+  if (active.weaponId === 'cyclone_ring') {
+    spawnParticles(level, player.x, player.y, 10, '#00f5d4', 50, 150, 2, 5, 'diamond');
+  }
+
+  // Star Core Mod: jump_pulse (mini bullet-clearing pulse ring on every jump!)
+  if (hasMod(active, 'jump_pulse')) {
+    level.slashes.push({
+      x: player.x,
+      y: player.y,
+      radius: 12,
+      maxRadius: 96,
+      timer: 0.24,
+      duration: 0.24,
+      color: '#00f5d4',
+      kind: 'jump_pulse',
+    });
+    const cleared = destroyEnemyProjectilesInRadius(
+      level,
+      player,
+      run,
+      player.x,
+      player.y,
+      96,
+      '#00f5d4',
+      true
+    );
+    if (cleared > 0) {
+      sfx.parry();
+    }
+  }
+}
+
+/**
+ * Landing on a new planet triggers Character Passives & Weapon Jump Synergies!
+ */
+export function handlePlayerLandNewPlanet(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  planet: Planet,
+  peakAltitude: number
+): void {
+  player.landedNewPlanetTimer = 1.6;
+  player.landedFirstHitReady = true;
+  player.lastLandedPlanetId = planet.id;
+  player.peakAltitude = peakAltitude;
+
+  const active = getActiveWeapon(run);
+
+  // Pulse passive: +10 MP & 1.5s speed/fireRate boost on new planet landing!
+  if (run.characterId === 'pulse') {
+    run.mp = Math.min(run.maxMp, run.mp + 10);
+    player.pulseBoostTimer = 1.5;
+    sfx.orbitFlow();
+    addFloatingText(level, player.x, player.y - 26, '跨星充能 +10MP', '#5cf2ff', 1.0);
+    spawnParticles(level, player.x, player.y, 8, '#5cf2ff', 40, 130, 2, 5, 'diamond');
+  }
+
+  // Stareye passive: 2s fire rate boost after landing on a new planet!
+  if (run.characterId === 'stareye') {
+    player.stareyeBoostTimer = 2.0;
+    sfx.orbitFlow();
+    spawnParticles(level, player.x, player.y, 7, '#00f5d4', 40, 120, 2, 4, 'diamond');
+  }
+
+  // Quake Hammer Jump Synergy: landing from high altitude slams dual surface shockwaves!
+  if (active.weaponId === 'quake_hammer' && peakAltitude >= 48) {
+    const altScale = clamp(peakAltitude / 130, 0.35, 1.85);
+    const localAngle = Math.atan2(player.y - planet.y, player.x - planet.x) - planet.rotation;
+    const def = getWeaponDef('quake_hammer');
+    spawnSurfaceWaves(
+      level,
+      planet.id,
+      localAngle,
+      Math.round(def.damage * (0.7 + altScale * 0.45)),
+      0.5 + altScale * 0.45,
+      '#ff9f43',
+      true,
+      3.0
+    );
+    sfx.mortarPop();
+    addScreenShake(level, 5.5, 0.16);
+    addFloatingText(level, player.x, player.y - 30, '震星坠击!', '#ff9f43', 1.1);
+  }
+
+  // Plasma Beam Jump Synergy: landing on a new planet preserves ramp stack & bumps +1!
+  if (active.weaponId === 'plasma_beam') {
+    player.plasmaRampStack = Math.min(5, player.plasmaRampStack + 1);
+    spawnParticles(level, player.x, player.y, 8, '#ff9ff3', 40, 130, 2, 5, 'diamond');
+    addFloatingText(
+      level,
+      player.x,
+      player.y - 28,
+      `电浆提档 Lv.${Math.floor(player.plasmaRampStack)}`,
+      '#ff9ff3',
+      0.95
+    );
+  }
+
+  // Satellite Gun Jump Synergy: migrate ALL satellites across space to orbit the new planet!
+  if (level.orbitSatellites.length > 0) {
+    const newDist = planetOuterRadius(planet) + 40;
+    for (const sat of level.orbitSatellites) {
+      if (sat.dead) continue;
+      sat.planetId = planet.id;
+      sat.orbitDist = newDist;
+      sat.migrating = true;
+    }
+    sfx.orbitFlow();
+  }
+
+  // Micro Black Hole Jump Synergy: immediately overload & detonate any active player black holes for 1.5x damage!
+  for (const bh of level.blackHoles) {
+    if (!bh.dead && bh.fromPlayer) {
+      detonateBlackHole(level, player, run, bh, true);
+    }
+  }
+}
+
+export function updateCharacterPassives(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  dt: number
+): void {
+  if (player.wingmanTimer > 0) {
+    player.wingmanTimer = Math.max(0, player.wingmanTimer - dt);
+  }
+
+  // Singularity passive: staying grounded on a planet for 1.5s spawns orbiting defense_orb (max 2)
+  // (physics.ts increments player.stayOnPlanetTimer while grounded)
+  if (run.characterId === 'singularity' && player.grounded && !player.eaten && player.planetId !== null) {
+    if (player.stayOnPlanetTimer >= 1.5) {
+      player.stayOnPlanetTimer = 0;
+      spawnSingularityDefenseOrb(level, player);
+    }
+  }
+}
+
+export function updatePlayerSummons(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  dt: number
+): void {
+  for (let i = level.summons.length - 1; i >= 0; i--) {
+    const s = level.summons[i];
+    if (s.dead) {
+      level.summons.splice(i, 1);
+      continue;
+    }
+
+    s.timer -= dt;
+
+    if (s.kind === 'beacon') {
+      const host = findPlanetById(level, s.planetId);
+      if (host && isPlanetSolid(host)) {
+        const worldAng = s.orbitAngle + host.rotation;
+        s.x = host.x + Math.cos(worldAng) * s.orbitRadius;
+        s.y = host.y + Math.sin(worldAng) * s.orbitRadius;
+      }
+
+      // Absorb / deflect nearby enemy projectiles!
+      for (const p of level.projectiles) {
+        if (p.dead || p.fromPlayer || !p.parryable) continue;
+        const d = Math.hypot(p.x - s.x, p.y - s.y);
+        if (d <= s.radius) {
+          if (d <= 32) {
+            p.dead = true;
+            spawnParticles(level, p.x, p.y, 6, s.color, 35, 120, 2, 5, 'diamond');
+          } else {
+            // Pull & curve bullets away from player into the beacon!
+            const pull = normalize(s.x - p.x, s.y - p.y);
+            p.vx += pull.x * 520 * dt;
+            p.vy += pull.y * 520 * dt;
+          }
+        }
+      }
+
+      // Periodically zap nearby enemies with chain arc!
+      s.fireTimer -= dt;
+      if (s.fireTimer <= 0) {
+        s.fireTimer = 0.82;
+        const hits: { x: number; y: number }[] = [{ x: s.x, y: s.y }];
+        let remaining = 2;
+        for (const e of level.enemies) {
+          if (e.dead || e.aiState === 'phased' || remaining <= 0) continue;
+          if (Math.hypot(e.x - s.x, e.y - s.y) <= 230) {
+            applyDamageToEnemy(level, player, run, e.id, s.damage, { stunDur: 0.2, sourceX: s.x, sourceY: s.y });
+            hits.push({ x: e.x, y: e.y });
+            remaining -= 1;
+          }
+        }
+        if (remaining > 0 && level.monster.isBoss && !level.monster.vulnerable) {
+          for (const c of level.monster.cores) {
+            if (c.dead || remaining <= 0) continue;
+            if (Math.hypot(c.x - s.x, c.y - s.y) <= 240) {
+              applyDamageToCore(level, player, run, c.id, s.damage);
+              hits.push({ x: c.x, y: c.y });
+              remaining -= 1;
+            }
+          }
+        }
+        if (hits.length > 1) {
+          level.lightnings.push({ points: hits, timer: 0.18, duration: 0.18, color: s.color });
+          sfx.shoot('arc');
+        }
+      }
+
+      if (s.timer <= 0) {
+        s.dead = true;
+        spawnParticles(level, s.x, s.y, 10, s.color, 40, 140, 2, 5, 'diamond');
+      }
+    } else if (s.kind === 'defense_orb') {
+      const host = findPlanetById(level, s.planetId);
+      s.orbitAngle += dt * 2.4;
+      if (host && isPlanetSolid(host)) {
+        const tx = host.x + Math.cos(s.orbitAngle) * s.orbitRadius;
+        const ty = host.y + Math.sin(s.orbitAngle) * s.orbitRadius;
+        s.x = lerp(s.x, tx, Math.min(1, dt * 12));
+        s.y = lerp(s.y, ty, Math.min(1, dt * 12));
+      } else {
+        const tx = player.x + Math.cos(s.orbitAngle) * 42;
+        const ty = player.y + Math.sin(s.orbitAngle) * 42;
+        s.x = lerp(s.x, tx, Math.min(1, dt * 12));
+        s.y = lerp(s.y, ty, Math.min(1, dt * 12));
+      }
+
+      // Block 1 enemy projectile
+      let consumed = false;
+      for (const p of level.projectiles) {
+        if (p.dead || p.fromPlayer || !p.parryable) continue;
+        if (Math.hypot(p.x - s.x, p.y - s.y) <= s.radius + p.radius + 6) {
+          p.dead = true;
+          consumed = true;
+          sfx.shieldBlock();
+          spawnParticles(level, s.x, s.y, 10, s.color, 45, 160, 2, 5, 'diamond');
+          break;
+        }
+      }
+      // Or ram an enemy
+      if (!consumed) {
+        for (const e of level.enemies) {
+          if (e.dead || e.aiState === 'phased') continue;
+          if (Math.hypot(e.x - s.x, e.y - s.y) <= s.radius + e.radius + 4) {
+            applyDamageToEnemy(level, player, run, e.id, s.damage, { stunDur: 0.35, sourceX: s.x, sourceY: s.y });
+            consumed = true;
+            spawnParticles(level, s.x, s.y, 10, s.color, 50, 170, 3, 6, 'diamond');
+            break;
+          }
+        }
+      }
+      if (consumed || s.timer <= 0) {
+        s.dead = true;
+      }
+    } else if (s.kind === 'wingman') {
+      const side = s.orbitAngle; // -1 or +1
+      const tanCW = { x: -player.ny, y: player.nx };
+      const targetX = player.x + tanCW.x * side * 34 + player.nx * 18;
+      const targetY = player.y + tanCW.y * side * 34 + player.ny * 18;
+      s.x = lerp(s.x, targetX, Math.min(1, dt * 14));
+      s.y = lerp(s.y, targetY, Math.min(1, dt * 14));
+
+      s.fireTimer -= dt;
+      if (s.fireTimer <= 0 && !player.eaten && level.lockTarget) {
+        const active = getActiveWeapon(run);
+        const def = getWeaponDef(active.weaponId);
+        s.fireTimer = clamp(def.fireInterval * 1.15, 0.2, 0.55);
+        fireWingmanMirroredShot(level, player, run, s.x, s.y);
+      }
+
+      if (s.timer <= 0 || player.wingmanTimer <= 0) {
+        s.dead = true;
+        spawnParticles(level, s.x, s.y, 6, s.color, 35, 110, 2, 4, 'diamond');
+      }
+    } else if (s.kind === 'mine') {
+      const host = findPlanetById(level, s.planetId);
+      if (host && isPlanetSolid(host)) {
+        const pt = pointOnPlanetAtAngle(host, s.orbitAngle, s.orbitRadius);
+        s.x = pt.x;
+        s.y = pt.y;
+      }
+
+      let triggered = false;
+      for (const e of level.enemies) {
+        if (e.dead || e.kind === 'crystal' || e.aiState === 'phased') continue;
+        if (Math.hypot(e.x - s.x, e.y - s.y) <= s.radius + e.radius) {
+          triggered = true;
+          break;
+        }
+      }
+      if (!triggered && level.monster.isBoss && !level.monster.vulnerable) {
+        for (const c of level.monster.cores) {
+          if (!c.dead && Math.hypot(c.x - s.x, c.y - s.y) <= s.radius + c.radius) {
+            triggered = true;
+            break;
+          }
+        }
+      }
+
+      if (triggered) {
+        s.dead = true;
+        sfx.mortarPop();
+        level.slashes.push({
+          x: s.x,
+          y: s.y,
+          radius: 10,
+          maxRadius: 72,
+          timer: 0.25,
+          duration: 0.25,
+          color: '#ff9f43',
+          kind: 'mortar_blast',
+        });
+        spawnParticles(level, s.x, s.y, 12, '#ff9f43', 45, 165, 2, 5, 'diamond');
+        for (const e of level.enemies) {
+          if (e.dead) continue;
+          if (Math.hypot(e.x - s.x, e.y - s.y) <= 76 + e.radius) {
+            e.slowTimer = Math.max(e.slowTimer, 3.2);
+            applyDamageToEnemy(level, player, run, e.id, s.damage, { sourceX: s.x, sourceY: s.y, ignoreShield: true });
+          }
+        }
+        if (level.monster.isBoss && !level.monster.vulnerable && level.monster.bossHp > 0) {
+          if (Math.hypot(level.monster.x - s.x, level.monster.y - s.y) <= 76 + level.monster.radius) {
+            applyDamageToBossBody(level, player, run, s.damage);
+          }
+        }
+      } else if (s.timer <= 0) {
+        s.dead = true;
+      }
+    } else if (s.kind === 'supernova_zone') {
+      if (Math.random() < dt * 24) {
+        const a = Math.random() * Math.PI * 2;
+        const r = s.radius * (s.timer / s.maxTimer);
+        spawnParticles(level, s.x + Math.cos(a) * r, s.y + Math.sin(a) * r, 1, '#c77dff', 20, 70, 2, 5, 'diamond');
+      }
+      if (s.timer <= 0) {
+        s.dead = true;
+        sfx.skill('supernova');
+        addScreenShake(level, 10, 0.28);
+        spawnParticles(level, s.x, s.y, 26, '#c77dff', 80, 290, 3, 8, 'diamond');
+        addFloatingText(level, s.x, s.y - 32, '超新星引爆! 易伤', '#c77dff', 1.25);
+        triggerRadialBlast(
+          level,
+          player,
+          run,
+          s.x,
+          s.y,
+          s.radius,
+          s.damage,
+          '#c77dff',
+          'supernova',
+          0.6,
+          4.0,
+          true
+        );
+      }
+    }
+  }
+}
