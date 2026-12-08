@@ -1,4 +1,4 @@
-import { getBiomeId, SEASONING_LIST } from './data/biomes';
+import { getBiomeId, getSectorDifficulty, SEASONING_LIST } from './data/biomes';
 import { rollWeaponInstance } from './data/weapons';
 import {
   angleDiff,
@@ -34,10 +34,10 @@ interface BossConfig {
 }
 
 const BOSS_CONFIGS: BossConfig[] = [
-  { id: 'glutton_prime', name: '贪食原初巨兽', hp: 580, coreCount: 3, coreHp: 155 },
-  { id: 'frost_whale', name: '冰冠巨鲸', hp: 860, coreCount: 4, coreHp: 215 },
-  { id: 'forge_tyrant', name: '锻炉暴君', hp: 1180, coreCount: 4, coreHp: 280 },
-  { id: 'void_god', name: '噬星古神', hp: 1550, coreCount: 5, coreHp: 350 },
+  { id: 'glutton_prime', name: '贪食原初巨兽', hp: 520, coreCount: 3, coreHp: 140 },
+  { id: 'frost_whale', name: '冰冠巨鲸', hp: 820, coreCount: 4, coreHp: 210 },
+  { id: 'forge_tyrant', name: '锻炉暴君', hp: 1220, coreCount: 4, coreHp: 290 },
+  { id: 'void_god', name: '噬星古神', hp: 1700, coreCount: 5, coreHp: 380 },
 ];
 
 interface SafeZones {
@@ -52,6 +52,7 @@ export function generateLevel(
 ): LevelState {
   const clampedSector = Math.max(0, Math.min(3, sectorIndex));
   const biomeId = getBiomeId(clampedSector);
+  const diff = getSectorDifficulty(clampedSector);
   const rng = createRng(seed);
   let nextId = 1;
 
@@ -277,6 +278,9 @@ export function generateLevel(
     kind === 'elite_missile_carrier' ||
     kind === 'elite_twin_oracle';
 
+  const scaleFireInterval = (base: number): number =>
+    Math.max(1.55, base / diff.enemyFireRateMult);
+
   const createEnemy = (
     p: Planet,
     kind: EnemyKind,
@@ -291,17 +295,17 @@ export function generateLevel(
     let altitude = 14;
     let speed = 0;
     let dir = 0;
-    let baseHp = 64 + clampedSector * 34;
+    let baseHp = 58 * diff.enemyHpMult * eliteNodeMult;
     let shieldHp = 0;
     let fireTimer = 1.4 + rng() * 1.4;
-    let fireInterval = 3.0;
+    let fireInterval = scaleFireInterval(3.0);
     let rewardDiamonds = 1;
 
     switch (kind) {
       case 'crystal': {
         radius = 16;
         altitude = 15;
-        baseHp = 72 * (1 + clampedSector * 0.45);
+        baseHp = 68 * diff.enemyHpMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 4;
@@ -312,7 +316,7 @@ export function generateLevel(
         altitude = 13;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.85 + rng() * 0.3 + clampedSector * 0.1;
-        baseHp = (64 + clampedSector * 34) * eliteNodeMult;
+        baseHp = 58 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 1;
@@ -320,24 +324,24 @@ export function generateLevel(
       case 'spitter':
         radius = 14;
         altitude = 14;
-        baseHp = (70 + clampedSector * 36) * eliteNodeMult;
-        fireInterval = Math.max(2.1, 3.1 - clampedSector * 0.28);
+        baseHp = 64 * diff.enemyHpMult * eliteNodeMult;
+        fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 1;
         break;
       case 'laser_tower':
         radius = 15;
         altitude = 15;
-        baseHp = (86 + clampedSector * 42) * eliteNodeMult;
+        baseHp = 78 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.7 + rng() * 1.4;
-        fireInterval = Math.max(2.7, 3.9 - clampedSector * 0.3);
+        fireInterval = scaleFireInterval(3.9);
         rewardDiamonds = 2;
         break;
       case 'sniper_bee':
         radius = 13;
         altitude = 76;
-        baseHp = (58 + clampedSector * 30) * eliteNodeMult;
+        baseHp = 52 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
-        fireInterval = Math.max(2.2, 3.1 - clampedSector * 0.22);
+        fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 1;
         break;
       case 'ice_beetle':
@@ -345,7 +349,7 @@ export function generateLevel(
         altitude = 15;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.65 + clampedSector * 0.08;
-        baseHp = (92 + clampedSector * 44) * eliteNodeMult;
+        baseHp = 82 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 2;
@@ -353,23 +357,23 @@ export function generateLevel(
       case 'frost_cannon':
         radius = 15;
         altitude = 15;
-        baseHp = (80 + clampedSector * 38) * eliteNodeMult;
-        fireInterval = Math.max(2.2, 3.1 - clampedSector * 0.22);
+        baseHp = 72 * diff.enemyHpMult * eliteNodeMult;
+        fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 2;
         break;
       case 'bomber':
         radius = 15;
         altitude = 15;
-        baseHp = (82 + clampedSector * 40) * eliteNodeMult;
-        fireInterval = Math.max(2.3, 3.3 - clampedSector * 0.25);
+        baseHp = 74 * diff.enemyHpMult * eliteNodeMult;
+        fireInterval = scaleFireInterval(3.3);
         rewardDiamonds = 1;
         break;
       case 'gravity_jelly':
         radius = 16;
         altitude = 82;
-        baseHp = (78 + clampedSector * 36) * eliteNodeMult;
+        baseHp = 70 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
-        fireInterval = Math.max(2.6, 3.4 - clampedSector * 0.2);
+        fireInterval = scaleFireInterval(3.4);
         rewardDiamonds = 2;
         break;
       case 'spark_bug':
@@ -377,7 +381,7 @@ export function generateLevel(
         altitude = 13;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 1.05 + clampedSector * 0.1;
-        baseHp = (56 + clampedSector * 28) * eliteNodeMult;
+        baseHp = 48 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 1;
@@ -385,17 +389,17 @@ export function generateLevel(
       case 'turret':
         radius = 15;
         altitude = 15;
-        baseHp = (84 + clampedSector * 42) * eliteNodeMult;
+        baseHp = 76 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.3;
-        fireInterval = Math.max(2.4, 3.5 - clampedSector * 0.28);
+        fireInterval = scaleFireInterval(3.5);
         rewardDiamonds = 2;
         break;
       case 'repair_bee':
         radius = 13;
         altitude = 78;
-        baseHp = (62 + clampedSector * 30) * eliteNodeMult;
+        baseHp = 56 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.0;
-        fireInterval = 2.6;
+        fireInterval = scaleFireInterval(2.6);
         rewardDiamonds = 2;
         break;
       case 'phase_worm':
@@ -403,17 +407,17 @@ export function generateLevel(
         altitude = 15;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.78;
-        baseHp = (98 + clampedSector * 38) * eliteNodeMult;
+        baseHp = 80 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
-        fireInterval = 3.0;
+        fireInterval = scaleFireInterval(3.0);
         rewardDiamonds = 2;
         break;
       case 'shadow_blink':
         radius = 14;
         altitude = 14;
-        baseHp = (86 + clampedSector * 36) * eliteNodeMult;
+        baseHp = 72 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
-        fireInterval = 2.7;
+        fireInterval = scaleFireInterval(2.7);
         rewardDiamonds = 2;
         break;
       // ===== 6 ELITE ARCHETYPES (1.4x radius, high HP & diamond rewards) =====
@@ -422,17 +426,17 @@ export function generateLevel(
         altitude = 21;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.92;
-        baseHp = 220 + clampedSector * 85;
+        baseHp = 205 * diff.enemyHpMult;
         fireTimer = 1.6;
-        fireInterval = 2.7;
+        fireInterval = scaleFireInterval(2.7);
         rewardDiamonds = 7;
         break;
       case 'elite_frost_tower':
         radius = 22;
         altitude = 22;
-        baseHp = 255 + clampedSector * 95;
+        baseHp = 225 * diff.enemyHpMult;
         fireTimer = 1.9;
-        fireInterval = 4.2;
+        fireInterval = scaleFireInterval(4.2);
         rewardDiamonds = 7;
         break;
       case 'elite_shield_captain':
@@ -440,10 +444,10 @@ export function generateLevel(
         altitude = 22;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.76;
-        baseHp = 270 + clampedSector * 100;
-        shieldHp = 65;
+        baseHp = 235 * diff.enemyHpMult;
+        shieldHp = Math.round(55 * diff.enemyHpMult);
         fireTimer = 1.8;
-        fireInterval = 3.1;
+        fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 8;
         break;
       case 'elite_roller_mech':
@@ -451,18 +455,18 @@ export function generateLevel(
         altitude = 22;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 1.1;
-        baseHp = 285 + clampedSector * 105;
+        baseHp = 245 * diff.enemyHpMult;
         fireTimer = 2.0;
-        fireInterval = 3.4;
+        fireInterval = scaleFireInterval(3.4);
         rewardDiamonds = 8;
         break;
       case 'elite_missile_carrier':
         radius = 23;
         altitude = 88;
-        baseHp = 275 + clampedSector * 100;
-        shieldHp = 85;
+        baseHp = 240 * diff.enemyHpMult;
+        shieldHp = Math.round(55 * diff.enemyHpMult);
         fireTimer = 1.8;
-        fireInterval = 3.2;
+        fireInterval = scaleFireInterval(3.2);
         rewardDiamonds = 8;
         break;
       case 'elite_twin_oracle':
@@ -470,11 +474,15 @@ export function generateLevel(
         altitude = 20;
         dir = 1;
         speed = 0.78;
-        baseHp = 205 + clampedSector * 75;
+        baseHp = 200 * diff.enemyHpMult;
         fireTimer = 2.0;
-        fireInterval = 3.2;
+        fireInterval = scaleFireInterval(3.2);
         rewardDiamonds = 6;
         break;
+    }
+
+    if (fireInterval < 90) {
+      fireTimer = Math.min(fireTimer, fireInterval);
     }
 
     const pt = pointOnPlanetAtAngle(p, ang, altitude);
@@ -513,6 +521,7 @@ export function generateLevel(
       pairId,
       hitFlash: 0,
       stunTimer: 0,
+      contactCooldown: 0,
       dead: false,
       rewardDiamonds,
     };
@@ -1014,22 +1023,19 @@ export function generateLevel(
       feedReaction: 'none',
     };
 
-    // ===== DROPPED WEAPONS =====
-    // Guaranteed 1 on treasure stages + up to 2 across branch planets
-    let spawnedWeaponCount = 0;
-    for (const bp of branchPlanets) {
-      if (spawnedWeaponCount >= 2) break;
-      const chance = nodeKind === 'treasure' ? 0.72 : 0.36;
-      if (rng() < chance) {
-        const wAng = rng() * Math.PI * 2;
-        spawnDroppedWeapon(bp, wAng, nodeKind === 'treasure' ? 0.25 : 0.1);
-        spawnedWeaponCount += 1;
-      }
-    }
-    if (nodeKind === 'treasure' && spawnedWeaponCount === 0) {
-      const targetP = branchPlanets[0] ?? mainChain[Math.min(2, mainChain.length - 2)];
+    // ===== DROPPED WEAPONS (Rare & Special: strict stage-level cap of at most 1) =====
+    const weaponDropChance =
+      nodeKind === 'treasure' ? 1 : nodeKind === 'elite' ? 0.32 : 0.28;
+    const weaponRarityBoost =
+      nodeKind === 'treasure' ? 0.15 : nodeKind === 'elite' ? 0.12 : 0.05;
+    if (nodeKind === 'treasure' || rng() < weaponDropChance) {
+      const targetP =
+        branchPlanets.length > 0
+          ? branchPlanets[Math.floor(rng() * branchPlanets.length)]
+          : mainChain[Math.min(2, mainChain.length - 2)];
       if (targetP) {
-        spawnDroppedWeapon(targetP, -Math.PI / 2, 0.3);
+        const wAng = rng() * Math.PI * 2;
+        spawnDroppedWeapon(targetP, wAng, weaponRarityBoost);
       }
     }
 

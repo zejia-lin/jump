@@ -1,4 +1,4 @@
-import { getBiomePalette, SEASONINGS } from '../data/biomes';
+import { getBiomePalette, getSectorDifficulty, SEASONINGS } from '../data/biomes';
 import { CHARACTERS, getCharacter } from '../data/characters';
 import {
   getEffectiveMpCost,
@@ -109,6 +109,13 @@ const BOSS_NAMES_BY_SECTOR = [
   '锻炉暴君（主线终战）',
   '噬星古神（真结局）',
 ];
+
+const DIFFICULTY_BADGE_META: Record<number, { color: string; rarityHint: string }> = {
+  1: { color: '#55efc4', rarityHint: '精良装备已开启' },
+  2: { color: '#74f2ff', rarityHint: '稀有装备已解锁' },
+  3: { color: '#ff9f43', rarityHint: '史诗装备已解锁' },
+  4: { color: '#ff3ea5', rarityHint: '传说装备爆率拉满' },
+};
 
 function pushRect(ui: UiState, rect: ClickRect): void {
   ui.clickRects.push(rect);
@@ -1184,6 +1191,8 @@ function renderMapScreen(
   time: number
 ): void {
   const palette = getBiomePalette(run.sectorIndex);
+  const diff = getSectorDifficulty(run.sectorIndex);
+  const diffMeta = DIFFICULTY_BADGE_META[diff.level] ?? DIFFICULTY_BADGE_META[1];
   drawMenuBackdrop(ctx, width, height, palette, time, 'normal');
   drawGlobalMutePill(ctx, width, ui);
 
@@ -1266,12 +1275,45 @@ function renderMapScreen(
     ctx.fillText(label, wX + lw / 2, 60);
     wX += lw + 6;
   }
+  let row2EndX = wX;
   if (run.carriedSeasonings.length > 0) {
     const sTxt = `调味: ${run.carriedSeasonings.map((s) => SEASONINGS[s].icon).join('')}`;
     ctx.fillStyle = '#ffeaa7';
     ctx.textAlign = 'left';
     ctx.fillText(sTxt, wX + 4, 60);
+    row2EndX = wX + 4 + ctx.measureText(sTxt).width;
   }
+
+  // Right-aligned Difficulty Level Badge + Enemy Damage / Rarity Progression Hint
+  const topRightX = 16 + topW - 12;
+  const row1EndX = statX + 52;
+  const diffAvailW = Math.max(150, topRightX - row1EndX - 12);
+  const diffBadgeText = `难度 ${diff.label} · ${diffMeta.rarityHint}`;
+  ctx.font = `800 11.5px ${FONT_SANS}`;
+  const diffPillW = Math.min(diffAvailW, ctx.measureText(diffBadgeText).width + 20);
+  const diffPillX = topRightX - diffPillW;
+  drawPill(
+    ctx,
+    diffPillX,
+    20,
+    diffPillW,
+    22,
+    `${diffMeta.color}24`,
+    diffMeta.color,
+    1.3
+  );
+  ctx.fillStyle = diffMeta.color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(diffBadgeText, diffPillX + diffPillW / 2, 31.5, diffPillW - 12);
+
+  const diffSubText = `敌血 ×${diff.enemyHpMult} · 攻速 ×${diff.enemyFireRateMult} · 敌伤 ${diff.lightDmg}-${diff.heavyDmg}`;
+  const row2AvailW = Math.min(diffAvailW, Math.max(120, topRightX - row2EndX - 12));
+  ctx.font = `700 10.5px ${FONT_SANS}`;
+  ctx.fillStyle = '#e5dff5';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(diffSubText, topRightX, 58, row2AvailW);
 
   // Main Map Area (Left) + Node Detail Panel (Right)
   const detailW = clamp(width * 0.27, 260, 330);
