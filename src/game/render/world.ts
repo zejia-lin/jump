@@ -3,7 +3,9 @@ import { RARITY_META, WEAPONS } from '../data/weapons';
 import { clamp, isPlanetSolid, pointOnPlanetAtAngle } from '../math';
 import type {
   BiomePalette,
+  BoostRing,
   DroppedWeapon,
+  ExplosiveBarrel,
   LevelState,
   Pickup,
   Planet,
@@ -11,6 +13,7 @@ import type {
   SeasoningKind,
   SpikeHazard,
   WeaponCategory,
+  WormholePortal,
 } from '../types';
 
 export interface RenderCamera {
@@ -407,6 +410,74 @@ export function renderBackdrop(
 // 2. GRAVITY FIELDS & ORBITING PLANET TRACKS
 // ============================================================================
 
+function renderPortalTethers(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState
+): void {
+  if (!level.portals || level.portals.length < 2) return;
+  const time = level.timeElapsed;
+
+  const byPair = new Map<number, WormholePortal[]>();
+  for (const portal of level.portals) {
+    const arr = byPair.get(portal.pairId);
+    if (arr) arr.push(portal);
+    else byPair.set(portal.pairId, [portal]);
+  }
+
+  for (const [pairId, pair] of byPair) {
+    if (pair.length < 2) continue;
+    const a = pair[0];
+    const b = pair[1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 4) continue;
+
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    const bend = Math.min(110, dist * 0.17) * (pairId % 2 === 0 ? 1 : -1);
+    const ctrlX = (a.x + b.x) * 0.5 + nx * bend;
+    const ctrlY = (a.y + b.y) * 0.5 + ny * bend;
+
+    ctx.save();
+    // Subtle wide ambient tether glow
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, b.x, b.y);
+    ctx.strokeStyle = a.color;
+    ctx.globalAlpha = 0.1;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    // Faint curved dashed tether line
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, b.x, b.y);
+    ctx.strokeStyle = a.color;
+    ctx.globalAlpha = 0.34;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([8, 10]);
+    ctx.lineDashOffset = -time * 24;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Two tiny paired energy motes traveling in opposite directions along the curve
+    for (let i = 0; i < 2; i++) {
+      const rawT = (time * 0.38 + i * 0.5) % 1;
+      const t = i === 0 ? rawT : 1 - rawT;
+      const inv = 1 - t;
+      const mx = inv * inv * a.x + 2 * inv * t * ctrlX + t * t * b.x;
+      const my = inv * inv * a.y + 2 * inv * t * ctrlY + t * t * b.y;
+      ctx.beginPath();
+      ctx.arc(mx, my, 2.8, 0, TWO_PI);
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.52;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
 export function renderGravityFieldsAndTracks(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -415,6 +486,9 @@ export function renderGravityFieldsAndTracks(
   palette: BiomePalette
 ): void {
   const time = level.timeElapsed;
+
+  // Faint curved dashed tether lines connecting paired Wormhole Portals
+  renderPortalTethers(ctx, level);
 
   // Orbiting planet dashed orbit rings around orbitParentId + harmonic motion tracks
   for (const p of level.planets) {
@@ -613,6 +687,8 @@ function getPlanetColors(p: Planet, palette: BiomePalette): { fill: string; rim:
   switch (p.kind) {
     case 'bounce':
       return { fill: '#14332a', rim: palette.bounceRim };
+    case 'conveyor':
+      return { fill: '#171c36', rim: '#00f5d4' };
     case 'ice':
       return { fill: palette.iceFill, rim: palette.iceRim };
     case 'crumble':
@@ -1213,6 +1289,172 @@ function renderBouncePerimeterPads(
   }
 }
 
+function renderConveyorInterior(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  time: number
+): void {
+  const minR = planetMinRadius(p);
+  const dir = p.conveyorDir ?? 1;
+
+  // Indigo-steel inner sheen gradient
+  const glowR = Math.max(p.radius, p.halfW, p.halfH);
+  const grad = ctx.createRadialGradient(0, 0, glowR * 0.15, 0, 0, glowR);
+  grad.addColorStop(0, '#10142a');
+  grad.addColorStop(0.68, '#1a2342');
+  grad.addColorStop(1, 'rgba(0, 245, 212, 0.24)');
+  ctx.fillStyle = grad;
+  tracePlanetPath(ctx, p, 0);
+  ctx.fill();
+
+  // Concentric inner speed-track rail
+  ctx.save();
+  ctx.strokeStyle = '#00f5d4';
+  ctx.globalAlpha = 0.3;
+  ctx.lineWidth = 2.2;
+  tracePlanetPath(ctx, p, -11);
+  ctx.stroke();
+
+  // Animated inner amber energy dashes racing in conveyorDir
+  ctx.strokeStyle = '#ffd166';
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([7, 9]);
+  ctx.lineDashOffset = -time * dir * 42;
+  tracePlanetPath(ctx, p, -15.5);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Central speed turbine hub with two directional curved boost arcs
+  const hubR = Math.max(10, minR * 0.34);
+  ctx.beginPath();
+  ctx.arc(0, 0, hubR * 0.52, 0, TWO_PI);
+  ctx.fillStyle = 'rgba(0, 245, 212, 0.16)';
+  ctx.fill();
+  ctx.strokeStyle = '#00f5d4';
+  ctx.globalAlpha = 0.6;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.rotate(time * dir * 1.6);
+  for (let i = 0; i < 2; i++) {
+    const startA = i * Math.PI + 0.3;
+    const endA = startA + dir * 0.9;
+    ctx.strokeStyle = i === 0 ? '#00f5d4' : '#ffd166';
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, hubR, startA, endA, dir < 0);
+    ctx.stroke();
+
+    const tipX = Math.cos(endA) * hubR;
+    const tipY = Math.sin(endA) * hubR;
+    const headAngle = endA + (dir >= 0 ? Math.PI / 2 : -Math.PI / 2);
+    ctx.save();
+    ctx.translate(tipX, tipY);
+    ctx.rotate(headAngle);
+    ctx.fillStyle = i === 0 ? '#00f5d4' : '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(5, 0);
+    ctx.lineTo(-2.8, -3.2);
+    ctx.lineTo(-2.8, 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawConveyorChevronArrow(
+  ctx: CanvasRenderingContext2D,
+  dir: 1 | -1,
+  isAmber: boolean,
+  pulse: number,
+  baseAlpha: number
+): void {
+  // Local frame: +x is CW tangent, -x is CCW tangent, -y is outward normal
+  ctx.save();
+  ctx.translate(0, -4.4);
+  if (dir < 0) {
+    ctx.scale(-1, 1);
+  }
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Draw crisp paired '>>' speed chevron along +x
+  for (let c = 0; c < 2; c++) {
+    const ox = c === 0 ? -4.2 : 1.4;
+    const accent = c === 1 || isAmber ? '#ffd166' : '#00f5d4';
+
+    // Dark ink backing for instant readability over bright skies
+    ctx.strokeStyle = 'rgba(12, 16, 36, 0.85)';
+    ctx.globalAlpha = baseAlpha * 0.9;
+    ctx.lineWidth = 4.0;
+    ctx.beginPath();
+    ctx.moveTo(ox - 2.6, -3.3);
+    ctx.lineTo(ox + 2.4, 0);
+    ctx.lineTo(ox - 2.6, 3.3);
+    ctx.stroke();
+
+    // Vivid glowing cyan/amber chevron
+    ctx.strokeStyle = c === 1 ? '#ffffff' : accent;
+    ctx.globalAlpha = baseAlpha * (0.72 + pulse * 0.28);
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(ox - 2.6, -3.3);
+    ctx.lineTo(ox + 2.4, 0);
+    ctx.lineTo(ox - 2.6, 3.3);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderConveyorPerimeterChevrons(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  time: number,
+  baseAlpha: number
+): void {
+  const dir = p.conveyorDir ?? 1;
+
+  if (p.shape === 'circle') {
+    const perim = TWO_PI * p.radius;
+    const count = clamp(Math.round(perim / 44), 6, 12);
+    const angularFlow = (time * dir * 68) / Math.max(24, p.radius);
+    for (let i = 0; i < count; i++) {
+      const a = (i * TWO_PI) / count + angularFlow;
+      const nx = Math.cos(a);
+      const ny = Math.sin(a);
+      const pulse = 0.5 + 0.5 * Math.sin(time * 9 + i * 0.9);
+      ctx.save();
+      ctx.translate(nx * p.radius, ny * p.radius);
+      ctx.rotate(normalAngle(nx, ny));
+      drawConveyorChevronArrow(ctx, dir, i % 2 === 1, pulse, baseAlpha);
+      ctx.restore();
+    }
+    return;
+  }
+
+  const cr = Math.min(p.cornerR, p.halfW - 2, p.halfH - 2);
+  const innerW = Math.max(0, p.halfW - cr);
+  const innerH = Math.max(0, p.halfH - cr);
+  const perim = 4 * innerW + 4 * innerH + TWO_PI * cr;
+  const count = clamp(Math.round(perim / 48), 6, 14);
+  const flowDist = time * dir * 68;
+
+  for (let i = 0; i < count; i++) {
+    const s = (i / count) * perim + flowDist;
+    const pt = sampleRoundedBoxPerimeter(p.halfW, p.halfH, cr, s);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 9 + i * 0.9);
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(normalAngle(pt.nx, pt.ny));
+    drawConveyorChevronArrow(ctx, dir, i % 2 === 1, pulse, baseAlpha);
+    ctx.restore();
+  }
+}
+
 export function renderPlanets(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -1268,6 +1510,14 @@ export function renderPlanets(
       ctx.strokeStyle = palette.bounceRim;
       ctx.globalAlpha = (0.36 + pulse * 0.28) * phaseAlpha;
       ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.globalAlpha = phaseAlpha;
+    } else if (p.kind === 'conveyor') {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 6.5 + p.seed);
+      tracePlanetPath(ctx, p, 7.5 + pulse * 2.5);
+      ctx.strokeStyle = '#00f5d4';
+      ctx.globalAlpha = (0.16 + pulse * 0.12) * phaseAlpha;
+      ctx.lineWidth = 4.5;
       ctx.stroke();
       ctx.globalAlpha = phaseAlpha;
     } else if (p.kind === 'molten') {
@@ -1328,6 +1578,8 @@ export function renderPlanets(
       ctx.beginPath();
       ctx.arc(0, 0, Math.max(8, minR * 0.27), 0, TWO_PI);
       ctx.stroke();
+    } else if (p.kind === 'conveyor') {
+      renderConveyorInterior(ctx, p, time);
     } else if (p.kind === 'molten') {
       // Glowing magma ember veins
       const veinAlpha =
@@ -1371,7 +1623,12 @@ export function renderPlanets(
     // Bold crisp colored rim
     tracePlanetPath(ctx, p, -1.5);
     ctx.strokeStyle = rim;
-    ctx.lineWidth = p.kind === 'bounce' || (p.kind === 'molten' && p.moltenState === 'hot') ? 5.5 : 4.5;
+    ctx.lineWidth =
+      p.kind === 'bounce' ||
+      p.kind === 'conveyor' ||
+      (p.kind === 'molten' && p.moltenState === 'hot')
+        ? 5.5
+        : 4.5;
     if (p.kind === 'phase' && p.phaseState === 'fading') {
       ctx.setLineDash([10, 6]);
     }
@@ -1396,6 +1653,20 @@ export function renderPlanets(
 
       // Evenly spaced bouncy spring pads & animated upward double-chevrons (^)
       renderBouncePerimeterPads(ctx, p, rim, time, phaseAlpha);
+      ctx.globalAlpha = phaseAlpha;
+    } else if (p.kind === 'conveyor') {
+      const dir = p.conveyorDir ?? 1;
+      tracePlanetPath(ctx, p, -5.8);
+      ctx.strokeStyle = '#ffd166';
+      ctx.globalAlpha = 0.78 * phaseAlpha;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([8, 8]);
+      ctx.lineDashOffset = -time * dir * 56;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Animated flowing chevron arrows (>>>) racing continuously around perimeter in conveyorDir!
+      renderConveyorPerimeterChevrons(ctx, p, time, phaseAlpha);
       ctx.globalAlpha = phaseAlpha;
     } else if (p.kind === 'singularity') {
       tracePlanetPath(ctx, p, -5);
@@ -1477,6 +1748,143 @@ function renderSpikeCluster(
   }
 }
 
+function renderExplosiveBarrel(
+  ctx: CanvasRenderingContext2D,
+  b: ExplosiveBarrel,
+  time: number
+): void {
+  const flash = b.hitFlash > 0;
+  const r = Math.max(10, b.radius);
+  const w = r * 1.48;
+  const h = r * 1.92;
+  const halfW = w * 0.5;
+  const halfH = h * 0.5;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 8 + b.id * 1.7);
+
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.rotate(normalAngle(b.nx, b.ny));
+
+  // Subtle volatile plasma glow aura
+  if (!flash) {
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (1.28 + pulse * 0.12), 0, TWO_PI);
+    ctx.fillStyle = `rgba(255, 99, 72, ${0.14 + pulse * 0.1})`;
+    ctx.fill();
+  }
+
+  // Main chunky canister body (flashes pure white when hitFlash > 0)
+  traceRoundedRect(ctx, -halfW, -halfH, w, h, 4.5);
+  ctx.fillStyle = flash ? '#ffffff' : '#e63946';
+  ctx.fill();
+
+  if (!flash) {
+    // Clipped crimson-orange shading & hazard-yellow warning stripes
+    ctx.save();
+    traceRoundedRect(ctx, -halfW, -halfH, w, h, 4.5);
+    ctx.clip();
+
+    // Right-side warm orange highlight band
+    ctx.fillStyle = '#ff6348';
+    ctx.fillRect(-halfW + 2, -halfH, w * 0.55, h);
+
+    // Top & bottom hazard-yellow caution bands with diagonal dark-ink chevrons
+    const stripeH = 4.6;
+    const stripeYs = [-halfH + 4.4, halfH - 4.4 - stripeH];
+    for (const sy of stripeYs) {
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(-halfW, sy, w, stripeH);
+      ctx.fillStyle = '#181026';
+      for (let sx = -halfW - 4; sx < halfW + 6; sx += 7.5) {
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + stripeH);
+        ctx.lineTo(sx + 3.2, sy);
+        ctx.lineTo(sx + 6.0, sy);
+        ctx.lineTo(sx + 2.8, sy + stripeH);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Dark steel top & bottom rim caps
+    ctx.fillStyle = '#251a38';
+    ctx.fillRect(-halfW, -halfH, w, 4.2);
+    ctx.fillRect(-halfW, halfH - 4.2, w, 4.2);
+    ctx.restore();
+
+    // Glowing plasma core window in center of canister
+    const winW = w * 0.62;
+    const winH = h * 0.34;
+    traceRoundedRect(ctx, -winW * 0.5, -winH * 0.5, winW, winH, 3);
+    ctx.fillStyle = '#1a0c1e';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // Pulsing molten plasma inside window
+    traceRoundedRect(ctx, -winW * 0.5 + 1.5, -winH * 0.5 + 1.5, winW - 3, winH - 3, 2);
+    ctx.fillStyle = pulse > 0.5 ? '#ff9f43' : '#ff6348';
+    ctx.globalAlpha = 0.78 + pulse * 0.22;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Tiny crisp warning flame icon inside plasma core window
+    ctx.beginPath();
+    ctx.moveTo(0, -winH * 0.34);
+    ctx.bezierCurveTo(3.6, -0.5, 4.2, winH * 0.28, 0, winH * 0.36);
+    ctx.bezierCurveTo(-4.2, winH * 0.28, -3.6, -0.5, 0, -winH * 0.34);
+    ctx.closePath();
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+
+    // Top pressure nozzle cap protruding slightly
+    traceRoundedRect(ctx, -halfW * 0.42, -halfH - 3.2, w * 0.42, 3.6, 1.5);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = '#140d21';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+
+  // Bold chunky ink outline around canister
+  traceRoundedRect(ctx, -halfW, -halfH, w, h, 4.5);
+  ctx.strokeStyle = flash ? '#ffffff' : '#140d21';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Mini HP bar if damaged
+  if (b.hp < b.maxHp && b.hp > 0) {
+    drawHpBar(
+      ctx,
+      b.x + b.nx * (r + 10),
+      b.y + b.ny * (r + 10),
+      b.hp / Math.max(1, b.maxHp),
+      22,
+      3.5,
+      '#ff9f43',
+      '#140d21'
+    );
+  }
+}
+
+export function renderBarrels(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  planetMap: Map<number, Planet>
+): void {
+  if (!level.barrels || level.barrels.length === 0) return;
+  const time = level.timeElapsed;
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    const host = planetMap.get(b.planetId);
+    if (host && !isPlanetSolid(host)) continue;
+    renderExplosiveBarrel(ctx, b, time);
+  }
+}
+
 export function renderSpikes(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -1489,6 +1897,9 @@ export function renderSpikes(
     if (!host || !isPlanetSolid(host)) continue;
     renderSpikeCluster(ctx, host, s, palette);
   }
+
+  // Explosive Plasma Barrels hugging planet surfaces
+  renderBarrels(ctx, level, planetMap);
 }
 
 // ============================================================================
@@ -1710,11 +2121,271 @@ function renderPickup(
   ctx.restore();
 }
 
+function renderWormholePortal(
+  ctx: CanvasRenderingContext2D,
+  portal: WormholePortal,
+  time: number
+): void {
+  const r = Math.max(16, portal.radius);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 4.8 + portal.pairId * 1.9);
+
+  ctx.save();
+  ctx.translate(portal.x, portal.y);
+
+  // Soft outer cosmic aura glow
+  const outerGlow = ctx.createRadialGradient(0, 0, r * 0.45, 0, 0, r * 1.65);
+  outerGlow.addColorStop(0, `${portal.color}55`);
+  outerGlow.addColorStop(0.65, `${portal.color}1e`);
+  outerGlow.addColorStop(1, `${portal.color}00`);
+  ctx.fillStyle = outerGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.65, 0, TWO_PI);
+  ctx.fill();
+
+  // Rotating outer dashed halo
+  ctx.save();
+  ctx.rotate(time * 2.1 + portal.pairId);
+  ctx.beginPath();
+  ctx.arc(0, 0, r + 5.5 + pulse * 1.8, 0, TWO_PI);
+  ctx.strokeStyle = portal.color;
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash([8, 6]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Dark cosmic vortex center
+  const coreGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, r);
+  coreGrad.addColorStop(0, '#05020d');
+  coreGrad.addColorStop(0.68, '#130829');
+  coreGrad.addColorStop(1, `${portal.color}88`);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, TWO_PI);
+  ctx.fillStyle = coreGrad;
+  ctx.fill();
+
+  // Inward glowing spiral arms inside vortex
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, r - 1.5, 0, TWO_PI);
+  ctx.clip();
+
+  ctx.rotate(-time * 3.2 - portal.pairId);
+  ctx.lineCap = 'round';
+  for (let arm = 0; arm < 3; arm++) {
+    const baseA = (arm * TWO_PI) / 3;
+    ctx.beginPath();
+    for (let step = 0; step <= 16; step++) {
+      const t = step / 16;
+      const sr = r * (0.2 + t * 0.78);
+      const sa = baseA + t * 2.45;
+      const px = Math.cos(sa) * sr;
+      const py = Math.sin(sa) * sr;
+      if (step === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = arm === 0 ? '#ffffff' : portal.color;
+    ctx.globalAlpha = arm === 0 ? 0.55 : 0.75;
+    ctx.lineWidth = arm === 0 ? 1.5 : 2.1;
+    ctx.stroke();
+  }
+
+  // Two contracting inward glowing rings
+  for (let i = 0; i < 2; i++) {
+    const frac = 1 - ((time * 0.85 + i * 0.5 + portal.pairId * 0.2) % 1);
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3, r * 0.9 * frac), 0, TWO_PI);
+    ctx.strokeStyle = i === 0 ? portal.color : '#ffffff';
+    ctx.globalAlpha = (1 - frac) * 0.65;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Bold geometric vortex ring rim
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, TWO_PI);
+  ctx.strokeStyle = portal.color;
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, r - 2.2, 0, TWO_PI);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // Crisp tiny pair symbol '◈' at center (geometric diamond-in-diamond)
+  const symScale = 1 + pulse * 0.1;
+  ctx.save();
+  ctx.scale(symScale, symScale);
+  drawRegularPolygon(ctx, 0, 0, 6.2, 4, 0);
+  ctx.fillStyle = '#090414';
+  ctx.fill();
+  ctx.strokeStyle = portal.color;
+  ctx.lineWidth = 1.7;
+  ctx.stroke();
+
+  drawRegularPolygon(ctx, 0, 0, 2.7, 4, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+export function renderPortals(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState
+): void {
+  if (!level.portals || level.portals.length === 0) return;
+  const time = level.timeElapsed;
+  for (const portal of level.portals) {
+    renderWormholePortal(ctx, portal, time);
+  }
+}
+
+function renderBoostRing(
+  ctx: CanvasRenderingContext2D,
+  ring: BoostRing,
+  time: number
+): void {
+  const r = Math.max(18, ring.radius);
+  const ready = ring.cooldown <= 0.01;
+  const alphaMult = ready ? 1 : 0.48;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 7.5 + ring.id * 1.4);
+
+  ctx.save();
+  ctx.translate(ring.x, ring.y);
+  ctx.rotate(ring.angle);
+  ctx.globalAlpha = alphaMult;
+
+  // Faint forward launch slipstream cone along +x so slingshot trajectory is immediately readable
+  const coneGrad = ctx.createLinearGradient(-r * 0.4, 0, r * 2.2, 0);
+  coneGrad.addColorStop(0, 'rgba(0, 245, 212, 0.24)');
+  coneGrad.addColorStop(0.55, 'rgba(255, 209, 102, 0.14)');
+  coneGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.25, -r * 0.78);
+  ctx.lineTo(r * 2.2, -r * 0.24);
+  ctx.lineTo(r * 2.2, r * 0.24);
+  ctx.lineTo(-r * 0.25, r * 0.78);
+  ctx.closePath();
+  ctx.fillStyle = coneGrad;
+  ctx.fill();
+
+  // Outer golden-cyan halo ring (foreshortened gate ellipse facing +x)
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 0.46, r * 1.02, 0, 0, TWO_PI);
+  ctx.strokeStyle = 'rgba(0, 245, 212, 0.24)';
+  ctx.lineWidth = 8.5;
+  ctx.stroke();
+
+  // Rear cyan arch half
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 0.46, r * 1.02, 0, Math.PI * 0.5, Math.PI * 1.5);
+  ctx.strokeStyle = '#120d1d';
+  ctx.lineWidth = 6.2;
+  ctx.stroke();
+  ctx.strokeStyle = '#00f5d4';
+  ctx.lineWidth = 3.4;
+  ctx.stroke();
+
+  // Twin curved top & bottom golden-cyan energy wing arches flanking aperture
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.48, side * r * 0.55);
+    ctx.quadraticCurveTo(0, side * (r * 1.24 + pulse * 2.2), r * 0.68, side * r * 0.72);
+    ctx.strokeStyle = '#120d1d';
+    ctx.lineWidth = 7.4;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fff9db';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Glowing cyan energy nodes at arch tips
+    ctx.beginPath();
+    ctx.arc(r * 0.68, side * r * 0.72, 3.4, 0, TWO_PI);
+    ctx.fillStyle = '#00f5d4';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+
+  // Front golden arch half
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 0.46, r * 1.02, 0, -Math.PI * 0.5, Math.PI * 0.5);
+  ctx.strokeStyle = '#120d1d';
+  ctx.lineWidth = 6.2;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 3.4;
+  ctx.stroke();
+  ctx.restore();
+
+  // Animated triple forward speed chevrons (>>>) pulsing along launch arrow (+x)
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const wave = (time * 3.8) % 3;
+  for (let i = 0; i < 3; i++) {
+    const cx = -r * 0.34 + i * (r * 0.58);
+    const distFromWave = Math.min(Math.abs(wave - i), 3 - Math.abs(wave - i));
+    const highlight = clamp(1 - distFromWave * 0.9, 0, 1);
+    const sz = r * (0.32 + highlight * 0.08);
+
+    // Dark ink backing for sharp visibility
+    ctx.strokeStyle = 'rgba(14, 10, 28, 0.85)';
+    ctx.globalAlpha = alphaMult * (0.55 + highlight * 0.45);
+    ctx.lineWidth = 5.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - sz * 0.6, -sz);
+    ctx.lineTo(cx + sz * 0.55, 0);
+    ctx.lineTo(cx - sz * 0.6, sz);
+    ctx.stroke();
+
+    // Vivid golden-cyan pulsing chevron
+    ctx.strokeStyle = highlight > 0.55 ? '#ffffff' : i % 2 === 0 ? '#00f5d4' : '#ffd166';
+    ctx.globalAlpha = alphaMult * (0.45 + highlight * 0.55);
+    ctx.lineWidth = 2.6 + highlight * 0.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - sz * 0.6, -sz);
+    ctx.lineTo(cx + sz * 0.55, 0);
+    ctx.lineTo(cx - sz * 0.6, sz);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+export function renderBoostRings(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState
+): void {
+  if (!level.boostRings || level.boostRings.length === 0) return;
+  const time = level.timeElapsed;
+  for (const ring of level.boostRings) {
+    renderBoostRing(ctx, ring, time);
+  }
+}
+
 export function renderPickups(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
   palette: BiomePalette
 ): void {
+  // Interactive space components: Paired Wormhole Portals & Directional Star Boost Rings
+  renderPortals(ctx, level);
+  renderBoostRings(ctx, level);
+
   const time = level.timeElapsed;
   for (const pk of level.pickups) {
     if (pk.collected) continue;
