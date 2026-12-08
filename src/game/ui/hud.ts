@@ -3,8 +3,10 @@ import { getCharacter } from '../data/characters';
 import { getRelicById } from '../data/relics';
 import {
   getEffectiveMpCost,
+  getWeaponCritChance,
   getWeaponDamage,
   getWeaponDef,
+  getWeaponFireRate,
   RARITY_META,
   STAR_CORE_MODS,
 } from '../data/weapons';
@@ -1422,6 +1424,7 @@ function renderStarClusterMinimap(
 function drawWeaponSlotCard(
   ctx: CanvasRenderingContext2D,
   inst: WeaponInstance | undefined,
+  run: RunState,
   slotIndex: number,
   isActive: boolean,
   x: number,
@@ -1454,6 +1457,9 @@ function drawWeaponSlotCard(
 
   const def = getWeaponDef(inst.weaponId);
   const rarity = RARITY_META[inst.rarity];
+  const dmg = getWeaponDamage(inst);
+  const rate = getWeaponFireRate(inst, run);
+  const critPct = Math.round(getWeaponCritChance(inst, run) * 100);
   const mpCost = getEffectiveMpCost(inst);
 
   drawPanel(
@@ -1483,7 +1489,7 @@ function drawWeaponSlotCard(
     ctx,
     `${slotIndex + 1}`,
     x + 8,
-    y + 10,
+    y + 9,
     18,
     isActive ? rarity.color : undefined
   );
@@ -1495,7 +1501,7 @@ function drawWeaponSlotCard(
   drawPill(
     ctx,
     x + w - mpBadgeW - 8,
-    y + 10,
+    y + 9,
     mpBadgeW,
     18,
     mpCost === 0 ? 'rgba(46, 213, 115, 0.18)' : 'rgba(84, 160, 255, 0.22)',
@@ -1505,23 +1511,36 @@ function drawWeaponSlotCard(
   ctx.fillStyle = mpCost === 0 ? '#7bed9f' : '#9ceeff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(mpText, x + w - mpBadgeW / 2 - 8, y + 19.5);
+  ctx.fillText(mpText, x + w - mpBadgeW / 2 - 8, y + 18.5);
 
-  ctx.font = `900 13px ${FONT_SANS}`;
-  ctx.fillStyle = isActive ? '#ffffff' : 'rgba(255, 255, 255, 0.72)';
+  ctx.font = `900 12.5px ${FONT_SANS}`;
+  ctx.fillStyle = isActive ? '#ffffff' : 'rgba(255, 255, 255, 0.74)';
   ctx.textAlign = 'left';
-  ctx.fillText(def.name, x + 12 + kw, y + 19.5, w - kw - mpBadgeW - 26);
+  ctx.fillText(def.name, x + 12 + kw, y + 18.5, w - kw - mpBadgeW - 26);
 
-  // Row 2: Rarity + Category + Star Core Mods (max 2)
-  const row2Y = y + 34;
+  // Row 2: 3 Core Stats Strip (攻 / 速 / 暴)
+  const statRowY = y + 31;
+  roundRectPath(ctx, x + 8, statRowY, w - 16, 17, 5);
+  ctx.fillStyle = isActive ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.04)';
+  ctx.fill();
+
+  const statsText = `攻 ${dmg} · 速 ${rate.toFixed(1)}/s · 暴 ${critPct}%`;
+  ctx.font = `800 10.5px ${FONT_SANS}`;
+  ctx.fillStyle = isActive ? '#f7f9ff' : 'rgba(235, 240, 255, 0.62)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(statsText, x + w / 2, statRowY + 9, w - 22);
+
+  // Row 3: Rarity + Category + Star Core Mods (max 2)
+  const row3Y = y + 52;
   ctx.font = `800 10px ${FONT_SANS}`;
   ctx.fillStyle = rarity.color;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   const metaTxt = `${rarity.label}·${CATEGORY_LABEL[def.category]}`;
-  ctx.fillText(metaTxt, x + 10, row2Y + 7);
+  ctx.fillText(metaTxt, x + 10, row3Y + 7);
 
-  // Mod badges right-aligned on row 2
+  // Mod badges right-aligned on row 3
   let modRightX = x + w - 8;
   for (let mIdx = 1; mIdx >= 0; mIdx--) {
     const modId = inst.mods[mIdx];
@@ -1534,25 +1553,25 @@ function drawWeaponSlotCard(
       drawPill(
         ctx,
         modRightX - mw,
-        row2Y - 1,
+        row3Y - 1,
         mw,
-        16,
+        15,
         'rgba(255, 255, 255, 0.12)',
         mod.color,
         1.1
       );
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.fillText(label, modRightX - mw / 2, row2Y + 7.5);
+      ctx.fillText(label, modRightX - mw / 2, row3Y + 7);
       modRightX -= mw + 4;
     } else {
-      const mw = 16;
+      const mw = 15;
       drawPill(
         ctx,
         modRightX - mw,
-        row2Y - 1,
+        row3Y - 1,
         mw,
-        16,
+        15,
         'rgba(255, 255, 255, 0.04)',
         'rgba(255, 255, 255, 0.2)',
         1
@@ -1560,15 +1579,15 @@ function drawWeaponSlotCard(
       ctx.font = `700 9px ${FONT_SANS}`;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
       ctx.textAlign = 'center';
-      ctx.fillText('○', modRightX - mw / 2, row2Y + 7.5);
+      ctx.fillText('○', modRightX - mw / 2, row3Y + 7);
       modRightX -= mw + 4;
     }
   }
 
-  // Row 3: Jump Synergy Short Cue
-  const synY = y + 58;
-  ctx.font = `700 10px ${FONT_SANS}`;
-  ctx.fillStyle = isActive ? '#ffeaa7' : 'rgba(255, 255, 255, 0.48)';
+  // Row 4: Jump Synergy Short Cue
+  const synY = y + 73;
+  ctx.font = `700 9.5px ${FONT_SANS}`;
+  ctx.fillStyle = isActive ? '#ffeaa7' : 'rgba(255, 255, 255, 0.46)';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(`跳联: ${def.jumpSynergy}`, x + 10, synY, w - 20);
@@ -1583,15 +1602,15 @@ function renderBottomActionBar(
   nowSec: number
 ): number {
   const char = getCharacter(run.characterId);
-  const slotW = width < 960 ? 186 : 216;
-  const slotH = 72;
-  const swapBadgeW = 64;
+  const slotW = width < 960 ? 204 : 236;
+  const slotH = 84;
+  const swapBadgeW = 62;
   const skillW = width < 960 ? 156 : 180;
   const gap = 10;
 
   const totalW = slotW * 2 + swapBadgeW + skillW + gap * 3;
   const startX = (width - totalW) / 2;
-  const barY = height - slotH - 14;
+  const barY = height - slotH - 12;
 
   // Orbit Flow & Active Buff Indicator Pills floating right above action bar
   const buffPills: { text: string; color: string; ratio?: number }[] = [];
@@ -1661,6 +1680,7 @@ function renderBottomActionBar(
   drawWeaponSlotCard(
     ctx,
     run.weapons[0],
+    run,
     0,
     run.activeWeaponIdx === 0,
     startX,
@@ -1671,13 +1691,13 @@ function renderBottomActionBar(
 
   // Center Swap Badge [Shift / Q / 中键]
   const swapX = startX + slotW + gap;
-  const swapY = barY + 14;
+  const swapY = barY + Math.floor((slotH - 46) / 2);
   drawPanel(
     ctx,
     swapX,
     swapY,
     swapBadgeW,
-    44,
+    46,
     10,
     'rgba(18, 12, 34, 0.84)',
     run.weapons.length > 1 ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.14)',
@@ -1691,15 +1711,16 @@ function renderBottomActionBar(
   ctx.fillText('⇄', swapX + swapBadgeW / 2, swapY + 13);
   ctx.font = `800 9px ${FONT_SANS}`;
   ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fillText('Shift/Q', swapX + swapBadgeW / 2, swapY + 27);
+  ctx.fillText('Shift/Q', swapX + swapBadgeW / 2, swapY + 28);
   ctx.fillStyle = 'rgba(180, 220, 255, 0.72)';
-  ctx.fillText('中键', swapX + swapBadgeW / 2, swapY + 37);
+  ctx.fillText('中键', swapX + swapBadgeW / 2, swapY + 38);
 
   // Weapon Slot [2]
   const slot2X = swapX + swapBadgeW + gap;
   drawWeaponSlotCard(
     ctx,
     run.weapons[1],
+    run,
     1,
     run.activeWeaponIdx === 1,
     slot2X,
@@ -1788,13 +1809,13 @@ function renderBottomActionBar(
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(char.tacticalSkillName, textX, barY + 21, skillW - 64);
+  ctx.fillText(char.tacticalSkillName, textX, barY + 23, skillW - 64);
 
   drawKeycap(
     ctx,
     '右键 / K',
     textX,
-    barY + 34,
+    barY + 37,
     18,
     ready ? char.accentColor : undefined
   );
@@ -1802,9 +1823,16 @@ function renderBottomActionBar(
   ctx.font = `700 10px ${FONT_SANS}`;
   ctx.fillStyle = ready ? '#a8ffdb' : 'rgba(255, 255, 255, 0.55)';
   ctx.textAlign = 'left';
-  ctx.fillText(ready ? '技能就绪!' : `CD ${char.tacticalSkillCooldown}s`, textX, barY + 60);
+  ctx.fillText(ready ? '技能就绪!' : `CD ${char.tacticalSkillCooldown}s`, textX, barY + 67);
 
   return topBoundY;
+}
+
+interface CompareDeltas {
+  dmg: number;
+  rate: number;
+  critPct: number;
+  mp: number;
 }
 
 function renderWeaponCompareCard(
@@ -1813,16 +1841,19 @@ function renderWeaponCompareCard(
   anchorBottomY: number,
   curr: WeaponInstance | undefined,
   ground: WeaponInstance,
+  run: RunState,
   hasEmptySlot: boolean
 ): void {
-  const cardW = Math.min(width - 40, 588);
-  const cardH = 158;
+  const cardW = Math.min(width - 40, 620);
+  const cardH = 216;
   const x = (width - cardW) / 2;
-  const y = Math.max(96, anchorBottomY - cardH - 12);
+  const y = Math.max(88, anchorBottomY - cardH - 12);
 
   const gDef = getWeaponDef(ground.weaponId);
   const gRarity = RARITY_META[ground.rarity];
   const gDmg = getWeaponDamage(ground);
+  const gRate = getWeaponFireRate(ground, run);
+  const gCritPct = Math.round(getWeaponCritChance(ground, run) * 100);
   const gMp = getEffectiveMpCost(ground);
 
   drawPanel(
@@ -1838,16 +1869,16 @@ function renderWeaponCompareCard(
     true
   );
 
-  const colW = (cardW - 52) / 2;
+  const colW = (cardW - 56) / 2;
   const leftX = x + 14;
   const rightX = x + cardW - colW - 14;
 
-  // Helper to render one weapon column
+  // Helper to render one weapon column with explicit 4-row stat table
   const drawColumn = (
     inst: WeaponInstance | undefined,
     cx: number,
     title: string,
-    dmgDelta: number | null
+    deltas: CompareDeltas | null
   ) => {
     ctx.font = `800 10.5px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
@@ -1865,76 +1896,160 @@ function renderWeaponCompareCard(
     const def = getWeaponDef(inst.weaponId);
     const rar = RARITY_META[inst.rarity];
     const dmg = getWeaponDamage(inst);
+    const rate = getWeaponFireRate(inst, run);
+    const critPct = Math.round(getWeaponCritChance(inst, run) * 100);
     const mp = getEffectiveMpCost(inst);
 
+    // Category pill top-right
+    ctx.font = `800 10px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+    ctx.textAlign = 'right';
+    ctx.fillText(CATEGORY_LABEL[def.category], cx + colW, y + 10);
+
     // Weapon name & rarity pill
+    ctx.textAlign = 'left';
     ctx.font = `900 14px ${FONT_SANS}`;
     ctx.fillStyle = rar.color;
-    ctx.fillText(def.name, cx, y + 25, colW - 62);
+    ctx.fillText(def.name, cx, y + 26, colW - 60);
 
-    drawPill(ctx, cx + colW - 56, y + 23, 56, 18, 'rgba(255, 255, 255, 0.1)', rar.color, 1.1);
+    drawPill(ctx, cx + colW - 54, y + 24, 54, 18, 'rgba(255, 255, 255, 0.1)', rar.color, 1.1);
     ctx.font = `800 10px ${FONT_SANS}`;
     ctx.fillStyle = rar.color;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(rar.label, cx + colW - 28, y + 32.5);
+    ctx.fillText(rar.label, cx + colW - 27, y + 33.5);
 
-    // Stats line: Damage, MP, Category
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `800 11.5px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    const dmgStr = `伤害 ${dmg}`;
-    ctx.fillText(dmgStr, cx, y + 48);
+    // 4 Explicit Stat Rows Box (攻击力 / 攻速 / 暴击率 / 耗蓝)
+    const boxY = y + 48;
+    const boxH = 70;
+    roundRectPath(ctx, cx, boxY, colW, boxH, 8);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
-    let statOffset = ctx.measureText(dmgStr).width + 6;
-    if (dmgDelta !== null && dmgDelta !== 0) {
-      ctx.fillStyle = dmgDelta > 0 ? '#2ed573' : '#ff6b81';
-      const deltaStr = dmgDelta > 0 ? `(+${dmgDelta})` : `(${dmgDelta})`;
-      ctx.fillText(deltaStr, cx + statOffset, y + 48);
-      statOffset += ctx.measureText(deltaStr).width + 8;
-    } else {
-      statOffset += 4;
+    const rows: {
+      label: string;
+      value: string;
+      valueColor: string;
+      deltaText: string;
+      deltaColor: string;
+    }[] = [
+      {
+        label: '攻击力',
+        value: `${dmg}`,
+        valueColor: '#ffffff',
+        deltaText:
+          deltas && deltas.dmg !== 0
+            ? deltas.dmg > 0
+              ? `▲+${deltas.dmg}`
+              : `▼${deltas.dmg}`
+            : '',
+        deltaColor: deltas && deltas.dmg > 0 ? '#2ed573' : '#ff6b81',
+      },
+      {
+        label: '攻速',
+        value: `${rate.toFixed(1)}/s`,
+        valueColor: '#e8f7ff',
+        deltaText:
+          deltas && Math.abs(deltas.rate) >= 0.05
+            ? deltas.rate > 0
+              ? `▲+${deltas.rate.toFixed(1)}`
+              : `▼${deltas.rate.toFixed(1)}`
+            : '',
+        deltaColor: deltas && deltas.rate > 0 ? '#2ed573' : '#ff6b81',
+      },
+      {
+        label: '暴击率',
+        value: `${critPct}%`,
+        valueColor: '#ffeaa7',
+        deltaText:
+          deltas && deltas.critPct !== 0
+            ? deltas.critPct > 0
+              ? `▲+${deltas.critPct}%`
+              : `▼${deltas.critPct}%`
+            : '',
+        deltaColor: deltas && deltas.critPct > 0 ? '#2ed573' : '#ff6b81',
+      },
+      {
+        label: '耗蓝',
+        value: mp === 0 ? '0 蓝' : def.continuous ? `${mp} 蓝/s` : `${mp} 蓝`,
+        valueColor: mp === 0 ? '#7bed9f' : '#74f2ff',
+        deltaText:
+          deltas && deltas.mp !== 0
+            ? deltas.mp < 0
+              ? `▼${deltas.mp}`
+              : `▲+${deltas.mp}`
+            : '',
+        // Lower MP is better -> green!
+        deltaColor: deltas && deltas.mp < 0 ? '#2ed573' : '#ff6b81',
+      },
+    ];
+
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const ry = boxY + 11 + r * 16;
+      ctx.font = `700 10.5px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(row.label, cx + 8, ry);
+
+      if (row.deltaText) {
+        ctx.font = `800 10.5px ${FONT_SANS}`;
+        ctx.fillStyle = row.deltaColor;
+        ctx.textAlign = 'right';
+        ctx.fillText(row.deltaText, cx + colW - 8, ry);
+
+        const dw = ctx.measureText(row.deltaText).width;
+        ctx.font = `800 11px ${FONT_DISPLAY}`;
+        ctx.fillStyle = row.valueColor;
+        ctx.fillText(row.value, cx + colW - 14 - dw, ry);
+      } else {
+        ctx.font = `800 11px ${FONT_DISPLAY}`;
+        ctx.fillStyle = row.valueColor;
+        ctx.textAlign = 'right';
+        ctx.fillText(row.value, cx + colW - 8, ry);
+      }
     }
-
-    ctx.fillStyle = mp === 0 ? '#7bed9f' : '#74f2ff';
-    ctx.fillText(
-      mp === 0 ? '0 蓝' : def.continuous ? `${mp} 蓝/s` : `${mp} 蓝`,
-      cx + statOffset,
-      y + 48
-    );
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.textAlign = 'right';
-    ctx.fillText(CATEGORY_LABEL[def.category], cx + colW, y + 48);
 
     // Mods line
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
     ctx.font = `700 10.5px ${FONT_SANS}`;
     if (inst.mods.length > 0) {
       const modText = inst.mods
         .map((m) => `${STAR_CORE_MODS[m].icon}${STAR_CORE_MODS[m].name}`)
         .join('  ');
       ctx.fillStyle = '#a8f9ff';
-      ctx.fillText(`芯片: ${modText}`, cx, y + 66, colW);
+      ctx.fillText(`芯片: ${modText}`, cx, y + 124, colW);
     } else {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-      ctx.fillText('芯片: 空 (0/2)', cx, y + 66);
+      ctx.fillText('芯片: 空 (0/2)', cx, y + 124);
     }
 
     // Jump Synergy
     ctx.font = `700 10.5px ${FONT_SANS}`;
     ctx.fillStyle = '#ffeaa7';
-    drawWrappedText(ctx, `跳联: ${def.jumpSynergy}`, cx, y + 84, colW, 14, 'left', 2);
+    drawWrappedText(ctx, `跳联: ${def.jumpSynergy}`, cx, y + 142, colW, 14, 'left', 2);
   };
 
-  const currDmg = curr ? getWeaponDamage(curr) : null;
+  const deltas: CompareDeltas | null = curr
+    ? {
+        dmg: gDmg - getWeaponDamage(curr),
+        rate: Number((gRate - getWeaponFireRate(curr, run)).toFixed(1)),
+        critPct: gCritPct - Math.round(getWeaponCritChance(curr, run) * 100),
+        mp: gMp - getEffectiveMpCost(curr),
+      }
+    : null;
+
   drawColumn(curr, leftX, '当前手持武器', null);
   drawColumn(
     ground,
     rightX,
     `地面掉落 · ${gDef.melee ? '可劈弹幕' : '自动锁敌'}`,
-    currDmg !== null ? gDmg - currDmg : null
+    deltas
   );
 
   // Center Divider & Arrow
@@ -1943,15 +2058,15 @@ function renderWeaponCompareCard(
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(midX, y + 14);
-  ctx.lineTo(midX, y + 112);
+  ctx.lineTo(midX, y + 172);
   ctx.stroke();
 
-  drawPill(ctx, midX - 13, y + 50, 26, 26, 'rgba(255, 209, 102, 0.18)', '#ffd166', 1.3);
+  drawPill(ctx, midX - 13, y + 70, 26, 26, 'rgba(255, 209, 102, 0.18)', '#ffd166', 1.3);
   ctx.font = `900 14px ${FONT_SANS}`;
   ctx.fillStyle = '#ffd166';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(hasEmptySlot ? '+' : '⇄', midX, y + 63.5);
+  ctx.fillText(hasEmptySlot ? '+' : '⇄', midX, y + 83.5);
 
   // Bottom Prompt Bar
   const promptY = y + cardH - 34;
@@ -2004,6 +2119,7 @@ export function renderHud(
       actionTopY,
       run.weapons[run.activeWeaponIdx],
       level.nearbyWeapon.weapon,
+      run,
       run.weapons.length < 2
     );
   }
