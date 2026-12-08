@@ -6,6 +6,7 @@ import {
 } from './math';
 import type {
   Enemy,
+  EnemyKind,
   LevelState,
   MapNodeKind,
   Monster,
@@ -135,6 +136,178 @@ export function generateLevel(
     };
   };
 
+  const createEnemy = (p: Planet, kind: EnemyKind, ang: number, eliteMult = 1): Enemy => {
+    const altitude =
+      kind === 'crawler'
+        ? 13
+        : kind === 'spitter' || kind === 'turret' || kind === 'crystal'
+          ? 14
+          : 15;
+    const pt = pointOnPlanetAtAngle(p, ang, altitude);
+
+    if (kind === 'crystal') {
+      const difficulty = 1 + sectorIndex * 0.55 + (nodeKind === 'elite' ? 0.65 : 0);
+      const hp = Math.round(28 * difficulty);
+      return {
+        id: nextId++,
+        kind: 'crystal',
+        planetId: p.id,
+        angle: ang,
+        dir: 0,
+        speed: 0,
+        x: pt.x,
+        y: pt.y,
+        nx: pt.nx,
+        ny: pt.ny,
+        radius: 16,
+        hp,
+        maxHp: hp,
+        fireTimer: 99,
+        fireInterval: 99,
+        chargeProgress: 0,
+        aimAngle: 0,
+        hitFlash: 0,
+        stunTimer: 0,
+        dead: false,
+        rewardDiamonds: 7,
+      };
+    }
+
+    if (kind === 'crawler') {
+      const hp = Math.round((22 + sectorIndex * 12) * eliteMult);
+      return {
+        id: nextId++,
+        kind: 'crawler',
+        planetId: p.id,
+        angle: ang,
+        dir: rng() < 0.5 ? 1 : -1,
+        speed: 0.85 + rng() * 0.35 + sectorIndex * 0.12,
+        x: pt.x,
+        y: pt.y,
+        nx: pt.nx,
+        ny: pt.ny,
+        radius: 13,
+        hp,
+        maxHp: hp,
+        fireTimer: 99,
+        fireInterval: 99,
+        chargeProgress: 0,
+        aimAngle: 0,
+        hitFlash: 0,
+        stunTimer: 0,
+        dead: false,
+        rewardDiamonds: 3,
+      };
+    }
+
+    if (kind === 'spitter') {
+      const hp = Math.round((24 + sectorIndex * 12) * eliteMult);
+      return {
+        id: nextId++,
+        kind: 'spitter',
+        planetId: p.id,
+        angle: ang,
+        dir: 0,
+        speed: 0,
+        x: pt.x,
+        y: pt.y,
+        nx: pt.nx,
+        ny: pt.ny,
+        radius: 14,
+        hp,
+        maxHp: hp,
+        fireTimer: 1.2 + rng() * 1.4,
+        fireInterval: Math.max(2.1, 3.2 - sectorIndex * 0.35),
+        chargeProgress: 0,
+        aimAngle: 0,
+        hitFlash: 0,
+        stunTimer: 0,
+        dead: false,
+        rewardDiamonds: 4,
+      };
+    }
+
+    if (kind === 'laser_tower') {
+      const hp = Math.round((30 + sectorIndex * 14) * eliteMult);
+      return {
+        id: nextId++,
+        kind: 'laser_tower',
+        planetId: p.id,
+        angle: ang,
+        dir: 0,
+        speed: 0,
+        x: pt.x,
+        y: pt.y,
+        nx: pt.nx,
+        ny: pt.ny,
+        radius: 15,
+        hp,
+        maxHp: hp,
+        fireTimer: 1.6 + rng() * 1.5,
+        fireInterval: Math.max(2.8, 4.0 - sectorIndex * 0.4),
+        chargeProgress: 0,
+        aimAngle: 0,
+        hitFlash: 0,
+        stunTimer: 0,
+        dead: false,
+        rewardDiamonds: 5,
+      };
+    }
+
+    if (kind === 'bomber') {
+      const hp = Math.round((28 + sectorIndex * 13) * eliteMult);
+      return {
+        id: nextId++,
+        kind: 'bomber',
+        planetId: p.id,
+        angle: ang,
+        dir: 0,
+        speed: 0,
+        x: pt.x,
+        y: pt.y,
+        nx: pt.nx,
+        ny: pt.ny,
+        radius: 15,
+        hp,
+        maxHp: hp,
+        fireTimer: 1.3 + rng() * 1.4,
+        fireInterval: Math.max(2.3, 3.4 - sectorIndex * 0.35),
+        chargeProgress: 0,
+        aimAngle: 0,
+        hitFlash: 0,
+        stunTimer: 0,
+        dead: false,
+        rewardDiamonds: 4,
+      };
+    }
+
+    // turret
+    const hp = Math.round((28 + sectorIndex * 14) * eliteMult);
+    return {
+      id: nextId++,
+      kind: 'turret',
+      planetId: p.id,
+      angle: ang,
+      dir: 0,
+      speed: 0,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      radius: 15,
+      hp,
+      maxHp: hp,
+      fireTimer: 1.5 + rng() * 1.4,
+      fireInterval: Math.max(2.4, 3.6 - sectorIndex * 0.35),
+      chargeProgress: 0,
+      aimAngle: 0,
+      hitFlash: 0,
+      stunTimer: 0,
+      dead: false,
+      rewardDiamonds: 4,
+    };
+  };
+
   let monster: Monster;
 
   if (nodeKind === 'boss') {
@@ -193,31 +366,16 @@ export function generateLevel(
           value: d === 0 ? 1 : 3,
         });
       }
-      // Small support enemy on 2 outer planets
-      if (i === 1 || i === 3) {
-        const ang = Math.atan2(p.y, p.x);
-        const pt = pointOnPlanetAtAngle(p, ang, 14);
-        enemies.push({
-          id: nextId++,
-          kind: 'crawler',
-          planetId: p.id,
-          angle: ang,
-          dir: i % 2 === 0 ? 1 : -1,
-          speed: 1.05 + sectorIndex * 0.15,
-          x: pt.x,
-          y: pt.y,
-          nx: pt.nx,
-          ny: pt.ny,
-          radius: 13,
-          hp: 34 + sectorIndex * 16,
-          maxHp: 34 + sectorIndex * 16,
-          fireTimer: 2,
-          fireInterval: 3,
-          hitFlash: 0,
-          stunTimer: 0,
-          dead: false,
-          rewardDiamonds: 3,
-        });
+      // 1-2 light outer enemies (crawler in Sector 0; spitter/bomber in Sector 1-2)
+      if (sectorIndex === 0 && i === 1) {
+        const ang = Math.atan2(p.y, p.x) - p.rotation;
+        enemies.push(createEnemy(p, 'crawler', ang, 1));
+      } else if (sectorIndex >= 1 && (i === 1 || i === 3)) {
+        const ang = Math.atan2(p.y, p.x) - p.rotation;
+        if (isAngleSafeFrom(p.id, ang, 0.55)) {
+          const kind: EnemyKind = i === 1 ? 'spitter' : 'bomber';
+          enemies.push(createEnemy(p, kind, ang, 1));
+        }
       }
     }
 
@@ -234,8 +392,8 @@ export function generateLevel(
         x: Math.cos(ca) * dist,
         y: Math.sin(ca) * dist,
         radius: 17,
-        hp: 75 + sectorIndex * 45,
-        maxHp: 75 + sectorIndex * 45,
+        hp: 65 + sectorIndex * 40,
+        maxHp: 65 + sectorIndex * 40,
         hitFlash: 0,
         dead: false,
       });
@@ -257,6 +415,8 @@ export function generateLevel(
       cores,
       bossFireTimer: 2.2,
       bossPhaseAngle: 0,
+      bossPatternIndex: 0,
+      bossTelegraph: 0,
       vulnerable: false,
       fed: false,
     };
@@ -397,13 +557,13 @@ export function generateLevel(
       cores: [],
       bossFireTimer: 0,
       bossPhaseAngle: 0,
+      bossPatternIndex: 0,
+      bossTelegraph: 0,
       vulnerable: true,
       fed: false,
     };
 
     // Populate hazards, enemies, diamonds, and seasoning orbs
-    const difficulty = 1 + sectorIndex * 0.55 + (nodeKind === 'elite' ? 0.65 : 0);
-
     for (let i = 1; i < planets.length; i++) {
       const p = planets[i];
       if (p.kind === 'start') continue;
@@ -476,113 +636,120 @@ export function generateLevel(
 
       if (nodeKind === 'treasure' && !p.isBranch) continue;
 
-      // Spikes (never placed inside safe jump corridors!)
-      if (p.kind !== 'crumble' && p.kind !== 'bounce') {
-        const spikeGroups = isEnd ? 1 : rng() < 0.55 + sectorIndex * 0.12 ? 1 + (rng() < 0.35 ? 1 : 0) : 0;
-        for (let s = 0; s < spikeGroups; s++) {
+      // Spikes: ZERO on start, monster/end, crumble, bounce, or treasure stages.
+      // Very sparse & compact elsewhere so dodging diverse enemy attacks is the main focus.
+      if (
+        !isEnd &&
+        nodeKind !== 'treasure' &&
+        p.kind !== 'monster' &&
+        p.kind !== 'crumble' &&
+        p.kind !== 'bounce'
+      ) {
+        const spikeChance = sectorIndex === 0 ? 0.1 : sectorIndex === 1 ? 0.18 : 0.24;
+        if (rng() < spikeChance) {
           for (let tries = 0; tries < 10; tries++) {
             const sAng = rng() * Math.PI * 2 - Math.PI;
-            if (isAngleSafeFrom(p.id, sAng, 0.72)) {
+            if (isAngleSafeFrom(p.id, sAng, 0.85)) {
               spikes.push({
                 id: nextId++,
                 planetId: p.id,
                 angle: sAng,
-                widthAngle: 0.42,
-                count: 3,
+                widthAngle: 0.24,
+                count: 2,
                 destructible: false,
                 hp: 999,
                 dead: false,
               });
-              markSafe(p.id, sAng); // don't overlap spike groups
+              markSafe(p.id, sAng); // prevent enemies from overlapping spike group
               break;
             }
           }
         }
       }
 
-      // Enemies: Crawlers, Missile Turrets, and Loot Crystals
-      if (!isEnd && rng() < (nodeKind === 'elite' ? 0.9 : 0.68)) {
-        const enemyRoll = rng();
-        if (p.isBranch && enemyRoll < 0.45) {
-          // Loot crystal cluster!
-          const cAng = rng() * Math.PI * 2;
-          const pt = pointOnPlanetAtAngle(p, cAng, 14);
-          enemies.push({
-            id: nextId++,
-            kind: 'crystal',
-            planetId: p.id,
-            angle: cAng,
-            dir: 0,
-            speed: 0,
-            x: pt.x,
-            y: pt.y,
-            nx: pt.nx,
-            ny: pt.ny,
-            radius: 16,
-            hp: Math.round(28 * difficulty),
-            maxHp: Math.round(28 * difficulty),
-            fireTimer: 99,
-            fireInterval: 99,
-            hitFlash: 0,
-            stunTimer: 0,
-            dead: false,
-            rewardDiamonds: 7,
-          });
-        } else if (enemyRoll < 0.58 || p.kind === 'crumble') {
-          // Orbiting Crawler
-          const eAng = rng() * Math.PI * 2;
-          const pt = pointOnPlanetAtAngle(p, eAng, 13);
-          const hp = Math.round((26 + sectorIndex * 14) * (nodeKind === 'elite' ? 1.25 : 1));
-          enemies.push({
-            id: nextId++,
-            kind: 'crawler',
-            planetId: p.id,
-            angle: eAng,
-            dir: rng() < 0.5 ? 1 : -1,
-            speed: 0.95 + rng() * 0.45 + sectorIndex * 0.14,
-            x: pt.x,
-            y: pt.y,
-            nx: pt.nx,
-            ny: pt.ny,
-            radius: 13,
-            hp,
-            maxHp: hp,
-            fireTimer: 99,
-            fireInterval: 99,
-            hitFlash: 0,
-            stunTimer: 0,
-            dead: false,
-            rewardDiamonds: 3,
-          });
-        } else {
-          // Homing Missile Turret (placed outside safe corridor!)
-          for (let tries = 0; tries < 10; tries++) {
-            const tAng = rng() * Math.PI * 2 - Math.PI;
-            if (isAngleSafeFrom(p.id, tAng, 0.55)) {
-              const pt = pointOnPlanetAtAngle(p, tAng, 14);
-              const hp = Math.round((34 + sectorIndex * 16) * (nodeKind === 'elite' ? 1.25 : 1));
-              enemies.push({
-                id: nextId++,
-                kind: 'turret',
-                planetId: p.id,
-                angle: tAng,
-                dir: 0,
-                speed: 0,
-                x: pt.x,
-                y: pt.y,
-                nx: pt.nx,
-                ny: pt.ny,
-                radius: 15,
-                hp,
-                maxHp: hp,
-                fireTimer: 1.4 + rng() * 1.4,
-                fireInterval: Math.max(1.9, 3.3 - sectorIndex * 0.38),
-                hitFlash: 0,
-                stunTimer: 0,
-                dead: false,
-                rewardDiamonds: 4,
-              });
-              break;
+      // Enemies: diverse attack roster (spitter, bomber, laser_tower, turret, crawler, plus branch crystals)
+      if (!isEnd) {
+        if (nodeKind === 'treasure') {
+          if (p.isBranch && rng() < 0.7) {
+            const cAng = rng() * Math.PI * 2;
+            enemies.push(createEnemy(p, 'crystal', cAng, 1));
+          }
+          continue;
+        }
+
+        const spawnChance =
+          nodeKind === 'elite'
+            ? 0.8
+            : sectorIndex === 0
+              ? 0.55
+              : sectorIndex === 1
+                ? 0.65
+                : 0.72;
+
+        if (rng() < spawnChance) {
+          const eliteMult = nodeKind === 'elite' ? 1.2 : 1;
+          const mainIdx = mainChain.indexOf(p);
+          const isLatePlanet = mainIdx >= Math.max(3, mainChain.length - 2) || !!p.isBranch;
+
+          let kind: EnemyKind;
+          if (p.isBranch && rng() < 0.42) {
+            kind = 'crystal';
+          } else if (p.kind === 'crumble') {
+            kind = 'crawler';
+          } else {
+            const roll = rng();
+            if (sectorIndex === 0 && nodeKind !== 'elite') {
+              if (!isLatePlanet) {
+                if (roll < 0.3) kind = 'spitter';
+                else if (roll < 0.58) kind = 'crawler';
+                else if (roll < 0.82) kind = 'bomber';
+                else kind = 'turret';
+              } else {
+                if (roll < 0.26) kind = 'spitter';
+                else if (roll < 0.5) kind = 'bomber';
+                else if (roll < 0.7) kind = 'crawler';
+                else if (roll < 0.86) kind = 'turret';
+                else kind = 'laser_tower';
+              }
+            } else if (sectorIndex === 0 && nodeKind === 'elite') {
+              if (roll < 0.24) kind = 'spitter';
+              else if (roll < 0.46) kind = 'bomber';
+              else if (roll < 0.64) kind = 'laser_tower';
+              else if (roll < 0.82) kind = 'turret';
+              else kind = 'crawler';
+            } else if (sectorIndex === 1) {
+              if (roll < 0.22) kind = 'spitter';
+              else if (roll < 0.44) kind = 'laser_tower';
+              else if (roll < 0.66) kind = 'bomber';
+              else if (roll < 0.84) kind = 'turret';
+              else kind = 'crawler';
+            } else {
+              if (roll < 0.26) kind = 'laser_tower';
+              else if (roll < 0.49) kind = 'bomber';
+              else if (roll < 0.71) kind = 'spitter';
+              else if (roll < 0.88) kind = 'turret';
+              else kind = 'crawler';
+            }
+          }
+
+          if (kind === 'crawler' || kind === 'crystal') {
+            const eAng = rng() * Math.PI * 2;
+            enemies.push(createEnemy(p, kind, eAng, eliteMult));
+          } else {
+            // Stationary ranged enemy: strictly outside safe jump corridors
+            let placed = false;
+            for (let tries = 0; tries < 12; tries++) {
+              const tAng = rng() * Math.PI * 2 - Math.PI;
+              if (isAngleSafeFrom(p.id, tAng, 0.55)) {
+                enemies.push(createEnemy(p, kind, tAng, eliteMult));
+                markSafe(p.id, tAng);
+                placed = true;
+                break;
+              }
+            }
+            if (!placed) {
+              const fallbackAng = rng() * Math.PI * 2;
+              enemies.push(createEnemy(p, 'crawler', fallbackAng, eliteMult));
             }
           }
         }
@@ -621,6 +788,7 @@ export function generateLevel(
     monster,
     pickups,
     projectiles: [],
+    beams: [],
     slashes: [],
     lightnings: [],
     particles: [],
