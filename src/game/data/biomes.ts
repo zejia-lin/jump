@@ -8,7 +8,7 @@ import type {
 
 export const BIOME_PALETTES: BiomePalette[] = [
   {
-    // Sector 1: 糖果星云 (明黄 / 翠绿 / 深紫)
+    // Sector 1: 糖果星云 (明黄 / 珊瑚橘 / 深紫)
     id: 'candy_nebula',
     name: '糖果星云',
     subtitle: '星域 I · 甜味初遇',
@@ -16,7 +16,7 @@ export const BIOME_PALETTES: BiomePalette[] = [
     skyBottom: '#feca57',
     bgShape: 'rgba(255, 255, 255, 0.16)',
     planetFill: '#24143a',
-    planetRim: '#2ed573',
+    planetRim: '#ff8566',
     crumbleFill: '#3b2442',
     crumbleRim: '#ffbe76',
     bounceRim: '#38ef7d',
@@ -36,7 +36,7 @@ export const BIOME_PALETTES: BiomePalette[] = [
     accent: '#fff9e6',
   },
   {
-    // Sector 2: 极寒晶核 (冰蓝 / 亮白 / 靛蓝)
+    // Sector 2: 极寒晶核 (冰蓝 / 宝蓝 / 靛蓝)
     id: 'cryo_core',
     name: '极寒晶核',
     subtitle: '星域 II · 冰霜轨道',
@@ -44,10 +44,10 @@ export const BIOME_PALETTES: BiomePalette[] = [
     skyBottom: '#74d7ff',
     bgShape: 'rgba(255, 255, 255, 0.16)',
     planetFill: '#111d38',
-    planetRim: '#a8f9ff',
+    planetRim: '#64b5f6',
     crumbleFill: '#1f3454',
     crumbleRim: '#c8f6ff',
-    bounceRim: '#55efc4',
+    bounceRim: '#38ef7d',
     iceFill: '#163f63',
     iceRim: '#e8fcff',
     moltenFill: '#471e2d',
@@ -75,7 +75,7 @@ export const BIOME_PALETTES: BiomePalette[] = [
     planetRim: '#ffd166',
     crumbleFill: '#3b2520',
     crumbleRim: '#ff9f43',
-    bounceRim: '#2ed573',
+    bounceRim: '#38ef7d',
     iceFill: '#213448',
     iceRim: '#81ecec',
     moltenFill: '#3d1514',
@@ -103,7 +103,7 @@ export const BIOME_PALETTES: BiomePalette[] = [
     planetRim: '#ff3ea5',
     crumbleFill: '#241030',
     crumbleRim: '#ff9ff3',
-    bounceRim: '#00f5d4',
+    bounceRim: '#38ef7d',
     iceFill: '#142142',
     iceRim: '#74f2ff',
     moltenFill: '#360d24',

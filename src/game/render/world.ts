@@ -418,34 +418,99 @@ export function renderGravityFieldsAndTracks(
 
   // Orbiting planet dashed orbit rings around orbitParentId + harmonic motion tracks
   for (const p of level.planets) {
-    if (p.kind === 'orbiting' && p.orbitParentId !== null && p.orbitRadius > 4) {
+    if (p.orbitParentId !== null && p.orbitRadius > 4) {
       const parent = planetMap.get(p.orbitParentId);
       if (parent) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([7, 8]);
-        ctx.lineDashOffset = -time * Math.sign(p.orbitSpeed || 1) * 18;
-        ctx.beginPath();
-        ctx.arc(parent.x, parent.y, p.orbitRadius, 0, TWO_PI);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        const dirSign = p.orbitSpeed >= 0 ? 1 : -1;
+        const isWideOrbit = p.orbitRadius >= 140;
+        const orbitAccent = p.kind === 'bounce' ? palette.bounceRim : palette.planetRim;
 
-        // Tiny directional orbit arrow ahead of the orbiting moon
-        const aheadAngle = p.orbitAngle + (p.orbitSpeed >= 0 ? 0.22 : -0.22);
-        const ax = parent.x + Math.cos(aheadAngle) * p.orbitRadius;
-        const ay = parent.y + Math.sin(aheadAngle) * p.orbitRadius;
-        const tangentAngle = aheadAngle + (p.orbitSpeed >= 0 ? Math.PI / 2 : -Math.PI / 2);
-        ctx.translate(ax, ay);
-        ctx.rotate(tangentAngle);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-        ctx.beginPath();
-        ctx.moveTo(6, 0);
-        ctx.lineTo(-4, -3.5);
-        ctx.lineTo(-2, 0);
-        ctx.lineTo(-4, 3.5);
-        ctx.closePath();
-        ctx.fill();
+        ctx.save();
+        if (isWideOrbit) {
+          // Subtle tinted accent track glow for wide-orbit ferry moons
+          ctx.strokeStyle = orbitAccent;
+          ctx.globalAlpha = 0.16;
+          ctx.lineWidth = 4.4;
+          ctx.setLineDash([10, 11]);
+          ctx.lineDashOffset = -time * dirSign * 22;
+          ctx.beginPath();
+          ctx.arc(parent.x, parent.y, p.orbitRadius, 0, TWO_PI);
+          ctx.stroke();
+
+          // Clean crisp dashed orbit path
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.lineWidth = 2.1;
+          ctx.setLineDash([8, 9]);
+          ctx.lineDashOffset = -time * dirSign * 22;
+          ctx.beginPath();
+          ctx.arc(parent.x, parent.y, p.orbitRadius, 0, TWO_PI);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // 4 tiny animated directional chevrons (>) traveling in the exact direction of orbitSpeed
+          const chevronCount = 4;
+          const speedMag = Math.abs(p.orbitSpeed) > 0.04 ? Math.abs(p.orbitSpeed) : 0.45;
+          const flowBase = p.orbitAngle + dirSign * (0.24 + ((time * speedMag * 0.45) % (TWO_PI / chevronCount)));
+          for (let i = 0; i < chevronCount; i++) {
+            const chevAngle = flowBase + (i * TWO_PI) / chevronCount;
+            const cx = parent.x + Math.cos(chevAngle) * p.orbitRadius;
+            const cy = parent.y + Math.sin(chevAngle) * p.orbitRadius;
+            const tangentAngle = chevAngle + (dirSign >= 0 ? Math.PI / 2 : -Math.PI / 2);
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(tangentAngle);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            // Subtle tinted glow backing
+            ctx.strokeStyle = orbitAccent;
+            ctx.globalAlpha = 0.42;
+            ctx.lineWidth = 3.8;
+            ctx.beginPath();
+            ctx.moveTo(-3.6, -4.1);
+            ctx.lineTo(2.8, 0);
+            ctx.lineTo(-3.6, 4.1);
+            ctx.stroke();
+
+            // Crisp white '>' chevron
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.86)';
+            ctx.globalAlpha = 1;
+            ctx.lineWidth = 1.9;
+            ctx.beginPath();
+            ctx.moveTo(-3.6, -4.1);
+            ctx.lineTo(2.8, 0);
+            ctx.lineTo(-3.6, 4.1);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([7, 8]);
+          ctx.lineDashOffset = -time * dirSign * 18;
+          ctx.beginPath();
+          ctx.arc(parent.x, parent.y, p.orbitRadius, 0, TWO_PI);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Tiny directional orbit arrow ahead of the orbiting moon
+          const aheadAngle = p.orbitAngle + dirSign * 0.22;
+          const ax = parent.x + Math.cos(aheadAngle) * p.orbitRadius;
+          const ay = parent.y + Math.sin(aheadAngle) * p.orbitRadius;
+          const tangentAngle = aheadAngle + (dirSign >= 0 ? Math.PI / 2 : -Math.PI / 2);
+          ctx.translate(ax, ay);
+          ctx.rotate(tangentAngle);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+          ctx.beginPath();
+          ctx.moveTo(6, 0);
+          ctx.lineTo(-4, -3.5);
+          ctx.lineTo(-2, 0);
+          ctx.lineTo(-4, 3.5);
+          ctx.closePath();
+          ctx.fill();
+        }
         ctx.restore();
       }
     } else if (Math.abs(p.moveAmpX) > 2 || Math.abs(p.moveAmpY) > 2) {
@@ -547,7 +612,7 @@ function getPlanetColors(p: Planet, palette: BiomePalette): { fill: string; rim:
   }
   switch (p.kind) {
     case 'bounce':
-      return { fill: palette.planetFill, rim: palette.bounceRim };
+      return { fill: '#14332a', rim: palette.bounceRim };
     case 'ice':
       return { fill: palette.iceFill, rim: palette.iceRim };
     case 'crumble':
@@ -969,6 +1034,185 @@ function renderStartPlanetMarker(
   ctx.restore();
 }
 
+function sampleRoundedBoxPerimeter(
+  halfW: number,
+  halfH: number,
+  cr: number,
+  dist: number
+): { x: number; y: number; nx: number; ny: number } {
+  const innerW = Math.max(0, halfW - cr);
+  const innerH = Math.max(0, halfH - cr);
+  const topLen = innerW * 2;
+  const sideLen = innerH * 2;
+  const arcLen = cr * (Math.PI / 2);
+  const perim = Math.max(1e-4, 2 * topLen + 2 * sideLen + 4 * arcLen);
+
+  let s = ((dist % perim) + perim) % perim;
+
+  if (s < topLen) {
+    return { x: -innerW + s, y: -halfH, nx: 0, ny: -1 };
+  }
+  s -= topLen;
+
+  if (s < arcLen && arcLen > 1e-4) {
+    const a = -Math.PI / 2 + (s / arcLen) * (Math.PI / 2);
+    const nx = Math.cos(a);
+    const ny = Math.sin(a);
+    return { x: innerW + nx * cr, y: -innerH + ny * cr, nx, ny };
+  }
+  s -= arcLen;
+
+  if (s < sideLen) {
+    return { x: halfW, y: -innerH + s, nx: 1, ny: 0 };
+  }
+  s -= sideLen;
+
+  if (s < arcLen && arcLen > 1e-4) {
+    const a = (s / arcLen) * (Math.PI / 2);
+    const nx = Math.cos(a);
+    const ny = Math.sin(a);
+    return { x: innerW + nx * cr, y: innerH + ny * cr, nx, ny };
+  }
+  s -= arcLen;
+
+  if (s < topLen) {
+    return { x: innerW - s, y: halfH, nx: 0, ny: 1 };
+  }
+  s -= topLen;
+
+  if (s < arcLen && arcLen > 1e-4) {
+    const a = Math.PI / 2 + (s / arcLen) * (Math.PI / 2);
+    const nx = Math.cos(a);
+    const ny = Math.sin(a);
+    return { x: -innerW + nx * cr, y: innerH + ny * cr, nx, ny };
+  }
+  s -= arcLen;
+
+  if (s < sideLen) {
+    return { x: -halfW, y: innerH - s, nx: -1, ny: 0 };
+  }
+  s -= sideLen;
+
+  const a = Math.PI + clamp(s / Math.max(1e-4, arcLen), 0, 1) * (Math.PI / 2);
+  const nx = Math.cos(a);
+  const ny = Math.sin(a);
+  return { x: -innerW + nx * cr, y: -innerH + ny * cr, nx, ny };
+}
+
+function drawBounceSpringPad(
+  ctx: CanvasRenderingContext2D,
+  rim: string,
+  bounce: number,
+  baseAlpha: number
+): void {
+  const lift = bounce * 2.4;
+
+  // Bouncy spring pad bumper cap sitting along the rim
+  const padY = -3.4 - lift * 0.35;
+  traceRoundedRect(ctx, -7.2, padY, 14.4, 4.4, 2.2);
+  ctx.fillStyle = rim;
+  ctx.globalAlpha = baseAlpha;
+  ctx.fill();
+  ctx.strokeStyle = '#0a2219';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Crisp mint highlight bar on outer edge of bumper pad
+  ctx.strokeStyle = '#e0ffec';
+  ctx.lineWidth = 1.3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-4.4, padY + 1.3);
+  ctx.lineTo(4.4, padY + 1.3);
+  ctx.stroke();
+
+  // Animated upward double-chevron (^) bumper marks
+  const c1Y = -6.3 - lift * 0.75;
+  const c2Y = -10.5 - lift * 1.25;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Dark contrast backing so neon lime chevrons pop sharply over bright skies
+  ctx.strokeStyle = 'rgba(10, 30, 22, 0.72)';
+  ctx.globalAlpha = baseAlpha * 0.85;
+  ctx.lineWidth = 3.8;
+  ctx.beginPath();
+  ctx.moveTo(-5.2, c1Y + 3.2);
+  ctx.lineTo(0, c1Y);
+  ctx.lineTo(5.2, c1Y + 3.2);
+  ctx.stroke();
+
+  ctx.globalAlpha = baseAlpha * (0.45 + bounce * 0.45);
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(-3.8, c2Y + 2.5);
+  ctx.lineTo(0, c2Y);
+  ctx.lineTo(3.8, c2Y + 2.5);
+  ctx.stroke();
+
+  // Bright lower chevron
+  ctx.strokeStyle = '#d8ffe7';
+  ctx.globalAlpha = baseAlpha * 0.96;
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-5.2, c1Y + 3.2);
+  ctx.lineTo(0, c1Y);
+  ctx.lineTo(5.2, c1Y + 3.2);
+  ctx.stroke();
+
+  // Vivid neon lime-green upper chevron
+  ctx.strokeStyle = rim;
+  ctx.globalAlpha = baseAlpha * (0.55 + bounce * 0.45);
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(-3.8, c2Y + 2.5);
+  ctx.lineTo(0, c2Y);
+  ctx.lineTo(3.8, c2Y + 2.5);
+  ctx.stroke();
+}
+
+function renderBouncePerimeterPads(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  rim: string,
+  time: number,
+  baseAlpha: number
+): void {
+  if (p.shape === 'circle') {
+    const perim = TWO_PI * p.radius;
+    const padCount = clamp(Math.round(perim / 54), 6, 10);
+    for (let i = 0; i < padCount; i++) {
+      const a = (i * TWO_PI) / padCount - Math.PI / 2;
+      const nx = Math.cos(a);
+      const ny = Math.sin(a);
+      const bounce = 0.5 + 0.5 * Math.sin(time * 5.6 + p.seed + i * 0.45);
+      ctx.save();
+      ctx.translate(nx * p.radius, ny * p.radius);
+      ctx.rotate(normalAngle(nx, ny));
+      drawBounceSpringPad(ctx, rim, bounce, baseAlpha);
+      ctx.restore();
+    }
+    return;
+  }
+
+  const cr = Math.min(p.cornerR, p.halfW - 2, p.halfH - 2);
+  const innerW = Math.max(0, p.halfW - cr);
+  const innerH = Math.max(0, p.halfH - cr);
+  const perim = 4 * innerW + 4 * innerH + TWO_PI * cr;
+  const padCount = clamp(Math.round(perim / 108) * 2, 6, 10);
+
+  for (let i = 0; i < padCount; i++) {
+    const s = innerW + (i / padCount) * perim;
+    const pt = sampleRoundedBoxPerimeter(p.halfW, p.halfH, cr, s);
+    const bounce = 0.5 + 0.5 * Math.sin(time * 5.6 + p.seed + i * 0.45);
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(normalAngle(pt.nx, pt.ny));
+    drawBounceSpringPad(ctx, rim, bounce, baseAlpha);
+    ctx.restore();
+  }
+}
+
 export function renderPlanets(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -1010,12 +1254,20 @@ export function renderPlanets(
     ctx.globalAlpha = phaseAlpha;
 
     // Outer special effects behind planet body
-    if (p.kind === 'bounce') {
+    if (p.kind === 'bounce' && !isIceLook) {
       const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + p.seed);
-      tracePlanetPath(ctx, p, 6 + pulse * 5);
+      // Soft outer breathing spring halo
+      tracePlanetPath(ctx, p, 9.5 + pulse * 6);
       ctx.strokeStyle = palette.bounceRim;
-      ctx.globalAlpha = (0.32 + pulse * 0.28) * phaseAlpha;
-      ctx.lineWidth = 2.6;
+      ctx.globalAlpha = (0.14 + pulse * 0.14) * phaseAlpha;
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
+
+      // Crisp pulsing spring ring
+      tracePlanetPath(ctx, p, 5.5 + pulse * 4.5);
+      ctx.strokeStyle = palette.bounceRim;
+      ctx.globalAlpha = (0.36 + pulse * 0.28) * phaseAlpha;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
       ctx.globalAlpha = phaseAlpha;
     } else if (p.kind === 'molten') {
@@ -1055,14 +1307,26 @@ export function renderPlanets(
       ctx.fillStyle = 'rgba(116, 242, 255, 0.12)';
       ctx.fillRect(-span, minR * 0.28, span * 2, minR * 0.22);
     } else if (p.kind === 'bounce') {
+      // Rich emerald-tinted inner glow + crisp inner spring rings
+      const glowR = Math.max(p.radius, p.halfW, p.halfH);
+      const bounceGrad = ctx.createRadialGradient(0, 0, glowR * 0.18, 0, 0, glowR);
+      bounceGrad.addColorStop(0, 'rgba(56, 239, 125, 0.05)');
+      bounceGrad.addColorStop(0.66, 'rgba(56, 239, 125, 0.14)');
+      bounceGrad.addColorStop(1, 'rgba(56, 239, 125, 0.34)');
+      ctx.fillStyle = bounceGrad;
+      tracePlanetPath(ctx, p, 0);
+      ctx.fill();
+
       ctx.strokeStyle = palette.bounceRim;
-      ctx.globalAlpha = 0.22;
-      ctx.lineWidth = 3;
-      tracePlanetPath(ctx, p, -10);
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 2.6;
+      tracePlanetPath(ctx, p, -10.5);
       ctx.stroke();
-      ctx.globalAlpha = 0.3;
+
+      ctx.globalAlpha = 0.32;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(0, 0, Math.max(8, minR * 0.3), 0, TWO_PI);
+      ctx.arc(0, 0, Math.max(8, minR * 0.27), 0, TWO_PI);
       ctx.stroke();
     } else if (p.kind === 'molten') {
       // Glowing magma ember veins
@@ -1123,12 +1387,15 @@ export function renderPlanets(
     } else if (p.kind === 'bounce') {
       tracePlanetPath(ctx, p, -7);
       ctx.strokeStyle = '#d8ffe7';
-      ctx.globalAlpha = 0.5;
+      ctx.globalAlpha = 0.55 * phaseAlpha;
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 8]);
       ctx.lineDashOffset = -time * 22;
       ctx.stroke();
       ctx.setLineDash([]);
+
+      // Evenly spaced bouncy spring pads & animated upward double-chevrons (^)
+      renderBouncePerimeterPads(ctx, p, rim, time, phaseAlpha);
       ctx.globalAlpha = phaseAlpha;
     } else if (p.kind === 'singularity') {
       tracePlanetPath(ctx, p, -5);
