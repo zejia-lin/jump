@@ -1,5 +1,5 @@
 import { getBiomeId, SEASONING_LIST } from './data/biomes';
-import { ALL_WEAPON_IDS, rollWeaponInstance } from './data/weapons';
+import { rollWeaponInstance } from './data/weapons';
 import {
   angleDiff,
   createRng,
@@ -22,7 +22,6 @@ import type {
   RunState,
   SeasoningKind,
   SpikeHazard,
-  WeaponId,
   WeaponInstance,
 } from './types';
 
@@ -89,14 +88,6 @@ export function generateLevel(
   const rollStageWeapon = (bonusRarity = 0): WeaponInstance => {
     const ownedIds = run.weapons.map((w) => w.weaponId);
     const totalRarityBoost = run.nextStageBonusRarity + bonusRarity;
-    if (clampedSector === 0 && rng() < 0.48) {
-      const favored: WeaponId[] = ['phase_blade', 'quake_hammer', 'recoil_crossbow'];
-      const availFavored = favored.filter((id) => !ownedIds.includes(id));
-      if (availFavored.length > 0) {
-        const exclude = ALL_WEAPON_IDS.filter((id) => !availFavored.includes(id));
-        return rollWeaponInstance(run.nextWeaponUid++, clampedSector, totalRarityBoost, exclude, rng);
-      }
-    }
     return rollWeaponInstance(run.nextWeaponUid++, clampedSector, totalRarityBoost, ownedIds, rng);
   };
 
@@ -212,8 +203,8 @@ export function generateLevel(
       rotation: rot,
       prevRotation: rot,
       spinSpeed,
-      gravityRadius: isSingularity ? 385 : 285,
-      gravityStrength: 780,
+      gravityRadius: isSingularity ? 395 : 310,
+      gravityStrength: 1260,
       kind,
 
       orbitParentId: null,
@@ -264,8 +255,8 @@ export function generateLevel(
     moon.orbitRadius = orbitRadius;
     moon.orbitSpeed = orbitSpeed;
     moon.orbitAngle = startAngle;
-    moon.gravityRadius = moonRadius >= 28 ? 225 : 195;
-    moon.gravityStrength = 740;
+    moon.gravityRadius = 240;
+    moon.gravityStrength = 1180;
     return moon;
   };
 
@@ -304,7 +295,7 @@ export function generateLevel(
     let shieldHp = 0;
     let fireTimer = 1.4 + rng() * 1.4;
     let fireInterval = 3.0;
-    let rewardDiamonds = 4;
+    let rewardDiamonds = 1;
 
     switch (kind) {
       case 'crystal': {
@@ -313,7 +304,7 @@ export function generateLevel(
         baseHp = 72 * (1 + clampedSector * 0.45);
         fireTimer = 99;
         fireInterval = 99;
-        rewardDiamonds = 7;
+        rewardDiamonds = 4;
         break;
       }
       case 'crawler':
@@ -324,14 +315,14 @@ export function generateLevel(
         baseHp = (64 + clampedSector * 34) * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
-        rewardDiamonds = 3;
+        rewardDiamonds = 1;
         break;
       case 'spitter':
         radius = 14;
         altitude = 14;
         baseHp = (70 + clampedSector * 36) * eliteNodeMult;
         fireInterval = Math.max(2.1, 3.1 - clampedSector * 0.28);
-        rewardDiamonds = 4;
+        rewardDiamonds = 1;
         break;
       case 'laser_tower':
         radius = 15;
@@ -339,7 +330,7 @@ export function generateLevel(
         baseHp = (86 + clampedSector * 42) * eliteNodeMult;
         fireTimer = 1.7 + rng() * 1.4;
         fireInterval = Math.max(2.7, 3.9 - clampedSector * 0.3);
-        rewardDiamonds = 5;
+        rewardDiamonds = 2;
         break;
       case 'sniper_bee':
         radius = 13;
@@ -347,7 +338,7 @@ export function generateLevel(
         baseHp = (58 + clampedSector * 30) * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
         fireInterval = Math.max(2.2, 3.1 - clampedSector * 0.22);
-        rewardDiamonds = 5;
+        rewardDiamonds = 1;
         break;
       case 'ice_beetle':
         radius = 15;
@@ -357,21 +348,21 @@ export function generateLevel(
         baseHp = (92 + clampedSector * 44) * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
-        rewardDiamonds = 5;
+        rewardDiamonds = 2;
         break;
       case 'frost_cannon':
         radius = 15;
         altitude = 15;
         baseHp = (80 + clampedSector * 38) * eliteNodeMult;
         fireInterval = Math.max(2.2, 3.1 - clampedSector * 0.22);
-        rewardDiamonds = 5;
+        rewardDiamonds = 2;
         break;
       case 'bomber':
         radius = 15;
         altitude = 15;
         baseHp = (82 + clampedSector * 40) * eliteNodeMult;
         fireInterval = Math.max(2.3, 3.3 - clampedSector * 0.25);
-        rewardDiamonds = 4;
+        rewardDiamonds = 1;
         break;
       case 'gravity_jelly':
         radius = 16;
@@ -379,7 +370,7 @@ export function generateLevel(
         baseHp = (78 + clampedSector * 36) * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = Math.max(2.6, 3.4 - clampedSector * 0.2);
-        rewardDiamonds = 5;
+        rewardDiamonds = 2;
         break;
       case 'spark_bug':
         radius = 13;
@@ -389,7 +380,7 @@ export function generateLevel(
         baseHp = (56 + clampedSector * 28) * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
-        rewardDiamonds = 4;
+        rewardDiamonds = 1;
         break;
       case 'turret':
         radius = 15;
@@ -397,7 +388,7 @@ export function generateLevel(
         baseHp = (84 + clampedSector * 42) * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.3;
         fireInterval = Math.max(2.4, 3.5 - clampedSector * 0.28);
-        rewardDiamonds = 5;
+        rewardDiamonds = 2;
         break;
       case 'repair_bee':
         radius = 13;
@@ -405,7 +396,7 @@ export function generateLevel(
         baseHp = (62 + clampedSector * 30) * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.0;
         fireInterval = 2.6;
-        rewardDiamonds = 6;
+        rewardDiamonds = 2;
         break;
       case 'phase_worm':
         radius = 15;
@@ -415,7 +406,7 @@ export function generateLevel(
         baseHp = (98 + clampedSector * 38) * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = 3.0;
-        rewardDiamonds = 6;
+        rewardDiamonds = 2;
         break;
       case 'shadow_blink':
         radius = 14;
@@ -423,7 +414,7 @@ export function generateLevel(
         baseHp = (86 + clampedSector * 36) * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
         fireInterval = 2.7;
-        rewardDiamonds = 6;
+        rewardDiamonds = 2;
         break;
       // ===== 6 ELITE ARCHETYPES (1.4x radius, high HP & diamond rewards) =====
       case 'elite_slime':
@@ -434,7 +425,7 @@ export function generateLevel(
         baseHp = 220 + clampedSector * 85;
         fireTimer = 1.6;
         fireInterval = 2.7;
-        rewardDiamonds = 14;
+        rewardDiamonds = 7;
         break;
       case 'elite_frost_tower':
         radius = 22;
@@ -442,7 +433,7 @@ export function generateLevel(
         baseHp = 255 + clampedSector * 95;
         fireTimer = 1.9;
         fireInterval = 4.2;
-        rewardDiamonds = 15;
+        rewardDiamonds = 7;
         break;
       case 'elite_shield_captain':
         radius = 22;
@@ -453,7 +444,7 @@ export function generateLevel(
         shieldHp = 65;
         fireTimer = 1.8;
         fireInterval = 3.1;
-        rewardDiamonds = 16;
+        rewardDiamonds = 8;
         break;
       case 'elite_roller_mech':
         radius = 22;
@@ -463,7 +454,7 @@ export function generateLevel(
         baseHp = 285 + clampedSector * 105;
         fireTimer = 2.0;
         fireInterval = 3.4;
-        rewardDiamonds = 16;
+        rewardDiamonds = 8;
         break;
       case 'elite_missile_carrier':
         radius = 23;
@@ -472,7 +463,7 @@ export function generateLevel(
         shieldHp = 85;
         fireTimer = 1.8;
         fireInterval = 3.2;
-        rewardDiamonds = 17;
+        rewardDiamonds = 8;
         break;
       case 'elite_twin_oracle':
         radius = 20;
@@ -482,7 +473,7 @@ export function generateLevel(
         baseHp = 205 + clampedSector * 75;
         fireTimer = 2.0;
         fireInterval = 3.2;
-        rewardDiamonds = 12;
+        rewardDiamonds = 6;
         break;
     }
 
@@ -538,7 +529,7 @@ export function generateLevel(
     planets.push(bossPlanet);
 
     const ringPlanets: Planet[] = [];
-    const outerDist = 355;
+    const outerDist = 345;
 
     if (clampedSector === 0) {
       // Sector 1: Glutton Prime — Center Boss + 5 outer ring planets (start + 4 normal/bounce) + 2 wide-orbit bounce moons
@@ -560,9 +551,9 @@ export function generateLevel(
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
-      // 2 grand wide-orbit bounce moons (inner gap 86px, outer gap 58px — zero overlap, 100% jumpable!)
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.48, 0, 'bounce'));
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.48, Math.PI, 'bounce'));
+      // 2 grand wide-orbit bounce moons (inner gap 80px, outer gap 54..57px — zero overlap, 100% jumpable!)
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.48, 0, 'bounce'));
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.48, Math.PI, 'bounce'));
     } else if (clampedSector === 1) {
       // Sector 2: Frost Whale — Center Boss + 6 outer ring planets (start + 3 ice + 2 crumble) + 2 wide-orbit ice-shield moons
       const spec: Array<{ kind: PlanetKind; r: number }> = [
@@ -584,9 +575,9 @@ export function generateLevel(
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
-      // 2 grand wide-orbit ice-shield moons (inner gap 88px, outer gap 61px — zero overlap!)
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.5, 0, 'orbiting'));
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.5, Math.PI, 'orbiting'));
+      // 2 grand wide-orbit ice-shield moons (inner gap 80px, outer gap 55..57px — zero overlap!)
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.5, 0, 'orbiting'));
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.5, Math.PI, 'orbiting'));
     } else if (clampedSector === 2) {
       // Sector 3: Forge Tyrant — Center Boss + 6 outer ring planets (start + 3 rotating gear + 2 molten) + 2 wide-orbit shield moons
       const spec: Array<{ kind: PlanetKind; spin: number; r: number; moltenOffset?: number }> = [
@@ -610,9 +601,9 @@ export function generateLevel(
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
-      // 2 grand wide-orbit shield moons (inner gap 86px, outer gap 59px — dynamic laser/missile cover!)
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.54, 0, 'orbiting'));
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.54, Math.PI, 'orbiting'));
+      // 2 grand wide-orbit shield moons (inner gap 80px, outer gap 55..57px — dynamic laser/missile cover!)
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.54, 0, 'orbiting'));
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.54, Math.PI, 'orbiting'));
     } else {
       // Sector 4: Void God — Center Boss + 6 outer ring planets (start + 3 staggered phase + 2 singularity) + 2 wide-orbit moons
       const spec: Array<{ kind: PlanetKind; r: number; phaseOffset?: number }> = [
@@ -635,9 +626,9 @@ export function generateLevel(
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
-      // 2 grand wide-orbit moons (inner gap 88px, outer gap 60px — zero overlap!)
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.56, 0, 'orbiting'));
-      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.56, Math.PI, 'orbiting'));
+      // 2 grand wide-orbit moons (inner gap 80px, outer gap 54..57px — zero overlap!)
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.56, 0, 'orbiting'));
+      planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.56, Math.PI, 'orbiting'));
     }
 
     // Spawn 2-3 biome support enemies across outer ring planets (never on ringPlanets[0] start planet!)
@@ -662,43 +653,66 @@ export function generateLevel(
       enemies.push(createEnemy(rp, sKind, outwardAng, 1));
     }
 
-    // Add diamonds, MP orbs & 1-2 seasonings around outer ring planets
+    // Add 1 seasoning, 2 diamonds (value 1), and 2 MP orbs (value 8) across outer ring planets
     for (let i = 1; i < ringPlanets.length; i++) {
       const p = ringPlanets[i];
-      const ptA = pointOnPlanetAtAngle(p, 0.7, 24);
-      pickups.push({
-        id: nextId++,
-        kind: i === 1 ? 'seasoning' : 'diamond',
-        seasoningKind: i === 1 ? pickSeasoning() : undefined,
-        x: ptA.x,
-        y: ptA.y,
-        planetId: p.id,
-        angle: 0.7,
-        altitude: 24,
-        vx: 0,
-        vy: 0,
-        freeFlying: false,
-        collected: false,
-        bobPhase: rng() * Math.PI * 2,
-        value: i === 1 ? 1 : 3,
-      });
+      if (i === 1) {
+        const ptS = pointOnPlanetAtAngle(p, 0.7, 24);
+        pickups.push({
+          id: nextId++,
+          kind: 'seasoning',
+          seasoningKind: pickSeasoning(),
+          x: ptS.x,
+          y: ptS.y,
+          planetId: p.id,
+          angle: 0.7,
+          altitude: 24,
+          vx: 0,
+          vy: 0,
+          freeFlying: false,
+          collected: false,
+          bobPhase: rng() * Math.PI * 2,
+          value: 1,
+        });
+      }
 
-      const ptB = pointOnPlanetAtAngle(p, -2.1, 24);
-      pickups.push({
-        id: nextId++,
-        kind: 'mp_orb',
-        x: ptB.x,
-        y: ptB.y,
-        planetId: p.id,
-        angle: -2.1,
-        altitude: 24,
-        vx: 0,
-        vy: 0,
-        freeFlying: false,
-        collected: false,
-        bobPhase: rng() * Math.PI * 2,
-        value: 14,
-      });
+      if (i === 2 || i === 4) {
+        const ptA = pointOnPlanetAtAngle(p, 0.7, 24);
+        pickups.push({
+          id: nextId++,
+          kind: 'diamond',
+          x: ptA.x,
+          y: ptA.y,
+          planetId: p.id,
+          angle: 0.7,
+          altitude: 24,
+          vx: 0,
+          vy: 0,
+          freeFlying: false,
+          collected: false,
+          bobPhase: rng() * Math.PI * 2,
+          value: 1,
+        });
+      }
+
+      if (i === 1 || i === 3) {
+        const ptB = pointOnPlanetAtAngle(p, -2.1, 24);
+        pickups.push({
+          id: nextId++,
+          kind: 'mp_orb',
+          x: ptB.x,
+          y: ptB.y,
+          planetId: p.id,
+          angle: -2.1,
+          altitude: 24,
+          vx: 0,
+          vy: 0,
+          freeFlying: false,
+          collected: false,
+          bobPhase: rng() * Math.PI * 2,
+          value: 8,
+        });
+      }
     }
 
     // Boss Parasitic Cores
@@ -817,7 +831,7 @@ export function generateLevel(
       // Pre-roll grand wide-orbit hub specs so placement guarantees 0 overlap & exact ferry spacing!
       const hubR = isWideHub ? 54 + Math.round(rng() * 8) : 0;
       const moonR = isWideHub ? 28 + Math.round(rng() * 4) : 0;
-      const orbitR = isWideHub ? hubR + 120 + Math.round(rng() * 34) : 0;
+      const orbitR = isWideHub ? hubR + 115 + Math.round(rng() * 28) : 0;
       const hubSweptR = orbitR + moonR;
       const prevSweptR = prevIsWideHub ? sweptRadiusForPlanet(prev) : planetOuterRadius(prev);
 
@@ -833,8 +847,8 @@ export function generateLevel(
 
         const candOuterR = isWideHub ? hubSweptR : planetOuterRadius(candidate);
         const surfaceGap =
-          isWideHub || prevIsWideHub ? 58 + rng() * 24 : 78 + rng() * 38;
-        const minClear = isWideHub || prevIsWideHub ? 52 : 58;
+          isWideHub || prevIsWideHub ? 56 + rng() * 18 : 68 + rng() * 34;
+        const minClear = isWideHub || prevIsWideHub ? 48 : 54;
         const dist = prevSweptR + candOuterR + surfaceGap;
         const cx = prev.baseX + Math.cos(candAngle) * dist;
         const cy = prev.baseY + Math.sin(candAngle) * dist;
@@ -857,7 +871,7 @@ export function generateLevel(
         const candidate = makePlanet(0, 0, kind, true, isLast ? 1.1 : 1);
         if (isWideHub) candidate.radius = hubR;
         const candOuterR = isWideHub ? hubSweptR : planetOuterRadius(candidate);
-        const surfaceGap = isWideHub || prevIsWideHub ? 64 : 94;
+        const surfaceGap = isWideHub || prevIsWideHub ? 62 : 84;
         const dist = prevSweptR + candOuterR + surfaceGap;
         let chosenAngle = baseHeading;
         for (let step = 0; step < 36; step++) {
@@ -865,7 +879,7 @@ export function generateLevel(
           const a = baseHeading + offset;
           const cx = prev.baseX + Math.cos(a) * dist;
           const cy = prev.baseY + Math.sin(a) * dist;
-          if (!overlapsExisting(cx, cy, candOuterR, 50)) {
+          if (!overlapsExisting(cx, cy, candOuterR, 48)) {
             chosenAngle = a;
             break;
           }
@@ -942,10 +956,10 @@ export function generateLevel(
                   : 'normal';
           const bp = makePlanet(0, 0, bKind, false, 0.88);
           bp.isBranch = true;
-          const dist = planetOuterRadius(host) + planetOuterRadius(bp) + (80 + rng() * 28);
+          const dist = planetOuterRadius(host) + planetOuterRadius(bp) + (68 + rng() * 32);
           const bx = host.baseX + Math.cos(sideAngle) * dist;
           const by = host.baseY + Math.sin(sideAngle) * dist;
-          if (!overlapsExisting(bx, by, planetOuterRadius(bp), 56)) {
+          if (!overlapsExisting(bx, by, planetOuterRadius(bp), 52)) {
             bp.x = bx;
             bp.y = by;
             bp.baseX = bx;
@@ -1166,7 +1180,15 @@ export function generateLevel(
       const isMoon = p.orbitParentId !== null;
 
       // Diamonds
-      const diamondCount = isMoon ? 2 : p.isBranch ? 4 : nodeKind === 'treasure' ? 4 : 2;
+      const diamondCount = isMoon
+        ? 1
+        : p.isBranch
+          ? 2
+          : nodeKind === 'treasure'
+            ? 3
+            : rng() < 0.55
+              ? 1
+              : 0;
       for (let d = 0; d < diamondCount; d++) {
         const ang = (d / diamondCount) * Math.PI * 2 + rng() * 0.5;
         if (isEnd && Math.abs(angleDiff(ang, monsterLocalAngle)) < 0.78) continue;
@@ -1184,7 +1206,7 @@ export function generateLevel(
           freeFlying: false,
           collected: false,
           bobPhase: rng() * Math.PI * 2,
-          value: p.isBranch || isMoon ? 3 : 2,
+          value: 1,
         });
       }
 
@@ -1211,7 +1233,7 @@ export function generateLevel(
       }
 
       // Occasional MP orb on main/branch planets
-      if (!isEnd && !isMoon && rng() < 0.45) {
+      if (!isEnd && !isMoon && rng() < 0.2) {
         const mang = rng() * Math.PI * 2;
         const pt = pointOnPlanetAtAngle(p, mang, 25);
         pickups.push({
@@ -1227,7 +1249,7 @@ export function generateLevel(
           freeFlying: false,
           collected: false,
           bobPhase: rng() * Math.PI * 2,
-          value: 12,
+          value: 8,
         });
       }
 
