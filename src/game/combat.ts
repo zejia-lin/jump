@@ -45,6 +45,8 @@ import {
   applyDamageToCore,
   applyDamageToEnemy,
   cancelBeamsFromSource,
+  countSeasoning,
+  damageBarrel,
   destroyEnemyProjectilesInRadius,
   detonateBlackHole,
   fireWeapon,
@@ -56,6 +58,8 @@ import {
 } from './combat/weapons';
 
 export {
+  countSeasoning,
+  damageBarrel,
   fireWeapon,
   handlePlayerJump,
   handlePlayerLandNewPlanet,
@@ -203,6 +207,12 @@ function detonatePlayerBlast(
       applyDamageToBossBody(level, player, run, damage, { ignoreShield: true });
     }
   }
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    if (Math.hypot(b.x - x, b.y - y) <= radius + b.radius) {
+      damageBarrel(level, player, run, b.id, damage);
+    }
+  }
   if (clearEnemyBullets) {
     destroyEnemyProjectilesInRadius(level, player, run, x, y, radius, color, true);
   }
@@ -277,8 +287,11 @@ export function findLockTarget(
   // Strictly respect each ranged/laser/gravity weapon's own range stat!
   const baseRange = activeDef.melee ? Math.max(240, activeDef.range * 2.6) : activeDef.range;
   const maxRange = baseRange + run.mods.lockRangeBonus;
-  // Gravity weapons & orbital_railgun lock cleanly behind planets; others heavily prefer clear LOS!
-  const checkLos = activeDef.category !== 'gravity' && activeDef.id !== 'orbital_railgun';
+  // Gravity weapons, orbital_railgun & arc_zapper lock cleanly behind solid planets; others prefer clear LOS!
+  const checkLos =
+    activeDef.category !== 'gravity' &&
+    activeDef.id !== 'orbital_railgun' &&
+    activeDef.id !== 'arc_zapper';
   const losPenalty = (tx: number, ty: number, dist: number): number => {
     if (!checkLos || dist <= 16) return 1.0;
     const blocked = raycastPlanets(
@@ -1654,10 +1667,11 @@ export function updateCombatAndWorld(
     if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
     e.contactCooldown = Math.max(0, (e.contactCooldown ?? 0) - dt);
 
-    // Burn DoT (from ember_burn mod, spicy seasoning, or flamethrower)
+    // Burn DoT (from ember_burn mod, spicy seasoning, or flamethrower; 2-stack spicy doubles burn DPS!)
     if (e.burnTimer > 0) {
       e.burnTimer = Math.max(0, e.burnTimer - dt);
-      const burnTick = e.burnDps * dt;
+      const burnMult = countSeasoning(level, 'spicy') >= 2 ? 2 : 1;
+      const burnTick = e.burnDps * burnMult * dt;
       e.hp -= burnTick;
       if (Math.random() < dt * 9) {
         spawnParticles(level, e.x, e.y, 1, '#ff6348', 20, 70, 2, 4);
@@ -1702,6 +1716,14 @@ export function updateCombatAndWorld(
         damagePlayer(level, player, run, e.x, e.y, contactDmg, onAegisPop, onShieldBreak);
         e.contactCooldown = 0.48;
       }
+    }
+  }
+
+  // ===== 3b. UPDATE EXPLOSIVE PLASMA BARRELS =====
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    if (b.hitFlash > 0) {
+      b.hitFlash = Math.max(0, b.hitFlash - dt);
     }
   }
 
@@ -1978,6 +2000,14 @@ export function updateCombatAndWorld(
           applyDamageToBossBody(level, player, run, w.damage);
         }
       }
+      for (const b of level.barrels) {
+        const hitKey = -100000 - b.id;
+        if (b.dead || w.hitIds.has(hitKey)) continue;
+        if (Math.hypot(b.x - pt.x, b.y - pt.y) <= w.radius + b.radius) {
+          w.hitIds.add(hitKey);
+          damageBarrel(level, player, run, b.id, w.damage);
+        }
+      }
       destroyEnemyProjectilesInRadius(level, player, run, pt.x, pt.y, w.radius + 6, w.color, true);
     } else if (!player.eaten && !w.hitIds.has(-999)) {
       if (Math.hypot(player.x - pt.x, player.y - pt.y) <= w.radius + player.radius - 4) {
@@ -2072,13 +2102,23 @@ export function updateCombatAndWorld(
         popped = true;
       }
     }
+    if (!popped) {
+      for (const b of level.barrels) {
+        if (b.dead) continue;
+        if (Math.hypot(b.x - sat.x, b.y - sat.y) <= b.radius + 13) {
+          damageBarrel(level, player, run, b.id, sat.damage);
+          popped = true;
+          break;
+        }
+      }
+    }
     if (popped) {
       sat.dead = true;
       level.orbitSatellites.splice(i, 1);
       continue;
     }
 
-    // Periodic auto-zap bolt (~1.15s) at any enemy/boss target within 310px!
+    // Periodic auto-zap bolt (~1.15s) at any enemy/boss target within 260px!
     let zapCd = satFireCooldowns.get(sat);
     if (zapCd === undefined) {
       zapCd = 0.35 + (sat.id % 5) * 0.12;
@@ -2088,7 +2128,7 @@ export function updateCombatAndWorld(
     if (zapCd <= 0) {
       let bestX: number | null = null;
       let bestY: number | null = null;
-      let bestD = 310;
+      let bestD = 260;
       for (const e of level.enemies) {
         if (e.dead || e.aiState === 'phased') continue;
         const d = Math.hypot(e.x - sat.x, e.y - sat.y);
@@ -2125,12 +2165,12 @@ export function updateCombatAndWorld(
           kind: 'bolt',
           x: sat.x + aim.x * 10,
           y: sat.y + aim.y * 10,
-          vx: aim.x * 540,
-          vy: aim.y * 540,
+          vx: aim.x * 480,
+          vy: aim.y * 480,
           radius: 4.5,
           damage: Math.max(4, Math.round(sat.damage * 0.45)),
-          life: 0.78,
-          maxLife: 0.78,
+          life: 0.55,
+          maxLife: 0.55,
           gravityFactor: 0.08,
           homing: 3.6 + run.mods.homingBonus * 1.5,
           pierce: 0,
@@ -2693,6 +2733,44 @@ export function updateCombatAndWorld(
       }
       if (p.dead) continue;
 
+      // Hit Explosive Plasma Barrels
+      for (const b of level.barrels) {
+        const hitKey = -100000 - b.id;
+        if (b.dead || p.hitIds.has(hitKey)) continue;
+        if (Math.hypot(p.x - b.x, p.y - b.y) <= p.radius + b.radius + 3) {
+          p.hitIds.add(hitKey);
+          if (p.kind === 'firework') {
+            detonateFirework(level, p);
+            damageBarrel(level, player, run, b.id, p.damage);
+            p.dead = true;
+            break;
+          }
+          if (p.kind === 'rocket' || p.kind === 'meteor') {
+            detonatePlayerBlast(
+              level,
+              player,
+              run,
+              p.x,
+              p.y,
+              p.blastRadius ?? 82,
+              p.damage,
+              p.color,
+              p.kind === 'rocket'
+            );
+            p.dead = true;
+            break;
+          }
+          damageBarrel(level, player, run, b.id, p.damage);
+          if (p.pierce > 0) {
+            p.pierce -= 1;
+          } else {
+            p.dead = true;
+            break;
+          }
+        }
+      }
+      if (p.dead) continue;
+
       // Shoot down enemy missiles & mortars (+ parry_mana mod!)
       for (const other of level.projectiles) {
         if (other.dead || other.fromPlayer || (other.kind !== 'missile' && other.kind !== 'mortar')) continue;
@@ -2768,11 +2846,33 @@ export function updateCombatAndWorld(
         spawnParticles(level, pk.x, pk.y, 8, '#54a0ff', 40, 140, 2, 5, 'diamond');
         addFloatingText(level, pk.x, pk.y - 16, `+${gain} MP`, '#54a0ff', 0.95);
       } else if (pk.kind === 'seasoning' && pk.seasoningKind) {
+        const prevRecipeIds = evaluateFeedingAlchemy(
+          level.seasonings,
+          run.mods.flavorBonusMult
+        ).recipes.map((r) => r.id);
         level.seasonings.push(pk.seasoningKind);
         const sDef = SEASONINGS[pk.seasoningKind];
+        const stackCount = countSeasoning(level, pk.seasoningKind);
         sfx.flavor();
         spawnParticles(level, pk.x, pk.y, 12, sDef.color, 60, 180, 3, 6, 'diamond');
-        addFloatingText(level, pk.x, pk.y - 18, `${sDef.icon} ${sDef.name}!`, sDef.color, 1.15);
+
+        let effectMsg = `${sDef.icon} ${sDef.name}!`;
+        if (pk.seasoningKind === 'spicy') {
+          effectMsg = stackCount >= 2 ? '🔥 炽辣粉 x2: 灼烧伤害翻倍!' : '🔥 炽辣粉: 攻击灼烧!';
+        } else if (pk.seasoningKind === 'volt_pop') {
+          effectMsg = stackCount >= 2 ? '⚡ 跳跳电 x2: 射速 +15%!' : '⚡ 跳跳电: 移速跳跃↑!';
+        } else if (pk.seasoningKind === 'frost_mint') {
+          effectMsg = stackCount >= 2 ? '❄️ 极寒薄荷 x2: 击杀回盾!' : '❄️ 极寒薄荷: 极速回盾!';
+        } else if (pk.seasoningKind === 'star_gold') {
+          effectMsg = '✨ 星尘金粉: 掉宝翻倍!';
+        }
+        addFloatingText(level, pk.x, pk.y - 18, effectMsg, sDef.color, 1.15);
+
+        const afterAlchemy = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
+        if (afterAlchemy.recipes.some((r) => !prevRecipeIds.includes(r.id))) {
+          spawnParticles(level, pk.x, pk.y, 14, '#ffd166', 70, 200, 3, 7, 'diamond');
+          addFloatingText(level, pk.x, pk.y - 42, '✨ 食谱已凑齐! 喂巨兽生效!', '#ffd166', 1.22);
+        }
       } else if (pk.kind === 'heart') {
         run.hp = Math.min(run.maxHp, run.hp + 1);
         sfx.flavor();
