@@ -90,6 +90,7 @@ export interface WeaponDef {
   melee?: boolean;
   damage: number;
   fireInterval: number; // seconds between shots (or tick interval for continuous)
+  critChance: number; // intrinsic weapon crit rate (0..1)
   range: number;
   color: string;
   desc: string;
@@ -546,6 +547,7 @@ export interface MeleeSwingFx {
   duration: number;
   color: string;
   kind: 'blade' | 'hammer' | 'ring' | 'shield' | 'katana';
+  followPlayer?: boolean;
 }
 
 export interface SlashEffect {

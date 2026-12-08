@@ -1,4 +1,5 @@
 import type {
+  RunState,
   StarCoreModDef,
   StarCoreModId,
   WeaponDef,
@@ -11,13 +12,13 @@ export const RARITY_ORDER: WeaponRarity[] = ['common', 'uncommon', 'rare', 'epic
 
 export const RARITY_META: Record<
   WeaponRarity,
-  { label: string; color: string; dmgMult: number; basePrice: number; reforgeCost: number }
+  { label: string; color: string; dmgMult: number; critBonus: number; basePrice: number }
 > = {
-  common: { label: '普通', color: '#dfe6e9', dmgMult: 1.0, basePrice: 14, reforgeCost: 14 },
-  uncommon: { label: '精良', color: '#2ed573', dmgMult: 1.2, basePrice: 22, reforgeCost: 22 },
-  rare: { label: '稀有', color: '#48dbfb', dmgMult: 1.42, basePrice: 32, reforgeCost: 34 },
-  epic: { label: '史诗', color: '#c77dff', dmgMult: 1.7, basePrice: 46, reforgeCost: 50 },
-  legendary: { label: '传说', color: '#ff9f43', dmgMult: 2.05, basePrice: 64, reforgeCost: 0 },
+  common: { label: '普通', color: '#dfe6e9', dmgMult: 1.0, critBonus: 0, basePrice: 10 },
+  uncommon: { label: '精良', color: '#2ed573', dmgMult: 1.18, critBonus: 0.03, basePrice: 16 },
+  rare: { label: '稀有', color: '#48dbfb', dmgMult: 1.38, critBonus: 0.06, basePrice: 23 },
+  epic: { label: '史诗', color: '#c77dff', dmgMult: 1.62, critBonus: 0.1, basePrice: 32 },
+  legendary: { label: '传说', color: '#ff9f43', dmgMult: 1.92, critBonus: 0.15, basePrice: 44 },
 };
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
@@ -30,13 +31,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxRarity: 'rare',
     mpCost: 0,
     melee: true,
-    damage: 24,
+    damage: 26,
     fireInterval: 0.3,
-    range: 74,
+    critChance: 0.14,
+    range: 76,
     color: '#5cf2ff',
-    desc: '快速前方弧形斩击，清弹极顺手。',
+    desc: '0 蓝快速环身弧斩，劈弹极顺手。',
     jumpSynergy: '空中挥砍变为 360° 旋风斩',
-    earlyDropWeight: 2.6,
+    earlyDropWeight: 1.35,
   },
   quake_hammer: {
     id: 'quake_hammer',
@@ -46,13 +48,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxRarity: 'rare',
     mpCost: 0,
     melee: true,
-    damage: 38,
-    fireInterval: 0.62,
-    range: 78,
+    damage: 42,
+    fireInterval: 0.6,
+    critChance: 0.16,
+    range: 82,
     color: '#ff9f43',
-    desc: '高伤重挥 + 强击退，可破正面盾防并劈碎弹幕。',
+    desc: '0 蓝高伤重挥 + 强击退，可破正面盾防并劈碎弹幕。',
     jumpSynergy: '滞空越高，落地首击沿星扩散的双侧冲击波越远越痛',
-    earlyDropWeight: 2.4,
+    earlyDropWeight: 1.3,
   },
   cyclone_ring: {
     id: 'cyclone_ring',
@@ -60,12 +63,13 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'melee',
     minRarity: 'uncommon',
     maxRarity: 'epic',
-    mpCost: 1,
+    mpCost: 2,
     continuous: true,
     melee: true,
-    damage: 14,
+    damage: 16,
     fireInterval: 0.16,
-    range: 64,
+    critChance: 0.12,
+    range: 68,
     color: '#00f5d4',
     desc: '按住持续在身周高速旋转，无死角护体劈弹。',
     jumpSynergy: '起跳瞬间转速翻倍并小幅减缓下落滑翔',
@@ -78,9 +82,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxRarity: 'epic',
     mpCost: 2,
     melee: true,
-    damage: 28,
+    damage: 30,
     fireInterval: 0.36,
-    range: 80,
+    critChance: 0.15,
+    range: 82,
     color: '#74b9ff',
     desc: '宽弧能量盾挥击，劈中敌方普通子弹原路反弹打怪！',
     jumpSynergy: '空中劈碎弹幕瞬间触发向上小弹跳（踩弹连跳）',
@@ -91,13 +96,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'melee',
     minRarity: 'epic',
     maxRarity: 'legendary',
-    mpCost: 3,
+    mpCost: 4,
     melee: true,
-    damage: 42,
-    fireInterval: 0.45,
-    range: 88,
+    damage: 46,
+    fireInterval: 0.44,
+    critChance: 0.26,
+    range: 90,
     color: '#ff4757',
-    desc: '挥出超远穿透月牙剑气，沿途一路劈碎所有弹幕。',
+    desc: '环身斩出超远穿透月牙剑气，沿途劈碎所有弹幕。',
     jumpSynergy: '换星落地首刀变为双倍宽「赤红居合月牙」必暴击',
   },
 
@@ -108,9 +114,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'rapid',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 14,
-    fireInterval: 0.21,
+    mpCost: 1,
+    damage: 16,
+    fireInterval: 0.22,
+    critChance: 0.1,
     range: 420,
     color: '#5cf2ff',
     desc: '均衡高射速光弹，轻微受星球引力弯曲。',
@@ -122,9 +129,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'rapid',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 10,
-    fireInterval: 0.19,
+    mpCost: 2,
+    damage: 12,
+    fireInterval: 0.2,
+    critChance: 0.15,
     range: 430,
     color: '#00f5d4',
     desc: '双管极速连射，手感轻快爽利。',
@@ -136,14 +144,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'rapid',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 24,
+    mpCost: 2,
+    damage: 28,
     fireInterval: 0.36,
+    critChance: 0.28,
     range: 480,
     color: '#ffeaa7',
-    desc: '高速精准弩箭，自带高暴击伤害。',
+    desc: '高速精准弩箭，自带超高暴击率。',
     jumpSynergy: '空中开火自带轻柔向后反推力，方便滞空微调落点',
-    earlyDropWeight: 2.3,
   },
   stardust_gatling: {
     id: 'stardust_gatling',
@@ -152,8 +160,9 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     minRarity: 'rare',
     maxRarity: 'epic',
     mpCost: 2,
-    damage: 11,
+    damage: 13,
     fireInterval: 0.17,
+    critChance: 0.08,
     range: 440,
     color: '#fdcb6e',
     desc: '按住持续预热越射越快，狂暴火力倾泻。',
@@ -166,8 +175,9 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     minRarity: 'epic',
     maxRarity: 'legendary',
     mpCost: 4,
-    damage: 38,
+    damage: 42,
     fireInterval: 0.44,
+    critChance: 0.25,
     range: 520,
     color: '#a29bfe',
     desc: '穿透星箭，沿星球强引力大弧度拐弯穿串敌人。',
@@ -181,9 +191,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'blast',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 11,
+    mpCost: 2,
+    damage: 13,
     fireInterval: 0.44,
+    critChance: 0.12,
     range: 340,
     color: '#ffd166',
     desc: '3 发扇形星尘弹，近中距离爆发极强。',
@@ -195,9 +206,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'blast',
     minRarity: 'uncommon',
     maxRarity: 'epic',
-    mpCost: 3,
-    damage: 24,
+    mpCost: 4,
+    damage: 28,
     fireInterval: 0.58,
+    critChance: 0.14,
     range: 460,
     color: '#ff6b81',
     desc: '发射母弹炸裂成 6 颗受星球引力下落的子爆弹雨。',
@@ -209,10 +221,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'blast',
     minRarity: 'uncommon',
     maxRarity: 'rare',
-    mpCost: 2,
+    mpCost: 3,
     continuous: true,
-    damage: 10,
+    damage: 12,
     fireInterval: 0.1,
+    critChance: 0.08,
     range: 240,
     color: '#ff6348',
     desc: '喷出贴星表面蔓延的灼热星焰，叠加持续燃烧。',
@@ -224,9 +237,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'blast',
     minRarity: 'epic',
     maxRarity: 'legendary',
-    mpCost: 5,
-    damage: 52,
+    mpCost: 6,
+    damage: 58,
     fireInterval: 0.68,
+    critChance: 0.18,
     range: 520,
     color: '#ff4d6d',
     desc: '高伤范围爆破，爆炸圈顺带震碎普通弹幕。',
@@ -240,9 +254,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'laser',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 19,
+    mpCost: 2,
+    damage: 22,
     fireInterval: 0.36,
+    critChance: 0.12,
     range: 380,
     color: '#a29bfe',
     desc: '瞬发锁敌闪电，自动在周边敌人间连锁弹跳 3 次。',
@@ -254,9 +269,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'laser',
     minRarity: 'uncommon',
     maxRarity: 'epic',
-    mpCost: 3,
-    damage: 28,
+    mpCost: 4,
+    damage: 32,
     fireInterval: 0.42,
+    critChance: 0.18,
     range: 460,
     color: '#74f2ff',
     desc: '瞬发细激光，打到星球表面按法线折射弹跳 3 次！',
@@ -268,10 +284,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'laser',
     minRarity: 'rare',
     maxRarity: 'epic',
-    mpCost: 2,
+    mpCost: 3,
     continuous: true,
-    damage: 12,
+    damage: 14,
     fireInterval: 0.14,
+    critChance: 0.12,
     range: 430,
     color: '#ff9ff3',
     desc: '持续锁定光束，持续照射同一目标伤害层层递增。',
@@ -283,9 +300,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'laser',
     minRarity: 'epic',
     maxRarity: 'legendary',
-    mpCost: 6,
-    damage: 78,
+    mpCost: 7,
+    damage: 86,
     fireInterval: 0.65,
+    critChance: 0.3,
     range: 920,
     color: '#5cf2ff',
     desc: '地面短预热 0.35s 射出贯通全屏轨炮，穿透星球与护盾！',
@@ -299,9 +317,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'gravity',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 20,
+    mpCost: 2,
+    damage: 23,
     fireInterval: 0.38,
+    critChance: 0.16,
     range: 420,
     color: '#ff5e7e',
     desc: '强引力穿透飞刃，沿星球贴地大弧度飞旋。',
@@ -313,9 +332,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'gravity',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 17,
+    mpCost: 1,
+    damage: 19,
     fireInterval: 0.3,
+    critChance: 0.12,
     range: 410,
     color: '#ff9f43',
     desc: '重引力磁钉，沿星球弧面绕后追击背面怪。',
@@ -327,9 +347,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'gravity',
     minRarity: 'common',
     maxRarity: 'rare',
-    mpCost: 0,
-    damage: 18,
+    mpCost: 2,
+    damage: 21,
     fireInterval: 0.34,
+    critChance: 0.14,
     range: 440,
     color: '#c77dff',
     desc: '柔和弧线追踪星辉法球，自动锁定远近目标。',
@@ -341,9 +362,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'gravity',
     minRarity: 'rare',
     maxRarity: 'epic',
-    mpCost: 3,
-    damage: 24,
+    mpCost: 4,
+    damage: 28,
     fireInterval: 0.42,
+    critChance: 0.12,
     range: 380,
     color: '#48dbfb',
     desc: '发射能量球进入脚下星球低轨道公转（上限 6 颗，撞怪炸/挡弹）。',
@@ -355,10 +377,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'gravity',
     minRarity: 'rare',
     maxRarity: 'epic',
-    mpCost: 3,
+    mpCost: 4,
     continuous: true,
-    damage: 14,
+    damage: 16,
     fireInterval: 0.16,
+    critChance: 0.14,
     range: 440,
     color: '#00d2d3',
     desc: '磁能光链锁住目标持续电击伤害。',
@@ -370,9 +393,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     category: 'gravity',
     minRarity: 'legendary',
     maxRarity: 'legendary',
-    mpCost: 8,
-    damage: 64,
+    mpCost: 9,
+    damage: 72,
     fireInterval: 0.92,
+    critChance: 0.22,
     range: 520,
     color: '#c77dff',
     desc: '发射 2.5s 微型奇点，吸聚小怪与普通弹幕后坍缩引爆！',
@@ -388,7 +412,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '劈弹回能核',
     icon: '💧',
     color: '#54a0ff',
-    price: 18,
+    price: 12,
     desc: '近战劈碎子弹或击毁导弹，每枚立刻回复 +4 蓝量。',
   },
   orbit_wrap: {
@@ -396,7 +420,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '轨道环绕核',
     icon: '🪐',
     color: '#48dbfb',
-    price: 20,
+    price: 14,
     desc: '投射物飞到末端转为绕最近星球公转 2 秒，形成弹幕墙。',
   },
   jet_recoil: {
@@ -404,7 +428,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '喷气助推核',
     icon: '🚀',
     color: '#ff9f43',
-    price: 18,
+    price: 12,
     desc: '赋予任意武器空中开火后坐反推力，轻松滞空跨星。',
   },
   planet_overload: {
@@ -412,7 +436,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '跨星超载核',
     icon: '⚡',
     color: '#ffd166',
-    price: 22,
+    price: 15,
     desc: '换星落地后的首击伤害 +80% 且必暴击。',
   },
   split_stardust: {
@@ -420,7 +444,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '分裂星尘核',
     icon: '✦',
     color: '#ff9ff3',
-    price: 22,
+    price: 15,
     desc: '攻击命中或消散时分裂出 2 颗小型追踪星尘。',
   },
   lightweight: {
@@ -428,7 +452,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '轻量化核',
     icon: '🪶',
     color: '#55efc4',
-    price: 20,
+    price: 14,
     desc: '武器耗蓝 -1（最低降至 0 蓝），攻速/挥速 +15%。',
   },
   pierce_prism: {
@@ -436,7 +460,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '穿透棱镜核',
     icon: '➤',
     color: '#ff6b81',
-    price: 20,
+    price: 14,
     desc: '子弹穿透 +1；近战武器则挥砍范围 +30%。',
   },
   ember_burn: {
@@ -444,7 +468,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '炽热余烬核',
     icon: '🔥',
     color: '#ff6348',
-    price: 18,
+    price: 12,
     desc: '攻击附带持续灼烧（携带炽辣粉时灼烧伤害翻倍）。',
   },
   rapid_shield: {
@@ -452,7 +476,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '极速回盾核',
     icon: '🛡️',
     color: '#74b9ff',
-    price: 18,
+    price: 12,
     desc: '击杀敌人大幅缩短护盾回充等待时间。',
   },
   jump_pulse: {
@@ -460,7 +484,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     name: '起跳脉冲核',
     icon: '◎',
     color: '#00f5d4',
-    price: 20,
+    price: 14,
     desc: '每次起跳瞬间在身周释放一圈微型清弹波纹。',
   },
 };
@@ -482,16 +506,25 @@ export function getWeaponDamage(inst: WeaponInstance): number {
   return Math.round(def.damage * RARITY_META[inst.rarity].dmgMult);
 }
 
-export function getWeaponSellPrice(inst: WeaponInstance): number {
-  const base = Math.round(RARITY_META[inst.rarity].basePrice * 0.65);
-  const modBonus = inst.mods.reduce((acc, m) => acc + Math.round(STAR_CORE_MODS[m].price * 0.55), 0);
-  return Math.max(6, base + modBonus);
+export function getWeaponFireRate(inst: WeaponInstance, run?: RunState): number {
+  const def = WEAPONS[inst.weaponId];
+  const lwCount = inst.mods.filter((m) => m === 'lightweight').length;
+  const modMult = 1 + lwCount * 0.15;
+  const runMult = run ? run.mods.fireRateMult : 1;
+  return Number(((1 / def.fireInterval) * modMult * runMult).toFixed(1));
 }
 
-export function getNextRarity(rarity: WeaponRarity): WeaponRarity | null {
-  const idx = RARITY_ORDER.indexOf(rarity);
-  if (idx < 0 || idx >= RARITY_ORDER.length - 1) return null;
-  return RARITY_ORDER[idx + 1];
+export function getWeaponCritChance(inst: WeaponInstance, run?: RunState): number {
+  const def = WEAPONS[inst.weaponId];
+  const rarityCrit = RARITY_META[inst.rarity].critBonus;
+  const runCrit = run ? run.mods.critChance : 0;
+  return Math.min(0.95, def.critChance + rarityCrit + runCrit);
+}
+
+export function getWeaponSellPrice(inst: WeaponInstance): number {
+  const base = Math.round(RARITY_META[inst.rarity].basePrice * 0.6);
+  const modBonus = inst.mods.reduce((acc, m) => acc + Math.round(STAR_CORE_MODS[m].price * 0.55), 0);
+  return Math.max(5, base + modBonus);
 }
 
 export function rollWeaponInstance(
@@ -533,7 +566,6 @@ export function rollWeaponInstance(
   else if (roll > 0.52) targetIdx = Math.min(maxIdx, minIdx + 1);
   targetIdx = Math.max(minIdx, Math.min(maxIdx, targetIdx));
 
-  // Occasionally roll a pre-installed Star Core Mod on rare+ drops in later sectors
   const mods: StarCoreModId[] = [];
   if (targetIdx >= 2 && rng() < 0.22 + sectorIndex * 0.1) {
     mods.push(ALL_STAR_CORE_MOD_IDS[Math.floor(rng() * ALL_STAR_CORE_MOD_IDS.length)]);
