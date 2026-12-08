@@ -1309,8 +1309,8 @@ function fireChainLightning(
     points.push({ x: nextTarget.x, y: nextTarget.y });
     visited.add(`${nextTarget.kind}:${nextTarget.id}`);
 
-    const falloff = hop === 0 ? 1.0 : hop === 1 ? 0.7 : 0.5;
-    const dmg = Math.max(4, Math.round(baseDmg * falloff));
+    const falloff = hop === 0 ? 1.0 : hop === 1 ? 0.65 : 0.45;
+    const dmg = Math.max(3, Math.round(baseDmg * falloff));
     applyDamageToTarget(level, player, run, nextTarget, dmg, {
       stunDur,
       forceCrit: forceCrit && hop === 0,
@@ -1322,9 +1322,9 @@ function fireChainLightning(
     currX = nextTarget.x;
     currY = nextTarget.y;
 
-    // Find next nearby unvisited target within 210px
+    // Tight hop radius (135px): only chains between clustered enemies on the same/adjacent rim!
     let candidate: LockTarget | null = null;
-    let bestD = 210;
+    let bestD = 135;
     for (const e of level.enemies) {
       if (e.dead || e.aiState === 'phased' || visited.has(`enemy:${e.id}`)) continue;
       const d = Math.hypot(e.x - currX, e.y - currY);
@@ -2341,34 +2341,34 @@ export function fireWeapon(
           kind: 'glaive',
           x: player.x + Math.cos(a) * 14,
           y: player.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 620,
-          vy: Math.sin(a) * 620,
-          radius: 9.5,
+          vx: Math.cos(a) * 500,
+          vy: Math.sin(a) * 500,
+          radius: 9,
           damage: baseDmg,
-          life: 2.05,
-          maxLife: 2.05,
+          life: 1.25,
+          maxLife: 1.25,
           gravityFactor: 0.36,
-          homing: 3.6,
-          pierce: 3 + (stareyeFourth ? 2 : 0),
+          homing: 2.4,
+          pierce: 2 + (stareyeFourth ? 2 : 0),
           color: def.color,
         });
       }
-      // Airborne spawns +1 fast mini companion glaive!
+      // Airborne spawns +1 mini companion glaive!
       if (!player.grounded) {
         const a = gAngle + 0.22 * player.facing;
         makePlayerProj(level, inst, run, {
           kind: 'glaive',
           x: player.x + Math.cos(a) * 12,
           y: player.y + Math.sin(a) * 12,
-          vx: Math.cos(a) * 640,
-          vy: Math.sin(a) * 640,
-          radius: 6.5,
-          damage: Math.round(baseDmg * 0.72),
-          life: 1.75,
-          maxLife: 1.75,
+          vx: Math.cos(a) * 520,
+          vy: Math.sin(a) * 520,
+          radius: 6,
+          damage: Math.round(baseDmg * 0.6),
+          life: 1.0,
+          maxLife: 1.0,
           gravityFactor: 0.38,
-          homing: 4.0,
-          pierce: 2,
+          homing: 2.6,
+          pierce: 1,
           color: '#a8f9ff',
         });
       }
@@ -2388,15 +2388,15 @@ export function fireWeapon(
           kind: 'rivet',
           x: player.x + Math.cos(a) * 14,
           y: player.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 640,
-          vy: Math.sin(a) * 640,
-          radius: 6.5,
+          vx: Math.cos(a) * 510,
+          vy: Math.sin(a) * 510,
+          radius: 6,
           damage: baseDmg,
-          life: 1.95,
-          maxLife: 1.95,
+          life: 1.15,
+          maxLife: 1.15,
           gravityFactor: 0.42,
-          homing: 3.3,
-          pierce: 1 + (stareyeFourth ? 2 : 0),
+          homing: 2.2,
+          pierce: stareyeFourth ? 2 : 0,
           color: def.color,
         });
       }
@@ -2416,15 +2416,15 @@ export function fireWeapon(
           kind: 'staff_orb',
           x: player.x + Math.cos(a) * 15,
           y: player.y + Math.sin(a) * 15,
-          vx: Math.cos(a) * 600,
-          vy: Math.sin(a) * 600,
-          radius: 8,
-          damage: firstHit ? Math.round(baseDmg * 0.85) : baseDmg,
-          life: 1.95,
-          maxLife: 1.95,
-          gravityFactor: 0.14,
-          homing: 5.2,
-          pierce: 1 + (stareyeFourth ? 2 : 0),
+          vx: Math.cos(a) * 485,
+          vy: Math.sin(a) * 485,
+          radius: 7.5,
+          damage: firstHit ? Math.round(baseDmg * 0.8) : baseDmg,
+          life: 1.25,
+          maxLife: 1.25,
+          gravityFactor: 0.16,
+          homing: 3.4,
+          pierce: stareyeFourth ? 2 : 0,
           color: def.color,
         });
       }
@@ -2474,10 +2474,10 @@ export function fireWeapon(
           sourceY: player.y,
           allowSplitStardust: true,
         });
-        // Jump a secondary arc (60% damage) to 1 nearby enemy/boss target within 200px!
+        // Jump a secondary arc (50% damage) to 1 nearby enemy/boss target within 130px!
         const primaryKey = `${target.kind}:${target.id}`;
         let secTarget: LockTarget | null = null;
-        let bestD = 200;
+        let bestD = 130;
         for (const e of level.enemies) {
           if (e.dead || e.aiState === 'phased' || `enemy:${e.id}` === primaryKey) continue;
           const d = Math.hypot(e.x - target.x, e.y - target.y);
@@ -2511,7 +2511,7 @@ export function fireWeapon(
           }
         }
         if (secTarget) {
-          applyDamageToTarget(level, player, run, secTarget, Math.max(4, Math.round(baseDmg * 0.6)), {
+          applyDamageToTarget(level, player, run, secTarget, Math.max(4, Math.round(baseDmg * 0.5)), {
             sourceX: target.x,
             sourceY: target.y,
           });
@@ -2542,10 +2542,10 @@ export function fireWeapon(
         fromPlayer: true,
         x: player.x + dir.x * 26,
         y: player.y + dir.y * 26,
-        vx: dir.x * 540,
-        vy: dir.y * 540,
-        radius: 26,
-        pullRadius: 215,
+        vx: dir.x * 390,
+        vy: dir.y * 390,
+        radius: 22,
+        pullRadius: 165,
         timer: 2.5,
         maxTimer: 2.5,
         damage: baseDmg,
