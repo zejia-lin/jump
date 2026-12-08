@@ -11,7 +11,7 @@ import {
   triggerTacticalSkill,
   updateCombatAndWorld,
 } from './combat';
-import { CHARACTERS } from './data/characters';
+import { CHARACTERS, getCharacter } from './data/characters';
 import {
   createDefaultModifiers,
   getRelicById,
@@ -27,24 +27,32 @@ import {
 } from './data/weapons';
 import { generateLevel } from './levelGen';
 import { generateSectorMap, getSelectableNodeIds } from './mapGen';
-import { clamp, lerp } from './math';
+import { clamp, lerp, pointOnPlanetAtAngle } from './math';
 import {
+  addFloatingText,
   createInitialPlayer,
+  findPlanetById,
   type MovementInput,
   type PhysicsHooks,
+  selectGravityPlanet,
+  spawnParticles,
   updatePlanets,
   updatePlayerPhysics,
 } from './physics';
 import { type CameraState, renderWorld } from './renderer';
 import type {
+  CharacterId,
   GameScreen,
   LevelState,
   MapNode,
+  MapNodeKind,
   PlayerState,
   RunState,
   ShopItem,
+  StarCoreModId,
   WeaponId,
   WeaponInstance,
+  WeaponRarity,
 } from './types';
 import {
   type ClickRect,
@@ -100,6 +108,11 @@ export class GameEngine {
   private tacticalJustPressed = false;
   private swapWeaponJustPressed = false;
   private pickupJustPressed = false;
+
+  // Developer Cheat Mode State
+  private devGodMode = false;
+  private devInfiniteMp = false;
+  private devDropId = 900_000;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -313,7 +326,28 @@ export class GameEngine {
     this.pickupJustPressed = false;
   }
 
+  private isTypingInFormControl(target?: EventTarget | null): boolean {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      const tag = active.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || active.isContentEditable) {
+        return true;
+      }
+    }
+    if (target instanceof HTMLElement) {
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target.isContentEditable) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.isTypingInFormControl(e.target)) {
+      return;
+    }
+
     if (PREVENT_DEFAULT_KEYS.has(e.code)) {
       e.preventDefault();
     }
@@ -397,6 +431,10 @@ export class GameEngine {
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent): void => {
+    if (this.isTypingInFormControl(e.target)) {
+      this.keys.delete(e.code);
+      return;
+    }
     const wasJump = this.isJumpKey(e.code);
     this.keys.delete(e.code);
     if (this.screen === 'PLAYING' && wasJump && !this.isJumpDown()) {
@@ -1100,6 +1138,15 @@ export class GameEngine {
     const run = this.run;
     if (!level || !player || !run) return;
 
+    if (this.devGodMode) {
+      run.hp = run.maxHp;
+      run.shield = run.maxShield;
+      run.shieldRegenDelay = 0;
+    }
+    if (this.devInfiniteMp) {
+      run.mp = run.maxMp;
+    }
+
     if (level.shakeTime > 0) {
       level.shakeTime = Math.max(0, level.shakeTime - dt);
       if (level.shakeTime === 0) {
@@ -1173,6 +1220,16 @@ export class GameEngine {
     const holdingFire =
       this.mouseLeftDown || this.keys.has('KeyJ') || this.keys.has('KeyZ');
     fireWeapon(level, player, run, dt, holdingFire);
+
+    // Re-enforce dev cheats after combat & weapon fire so lethal hits never kill & MP stays full
+    if (this.devGodMode) {
+      run.hp = run.maxHp;
+      run.shield = run.maxShield;
+      run.shieldRegenDelay = 0;
+    }
+    if (this.devInfiniteMp) {
+      run.mp = run.maxMp;
+    }
 
     // 7. Smooth camera tracking
     this.updateCamera(level, player, dt);
@@ -1381,5 +1438,317 @@ export class GameEngine {
         this.elapsedTime
       );
     }
+  }
+
+  // ==========================================================================
+  // Developer Cheat API
+  // ==========================================================================
+
+  private ensureDevRun(): RunState {
+    if (!this.run) {
+      this.startNewRun(CHARACTERS[0].id);
+    }
+    return this.run!;
+  }
+
+  public devGetSnapshot(): {
+    screen: GameScreen;
+    run: RunState | null;
+    hasLevel: boolean;
+    godMode: boolean;
+    infiniteMp: boolean;
+  } {
+    return {
+      screen: this.screen,
+      run: this.run,
+      hasLevel: Boolean(this.level),
+      godMode: this.devGodMode,
+      infiniteMp: this.devInfiniteMp,
+    };
+  }
+
+  public devSetCheats(patch: { godMode?: boolean; infiniteMp?: boolean }): void {
+    if (typeof patch.godMode === 'boolean') {
+      this.devGodMode = patch.godMode;
+      if (this.devGodMode && this.run) {
+        this.run.hp = this.run.maxHp;
+        this.run.shield = this.run.maxShield;
+        this.run.shieldRegenDelay = 0;
+      }
+    }
+    if (typeof patch.infiniteMp === 'boolean') {
+      this.devInfiniteMp = patch.infiniteMp;
+      if (this.devInfiniteMp && this.run) {
+        this.run.mp = this.run.maxMp;
+      }
+    }
+  }
+
+  public devSetVitals(patch: {
+    hp?: number;
+    maxHp?: number;
+    shield?: number;
+    maxShield?: number;
+    mp?: number;
+    maxMp?: number;
+    diamonds?: number;
+  }): void {
+    const run = this.ensureDevRun();
+    if (typeof patch.maxHp === 'number' && Number.isFinite(patch.maxHp)) {
+      run.maxHp = Math.max(1, Math.round(patch.maxHp));
+    }
+    if (typeof patch.maxShield === 'number' && Number.isFinite(patch.maxShield)) {
+      run.maxShield = Math.max(0, Math.round(patch.maxShield));
+    }
+    if (typeof patch.maxMp === 'number' && Number.isFinite(patch.maxMp)) {
+      run.maxMp = Math.max(0, Math.round(patch.maxMp));
+    }
+    if (typeof patch.hp === 'number' && Number.isFinite(patch.hp)) {
+      run.hp = Math.max(0, Math.round(patch.hp));
+    }
+    if (typeof patch.shield === 'number' && Number.isFinite(patch.shield)) {
+      run.shield = Math.max(0, Math.round(patch.shield));
+    }
+    if (typeof patch.mp === 'number' && Number.isFinite(patch.mp)) {
+      run.mp = Math.max(0, Math.round(patch.mp));
+    }
+    if (typeof patch.diamonds === 'number' && Number.isFinite(patch.diamonds)) {
+      run.diamonds = Math.max(0, Math.round(patch.diamonds));
+    }
+
+    run.hp = clamp(run.hp, 0, run.maxHp);
+    run.shield = clamp(run.shield, 0, run.maxShield);
+    run.mp = clamp(run.mp, 0, run.maxMp);
+    sfx.uiConfirm();
+  }
+
+  public devRefillAll(): void {
+    const run = this.ensureDevRun();
+    run.hp = run.maxHp;
+    run.shield = run.maxShield;
+    run.shieldRegenDelay = 0;
+    run.shieldRegenAccum = 0;
+    run.mp = run.maxMp;
+    if (this.player) {
+      this.player.tacticalCooldown = 0;
+      this.player.fireCooldown = 0;
+      this.player.chillTimer = 0;
+    }
+    if (this.level && this.player) {
+      addFloatingText(this.level, this.player.x, this.player.y - 28, '状态全满!', '#55efc4', 1.1);
+    }
+    sfx.uiConfirm();
+  }
+
+  public devSetWeapon(
+    slotIndex: 0 | 1,
+    weaponId: WeaponId,
+    rarity: WeaponRarity,
+    mods: StarCoreModId[]
+  ): void {
+    const run = this.ensureDevRun();
+    const inst: WeaponInstance = {
+      uid: run.nextWeaponUid++,
+      weaponId,
+      rarity,
+      mods: mods.slice(0, 2),
+    };
+    if (slotIndex === 1 && run.weapons.length < 2) {
+      run.weapons.push(inst);
+    } else {
+      run.weapons[slotIndex] = inst;
+    }
+    run.activeWeaponIdx = Math.min(slotIndex, run.weapons.length - 1);
+
+    if (this.player) {
+      this.player.railChargeTimer = 0;
+      this.player.cycloneActive = false;
+      this.player.fireCooldown = 0;
+    }
+    if (this.level && this.player) {
+      const def = getWeaponDef(weaponId);
+      addFloatingText(
+        this.level,
+        this.player.x,
+        this.player.y - 28,
+        `装备: ${def.name}`,
+        RARITY_META[rarity].color,
+        1.1
+      );
+    }
+    sfx.weaponPickup();
+  }
+
+  public devDropWeaponAtPlayer(
+    weaponId: WeaponId,
+    rarity: WeaponRarity,
+    mods: StarCoreModId[]
+  ): void {
+    if (this.screen !== 'PLAYING' || !this.level || !this.player || !this.run) return;
+    const host =
+      findPlanetById(this.level, this.player.planetId) ??
+      selectGravityPlanet(
+        this.level,
+        this.player.x,
+        this.player.y,
+        this.player.gravityPlanetId
+      ) ??
+      this.level.planets[0];
+    if (!host) return;
+
+    const offsetAngle =
+      clamp(26 / Math.max(40, host.radius), 0.12, 0.35) * (this.player.facing || 1);
+    const localAngle =
+      Math.atan2(this.player.y - host.y, this.player.x - host.x) -
+      host.rotation +
+      offsetAngle;
+    const pt = pointOnPlanetAtAngle(host, localAngle, 18);
+    const inst: WeaponInstance = {
+      uid: this.run.nextWeaponUid++,
+      weaponId,
+      rarity,
+      mods: mods.slice(0, 2),
+    };
+
+    this.level.droppedWeapons.push({
+      id: this.devDropId++,
+      weapon: inst,
+      planetId: host.id,
+      angle: localAngle,
+      altitude: 18,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      bobPhase: 0,
+    });
+
+    const def = getWeaponDef(weaponId);
+    const color = RARITY_META[rarity].color;
+    spawnParticles(this.level, pt.x, pt.y, 12, color, 35, 130, 3, 6, 'diamond');
+    addFloatingText(this.level, pt.x, pt.y - 26, `掉落: ${def.name}`, color, 1.05);
+    sfx.weaponPickup();
+  }
+
+  public devSwitchCharacter(charId: CharacterId): void {
+    const run = this.ensureDevRun();
+    const char = getCharacter(charId);
+    run.characterId = char.id;
+    if (this.player) {
+      this.player.tacticalMaxCooldown = char.tacticalSkillCooldown;
+      this.player.tacticalCooldown = Math.min(
+        this.player.tacticalCooldown,
+        this.player.tacticalMaxCooldown
+      );
+    }
+    if (this.level && this.player) {
+      addFloatingText(
+        this.level,
+        this.player.x,
+        this.player.y - 28,
+        `角色: ${char.name}`,
+        char.accentColor,
+        1.1
+      );
+    }
+    sfx.uiConfirm();
+  }
+
+  public devJumpToStage(sectorIndex: number, nodeKind: MapNodeKind): void {
+    const run = this.ensureDevRun();
+    const clampedSector = clamp(Math.round(sectorIndex), 0, 3);
+    run.sectorIndex = clampedSector;
+    run.inVoidAbyss = clampedSector === 3;
+    run.sectorMap = generateSectorMap(clampedSector, Date.now() & 0x7fffffff);
+    this.activeMapNode = null;
+    this.keys.clear();
+    this.mouseLeftDown = false;
+    this.clearTransientInputs();
+
+    if (nodeKind === 'shop') {
+      this.level = null;
+      this.player = null;
+      run.shopRerollCost = 6 + run.sectorIndex * 2;
+      this.ui.shopItems = this.generateShopItems(run);
+      sfx.uiConfirm();
+      this.setScreen('SHOP');
+      return;
+    }
+
+    const seed = (Date.now() ^ (clampedSector * 997)) >>> 0;
+    const level = generateLevel(run.sectorIndex, nodeKind, seed, run);
+    run.hp = Math.max(1, run.hp);
+    run.shield = run.maxShield;
+    run.shieldRegenDelay = 0;
+    run.shieldRegenAccum = 0;
+
+    const player = createInitialPlayer(level, run);
+    level.lockTarget = findLockTarget(level, player, run);
+
+    this.level = level;
+    this.player = player;
+    this.camera.x = player.x;
+    this.camera.y = player.y;
+    this.camera.zoom = this.computeTargetZoom(level, player);
+    sfx.uiConfirm();
+    this.setScreen('PLAYING');
+  }
+
+  public devClearEnemiesOrBreakBoss(): void {
+    if (!this.level || !this.run) return;
+    const level = this.level;
+    const run = this.run;
+
+    for (const enemy of level.enemies) {
+      if (enemy.dead) continue;
+      enemy.hp = 0;
+      enemy.shieldHp = 0;
+      enemy.dead = true;
+      level.killsInStage += 1;
+      run.totalKills += 1;
+      spawnParticles(level, enemy.x, enemy.y, 10, '#ff6b81', 45, 165, 3, 6, 'diamond');
+    }
+
+    for (const proj of level.projectiles) {
+      if (!proj.fromPlayer) proj.dead = true;
+    }
+    for (const beam of level.beams) {
+      beam.dead = true;
+    }
+    for (const wave of level.surfaceWaves) {
+      if (!wave.fromPlayer) wave.dead = true;
+    }
+    for (const bh of level.blackHoles) {
+      if (!bh.fromPlayer) bh.dead = true;
+    }
+
+    if (level.monster.isBoss) {
+      for (const core of level.monster.cores) {
+        if (core.dead) continue;
+        core.hp = 0;
+        core.dead = true;
+        spawnParticles(level, core.x, core.y, 14, '#5cf2ff', 50, 180, 4, 8, 'diamond');
+      }
+      level.monster.bossHp = 0;
+      level.monster.vulnerable = true;
+      addFloatingText(
+        level,
+        level.monster.x,
+        level.monster.y - 46,
+        'BOSS 护盾已破 · 可投喂!',
+        '#ffd166',
+        1.2
+      );
+    } else if (this.player) {
+      addFloatingText(level, this.player.x, this.player.y - 30, '已清空全场敌人!', '#ffd166', 1.1);
+    }
+    sfx.uiConfirm();
+  }
+
+  public devOpenReward(): void {
+    const run = this.ensureDevRun();
+    this.ui.rewardChoices = rollRelicChoices(run, 3, 0.3);
+    sfx.uiConfirm();
+    this.setScreen('REWARD');
   }
 }
