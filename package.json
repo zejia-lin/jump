@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:static": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
