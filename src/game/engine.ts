@@ -93,6 +93,7 @@ export class GameEngine {
   private run: RunState | null = null;
   private level: LevelState | null = null;
   private player: PlayerState | null = null;
+  private activeMapNode: MapNode | null = null;
   private runSeed = 1;
 
   private readonly camera: CameraState = { x: 0, y: 0, zoom: 1 };
@@ -603,6 +604,7 @@ export class GameEngine {
     this.run = null;
     this.level = null;
     this.player = null;
+    this.activeMapNode = null;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
     this.ui.shopItems = [];
@@ -701,10 +703,11 @@ export class GameEngine {
           sfx.uiConfirm();
           this.setScreen('PLAYING');
         } else if (this.ui.selectedIndex === 1) {
-          // Return to Star Map safely
+          // Return to Star Map safely without skipping/soft-locking the current node
           sfx.uiMove();
           this.level = null;
           this.player = null;
+          this.activeMapNode = null;
           this.setScreen(this.run ? 'MAP' : 'TITLE');
         } else {
           // Abandon run
@@ -723,6 +726,7 @@ export class GameEngine {
           this.run = null;
           this.level = null;
           this.player = null;
+          this.activeMapNode = null;
           this.ui.lastStageSummary = null;
           this.ui.rewardChoices = [];
           this.ui.shopItems = [];
@@ -790,6 +794,7 @@ export class GameEngine {
 
     this.level = null;
     this.player = null;
+    this.activeMapNode = null;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
     this.ui.shopItems = [];
@@ -799,16 +804,18 @@ export class GameEngine {
 
   private enterMapNode(node: MapNode): void {
     if (!this.run) return;
-    this.run.sectorMap.currentNodeId = node.id;
-    node.cleared = true;
 
     if (node.kind === 'shop') {
+      this.run.sectorMap.currentNodeId = node.id;
+      node.cleared = true;
+      this.activeMapNode = null;
       this.run.shopRerollCost = 8 + this.run.sectorIndex * 2;
       this.ui.shopItems = this.generateShopItems(this.run);
       this.setScreen('SHOP');
       return;
     }
 
+    this.activeMapNode = node;
     const level = generateLevel(this.run.sectorIndex, node.kind, node.seed, this.run);
     // Consume one-shot stage alchemy flags after level generation
     this.run.nextStageEnemyHpCut = false;
@@ -1299,6 +1306,11 @@ export class GameEngine {
   // ==========================================================================
 
   private completeStage(level: LevelState, run: RunState): void {
+    if (this.activeMapNode) {
+      run.sectorMap.currentNodeId = this.activeMapNode.id;
+      this.activeMapNode.cleared = true;
+      this.activeMapNode = null;
+    }
     const alchemy = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
     level.monster.feedReaction = alchemy.reaction;
 
