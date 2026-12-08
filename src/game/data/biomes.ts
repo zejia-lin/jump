@@ -234,6 +234,8 @@ export interface FeedingAlchemyOutcome {
   grantMaxShieldBonus: number;
   grantBonusMod: boolean;
   grantBonusMp: number;
+  grantCooldownMult: number; // e.g. 0.92 for -8% CD
+  grantHealHp: number;
 }
 
 /**
@@ -254,7 +256,7 @@ export function evaluateFeedingAlchemy(
 
   const total = seasonings.length;
   const grade: 'C' | 'B' | 'A' | 'S' = total >= 4 ? 'S' : total >= 2 ? 'A' : total >= 1 ? 'B' : 'C';
-  let bonusDiamonds = Math.round(total * 6 * flavorBonusMult);
+  let bonusDiamonds = Math.round(total * 3 * flavorBonusMult);
   let rarityBoost = total * 0.14;
   const recipes: RecipeTriggerResult[] = [];
   let reaction: 'none' | 'flame' | 'burp' | 'sparkle' = total > 0 ? 'sparkle' : 'none';
@@ -262,6 +264,8 @@ export function evaluateFeedingAlchemy(
   let grantMaxShieldBonus = 0;
   let grantBonusMod = false;
   let grantBonusMp = 0;
+  let grantCooldownMult = 1;
+  let grantHealHp = 0;
 
   // 🔥 + 🔥 双倍炽辣
   if (counts.spicy >= 2) {
@@ -271,10 +275,10 @@ export function evaluateFeedingAlchemy(
       icon: '🔥🔥',
       color: '#ff6348',
       desc: '巨兽辣得狂喷火焰！',
-      effectText: '下关敌怪开局 -25% 血量 & +14 金币',
+      effectText: '下关敌怪开局 -25% 血量 & +8 金币',
     });
-    bonusDiamonds += 14;
-    rarityBoost += 0.25;
+    bonusDiamonds += 8;
+    rarityBoost += 0.22;
     grantNextStageHpCut = true;
     reaction = 'flame';
   }
@@ -287,7 +291,7 @@ export function evaluateFeedingAlchemy(
       icon: '❄️✨',
       color: '#74f2ff',
       desc: '巨兽满足地打了个星尘嗝！',
-      effectText: '护盾上限 +1 & 随机武器获赠星核芯片',
+      effectText: '护盾上限 +1 & 武器获赠随机星核芯片',
     });
     grantMaxShieldBonus += 1;
     grantBonusMod = true;
@@ -302,11 +306,40 @@ export function evaluateFeedingAlchemy(
       icon: '⚡🔥',
       color: '#ffd166',
       desc: '巨兽嘴里噼啪爆出星辉能量！',
-      effectText: '最大蓝量 +20 & 稀有遗物概率大增',
+      effectText: '最大蓝量 +20 & 三选一稀有概率大增',
     });
     grantBonusMp += 20;
     rarityBoost += 0.35;
-    bonusDiamonds += 8;
+    bonusDiamonds += 5;
+    if (reaction === 'none') reaction = 'sparkle';
+  }
+
+  // ⚡ + ❄️ 冰电汽水 (NEW!)
+  if (counts.volt_pop >= 1 && counts.frost_mint >= 1) {
+    recipes.push({
+      id: 'cryo_volt_soda',
+      name: '冰电汽水',
+      icon: '⚡❄️',
+      color: '#00f5d4',
+      desc: '巨兽透心凉打了个电火花嗝！',
+      effectText: '主动技能冷却永久 -8% & 回满护盾蓝量',
+    });
+    grantCooldownMult *= 0.92;
+    if (reaction === 'none') reaction = 'burp';
+  }
+
+  // ✨ + ✨ 纯金松露大餐 (NEW!)
+  if (counts.star_gold >= 2) {
+    recipes.push({
+      id: 'golden_truffle',
+      name: '纯金松露大餐',
+      icon: '✨✨',
+      color: '#ffeaa7',
+      desc: '巨兽开心吐出一捧星辰金币！',
+      effectText: '+14 稀有金币 & 立即回复 2 点生命',
+    });
+    bonusDiamonds += 14;
+    grantHealHp += 2;
     if (reaction === 'none') reaction = 'sparkle';
   }
 
@@ -318,9 +351,9 @@ export function evaluateFeedingAlchemy(
       icon: '👑',
       color: '#ff9ff3',
       desc: '宇宙米其林三星神级调味！',
-      effectText: '额外 +25 金币 & 极品史诗概率拉满',
+      effectText: '额外 +16 金币 & 史诗概率拉满',
     });
-    bonusDiamonds += 25;
+    bonusDiamonds += 16;
     rarityBoost += 0.45;
   }
 
@@ -334,5 +367,43 @@ export function evaluateFeedingAlchemy(
     grantMaxShieldBonus,
     grantBonusMod,
     grantBonusMp,
+    grantCooldownMult,
+    grantHealHp,
   };
+}
+
+/**
+ * Returns a concise player-facing hint explaining either active recipes ready to feed,
+ * or what next seasoning completes a recipe!
+ */
+export function getSeasoningRecipeHint(seasonings: SeasoningKind[]): string {
+  if (seasonings.length === 0) {
+    return '收集调味料给巨兽加餐 → 凑配方得永久成长';
+  }
+  const outcome = evaluateFeedingAlchemy(seasonings, 1);
+  if (outcome.recipes.length > 0) {
+    return `已凑齐：${outcome.recipes.map((r) => `${r.icon}${r.name}`).join(' + ')}（喂巨兽生效！）`;
+  }
+  const has = (k: SeasoningKind) => seasonings.includes(k);
+  if (has('spicy')) return '已有 🔥：再捡 🔥 减下关敌血 ｜ 捡 ⚡ 涨20蓝上限';
+  if (has('frost_mint')) return '已有 ❄️：再捡 ✨ 加护盾上限+芯片 ｜ 捡 ⚡ 永久减CD';
+  if (has('volt_pop')) return '已有 ⚡：再捡 🔥 涨20蓝上限 ｜ 捡 ❄️ 永久减技能CD';
+  if (has('star_gold')) return '已有 ✨：再捡 ❄️ 加护盾上限+芯片 ｜ 再捡 ✨ 爆14金币+回血';
+  return '凑齐 2 种搭配喂给巨兽触发隐藏食谱';
+}
+
+export function getShopSeasoningSynergyHint(
+  carried: SeasoningKind[],
+  candidate: SeasoningKind
+): string {
+  const before = evaluateFeedingAlchemy(carried, 1).recipes.map((r) => r.id);
+  const after = evaluateFeedingAlchemy([...carried, candidate], 1).recipes;
+  const newlyUnlocked = after.filter((r) => !before.includes(r.id));
+  if (newlyUnlocked.length > 0) {
+    return `购入即凑齐「${newlyUnlocked[0].icon}${newlyUnlocked[0].name}」！`;
+  }
+  if (candidate === 'spicy') return '配 🔥=双辣减敌血 ｜ 配 ⚡=雷火+20蓝';
+  if (candidate === 'frost_mint') return '配 ✨=盾上限+芯片 ｜ 配 ⚡=永久-8%CD';
+  if (candidate === 'volt_pop') return '配 🔥=雷火+20蓝 ｜ 配 ❄️=永久-8%CD';
+  return '配 ❄️=盾上限+芯片 ｜ 配 ✨=+14金币回2血';
 }

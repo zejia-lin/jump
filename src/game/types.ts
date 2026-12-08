@@ -166,6 +166,7 @@ export type PlanetKind =
   | 'ice'
   | 'rotating'
   | 'orbiting'
+  | 'conveyor'
   | 'molten'
   | 'phase'
   | 'singularity';
@@ -222,8 +223,49 @@ export interface Planet {
   // Frozen overlay (Boss 2 P2)
   frozenOverlayTimer: number;
 
+  // Conveyor belt direction (+1 CW, -1 CCW)
+  conveyorDir?: 1 | -1;
+
   isBranch?: boolean;
   seed: number;
+}
+
+export interface WormholePortal {
+  id: number;
+  pairId: number;
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  planetId: number;
+  angle: number;
+  altitude: number;
+}
+
+export interface BoostRing {
+  id: number;
+  x: number;
+  y: number;
+  angle: number; // launch direction (world radians)
+  radius: number;
+  boostSpeed: number;
+  color: string;
+  cooldown: number;
+}
+
+export interface ExplosiveBarrel {
+  id: number;
+  planetId: number;
+  angle: number;
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  dead: boolean;
 }
 
 export interface SurfaceSample {
@@ -722,6 +764,7 @@ export interface PlayerState {
   fireCooldown: number;
   invulnTimer: number;
   hazardTickTimer: number; // per-floor/spike tick guard only (NOT global post-hit invuln)
+  portalCooldown: number;
   chillTimer: number;
   aegisShieldHp: number; // extra temporary shield from Volt active skill
   aegisTimer: number;
@@ -740,6 +783,9 @@ export interface LevelState {
   nodeKind: MapNodeKind;
   planets: Planet[];
   spikes: SpikeHazard[];
+  portals: WormholePortal[];
+  boostRings: BoostRing[];
+  barrels: ExplosiveBarrel[];
   enemies: Enemy[];
   monster: Monster;
   pickups: Pickup[];
