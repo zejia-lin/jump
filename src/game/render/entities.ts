@@ -1,4 +1,3 @@
-import { evaluateFeedingAlchemy, SEASONINGS } from '../data/biomes';
 import { getCharacter } from '../data/characters';
 import { clamp, isPlanetSolid } from '../math';
 import type {
@@ -11,7 +10,6 @@ import type {
   Planet,
   PlayerState,
   RunState,
-  SeasoningKind,
 } from '../types';
 import {
   TWO_PI,
@@ -569,7 +567,7 @@ export function renderPlayer(
 
   // 5. Player Silhouette Body
   const blinkAlpha =
-    player.invulnTimer > 0 && Math.floor(time * 20) % 2 === 0 ? 0.42 : 1;
+    player.invulnTimer > 0 && Math.floor(time * 24) % 2 === 0 ? 0.45 : 1;
 
   ctx.save();
   ctx.translate(player.x, player.y);
@@ -1983,73 +1981,10 @@ function drawBossHeadgear(
   }
 }
 
-function renderFeedReactionFx(
-  ctx: CanvasRenderingContext2D,
-  m: Monster,
-  time: number
-): void {
-  if (!m.fed || m.feedReaction === 'none') return;
-
-  if (m.feedReaction === 'flame') {
-    // Hilarious spicy fire breath billowing upward!
-    ctx.save();
-    for (let i = 0; i < 5; i++) {
-      const phase = ((time * 3.4 + i * 0.22) % 1);
-      const fx = Math.sin(time * 12 + i * 2) * (6 + phase * 14);
-      const fy = 2 - phase * 48;
-      const r = (1 - phase) * 10 + 3;
-      ctx.beginPath();
-      ctx.arc(fx, fy, r, 0, TWO_PI);
-      ctx.fillStyle = phase < 0.35 ? '#fff3b0' : phase < 0.7 ? '#ff9f43' : '#ff4757';
-      ctx.globalAlpha = (1 - phase) * 0.85;
-      ctx.fill();
-    }
-    ctx.restore();
-  } else if (m.feedReaction === 'burp') {
-    // Satisfied shimmering mint bubbles drifting up!
-    ctx.save();
-    for (let i = 0; i < 6; i++) {
-      const phase = ((time * 1.4 + i * 0.19) % 1);
-      const bx = Math.sin(time * 4 + i * 2.3) * 14 + (i - 2.5) * 4;
-      const by = -4 - phase * 52;
-      const r = 3.2 + (i % 3) * 2.2;
-      ctx.beginPath();
-      ctx.arc(bx, by, r, 0, TWO_PI);
-      ctx.fillStyle = 'rgba(116, 242, 255, 0.32)';
-      ctx.fill();
-      ctx.strokeStyle = '#a8f9ff';
-      ctx.globalAlpha = 1 - phase;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(bx - r * 0.3, by - r * 0.3, r * 0.25, 0, TWO_PI);
-      ctx.fill();
-    }
-    ctx.restore();
-  } else if (m.feedReaction === 'sparkle') {
-    // Festive golden starbursts twinkling around the happy monster!
-    ctx.save();
-    for (let i = 0; i < 6; i++) {
-      const a = time * 1.5 + (i * TWO_PI) / 6;
-      const dist = 34 + Math.sin(time * 5 + i) * 6;
-      const sx = Math.cos(a) * dist;
-      const sy = -8 + Math.sin(a) * dist * 0.75;
-      const pulse = 0.75 + 0.35 * Math.sin(time * 9 + i * 1.7);
-      ctx.fillStyle = i % 2 === 0 ? '#ffd166' : '#ffffff';
-      drawFourPointStar(ctx, sx, sy, 7 * pulse, 2.2 * pulse);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-}
-
 function renderMonsterBody(
   ctx: CanvasRenderingContext2D,
   m: Monster,
   player: PlayerState,
-  seasonings: SeasoningKind[],
   palette: BiomePalette,
   time: number
 ): void {
@@ -2274,88 +2209,7 @@ function renderMonsterBody(
     ctx.stroke();
   }
 
-  // Fun Feed Reaction FX!
-  renderFeedReactionFx(ctx, m, time);
-
   ctx.restore();
-
-  // Cute playful Seasoning Craving Speech Bubble when player approaches with seasonings!
-  if (!m.fed && m.vulnerable && seasonings.length > 0) {
-    const dist = Math.hypot(player.x - m.x, player.y - m.y);
-    if (dist <= 340) {
-      const alchemy = evaluateFeedingAlchemy(seasonings, 1);
-      const hasRecipe = alchemy.recipes.length > 0;
-      const seasoningIcons = seasonings.map((s) => SEASONINGS[s].icon).join('');
-      const text = hasRecipe
-        ? `好香! ${alchemy.recipes.map((r) => r.icon).join('')}`
-        : `再来份调味! ${seasoningIcons}`;
-
-      const bob = Math.sin(time * 5.6) * 4;
-      const offset = (m.isBoss ? m.radius + 94 : m.radius + 48) + bob;
-      const bx = m.x + m.nx * offset;
-      const by = m.y + m.ny * offset;
-      const pulse = hasRecipe ? 1 + 0.045 * Math.sin(time * 7.5) : 1;
-
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.scale(pulse, pulse);
-
-      ctx.font = '900 12.5px "Inter", "PingFang SC", system-ui, sans-serif';
-      const tw = ctx.measureText(text).width;
-      const bw = tw + 22;
-      const bh = 26;
-
-      // Soft warm golden glow behind speech bubble when a recipe is ready
-      if (hasRecipe) {
-        ctx.save();
-        ctx.shadowColor = 'rgba(255, 209, 102, 0.72)';
-        ctx.shadowBlur = 14;
-        traceRoundedRect(ctx, -bw * 0.5, -bh * 0.5, bw, bh, 13);
-        ctx.fillStyle = 'rgba(28, 16, 44, 0.94)';
-        ctx.fill();
-        ctx.restore();
-      } else {
-        traceRoundedRect(ctx, -bw * 0.5, -bh * 0.5, bw, bh, 13);
-        ctx.fillStyle = 'rgba(20, 12, 34, 0.9)';
-        ctx.fill();
-      }
-
-      // Cute speech bubble pointer tail pointing back toward Monster
-      const toMonster = Math.atan2(m.y - by, m.x - bx);
-      const tailDist = bh * 0.5 - 1;
-      const tx = Math.cos(toMonster) * tailDist;
-      const ty = Math.sin(toMonster) * tailDist;
-      const perpX = -Math.sin(toMonster);
-      const perpY = Math.cos(toMonster);
-
-      ctx.beginPath();
-      ctx.moveTo(tx + perpX * 5.5, ty + perpY * 5.5);
-      ctx.lineTo(tx + Math.cos(toMonster) * 9, ty + Math.sin(toMonster) * 9);
-      ctx.lineTo(tx - perpX * 5.5, ty - perpY * 5.5);
-      ctx.closePath();
-      ctx.fillStyle = hasRecipe ? 'rgba(28, 16, 44, 0.94)' : 'rgba(20, 12, 34, 0.9)';
-      ctx.fill();
-      ctx.strokeStyle = hasRecipe ? '#ffd166' : 'rgba(255, 234, 167, 0.8)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Bubble border (drawn after tail so top seam stays seamless)
-      traceRoundedRect(ctx, -bw * 0.5, -bh * 0.5, bw, bh, 13);
-      ctx.fillStyle = hasRecipe ? 'rgba(28, 16, 44, 0.94)' : 'rgba(20, 12, 34, 0.9)';
-      ctx.fill();
-      ctx.strokeStyle = hasRecipe ? '#ffd166' : 'rgba(255, 234, 167, 0.8)';
-      ctx.lineWidth = hasRecipe ? 2.4 : 1.8;
-      ctx.stroke();
-
-      // Craving text
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = hasRecipe ? '#ffd166' : '#fff6d6';
-      ctx.fillText(text, 0, 0.5);
-
-      ctx.restore();
-    }
-  }
 }
 
 export function renderMonsterAndBoss(
@@ -2400,7 +2254,7 @@ export function renderMonsterAndBoss(
   }
 
   // Monster body
-  renderMonsterBody(ctx, m, player, level.seasonings, palette, time);
+  renderMonsterBody(ctx, m, player, palette, time);
 
   // Orbiting Boss Cores
   if (m.isBoss && !m.fed) {

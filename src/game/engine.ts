@@ -11,12 +11,6 @@ import {
   triggerTacticalSkill,
   updateCombatAndWorld,
 } from './combat';
-import {
-  evaluateFeedingAlchemy,
-  getShopSeasoningSynergyHint,
-  SEASONING_LIST,
-  SEASONINGS,
-} from './data/biomes';
 import { CHARACTERS } from './data/characters';
 import {
   createDefaultModifiers,
@@ -48,7 +42,6 @@ import type {
   MapNode,
   PlayerState,
   RunState,
-  SeasoningKind,
   ShopItem,
   WeaponId,
   WeaponInstance,
@@ -777,9 +770,6 @@ export class GameEngine {
       weapons: [starterWeapon],
       activeWeaponIdx: 0,
       nextWeaponUid: 2,
-      carriedSeasonings: [],
-      nextStageEnemyHpCut: false,
-      nextStageBonusRarity: 0,
       relicCounts: {},
       mods: createDefaultModifiers(),
       sectorMap: generateSectorMap(0, this.runSeed),
@@ -811,9 +801,6 @@ export class GameEngine {
 
     this.activeMapNode = node;
     const level = generateLevel(this.run.sectorIndex, node.kind, node.seed, this.run);
-    // Consume one-shot stage alchemy flags after level generation
-    this.run.nextStageEnemyHpCut = false;
-    this.run.nextStageBonusRarity = 0;
 
     // Refill shield on stage entry
     this.run.shield = this.run.maxShield;
@@ -900,9 +887,9 @@ export class GameEngine {
       });
     }
 
-    // 2. Star Core Mods Shelf (2 distinct mods)
+    // 2. Star Core Mods Shelf (3 distinct mods)
     const modPool = [...ALL_STAR_CORE_MOD_IDS];
-    for (let i = 0; i < 2 && modPool.length > 0; i++) {
+    for (let i = 0; i < 3 && modPool.length > 0; i++) {
       const mIdx = Math.floor(Math.random() * modPool.length);
       const modId = modPool.splice(mIdx, 1)[0];
       const mod = STAR_CORE_MODS[modId];
@@ -921,29 +908,7 @@ export class GameEngine {
       });
     }
 
-    // 3. Interstellar Seasonings Shelf (2 distinct seasonings)
-    const seasonPool: SeasoningKind[] = [...SEASONING_LIST];
-    for (let i = 0; i < 2 && seasonPool.length > 0; i++) {
-      const sIdx = Math.floor(Math.random() * seasonPool.length);
-      const kind = seasonPool.splice(sIdx, 1)[0];
-      const def = SEASONINGS[kind];
-      const seasonPrice = kind === 'star_gold' ? 9 : 8;
-      items.push({
-        id: `shop_season_${kind}_${i}`,
-        shelf: 'seasoning',
-        name: def.name,
-        desc: def.buffDesc,
-        subText: getShopSeasoningSynergyHint(run.carriedSeasonings, kind),
-        price: seasonPrice,
-        color: def.color,
-        icon: def.icon,
-        tag: '调味料',
-        sold: false,
-        seasoningKind: kind,
-      });
-    }
-
-    // 4. Survival Supplies Shelf (3 items: Heal + Shield/MP Upgrade + Rare/Epic Relic)
+    // 3. Survival Supplies Shelf (3 items: Heal + Shield/MP Upgrade + Rare/Epic Relic)
     items.push({
       id: 'shop_supply_heal',
       shelf: 'supply',
@@ -1057,12 +1022,6 @@ export class GameEngine {
         this.run.weapons[this.run.activeWeaponIdx] = item.weapon;
       }
       sfx.weaponPickup();
-      return;
-    }
-
-    if (item.shelf === 'seasoning' && item.seasoningKind) {
-      this.run.carriedSeasonings.push(item.seasoningKind);
-      sfx.flavor();
       return;
     }
 
@@ -1225,15 +1184,8 @@ export class GameEngine {
       return;
     }
 
-    // 9. Trigger monster flavor reaction immediately when eaten, then settle after chomp countdown
+    // 9. Settle stage after monster chomp countdown
     if (level.monster.fed) {
-      if (level.monster.feedReaction === 'none' && level.seasonings.length > 0) {
-        const preview = evaluateFeedingAlchemy(
-          level.seasonings,
-          run.mods.flavorBonusMult
-        );
-        level.monster.feedReaction = preview.reaction;
-      }
       level.stageCompleteTimer -= dt;
       if (level.stageCompleteTimer <= 0) {
         this.completeStage(level, run);
@@ -1279,7 +1231,7 @@ export class GameEngine {
   }
 
   // ==========================================================================
-  // Feeding Alchemy Settlement & 3+1 Sector Progression
+  // Stage Settlement & 3+1 Sector Progression
   // ==========================================================================
 
   private completeStage(level: LevelState, run: RunState): void {
@@ -1288,65 +1240,17 @@ export class GameEngine {
       this.activeMapNode.cleared = true;
       this.activeMapNode = null;
     }
-    const alchemy = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
-    level.monster.feedReaction = alchemy.reaction;
 
     const clearBonus =
       level.nodeKind === 'boss' ? 7 : level.nodeKind === 'elite' ? 4 : 2;
-    let bonusDiamonds = alchemy.bonusDiamonds + clearBonus;
-
-    // Apply recipe permanent & next-stage rewards
-    if (alchemy.grantMaxShieldBonus > 0) {
-      run.maxShield += alchemy.grantMaxShieldBonus;
-      run.shield = run.maxShield;
-    }
-    if (alchemy.grantBonusMp > 0) {
-      run.maxMp += alchemy.grantBonusMp;
-      run.mp = Math.min(run.maxMp, run.mp + alchemy.grantBonusMp);
-    }
-    if (alchemy.grantCooldownMult < 1) {
-      run.mods.cooldownMult *= alchemy.grantCooldownMult;
-      run.shield = run.maxShield;
-      run.mp = run.maxMp;
-    }
-    if (alchemy.grantHealHp > 0) {
-      run.hp = Math.min(run.maxHp, run.hp + alchemy.grantHealHp);
-    }
-    if (alchemy.grantNextStageHpCut) {
-      run.nextStageEnemyHpCut = true;
-    }
-    if (alchemy.recipes.some((r) => r.id === 'volt_fire_pop')) {
-      run.nextStageBonusRarity = Math.min(1, run.nextStageBonusRarity + 0.35);
-    }
-    if (alchemy.grantBonusMod) {
-      const targetWeapon =
-        run.weapons[run.activeWeaponIdx]?.mods.length < 2
-          ? run.weapons[run.activeWeaponIdx]
-          : run.weapons.find((w) => w.mods.length < 2);
-      if (targetWeapon) {
-        const modId =
-          ALL_STAR_CORE_MOD_IDS[
-            Math.floor(Math.random() * ALL_STAR_CORE_MOD_IDS.length)
-          ];
-        targetWeapon.mods.push(modId);
-      } else {
-        bonusDiamonds += 15;
-      }
-    }
-
-    run.diamonds += bonusDiamonds;
+    run.diamonds += clearBonus;
     run.stagesCleared += 1;
     // Feeding refills Shield and restores 35% MP
     run.shield = run.maxShield;
     run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.35));
-    // Clear pre-bought carried seasonings now that they were fed!
-    run.carriedSeasonings = [];
 
     this.ui.lastStageSummary = {
-      diamondsEarned: level.diamondsCollected + bonusDiamonds,
-      grade: alchemy.grade,
-      seasonings: [...level.seasonings],
-      recipes: alchemy.recipes,
+      diamondsEarned: level.diamondsCollected + clearBonus,
       kills: level.killsInStage,
     };
 
@@ -1374,22 +1278,14 @@ export class GameEngine {
       run.mp = run.maxMp;
       run.sectorIndex += 1;
       run.sectorMap = generateSectorMap(run.sectorIndex, this.runSeed);
-      this.ui.rewardChoices = rollRelicChoices(
-        run,
-        3,
-        clamp(0.55 + alchemy.rarityBoost, 0, 1.3)
-      );
+      this.ui.rewardChoices = rollRelicChoices(run, 3, 0.55);
       this.setScreen(this.ui.rewardChoices.length > 0 ? 'REWARD' : 'MAP');
       return;
     }
 
-    const rarityBoost = clamp(
-      alchemy.rarityBoost +
-        (level.nodeKind === 'elite' ? 0.35 : 0) +
-        (level.nodeKind === 'treasure' ? 0.2 : 0),
-      0,
-      1.3
-    );
+    const rarityBoost =
+      (level.nodeKind === 'elite' ? 0.35 : 0) +
+      (level.nodeKind === 'treasure' ? 0.2 : 0);
     this.ui.rewardChoices = rollRelicChoices(run, 3, rarityBoost);
     this.setScreen(this.ui.rewardChoices.length > 0 ? 'REWARD' : 'MAP');
   }

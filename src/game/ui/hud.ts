@@ -1,10 +1,4 @@
-import {
-  evaluateFeedingAlchemy,
-  getBiomePalette,
-  getSeasoningRecipeHint,
-  getSectorDifficulty,
-  SEASONINGS,
-} from '../data/biomes';
+import { getBiomePalette, getSectorDifficulty } from '../data/biomes';
 import { getCharacter } from '../data/characters';
 import { getRelicById } from '../data/relics';
 import {
@@ -23,7 +17,6 @@ import type {
   Planet,
   PlayerState,
   RunState,
-  SeasoningKind,
   WeaponCategory,
   WeaponInstance,
 } from '../types';
@@ -365,18 +358,6 @@ export function drawKeycap(
 // HUD Internal Sections
 // ============================================================================
 
-function summarizeSeasonings(list: SeasoningKind[]): { kind: SeasoningKind; count: number }[] {
-  const order: SeasoningKind[] = ['spicy', 'volt_pop', 'frost_mint', 'star_gold'];
-  const counts: Record<SeasoningKind, number> = {
-    spicy: 0,
-    volt_pop: 0,
-    frost_mint: 0,
-    star_gold: 0,
-  };
-  for (const s of list) counts[s] += 1;
-  return order.filter((k) => counts[k] > 0).map((k) => ({ kind: k, count: counts[k] }));
-}
-
 function renderTopLeftHud(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -390,7 +371,6 @@ function renderTopLeftHud(
   const y = 14;
   const panelW = 296;
 
-  const hasSeasonings = level.seasonings.length > 0;
   const ownedRelics = Object.entries(run.relicCounts).filter(([, c]) => c > 0);
   const panelH = 114;
 
@@ -624,135 +604,8 @@ function renderTopLeftHud(
   ctx.textAlign = 'center';
   ctx.fillText(nodeMeta.label, x + panelW - nodeTagW / 2 - 12, tagY + 9);
 
-  // Compact Seasoning Alchemy Strip (always visible right below biome/diamonds row)
-  let nextY = y + panelH + 8;
-  const hintText = getSeasoningRecipeHint(level.seasonings);
-  if (hasSeasonings) {
-    const grouped = summarizeSeasonings(level.seasonings);
-    const preview = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
-    const hasRecipe = preview.recipes.length > 0;
-    const pulse = hasRecipe ? 0.5 + 0.5 * Math.sin(nowSec * 5.2) : 0;
-
-    ctx.font = `700 10.5px ${FONT_SANS}`;
-    const hintLines = wrapText(ctx, hintText, panelW - 20).slice(0, 2);
-    const stripH = 29 + Math.max(1, hintLines.length) * 14 + 5;
-
-    ctx.save();
-    if (hasRecipe) {
-      ctx.shadowColor = `rgba(255, 209, 102, ${0.3 + pulse * 0.25})`;
-      ctx.shadowBlur = 12;
-    }
-    drawPanel(
-      ctx,
-      x,
-      nextY,
-      panelW,
-      stripH,
-      10,
-      hasRecipe ? 'rgba(30, 18, 44, 0.9)' : 'rgba(18, 10, 32, 0.84)',
-      hasRecipe ? '#ffd166' : 'rgba(255, 230, 160, 0.42)',
-      hasRecipe ? 1.8 : 1.3,
-      false
-    );
-    ctx.restore();
-
-    if (hasRecipe) {
-      ctx.save();
-      roundRectPath(ctx, x + 2, nextY + 2, panelW - 4, stripH - 4, 8);
-      ctx.fillStyle = `rgba(255, 209, 102, ${0.06 + pulse * 0.05})`;
-      ctx.fill();
-      ctx.restore();
-    }
-
-    ctx.font = `800 11px ${FONT_SANS}`;
-    ctx.fillStyle = hasRecipe ? '#ffd166' : '#ffeaa7';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('调味', x + 10, nextY + 14.5);
-
-    let cx = x + 42;
-    for (const entry of grouped) {
-      const def = SEASONINGS[entry.kind];
-      const txt = entry.count > 1 ? `${def.icon}×${entry.count}` : def.icon;
-      ctx.font = `800 12px ${FONT_SANS}`;
-      const pillW = Math.max(28, ctx.measureText(txt).width + 12);
-      drawPill(
-        ctx,
-        cx,
-        nextY + 4.5,
-        pillW,
-        20,
-        entry.count > 1 ? `${def.color}28` : 'rgba(255, 255, 255, 0.1)',
-        def.color,
-        entry.count > 1 ? 1.4 : 1.1
-      );
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText(txt, cx + pillW / 2, nextY + 15);
-      cx += pillW + 5;
-    }
-
-    // Grade preview pill on right
-    const gradeColor =
-      preview.grade === 'S'
-        ? '#ffd166'
-        : preview.grade === 'A'
-          ? '#5cf2ff'
-          : preview.grade === 'B'
-            ? '#55efc4'
-            : '#dfe6e9';
-    drawPill(
-      ctx,
-      x + panelW - 44,
-      nextY + 4.5,
-      34,
-      20,
-      'rgba(255, 255, 255, 0.12)',
-      gradeColor,
-      1.2
-    );
-    ctx.font = `900 11px ${FONT_DISPLAY}`;
-    ctx.fillStyle = gradeColor;
-    ctx.textAlign = 'center';
-    ctx.fillText(`${preview.grade}级`, x + panelW - 27, nextY + 15);
-
-    // Live Recipe Hint / Synergy Guide right below carried seasoning icons
-    ctx.font = hasRecipe ? `800 10.5px ${FONT_SANS}` : `700 10px ${FONT_SANS}`;
-    ctx.fillStyle = hasRecipe ? '#ffd166' : '#fff4cc';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    for (let li = 0; li < hintLines.length; li++) {
-      ctx.fillText(hintLines[li], x + 10, nextY + 29 + li * 14, panelW - 20);
-    }
-
-    nextY += stripH + 6;
-  } else {
-    const emptyH = 24;
-    drawPanel(
-      ctx,
-      x,
-      nextY,
-      panelW,
-      emptyH,
-      9,
-      'rgba(16, 10, 30, 0.72)',
-      'rgba(255, 255, 255, 0.16)',
-      1.1,
-      false
-    );
-    ctx.font = `800 10px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffeaa7';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🌶 调味', x + 9, nextY + emptyH / 2 + 0.5);
-
-    ctx.font = `700 10px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 244, 204, 0.82)';
-    ctx.fillText(hintText, x + 52, nextY + emptyH / 2 + 0.5, panelW - 60);
-    nextY += emptyH + 6;
-  }
-
   // Relic Icon Strip
+  const nextY = y + panelH + 8;
   if (ownedRelics.length > 0) {
     const iconSize = 24;
     const gap = 5;
