@@ -290,10 +290,19 @@ export function rollRelicChoices(
   const pool = [...eligible];
   const picks: RelicDef[] = [];
 
+  const sector = Math.max(0, Math.min(3, run.sectorIndex));
   const rarityWeight = (rarity: RelicRarity): number => {
-    if (rarity === 'epic') return 0.16 + bonusRarityBoost * 0.28;
-    if (rarity === 'rare') return 0.36 + bonusRarityBoost * 0.15;
-    return 0.48;
+    // Depth-gated relic rarity progression across Sectors 0 -> 3!
+    const depthTable: Record<RelicRarity, number>[] = [
+      { common: 0.72, rare: 0.25, epic: 0.03 },
+      { common: 0.48, rare: 0.4, epic: 0.12 },
+      { common: 0.32, rare: 0.45, epic: 0.23 },
+      { common: 0.2, rare: 0.44, epic: 0.36 },
+    ];
+    const base = depthTable[sector][rarity];
+    if (rarity === 'epic') return base + bonusRarityBoost * (0.08 + sector * 0.07);
+    if (rarity === 'rare') return base + bonusRarityBoost * 0.14;
+    return Math.max(0.08, base - bonusRarityBoost * 0.15);
   };
 
   while (picks.length < count && pool.length > 0) {

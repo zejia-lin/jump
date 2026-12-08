@@ -312,6 +312,7 @@ export interface Enemy {
   pairId: number; // links twin oracles
   hitFlash: number;
   stunTimer: number;
+  contactCooldown?: number; // per-enemy melee contact tick guard (no global player invuln!)
   dead: boolean;
   rewardDiamonds: number;
 }
@@ -399,6 +400,8 @@ export interface BeamHazard {
   phase: 'telegraph' | 'firing';
   timer: number;
   maxTimer: number;
+  damage: number;
+  hitCooldown?: number; // per-beam damage tick guard (no global player invuln!)
   color: string;
   dead: boolean;
 }
@@ -718,6 +721,7 @@ export interface PlayerState {
   tacticalMaxCooldown: number;
   fireCooldown: number;
   invulnTimer: number;
+  hazardTickTimer: number; // per-floor/spike tick guard only (NOT global post-hit invuln)
   chillTimer: number;
   aegisShieldHp: number; // extra temporary shield from Volt active skill
   aegisTimer: number;

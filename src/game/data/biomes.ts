@@ -129,6 +129,64 @@ export function getBiomeId(sectorIndex: number): BiomeId {
   return getBiomePalette(sectorIndex).id;
 }
 
+export interface SectorDifficulty {
+  level: number; // 1..4
+  label: string;
+  enemyHpMult: number;
+  enemyFireRateMult: number;
+  enemyProjSpeedMult: number;
+  lightDmg: number; // spread_orb, frost_shard, crawler, spikes
+  mediumDmg: number; // sniper_shot, missile, mortar, laser_tower, spark_bug, molten
+  heavyDmg: number; // elite attacks, boss orbs/beams/waves/blackhole
+}
+
+export const SECTOR_DIFFICULTY: SectorDifficulty[] = [
+  {
+    level: 1,
+    label: 'Lv.1 初探',
+    enemyHpMult: 1.0,
+    enemyFireRateMult: 1.0,
+    enemyProjSpeedMult: 1.0,
+    lightDmg: 2,
+    mediumDmg: 3,
+    heavyDmg: 3,
+  },
+  {
+    level: 2,
+    label: 'Lv.2 寒境',
+    enemyHpMult: 1.55,
+    enemyFireRateMult: 1.15,
+    enemyProjSpeedMult: 1.1,
+    lightDmg: 2,
+    mediumDmg: 3,
+    heavyDmg: 4,
+  },
+  {
+    level: 3,
+    label: 'Lv.3 炼狱',
+    enemyHpMult: 2.25,
+    enemyFireRateMult: 1.3,
+    enemyProjSpeedMult: 1.2,
+    lightDmg: 3,
+    mediumDmg: 4,
+    heavyDmg: 5,
+  },
+  {
+    level: 4,
+    label: 'Lv.4 深渊',
+    enemyHpMult: 3.1,
+    enemyFireRateMult: 1.45,
+    enemyProjSpeedMult: 1.3,
+    lightDmg: 3,
+    mediumDmg: 5,
+    heavyDmg: 6,
+  },
+];
+
+export function getSectorDifficulty(sectorIndex: number): SectorDifficulty {
+  return SECTOR_DIFFICULTY[Math.max(0, Math.min(SECTOR_DIFFICULTY.length - 1, sectorIndex))];
+}
+
 export const SEASONINGS: Record<SeasoningKind, SeasoningDef> = {
   spicy: {
     id: 'spicy',
