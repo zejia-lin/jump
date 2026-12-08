@@ -7,7 +7,7 @@ class SoundEngine {
   private muted = false;
 
   private ensureCtx(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
