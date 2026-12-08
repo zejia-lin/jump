@@ -136,26 +136,6 @@ export interface CharacterDef {
 
 export type BiomeId = 'candy_nebula' | 'cryo_core' | 'molten_forge' | 'void_abyss';
 
-export type SeasoningKind = 'spicy' | 'volt_pop' | 'frost_mint' | 'star_gold';
-
-export interface SeasoningDef {
-  id: SeasoningKind;
-  name: string;
-  icon: string;
-  color: string;
-  buffDesc: string;
-  price: number;
-}
-
-export interface RecipeTriggerResult {
-  id: string;
-  name: string;
-  icon: string;
-  color: string;
-  desc: string;
-  effectText: string;
-}
-
 export type PlanetShape = 'circle' | 'rounded_box';
 export type PlanetKind =
   | 'normal'
@@ -396,13 +376,11 @@ export interface Monster {
   bossTideSign: number; // Sector 4 gravity tide wave
   vulnerable: boolean;
   fed: boolean;
-  feedReaction: 'none' | 'flame' | 'burp' | 'sparkle';
 }
 
 export interface Pickup {
   id: number;
-  kind: 'diamond' | 'mp_orb' | 'heart' | 'seasoning';
-  seasoningKind?: SeasoningKind;
+  kind: 'diamond' | 'mp_orb' | 'heart';
   x: number;
   y: number;
   planetId: number;
@@ -663,7 +641,6 @@ export interface PlayerModifiers {
   crumbleDelayBonus: number;
   blueShield: boolean; // 星盾缓冲（破盾防溢出扣血）
   vampireKills: number;
-  flavorBonusMult: number;
   lockRangeBonus: number;
   mpRegenBonus: number;
   shieldRegenSpeedMult: number;
@@ -703,7 +680,7 @@ export interface SectorMap {
 
 export interface ShopItem {
   id: string;
-  shelf: 'weapon' | 'mod' | 'seasoning' | 'supply';
+  shelf: 'weapon' | 'mod' | 'supply';
   name: string;
   desc: string;
   subText?: string;
@@ -714,7 +691,6 @@ export interface ShopItem {
   sold: boolean;
   weapon?: WeaponInstance;
   modId?: StarCoreModId;
-  seasoningKind?: SeasoningKind;
   supplyKind?: 'heal' | 'max_shield' | 'max_mp' | 'relic';
   relicId?: string;
 }
@@ -812,7 +788,6 @@ export interface LevelState {
 
   chronoTimer: number;
   timeElapsed: number;
-  seasonings: SeasoningKind[]; // collected in current stage (plus pre-bought from shop)
   diamondsCollected: number;
   killsInStage: number;
   stageCompleteTimer: number;
@@ -845,9 +820,6 @@ export interface RunState {
   weapons: WeaponInstance[]; // 1..2 weapons
   activeWeaponIdx: number; // 0 or 1
   nextWeaponUid: number;
-  carriedSeasonings: SeasoningKind[]; // bought in shop, carried into next stage!
-  nextStageEnemyHpCut: boolean; // from Double Spicy recipe!
-  nextStageBonusRarity: number; // from Volt+Spicy recipe!
   relicCounts: Record<string, number>;
   mods: PlayerModifiers;
   sectorMap: SectorMap;

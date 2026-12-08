@@ -17,7 +17,6 @@ export function createDefaultModifiers(): PlayerModifiers {
     crumbleDelayBonus: 0,
     blueShield: false,
     vampireKills: 0,
-    flavorBonusMult: 1,
     lockRangeBonus: 0,
     mpRegenBonus: 0,
     shieldRegenSpeedMult: 1,
@@ -234,13 +233,13 @@ export const RELICS: RelicDef[] = [
     name: '贪婪引力场',
     rarity: 'common',
     tag: '收益',
-    desc: '扩大金币/蓝球/调味吸附范围，喂食食谱奖励 +35%。',
+    desc: '大幅扩大金币与回蓝球吸附范围，并立即获赠 +6 枚金币。',
     icon: '🧲',
     color: '#00d2d3',
     maxStacks: 2,
     apply: (run) => {
-      run.mods.magnetRadius += 110;
-      run.mods.flavorBonusMult += 0.35;
+      run.mods.magnetRadius += 125;
+      run.diamonds += 6;
     },
   },
   {
