@@ -27,6 +27,26 @@ import {
 } from './world';
 
 // ============================================================================
+// UNIFIED FRIEND-VS-FOE VISUAL LANGUAGE PALETTE
+// ============================================================================
+
+// Friendly (Player): Luminous Cool Cyan / Aqua / Electric Sky + Pure White Core
+const FRIENDLY_CYAN = '#48f5ff';
+const FRIENDLY_AQUA = '#00f5d4';
+const FRIENDLY_SKY = '#74b9ff';
+const FRIENDLY_CORE = '#ffffff';
+const FRIENDLY_HALO = 'rgba(72, 245, 255, 0.26)';
+const FRIENDLY_STARFIRE_GOLD = '#ffeaa7';
+
+// Hostile (Enemy): High-Contrast Threat Crimson / Hazard Orange + Dark Ink Ring + Hot Warning Core
+const ENEMY_CRIMSON = '#ff2442';
+const ENEMY_ORANGE = '#ff5722';
+const ENEMY_INK = '#1c040a';
+const ENEMY_CORE = '#fff1a8';
+const ENEMY_HALO = 'rgba(255, 36, 66, 0.34)';
+const ENEMY_OUTLINE_WIDTH = 2.4;
+
+// ============================================================================
 // 1. AUTO-LOCK RETICLE & AIM LINE
 // ============================================================================
 
@@ -117,28 +137,79 @@ function renderSurfaceWave(
       ctx.lineTo(pts[i].x, pts[i].y);
     }
 
-    // Outer neon bloom
-    ctx.strokeStyle = wave.color;
-    ctx.globalAlpha = frac * 0.42;
-    ctx.lineWidth = wave.radius * 1.1;
-    ctx.stroke();
-
-    // Vivid wave crest
-    ctx.globalAlpha = frac * 0.95;
-    ctx.lineWidth = wave.radius * 0.5;
-    ctx.stroke();
-
-    // Hot white leading edge
-    ctx.strokeStyle = '#ffffff';
-    ctx.globalAlpha = frac;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    // Bright leading crest flare
     const head = pts[0];
-    ctx.fillStyle = '#ffffff';
-    drawFourPointStar(ctx, head.x, head.y, 9 * frac + 2, 3.2 * frac + 1);
-    ctx.fill();
+
+    if (wave.fromPlayer) {
+      // Friendly luminous cyan surface shock-arc (no dark danger border)
+      ctx.strokeStyle = FRIENDLY_CYAN;
+      ctx.globalAlpha = frac * 0.42;
+      ctx.lineWidth = wave.radius * 1.15;
+      ctx.stroke();
+
+      ctx.strokeStyle = FRIENDLY_AQUA;
+      ctx.globalAlpha = frac * 0.95;
+      ctx.lineWidth = wave.radius * 0.52;
+      ctx.stroke();
+
+      ctx.strokeStyle = FRIENDLY_CORE;
+      ctx.globalAlpha = frac;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Bright luminous cyan-white leading crest flare
+      ctx.fillStyle = FRIENDLY_CYAN;
+      ctx.globalAlpha = frac * 0.6;
+      drawFourPointStar(ctx, head.x, head.y, 12.5 * frac + 2.5, 4.4 * frac + 1.2);
+      ctx.fill();
+
+      ctx.fillStyle = FRIENDLY_CORE;
+      ctx.globalAlpha = frac;
+      drawFourPointStar(ctx, head.x, head.y, 8.5 * frac + 2, 3.0 * frac + 1);
+      ctx.fill();
+    } else {
+      // Hostile high-contrast crimson surface wave with thick dark ink border
+      ctx.strokeStyle = ENEMY_CRIMSON;
+      ctx.globalAlpha = frac * 0.38;
+      ctx.lineWidth = wave.radius * 1.3;
+      ctx.stroke();
+
+      // Dark ink contrast outline so hostile wave pops on any biome sky
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.globalAlpha = frac * 0.96;
+      ctx.lineWidth = wave.radius * 0.56 + ENEMY_OUTLINE_WIDTH * 2;
+      ctx.stroke();
+
+      // Vivid Crimson-Red wave body
+      ctx.strokeStyle = ENEMY_CRIMSON;
+      ctx.globalAlpha = frac * 0.98;
+      ctx.lineWidth = wave.radius * 0.56;
+      ctx.stroke();
+
+      // Blazing Hazard Orange inner ridge
+      ctx.strokeStyle = ENEMY_ORANGE;
+      ctx.globalAlpha = frac * 0.92;
+      ctx.lineWidth = Math.max(2.6, wave.radius * 0.3);
+      ctx.stroke();
+
+      // Hot yellow-white warning crest edge
+      ctx.strokeStyle = ENEMY_CORE;
+      ctx.globalAlpha = frac;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Dark-inked crimson & hot yellow-white leading flare
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.globalAlpha = frac;
+      drawFourPointStar(ctx, head.x, head.y, 10.5 * frac + 2.5, 4.2 * frac + 1.2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = ENEMY_CORE;
+      drawFourPointStar(ctx, head.x, head.y, 6.2 * frac + 1.4, 2.3 * frac + 0.8);
+      ctx.fill();
+    }
   }
 
   ctx.restore();
@@ -158,7 +229,7 @@ export function renderSurfaceWaves(
 }
 
 // ============================================================================
-// 3. BLACK HOLES (Swirling Event Horizon + Purple Accretion Rings)
+// 3. BLACK HOLES (Dark Void Core + Unified Cyan Friendly / Crimson Enemy Rings)
 // ============================================================================
 
 function renderBlackHole(
@@ -167,7 +238,10 @@ function renderBlackHole(
   time: number
 ): void {
   const frac = clamp(bh.timer / Math.max(0.01, bh.maxTimer), 0, 1);
-  const pulse = 1 + 0.08 * Math.sin(time * (bh.overloaded ? 26 : 11) + bh.id);
+  const isFriendly = bh.fromPlayer;
+  const pulseFreq = bh.overloaded ? 26 : isFriendly ? 10 : 16;
+  const pulseAmp = isFriendly ? 0.07 : 0.12;
+  const pulse = 1 + pulseAmp * Math.sin(time * pulseFreq + bh.id);
   const coreR = Math.max(8, bh.radius * (0.75 + 0.25 * Math.sin(frac * Math.PI)));
 
   ctx.save();
@@ -175,9 +249,15 @@ function renderBlackHole(
 
   // Outer gravitational pull field halo
   const pullGrad = ctx.createRadialGradient(0, 0, coreR, 0, 0, bh.pullRadius);
-  pullGrad.addColorStop(0, bh.overloaded ? 'rgba(255, 62, 165, 0.34)' : 'rgba(199, 125, 255, 0.26)');
-  pullGrad.addColorStop(0.65, 'rgba(130, 60, 220, 0.08)');
-  pullGrad.addColorStop(1, 'rgba(20, 8, 40, 0)');
+  if (isFriendly) {
+    pullGrad.addColorStop(0, bh.overloaded ? 'rgba(72, 245, 255, 0.36)' : 'rgba(72, 245, 255, 0.25)');
+    pullGrad.addColorStop(0.65, 'rgba(0, 245, 212, 0.08)');
+    pullGrad.addColorStop(1, 'rgba(10, 32, 48, 0)');
+  } else {
+    pullGrad.addColorStop(0, bh.overloaded ? 'rgba(255, 36, 66, 0.42)' : 'rgba(255, 36, 66, 0.32)');
+    pullGrad.addColorStop(0.65, 'rgba(255, 87, 34, 0.10)');
+    pullGrad.addColorStop(1, 'rgba(28, 4, 10, 0)');
+  }
   ctx.fillStyle = pullGrad;
   ctx.beginPath();
   ctx.arc(0, 0, bh.pullRadius, 0, TWO_PI);
@@ -186,12 +266,14 @@ function renderBlackHole(
   // Inward-spiraling gravity distortion streaks
   ctx.save();
   ctx.rotate(-time * 3.2);
-  ctx.strokeStyle = bh.overloaded ? '#ff9ff3' : '#c77dff';
-  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = isFriendly
+    ? (bh.overloaded ? FRIENDLY_CORE : FRIENDLY_CYAN)
+    : (bh.overloaded ? ENEMY_ORANGE : ENEMY_CRIMSON);
+  ctx.lineWidth = isFriendly ? 1.8 : 2.1;
   ctx.lineCap = 'round';
   for (let arm = 0; arm < 4; arm++) {
     const base = (arm * Math.PI) / 2;
-    ctx.globalAlpha = 0.48;
+    ctx.globalAlpha = isFriendly ? 0.48 : 0.56;
     ctx.beginPath();
     for (let s = 0; s <= 16; s++) {
       const t = s / 16;
@@ -206,32 +288,79 @@ function renderBlackHole(
   }
   ctx.restore();
 
-  // Spinning purple-magenta accretion rings
+  // Spinning accretion rings (Cyan for player, pulsing dark-framed Crimson for enemy)
   ctx.save();
-  ctx.rotate(time * 2.6);
-  ctx.strokeStyle = '#ff9ff3';
-  ctx.globalAlpha = 0.85;
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, coreR * 1.9 * pulse, coreR * 0.78 * pulse, 0.35, 0, TWO_PI);
-  ctx.stroke();
+  ctx.rotate(time * (isFriendly ? 2.6 : 3.1));
 
-  ctx.strokeStyle = '#c77dff';
-  ctx.globalAlpha = 0.7;
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, coreR * 1.65 * pulse, coreR * 0.65 * pulse, -0.85, 0, TWO_PI);
-  ctx.stroke();
+  if (isFriendly) {
+    ctx.strokeStyle = FRIENDLY_CYAN;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, coreR * 1.9 * pulse, coreR * 0.78 * pulse, 0.35, 0, TWO_PI);
+    ctx.stroke();
+
+    ctx.strokeStyle = FRIENDLY_AQUA;
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, coreR * 1.65 * pulse, coreR * 0.65 * pulse, -0.85, 0, TWO_PI);
+    ctx.stroke();
+  } else {
+    // Pulsing dark-bordered crimson danger rings
+    const ringPulse = 1 + 0.14 * Math.sin(time * 18 + bh.id);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, coreR * 1.92 * ringPulse, coreR * 0.8 * ringPulse, 0.35, 0, TWO_PI);
+    ctx.strokeStyle = ENEMY_INK;
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = 5.6;
+    ctx.stroke();
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = 3.4;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(0, 0, coreR * 1.68 * pulse, coreR * 0.68 * pulse, -0.85, 0, TWO_PI);
+    ctx.strokeStyle = ENEMY_INK;
+    ctx.globalAlpha = 0.88;
+    ctx.lineWidth = 4.6;
+    ctx.stroke();
+    ctx.strokeStyle = ENEMY_ORANGE;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  }
   ctx.restore();
 
-  // Pitch-dark event horizon core with glowing white-violet photon ring
+  // Pitch-dark void event horizon center with faction-coded photon ring
   ctx.beginPath();
   ctx.arc(0, 0, coreR * pulse, 0, TWO_PI);
-  ctx.fillStyle = '#05020a';
+  ctx.fillStyle = isFriendly ? '#030b14' : '#0a0205';
   ctx.fill();
-  ctx.strokeStyle = bh.overloaded ? '#ffd166' : '#ffffff';
-  ctx.lineWidth = 2.4;
-  ctx.stroke();
+
+  if (isFriendly) {
+    ctx.strokeStyle = FRIENDLY_CYAN;
+    ctx.lineWidth = 3.0;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3, coreR * pulse - 1.2), 0, TWO_PI);
+    ctx.strokeStyle = FRIENDLY_CORE;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = ENEMY_INK;
+    ctx.lineWidth = 4.8;
+    ctx.stroke();
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3, coreR * pulse - 1.2), 0, TWO_PI);
+    ctx.strokeStyle = bh.overloaded ? ENEMY_CORE : ENEMY_ORANGE;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  }
 
   ctx.restore();
 }
@@ -529,7 +658,7 @@ function renderTether(
   ctx.lineJoin = 'round';
 
   if (t.kind === 'magnet') {
-    // Crackling Magnet Chain with zigzag energy wave
+    // Player Magnet Chain — Bright Friendly Cyan / Aqua with pure white arc core
     const steps = clamp(Math.floor(dist / 20), 3, 14);
     ctx.beginPath();
     ctx.moveTo(t.x1, t.y1);
@@ -540,45 +669,56 @@ function renderTether(
     }
     ctx.lineTo(t.x2, t.y2);
 
-    ctx.strokeStyle = t.color;
+    ctx.strokeStyle = FRIENDLY_CYAN;
     ctx.globalAlpha = 0.42;
     ctx.lineWidth = t.width * 2.4;
     ctx.stroke();
 
-    ctx.globalAlpha = 0.95;
+    ctx.strokeStyle = FRIENDLY_AQUA;
+    ctx.globalAlpha = 0.96;
     ctx.lineWidth = t.width;
     ctx.stroke();
 
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = FRIENDLY_CORE;
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 1.6;
     ctx.stroke();
   } else if (t.kind === 'plasma') {
-    // Ramping Plasma Beam with hot core & surging energy pulses
+    // Player Plasma Beam — Bright Friendly Cyan / Aqua with pure white luminous core
     const pulse = 1 + 0.16 * Math.sin(time * 28);
     ctx.beginPath();
     ctx.moveTo(t.x1, t.y1);
     ctx.lineTo(t.x2, t.y2);
 
-    ctx.strokeStyle = t.color;
-    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = FRIENDLY_CYAN;
+    ctx.globalAlpha = 0.36;
     ctx.lineWidth = t.width * 2.8 * pulse;
     ctx.stroke();
 
-    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = FRIENDLY_AQUA;
+    ctx.globalAlpha = 0.94;
     ctx.lineWidth = t.width * 1.25 * pulse;
     ctx.stroke();
 
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = FRIENDLY_CORE;
     ctx.globalAlpha = 1;
     ctx.lineWidth = Math.max(1.8, t.width * 0.48);
     ctx.stroke();
 
-    // Traveling plasma beads along beam
+    // Traveling luminous plasma beads along beam
     for (let i = 0; i < 3; i++) {
       const u = (time * 2.4 + i / 3) % 1;
+      const bx = t.x1 + dx * u;
+      const by = t.y1 + dy * u;
       ctx.beginPath();
-      ctx.arc(t.x1 + dx * u, t.y1 + dy * u, t.width * 0.72, 0, TWO_PI);
-      ctx.fillStyle = '#ffffff';
+      ctx.arc(bx, by, t.width * 0.95, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_CYAN;
+      ctx.globalAlpha = 0.48;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(bx, by, t.width * 0.65, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_CORE;
+      ctx.globalAlpha = 1;
       ctx.fill();
     }
   } else if (t.kind === 'repair') {
@@ -605,23 +745,35 @@ function renderTether(
     ctx.fillStyle = '#ffffff';
     ctx.fill();
   } else {
-    // Deadly Twin Oracle magenta laser link!
-    const flicker = 0.85 + 0.15 * Math.sin(time * 38);
+    // Enemy Twin Oracle Tether — Blazing Crimson-Red hazard beam with dark ink contrast border!
+    const flicker = 0.86 + 0.14 * Math.sin(time * 38);
     ctx.beginPath();
     ctx.moveTo(t.x1, t.y1);
     ctx.lineTo(t.x2, t.y2);
 
-    ctx.strokeStyle = '#ff3ea5';
-    ctx.globalAlpha = 0.42 * flicker;
-    ctx.lineWidth = t.width * 2.6;
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.44 * flicker;
+    ctx.lineWidth = t.width * 2.8;
     ctx.stroke();
 
-    ctx.globalAlpha = 0.96;
+    ctx.strokeStyle = ENEMY_INK;
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = t.width * 1.2 + ENEMY_OUTLINE_WIDTH * 2;
+    ctx.stroke();
+
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.98;
     ctx.lineWidth = t.width * 1.15;
     ctx.stroke();
 
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(2, t.width * 0.45);
+    ctx.strokeStyle = ENEMY_ORANGE;
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = Math.max(2.4, t.width * 0.68);
+    ctx.stroke();
+
+    ctx.strokeStyle = ENEMY_CORE;
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = Math.max(1.8, t.width * 0.38);
     ctx.stroke();
   }
 
@@ -657,35 +809,85 @@ function renderBeam(
   if (b.phase === 'telegraph') {
     const prog = 1 - clamp(b.timer / Math.max(0.01, b.maxTimer), 0, 1);
     const pulse = 0.5 + 0.5 * Math.sin(time * (18 + prog * 24));
+    const dashWidth = 2.0 + prog * 2.4;
+
+    // Soft crimson telegraph warning halo
+    ctx.beginPath();
+    ctx.moveTo(b.x, b.y);
+    ctx.lineTo(ex, ey);
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.16 + prog * 0.24;
+    ctx.lineWidth = dashWidth + 7;
+    ctx.stroke();
+
+    // Crisp dark-bordered Crimson-Red dashed telegraph warning line
+    ctx.setLineDash([10, 7]);
+    ctx.lineDashOffset = -time * 48;
 
     ctx.beginPath();
     ctx.moveTo(b.x, b.y);
     ctx.lineTo(ex, ey);
-    ctx.strokeStyle = b.color;
-    ctx.globalAlpha = 0.25 + prog * 0.55;
-    ctx.lineWidth = 1.8 + prog * 2.4;
-    ctx.setLineDash([10, 7]);
-    ctx.lineDashOffset = -time * 48;
+    ctx.strokeStyle = ENEMY_INK;
+    ctx.globalAlpha = 0.45 + prog * 0.5;
+    ctx.lineWidth = dashWidth + ENEMY_OUTLINE_WIDTH * 1.8;
     ctx.stroke();
+
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.52 + prog * 0.46;
+    ctx.lineWidth = dashWidth;
+    ctx.stroke();
+
+    if (prog > 0.45) {
+      ctx.strokeStyle = ENEMY_CORE;
+      ctx.globalAlpha = (prog - 0.45) * 1.5;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
 
-    // Origin charge flash
+    // Origin charge flash (crimson danger halo + dark-ringed hot core)
+    const chargeR = 6 + prog * 7 + pulse * 2;
     ctx.beginPath();
-    ctx.arc(b.x, b.y, 6 + prog * 7 + pulse * 2, 0, TWO_PI);
-    ctx.fillStyle = b.color;
-    ctx.globalAlpha = 0.35 + prog * 0.45;
+    ctx.arc(b.x, b.y, chargeR * 1.55, 0, TWO_PI);
+    ctx.fillStyle = ENEMY_HALO;
+    ctx.globalAlpha = 0.55 + prog * 0.45;
     ctx.fill();
 
-    // Subtle telegraph hit dot where planet blocks the beam!
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, chargeR * 0.72, 0, TWO_PI);
+    ctx.fillStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.7 + prog * 0.3;
+    ctx.fill();
+    ctx.strokeStyle = ENEMY_INK;
+    ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, chargeR * 0.34, 0, TWO_PI);
+    ctx.fillStyle = ENEMY_CORE;
+    ctx.globalAlpha = 0.8 + prog * 0.2;
+    ctx.fill();
+
+    // Telegraph hit dot where planet blocks the beam!
     if (blocked) {
+      const dotR = 4.6 + prog * 2.4;
       ctx.beginPath();
-      ctx.arc(ex, ey, 4.5 + prog * 2.5, 0, TWO_PI);
-      ctx.fillStyle = '#ffffff';
-      ctx.globalAlpha = 0.5 + prog * 0.45;
+      ctx.arc(ex, ey, dotR, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.globalAlpha = 0.65 + prog * 0.35;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(ex, ey, dotR * 0.45, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CORE;
+      ctx.globalAlpha = 0.8 + prog * 0.2;
       ctx.fill();
     }
   } else {
-    // FIRING BEAM clipped strictly at b.actualLength!
+    // FIRING ENEMY BEAM clipped strictly at b.actualLength!
     const flicker = 0.9 + 0.14 * Math.sin(time * 46 + b.id);
     const w = b.width * flicker;
 
@@ -693,46 +895,74 @@ function renderBeam(
     ctx.moveTo(b.x, b.y);
     ctx.lineTo(ex, ey);
 
-    // Outer neon bloom
-    ctx.strokeStyle = b.color;
-    ctx.globalAlpha = 0.32;
-    ctx.lineWidth = w * 2.5;
+    // Blazing crimson outer glow
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.36;
+    ctx.lineWidth = w * 2.6;
     ctx.stroke();
 
-    // Main laser body
+    // Crisp dark ink outer contrast frame
+    ctx.strokeStyle = ENEMY_INK;
     ctx.globalAlpha = 0.92;
+    ctx.lineWidth = w + ENEMY_OUTLINE_WIDTH * 2;
+    ctx.stroke();
+
+    // Vivid Crimson-Red laser body
+    ctx.strokeStyle = ENEMY_CRIMSON;
+    ctx.globalAlpha = 0.98;
     ctx.lineWidth = w;
     ctx.stroke();
 
-    // Hot white core
-    ctx.strokeStyle = '#ffffff';
+    // Blazing Hazard Orange inner heat sheath
+    ctx.strokeStyle = ENEMY_ORANGE;
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = Math.max(2.8, w * 0.66);
+    ctx.stroke();
+
+    // Hot white-yellow warning core
+    ctx.strokeStyle = ENEMY_CORE;
     ctx.globalAlpha = 1;
-    ctx.lineWidth = Math.max(2.2, w * 0.42);
+    ctx.lineWidth = Math.max(2.2, w * 0.4);
     ctx.stroke();
 
     // Origin muzzle burst
-    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(b.x, b.y, w * 0.72, 0, TWO_PI);
+    ctx.arc(b.x, b.y, w * 0.82, 0, TWO_PI);
+    ctx.fillStyle = ENEMY_CRIMSON;
+    ctx.fill();
+    ctx.strokeStyle = ENEMY_INK;
+    ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, w * 0.48, 0, TWO_PI);
+    ctx.fillStyle = ENEMY_CORE;
     ctx.fill();
 
     // Impact spark glow at the planet block point!
     if (blocked) {
       const sparkR = w * 1.15 + Math.sin(time * 36) * 2.5;
-      const impactGrad = ctx.createRadialGradient(ex, ey, 2, ex, ey, sparkR * 2.1);
-      impactGrad.addColorStop(0, '#ffffff');
-      impactGrad.addColorStop(0.45, b.color);
-      impactGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      const impactGrad = ctx.createRadialGradient(ex, ey, 2, ex, ey, sparkR * 2.2);
+      impactGrad.addColorStop(0, ENEMY_CORE);
+      impactGrad.addColorStop(0.38, ENEMY_ORANGE);
+      impactGrad.addColorStop(0.68, ENEMY_CRIMSON);
+      impactGrad.addColorStop(1, 'rgba(255, 36, 66, 0)');
       ctx.fillStyle = impactGrad;
       ctx.beginPath();
-      ctx.arc(ex, ey, sparkR * 2.1, 0, TWO_PI);
+      ctx.arc(ex, ey, sparkR * 2.2, 0, TWO_PI);
       ctx.fill();
 
       ctx.save();
       ctx.translate(ex, ey);
       ctx.rotate(time * 10);
-      ctx.fillStyle = '#ffffff';
-      drawFourPointStar(ctx, 0, 0, sparkR * 1.35, sparkR * 0.36);
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = 1.8;
+      drawFourPointStar(ctx, 0, 0, sparkR * 1.45, sparkR * 0.42);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = ENEMY_CORE;
+      drawFourPointStar(ctx, 0, 0, sparkR * 0.95, sparkR * 0.26);
       ctx.fill();
       ctx.restore();
     }
@@ -1144,30 +1374,642 @@ export function renderSlashes(ctx: CanvasRenderingContext2D, level: LevelState):
 }
 
 // ============================================================================
-// 11. ALL PROJECTILES (All 21 Kinds!)
+// 11. ALL PROJECTILES (Unified Friend-vs-Foe Visual Language — All 21 Kinds!)
 // ============================================================================
+
+function getFriendlyTrailColor(kind: Projectile['kind']): string {
+  switch (kind) {
+    case 'glaive':
+    case 'staff_orb':
+    case 'flame':
+      return FRIENDLY_AQUA;
+    case 'rivet':
+    case 'meteor':
+    case 'firework':
+      return FRIENDLY_SKY;
+    default:
+      return FRIENDLY_CYAN;
+  }
+}
+
+function renderPlayerProjectile(
+  ctx: CanvasRenderingContext2D,
+  p: Projectile,
+  time: number,
+  velAngle: number
+): void {
+  const r = Math.max(4, p.radius);
+
+  switch (p.kind) {
+    case 'katana_wave': {
+      // Luminous cyan-white crescent wave
+      ctx.rotate(velAngle);
+      const arcR = Math.max(14, p.radius * 1.35);
+      ctx.lineCap = 'round';
+
+      ctx.beginPath();
+      ctx.arc(-arcR * 0.35, 0, arcR, -1.18, 1.18);
+      ctx.strokeStyle = FRIENDLY_CYAN;
+      ctx.globalAlpha = 0.34;
+      ctx.lineWidth = 13;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(-arcR * 0.35, 0, arcR, -1.15, 1.15);
+      ctx.strokeStyle = FRIENDLY_AQUA;
+      ctx.globalAlpha = 0.96;
+      ctx.lineWidth = 7.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(-arcR * 0.35, 0, arcR - 1.4, -1.02, 1.02);
+      ctx.strokeStyle = FRIENDLY_CORE;
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+      break;
+    }
+
+    case 'glaive': {
+      // Spinning mint-cyan 4-blade star
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.65, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_HALO;
+      ctx.fill();
+
+      ctx.rotate(p.spin || time * 18);
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(r * 0.85, -r * 0.65, r * 1.5, 0);
+        ctx.quadraticCurveTo(r * 0.62, r * 0.24, 0, 0);
+        ctx.fillStyle = i % 2 === 0 ? FRIENDLY_AQUA : FRIENDLY_CYAN;
+        ctx.fill();
+        ctx.strokeStyle = FRIENDLY_CORE;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(2.8, r * 0.42), 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_CORE;
+      ctx.fill();
+      break;
+    }
+
+    case 'rivet': {
+      // Glowing sky-blue magnetic bolt (no dark danger border)
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.65, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(116, 185, 255, 0.28)';
+      ctx.fill();
+
+      ctx.rotate(velAngle);
+      // Sleek magnetic bolt body
+      ctx.beginPath();
+      ctx.moveTo(r + 4.5, 0);
+      ctx.lineTo(0, -(r * 0.85 + 1.2));
+      ctx.lineTo(-(r + 3), 0);
+      ctx.lineTo(0, r * 0.85 + 1.2);
+      ctx.closePath();
+      ctx.fillStyle = FRIENDLY_SKY;
+      ctx.fill();
+      ctx.strokeStyle = FRIENDLY_CYAN;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Magnetic field cheek arcs
+      ctx.strokeStyle = FRIENDLY_CORE;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.68, -0.7, 0.7);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.68, Math.PI - 0.7, Math.PI + 0.7);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Pure white luminous core
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(2.4, r * 0.4), 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_CORE;
+      ctx.fill();
+      break;
+    }
+
+    case 'arrow':
+    case 'bolt': {
+      // Cyan-white energy arrow / directional bolt
+      ctx.rotate(velAngle);
+      const len = p.kind === 'arrow' ? 17 : 13.5;
+
+      // Soft cyan glow behind arrow
+      ctx.beginPath();
+      ctx.ellipse(0, 0, len * 0.78, Math.max(5.5, r * 1.15), 0, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_HALO;
+      ctx.fill();
+
+      // Sleek energy arrow head
+      ctx.beginPath();
+      ctx.moveTo(len * 0.78, 0);
+      ctx.lineTo(-len * 0.58, -Math.max(3.6, r * 0.68));
+      ctx.lineTo(-len * 0.3, 0);
+      ctx.lineTo(-len * 0.58, Math.max(3.6, r * 0.68));
+      ctx.closePath();
+      ctx.fillStyle = p.kind === 'arrow' ? FRIENDLY_CYAN : FRIENDLY_SKY;
+      ctx.fill();
+      ctx.strokeStyle = FRIENDLY_CORE;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Pure white luminous spine
+      ctx.beginPath();
+      ctx.moveTo(len * 0.55, 0);
+      ctx.lineTo(-len * 0.25, 0);
+      ctx.strokeStyle = FRIENDLY_CORE;
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      break;
+    }
+
+    case 'rocket':
+    case 'missile': {
+      // Sleek cyan-white thruster missile (including parried missiles!)
+      ctx.rotate(velAngle);
+      const flame = 7 + Math.sin(time * 42 + p.id) * 2.6;
+
+      // Cool luminous halo
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.8, r * 1.25, 0, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_HALO;
+      ctx.fill();
+
+      // Cyan-white plasma thruster plume
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, -3.8);
+      ctx.lineTo(-r - flame, 0);
+      ctx.lineTo(-r * 0.9, 3.8);
+      ctx.closePath();
+      ctx.fillStyle = FRIENDLY_CYAN;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, -2.0);
+      ctx.lineTo(-r - flame * 0.65, 0);
+      ctx.lineTo(-r * 0.9, 2.0);
+      ctx.closePath();
+      ctx.fillStyle = FRIENDLY_CORE;
+      ctx.fill();
+
+      // Sleek missile fuselage with side fins
+      ctx.beginPath();
+      ctx.moveTo(r + 5.5, 0);
+      ctx.lineTo(r * 0.25, -r * 0.6);
+      ctx.lineTo(-r * 0.55, -r * 0.52);
+      ctx.lineTo(-r - 1.5, -r * 0.98);
+      ctx.lineTo(-r, -r * 0.42);
+      ctx.lineTo(-r, r * 0.42);
+      ctx.lineTo(-r - 1.5, r * 0.98);
+      ctx.lineTo(-r * 0.55, r * 0.52);
+      ctx.lineTo(r * 0.25, r * 0.6);
+      ctx.closePath();
+      ctx.fillStyle = FRIENDLY_SKY;
+      ctx.fill();
+      ctx.strokeStyle = FRIENDLY_CORE;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Luminous pure white nose core
+      ctx.beginPath();
+      ctx.arc(r * 0.35, 0, Math.max(2.4, r * 0.36), 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_CORE;
+      ctx.fill();
+      break;
+    }
+
+    case 'flame': {
+      // Bright aqua-gold plasma starfire (unmistakably friendly, zero enemy red/orange!)
+      const alpha = clamp(p.life / Math.max(0.01, p.maxLife), 0, 1);
+      const outerR = r * (1.32 - alpha * 0.3);
+
+      // Luminous aqua outer starfire aura
+      ctx.globalAlpha = 0.36 + alpha * 0.48;
+      ctx.beginPath();
+      ctx.arc(0, 0, outerR, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_AQUA;
+      ctx.fill();
+
+      // Bright cyan-to-starlight-gold plasma body
+      ctx.globalAlpha = 0.65 + alpha * 0.35;
+      ctx.beginPath();
+      ctx.arc(0, 0, outerR * 0.74, 0, TWO_PI);
+      ctx.fillStyle = alpha > 0.45 ? FRIENDLY_STARFIRE_GOLD : FRIENDLY_CYAN;
+      ctx.fill();
+
+      // Pure white luminous starfire core
+      ctx.globalAlpha = 0.8 + alpha * 0.2;
+      ctx.fillStyle = FRIENDLY_CORE;
+      drawFourPointStar(ctx, 0, 0, outerR * 0.62, outerR * 0.26);
+      ctx.fill();
+      break;
+    }
+
+    case 'meteor':
+    case 'firework':
+    case 'mortar': {
+      // Radiant starlight-blue comet (and parried mortar shells!)
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.65, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(116, 185, 255, 0.3)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_SKY;
+      ctx.fill();
+      ctx.strokeStyle = FRIENDLY_CYAN;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      ctx.rotate(time * 5 + p.id);
+      ctx.fillStyle = FRIENDLY_CORE;
+      drawFourPointStar(ctx, 0, 0, r * 0.85, r * 0.3);
+      ctx.fill();
+      break;
+    }
+
+    case 'staff_orb': {
+      // Radiant aqua-white star orb
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.65, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(0, 245, 212, 0.28)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.92, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_CYAN;
+      ctx.fill();
+
+      ctx.rotate(time * 5.5 + p.id);
+      ctx.fillStyle = FRIENDLY_AQUA;
+      drawFourPointStar(ctx, 0, 0, r * 1.55, r * 0.52);
+      ctx.fill();
+
+      ctx.fillStyle = FRIENDLY_CORE;
+      drawFourPointStar(ctx, 0, 0, r * 0.92, r * 0.32);
+      ctx.fill();
+      break;
+    }
+
+    case 'stardust':
+    case 'firework_sub': {
+      // Bright cyan sparkle
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.5, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_HALO;
+      ctx.fill();
+
+      ctx.rotate(time * 6 + p.id);
+      ctx.fillStyle = FRIENDLY_CYAN;
+      drawFourPointStar(ctx, 0, 0, r * 1.48, r * 0.5);
+      ctx.fill();
+
+      ctx.fillStyle = FRIENDLY_CORE;
+      drawFourPointStar(ctx, 0, 0, r * 0.78, r * 0.26);
+      ctx.fill();
+      break;
+    }
+
+    default: {
+      // pulse, scatter, and any parried enemy projectiles (boss_orb, spread_orb, frost_shard, gear_shot, sniper_shot)
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.6, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_HALO;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fillStyle = p.kind === 'scatter' ? FRIENDLY_SKY : FRIENDLY_CYAN;
+      ctx.fill();
+      ctx.strokeStyle = FRIENDLY_CORE;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.48, 0, TWO_PI);
+      ctx.fillStyle = FRIENDLY_CORE;
+      ctx.fill();
+      break;
+    }
+  }
+}
+
+function renderEnemyProjectile(
+  ctx: CanvasRenderingContext2D,
+  p: Projectile,
+  time: number,
+  velAngle: number
+): void {
+  const r = Math.max(4.5, p.radius);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Universal soft crimson danger halo behind EVERY enemy projectile
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(r * 1.75, r + 5), 0, TWO_PI);
+  ctx.fillStyle = ENEMY_HALO;
+  ctx.fill();
+
+  switch (p.kind) {
+    case 'missile': {
+      // Hostile missile with distinct fins + unified crimson/orange + dark ink ring + hot yellow-white core
+      ctx.rotate(velAngle);
+      const flame = 6.5 + Math.sin(time * 42 + p.id) * 2.5;
+
+      // Hazard orange-yellow thruster flame
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, -3.8);
+      ctx.lineTo(-r - flame, 0);
+      ctx.lineTo(-r * 0.9, 3.8);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_ORANGE;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, -2.0);
+      ctx.lineTo(-r - flame * 0.62, 0);
+      ctx.lineTo(-r * 0.9, 2.0);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_CORE;
+      ctx.fill();
+
+      // Finned warhead fuselage
+      ctx.beginPath();
+      ctx.moveTo(r + 5.5, 0);
+      ctx.lineTo(r * 0.25, -r * 0.62);
+      ctx.lineTo(-r * 0.45, -r * 0.54);
+      ctx.lineTo(-r - 2.0, -r * 1.08);
+      ctx.lineTo(-r * 0.85, -r * 0.42);
+      ctx.lineTo(-r * 0.85, r * 0.42);
+      ctx.lineTo(-r - 2.0, r * 1.08);
+      ctx.lineTo(-r * 0.45, r * 0.54);
+      ctx.lineTo(r * 0.25, r * 0.62);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.stroke();
+
+      // Blazing hazard-orange stripe
+      ctx.beginPath();
+      ctx.moveTo(r * 0.05, -r * 0.42);
+      ctx.lineTo(-r * 0.42, -r * 0.36);
+      ctx.lineTo(-r * 0.42, r * 0.36);
+      ctx.lineTo(r * 0.05, r * 0.42);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_ORANGE;
+      ctx.fill();
+
+      // Hot yellow-white warning nose core
+      ctx.beginPath();
+      ctx.arc(r * 0.42, 0, Math.max(2.3, r * 0.36), 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CORE;
+      ctx.fill();
+      break;
+    }
+
+    case 'mortar': {
+      // Heavy hostile mortar bomb with blinking fuse!
+      const blink = Math.sin(time * 28 + p.id) > 0;
+
+      // Blinking fuse stem + live spark star
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.85);
+      ctx.quadraticCurveTo(r * 0.2, -r - 3.5, r * 0.55, -r - 4.5);
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = ENEMY_ORANGE;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Main crimson mortar shell with thick dark ink contrast ring
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.stroke();
+
+      // Blazing hazard-orange inner ring
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.66, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_ORANGE;
+      ctx.fill();
+
+      // Hot yellow-white warning core
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (blink ? 0.44 : 0.34), 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CORE;
+      ctx.fill();
+
+      // Blinking fuse spark at tip
+      const fx = r * 0.55;
+      const fy = -r - 4.5;
+      ctx.fillStyle = blink ? ENEMY_CORE : ENEMY_ORANGE;
+      drawFourPointStar(ctx, fx, fy, blink ? 6.2 : 3.8, blink ? 2.4 : 1.5);
+      ctx.fill();
+      break;
+    }
+
+    case 'frost_shard': {
+      // Sharp 4-point hostile diamond (100% unified Threat Crimson-Orange + Dark Ink!)
+      ctx.rotate(velAngle);
+      ctx.beginPath();
+      ctx.moveTo(r + 5.5, 0);
+      ctx.lineTo(0, -r * 0.78);
+      ctx.lineTo(-r - 3.5, 0);
+      ctx.lineTo(0, r * 0.78);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.stroke();
+
+      // Inner hazard-orange diamond facet
+      ctx.beginPath();
+      ctx.moveTo(r * 0.75 + 2.5, 0);
+      ctx.lineTo(0, -r * 0.48);
+      ctx.lineTo(-r * 0.72 - 1, 0);
+      ctx.lineTo(0, r * 0.48);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_ORANGE;
+      ctx.fill();
+
+      // Hot yellow-white warning core diamond
+      ctx.beginPath();
+      ctx.moveTo(r * 0.5, 0);
+      ctx.lineTo(0, -r * 0.26);
+      ctx.lineTo(-r * 0.38, 0);
+      ctx.lineTo(0, r * 0.26);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_CORE;
+      ctx.fill();
+      break;
+    }
+
+    case 'gear_shot': {
+      // Spinning toothed hostile gear (100% unified Threat Crimson-Orange + Dark Ink!)
+      ctx.rotate(time * 14 + p.id);
+      const teeth = 6;
+      ctx.beginPath();
+      for (let i = 0; i < teeth * 2; i++) {
+        const a = (i * Math.PI) / teeth;
+        const tr = i % 2 === 0 ? r + 2.8 : r - 1.8;
+        const px = Math.cos(a) * tr;
+        const py = Math.sin(a) * tr;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_ORANGE;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.stroke();
+
+      // Vivid crimson inner gear body
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.68, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.fill();
+
+      // Hot yellow-white warning hub core
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.38, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CORE;
+      ctx.fill();
+      break;
+    }
+
+    case 'sniper_shot': {
+      // High-velocity hostile sniper dart (100% unified Threat Crimson-Orange + Dark Ink!)
+      ctx.rotate(velAngle);
+      const len = 18;
+      const halfW = Math.max(3.8, r * 0.72);
+      ctx.beginPath();
+      ctx.moveTo(len * 0.78, 0);
+      ctx.lineTo(-len * 0.58, -halfW);
+      ctx.lineTo(-len * 0.3, 0);
+      ctx.lineTo(-len * 0.58, halfW);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.stroke();
+
+      // Hazard orange inner wedge
+      ctx.beginPath();
+      ctx.moveTo(len * 0.52, 0);
+      ctx.lineTo(-len * 0.3, -halfW * 0.5);
+      ctx.lineTo(-len * 0.16, 0);
+      ctx.lineTo(-len * 0.3, halfW * 0.5);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY_ORANGE;
+      ctx.fill();
+
+      // Hot yellow-white piercing core streak
+      ctx.beginPath();
+      ctx.moveTo(len * 0.45, 0);
+      ctx.lineTo(-len * 0.14, 0);
+      ctx.strokeStyle = ENEMY_CORE;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      break;
+    }
+
+    default: {
+      // spread_orb, boss_orb, and any future enemy projectile
+      const pulse = p.kind === 'boss_orb' ? 1 + 0.08 * Math.sin(time * 18 + p.id) : 1;
+
+      // Vivid Crimson-Red outer body with thick dark ink contrast ring
+      ctx.beginPath();
+      ctx.arc(0, 0, r * pulse, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = ENEMY_OUTLINE_WIDTH;
+      ctx.stroke();
+
+      // Blazing Hazard Orange inner ring
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.68 * pulse, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_ORANGE;
+      ctx.fill();
+
+      // Hot Yellow-White warning core
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.42 * pulse, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CORE;
+      ctx.fill();
+      break;
+    }
+  }
+}
 
 function renderProjectile(
   ctx: CanvasRenderingContext2D,
   p: Projectile,
   time: number
 ): void {
-  // Smooth glowing ribbon trail
+  // Unified faction-coded projectile ribbon trail
   if (p.trail.length >= 2) {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (let i = 0; i < p.trail.length - 1; i++) {
-      const a = p.trail[i];
-      const b = p.trail[i + 1];
-      const frac = (i + 1) / p.trail.length;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = p.color;
-      ctx.globalAlpha = frac * 0.48;
-      ctx.lineWidth = Math.max(1.4, p.radius * 1.15 * frac);
-      ctx.stroke();
+    if (p.fromPlayer) {
+      const friendlyTint = getFriendlyTrailColor(p.kind);
+      for (let i = 0; i < p.trail.length - 1; i++) {
+        const a = p.trail[i];
+        const b = p.trail[i + 1];
+        const frac = (i + 1) / p.trail.length;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = friendlyTint;
+        ctx.globalAlpha = frac * 0.44;
+        ctx.lineWidth = Math.max(1.6, p.radius * 1.12 * frac);
+        ctx.stroke();
+
+        ctx.strokeStyle = FRIENDLY_CORE;
+        ctx.globalAlpha = frac * 0.56;
+        ctx.lineWidth = Math.max(0.9, p.radius * 0.4 * frac);
+        ctx.stroke();
+      }
+    } else {
+      for (let i = 0; i < p.trail.length - 1; i++) {
+        const a = p.trail[i];
+        const b = p.trail[i + 1];
+        const frac = (i + 1) / p.trail.length;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = ENEMY_INK;
+        ctx.globalAlpha = frac * 0.34;
+        ctx.lineWidth = Math.max(2.6, p.radius * 1.05 * frac + 1.8);
+        ctx.stroke();
+
+        ctx.strokeStyle = frac > 0.6 ? ENEMY_ORANGE : ENEMY_CRIMSON;
+        ctx.globalAlpha = frac * 0.62;
+        ctx.lineWidth = Math.max(1.6, p.radius * 0.86 * frac);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -1176,253 +2018,24 @@ function renderProjectile(
 
   ctx.save();
   ctx.translate(p.x, p.y);
-
-  switch (p.kind) {
-    case 'katana_wave': {
-      // Sweeping piercing crimson crescent wave
-      ctx.rotate(velAngle);
-      const r = Math.max(14, p.radius * 1.35);
-      ctx.beginPath();
-      ctx.arc(-r * 0.35, 0, r, -1.15, 1.15);
-      ctx.strokeStyle = p.color;
-      ctx.lineWidth = 7.5;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(-r * 0.35, 0, r - 1.5, -1.0, 1.0);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.8;
-      ctx.stroke();
-      break;
-    }
-
-    case 'glaive': {
-      // Spinning 3-blade boomerang glaive
-      ctx.rotate(p.spin || time * 18);
-      for (let i = 0; i < 3; i++) {
-        ctx.rotate(TWO_PI / 3);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(p.radius * 0.9, -p.radius * 0.7, p.radius * 1.45, 0);
-        ctx.quadraticCurveTo(p.radius * 0.6, p.radius * 0.25, 0, 0);
-        ctx.fillStyle = p.color;
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      }
-      ctx.beginPath();
-      ctx.arc(0, 0, 3, 0, TWO_PI);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      break;
-    }
-
-    case 'bolt':
-    case 'arrow':
-    case 'sniper_shot': {
-      // Crisp sleek directional bolt / star-arrow / sniper needle
-      ctx.rotate(velAngle);
-      const len = p.kind === 'sniper_shot' ? 18 : p.kind === 'arrow' ? 16 : 13;
-      ctx.beginPath();
-      ctx.moveTo(len * 0.75, 0);
-      ctx.lineTo(-len * 0.6, -p.radius * 0.65);
-      ctx.lineTo(-len * 0.35, 0);
-      ctx.lineTo(-len * 0.6, p.radius * 0.65);
-      ctx.closePath();
-      ctx.fillStyle = p.color;
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      break;
-    }
-
-    case 'rocket':
-    case 'missile': {
-      // Guided rocket / enemy missile with fiery thruster tail
-      ctx.rotate(velAngle);
-      // Flame plume
-      const flame = 6 + Math.sin(time * 42 + p.id) * 2.5;
-      ctx.beginPath();
-      ctx.moveTo(-p.radius, -3.5);
-      ctx.lineTo(-p.radius - flame, 0);
-      ctx.lineTo(-p.radius, 3.5);
-      ctx.closePath();
-      ctx.fillStyle = '#ffd166';
-      ctx.fill();
-
-      // Warhead fuselage
-      ctx.beginPath();
-      ctx.moveTo(p.radius + 5, 0);
-      ctx.lineTo(p.radius * 0.2, -p.radius * 0.62);
-      ctx.lineTo(-p.radius, -p.radius * 0.52);
-      ctx.lineTo(-p.radius, p.radius * 0.52);
-      ctx.lineTo(p.radius * 0.2, p.radius * 0.62);
-      ctx.closePath();
-      ctx.fillStyle = p.fromPlayer ? p.color : '#22142e';
-      ctx.fill();
-      ctx.strokeStyle = p.fromPlayer ? '#ffffff' : '#ff6b81';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      // Warhead tip accent
-      ctx.beginPath();
-      ctx.arc(p.radius * 0.5, 0, 2.2, 0, TWO_PI);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      break;
-    }
-
-    case 'flame': {
-      // Glowing expanding ember flame puff
-      const alpha = clamp(p.life / Math.max(0.01, p.maxLife), 0, 1);
-      ctx.globalAlpha = 0.4 + alpha * 0.6;
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius * (1.25 - alpha * 0.35), 0, TWO_PI);
-      ctx.fillStyle = alpha > 0.55 ? '#ffd166' : '#ff6348';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius * 0.48, 0, TWO_PI);
-      ctx.fillStyle = '#fff9db';
-      ctx.fill();
-      break;
-    }
-
-    case 'frost_shard': {
-      // Sharp crystalline ice dagger
-      ctx.rotate(velAngle);
-      ctx.beginPath();
-      ctx.moveTo(p.radius + 5, 0);
-      ctx.lineTo(0, -p.radius * 0.72);
-      ctx.lineTo(-p.radius - 3, 0);
-      ctx.lineTo(0, p.radius * 0.72);
-      ctx.closePath();
-      ctx.fillStyle = '#74f2ff';
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      break;
-    }
-
-    case 'gear_shot': {
-      // Spinning spiked molten gear projectile
-      ctx.rotate(time * 14 + p.id);
-      const teeth = 6;
-      ctx.beginPath();
-      for (let i = 0; i < teeth * 2; i++) {
-        const a = (i * Math.PI) / teeth;
-        const r = i % 2 === 0 ? p.radius + 2.5 : p.radius - 2;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fillStyle = '#241724';
-      ctx.fill();
-      ctx.strokeStyle = p.color;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius * 0.35, 0, TWO_PI);
-      ctx.fillStyle = '#ffd166';
-      ctx.fill();
-      break;
-    }
-
-    case 'meteor':
-    case 'mortar':
-    case 'firework': {
-      // Heavy blazing orb / mortar shell
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius * 1.45, 0, TWO_PI);
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = 0.28;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius, 0, TWO_PI);
-      ctx.fillStyle = p.kind === 'mortar' ? '#241426' : p.color;
-      ctx.fill();
-      ctx.strokeStyle = p.kind === 'mortar' ? '#ff9f43' : '#ffffff';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#fff9db';
-      drawFourPointStar(ctx, 0, 0, p.radius * 0.72, p.radius * 0.26);
-      ctx.fill();
-      break;
-    }
-
-    case 'stardust':
-    case 'staff_orb':
-    case 'firework_sub': {
-      // Sparkling star-shaped projectile
-      ctx.rotate(time * 6 + p.id);
-      ctx.fillStyle = p.color;
-      drawFourPointStar(ctx, 0, 0, p.radius * 1.45, p.radius * 0.52);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      drawFourPointStar(ctx, 0, 0, p.radius * 0.75, p.radius * 0.25);
-      ctx.fill();
-      break;
-    }
-
-    case 'rivet': {
-      // Heavy magnetic diamond rivet
-      ctx.rotate(velAngle);
-      drawRegularPolygon(ctx, 0, 0, p.radius + 1.5, 4);
-      ctx.fillStyle = '#1f152a';
-      ctx.fill();
-      ctx.strokeStyle = p.color;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, 2.2, 0, TWO_PI);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      break;
-    }
-
-    default: {
-      // pulse, scatter, boss_orb, spread_orb
-      // Outer soft glow
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius * 1.5, 0, TWO_PI);
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = 0.26;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      // Crisp core sphere
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius, 0, TWO_PI);
-      ctx.fillStyle = p.color;
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = !p.fromPlayer && p.parryable ? 2.0 : 1.3;
-      ctx.stroke();
-
-      // Bright inner highlight
-      ctx.beginPath();
-      ctx.arc(-p.radius * 0.22, -p.radius * 0.22, p.radius * 0.36, 0, TWO_PI);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      break;
-    }
+  if (p.fromPlayer) {
+    renderPlayerProjectile(ctx, p, time, velAngle);
+  } else {
+    renderEnemyProjectile(ctx, p, time, velAngle);
   }
-
   ctx.restore();
 }
 
 export function renderProjectiles(ctx: CanvasRenderingContext2D, level: LevelState): void {
   const time = level.timeElapsed;
+  // Pass 1: Friendly player projectiles underneath
   for (const p of level.projectiles) {
-    if (p.dead) continue;
+    if (p.dead || !p.fromPlayer) continue;
+    renderProjectile(ctx, p, time);
+  }
+  // Pass 2: Hostile enemy projectiles ALWAYS rendered on top for crystal-clear dodge readability!
+  for (const p of level.projectiles) {
+    if (p.dead || p.fromPlayer) continue;
     renderProjectile(ctx, p, time);
   }
 }
