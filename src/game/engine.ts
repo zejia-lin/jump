@@ -678,7 +678,7 @@ export class GameEngine {
           this.setScreen('VICTORY');
         } else {
           // Enter Sector 4 Bonus Void Abyss!
-          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 2);
+          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 3);
           this.run.shield = this.run.maxShield;
           this.run.mp = this.run.maxMp;
           this.run.sectorIndex = 3;
@@ -946,7 +946,7 @@ export class GameEngine {
       id: 'shop_supply_heal',
       shelf: 'supply',
       name: '星蜜急救包',
-      desc: '立即回复 2 点生命值。',
+      desc: '回复 3 点生命值。',
       subText: `当前生命 ${run.hp}/${run.maxHp}`,
       price: 10 + run.sectorIndex * 2,
       color: '#ff6b81',
@@ -961,7 +961,7 @@ export class GameEngine {
         id: 'shop_supply_shield',
         shelf: 'supply',
         name: '星壳扩容核',
-        desc: '护盾上限 +1，并立即补满护盾。',
+        desc: '护盾上限 +2 并回满。',
         subText: `当前护盾上限 ${run.maxShield}`,
         price: 18 + run.sectorIndex * 3,
         color: '#74f2ff',
@@ -1067,10 +1067,10 @@ export class GameEngine {
     if (item.shelf === 'supply') {
       switch (item.supplyKind) {
         case 'heal':
-          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 2);
+          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 3);
           break;
         case 'max_shield':
-          this.run.maxShield += 1;
+          this.run.maxShield += 2;
           this.run.shield = this.run.maxShield;
           break;
         case 'max_mp':
@@ -1359,7 +1359,8 @@ export class GameEngine {
       }
 
       // Sector 0 or 1 Boss -> Advance to next sector + reward
-      run.hp = Math.min(run.maxHp, run.hp + 1);
+      run.hp = Math.min(run.maxHp, run.hp + 3);
+      run.shield = run.maxShield;
       run.mp = run.maxMp;
       run.sectorIndex += 1;
       run.sectorMap = generateSectorMap(run.sectorIndex, this.runSeed);

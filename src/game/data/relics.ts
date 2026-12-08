@@ -30,13 +30,13 @@ export const RELICS: RelicDef[] = [
     name: '星盾缓冲（蓝盾）',
     rarity: 'epic',
     tag: '生存',
-    desc: '破盾那一击的溢出伤害不会扣减血量，并立即 +1 护盾上限。',
+    desc: '破盾那一击的溢出伤害不会扣减血量，并立即 +2 护盾上限。',
     icon: '🛡️',
     color: '#48dbfb',
     maxStacks: 1,
     apply: (run) => {
       run.mods.blueShield = true;
-      run.maxShield += 1;
+      run.maxShield += 2;
       run.shield = run.maxShield;
     },
   },
@@ -165,12 +165,12 @@ export const RELICS: RelicDef[] = [
     name: '星壳电容',
     rarity: 'common',
     tag: '生存',
-    desc: '护盾上限 +1，护盾脱战回充速度 +35%。',
+    desc: '护盾上限 +2，护盾脱战回充速度 +35%。',
     icon: '⬡',
     color: '#74f2ff',
     maxStacks: 3,
     apply: (run) => {
-      run.maxShield += 1;
+      run.maxShield += 2;
       run.shield = run.maxShield;
       run.mods.shieldRegenSpeedMult += 0.35;
     },
@@ -193,13 +193,13 @@ export const RELICS: RelicDef[] = [
     name: '丰沛果肉',
     rarity: 'common',
     tag: '生存',
-    desc: '最大生命 +1，并立即回复 1 点生命。',
+    desc: '最大生命 +2，并立即回复 2 点生命。',
     icon: '♥',
     color: '#ff4d6d',
     maxStacks: 4,
     apply: (run) => {
-      run.maxHp += 1;
-      run.hp = Math.min(run.maxHp, run.hp + 1);
+      run.maxHp += 2;
+      run.hp = Math.min(run.maxHp, run.hp + 2);
     },
   },
   {
@@ -207,7 +207,7 @@ export const RELICS: RelicDef[] = [
     name: '嗜血味蕾',
     rarity: 'epic',
     tag: '生存',
-    desc: '每累计击杀 6 名敌人自动回复 1 点生命。',
+    desc: '每累计击杀 6 名敌人回复 1 点生命。',
     icon: '🩸',
     color: '#e84393',
     maxStacks: 1,
