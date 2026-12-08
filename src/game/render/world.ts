@@ -1,0 +1,1650 @@
+import { SEASONINGS } from '../data/biomes';
+import { RARITY_META, WEAPONS } from '../data/weapons';
+import { clamp, isPlanetSolid, pointOnPlanetAtAngle } from '../math';
+import type {
+  BiomePalette,
+  DroppedWeapon,
+  LevelState,
+  Pickup,
+  Planet,
+  PlayerState,
+  SeasoningKind,
+  SpikeHazard,
+  WeaponCategory,
+} from '../types';
+
+export interface RenderCamera {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export const TWO_PI = Math.PI * 2;
+
+export function normalAngle(nx: number, ny: number): number {
+  return Math.atan2(ny, nx) + Math.PI / 2;
+}
+
+export function hash2D(ix: number, iy: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+export function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const cr = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+  ctx.beginPath();
+  ctx.moveTo(x + cr, y);
+  ctx.lineTo(x + w - cr, y);
+  ctx.arcTo(x + w, y, x + w, y + cr, cr);
+  ctx.lineTo(x + w, y + h - cr);
+  ctx.arcTo(x + w, y + h, x + w - cr, y + h, cr);
+  ctx.lineTo(x + cr, y + h);
+  ctx.arcTo(x, y + h, x, y + h - cr, cr);
+  ctx.lineTo(x, y + cr);
+  ctx.arcTo(x, y, x + cr, y, cr);
+  ctx.closePath();
+}
+
+export function tracePlanetPath(ctx: CanvasRenderingContext2D, p: Planet, expand = 0): void {
+  if (p.shape === 'circle') {
+    const r = Math.max(4, p.radius + expand);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TWO_PI);
+    ctx.closePath();
+    return;
+  }
+
+  const baseCr = Math.min(p.cornerR, p.halfW - 2, p.halfH - 2);
+  const hw = Math.max(6, p.halfW + expand);
+  const hh = Math.max(6, p.halfH + expand);
+  const cr = clamp(baseCr + expand * 0.85, 2, Math.min(hw - 1, hh - 1));
+  traceRoundedRect(ctx, -hw, -hh, hw * 2, hh * 2, cr);
+}
+
+export function planetMinRadius(p: Planet): number {
+  return p.shape === 'circle' ? p.radius : Math.min(p.halfW, p.halfH);
+}
+
+export function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  outerR: number,
+  innerR: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const px = x + Math.cos(a) * r;
+    const py = y + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+export function drawRegularPolygon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  sides: number,
+  rotation = 0
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < sides; i++) {
+    const a = rotation + (i * TWO_PI) / sides;
+    const px = x + Math.cos(a) * radius;
+    const py = y + Math.sin(a) * radius;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+export function drawHpBar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  ratio: number,
+  width = 30,
+  height = 4.5,
+  fillColor = '#ff5e7e',
+  borderColor?: string
+): void {
+  const clamped = clamp(ratio, 0, 1);
+  const halfW = width * 0.5;
+  ctx.save();
+  traceRoundedRect(ctx, x - halfW - 1.2, y - height * 0.5 - 1.2, width + 2.4, height + 2.4, 3.2);
+  ctx.fillStyle = 'rgba(12, 8, 22, 0.86)';
+  ctx.fill();
+  if (borderColor) {
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  if (clamped > 0) {
+    traceRoundedRect(ctx, x - halfW, y - height * 0.5, width * clamped, height, 2);
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ============================================================================
+// 1. 4 BIOME BACKDROPS (Vivid Gradients + 2 Parallax Geometric Layers)
+// ============================================================================
+
+function drawGearOutline(ctx: CanvasRenderingContext2D, radius: number, teeth: number): void {
+  const inner = radius * 0.8;
+  const outer = radius * 1.06;
+  ctx.beginPath();
+  for (let i = 0; i < teeth * 2; i++) {
+    const a = (i * Math.PI) / teeth;
+    const r = i % 2 === 0 ? outer : inner;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.42, 0, TWO_PI);
+  ctx.stroke();
+}
+
+function drawSnowflakeGlyph(ctx: CanvasRenderingContext2D, size: number): void {
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(c * size, s * size);
+    const bx = c * size * 0.62;
+    const by = s * size * 0.62;
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + Math.cos(a + 0.65) * size * 0.28, by + Math.sin(a + 0.65) * size * 0.28);
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + Math.cos(a - 0.65) * size * 0.28, by + Math.sin(a - 0.65) * size * 0.28);
+    ctx.stroke();
+  }
+}
+
+export function renderBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  palette: BiomePalette,
+  camera: RenderCamera,
+  time: number
+): void {
+  const grad = ctx.createLinearGradient(0, 0, 0, height);
+  grad.addColorStop(0, palette.skyTop);
+  grad.addColorStop(1, palette.skyBottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Biome-tailored celestial atmospheric focal glow
+  const sunX = width * 0.74 - ((camera.x * 0.025) % (width * 0.36));
+  const sunY = height * 0.23 - ((camera.y * 0.02) % (height * 0.26));
+  const glowR = Math.max(width, height) * 0.48;
+  const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, glowR);
+
+  if (palette.id === 'void_abyss') {
+    glow.addColorStop(0, 'rgba(255, 62, 165, 0.24)');
+    glow.addColorStop(0.45, 'rgba(199, 125, 255, 0.09)');
+    glow.addColorStop(1, 'rgba(13, 6, 24, 0)');
+  } else if (palette.id === 'molten_forge') {
+    glow.addColorStop(0, 'rgba(255, 215, 102, 0.22)');
+    glow.addColorStop(0.5, 'rgba(255, 99, 72, 0.08)');
+    glow.addColorStop(1, 'rgba(156, 38, 24, 0)');
+  } else if (palette.id === 'cryo_core') {
+    glow.addColorStop(0, 'rgba(220, 252, 255, 0.22)');
+    glow.addColorStop(0.5, 'rgba(116, 242, 255, 0.07)');
+    glow.addColorStop(1, 'rgba(27, 79, 140, 0)');
+  } else {
+    glow.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
+    glow.addColorStop(0.5, 'rgba(255, 235, 180, 0.06)');
+    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  }
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle biome-specific broad background accents
+  ctx.save();
+  if (palette.id === 'cryo_core') {
+    // Diagonal aurora crystal shafts
+    ctx.fillStyle = 'rgba(232, 252, 255, 0.055)';
+    for (let i = 0; i < 3; i++) {
+      const shift = ((camera.x * 0.06 + i * 360 + Math.sin(time * 0.4 + i) * 40) % (width + 420)) - 210;
+      ctx.beginPath();
+      ctx.moveTo(shift, 0);
+      ctx.lineTo(shift + 95, 0);
+      ctx.lineTo(shift - 80, height);
+      ctx.lineTo(shift - 175, height);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (palette.id === 'void_abyss') {
+    // Faint cosmic rift horizon ring
+    ctx.strokeStyle = 'rgba(255, 62, 165, 0.12)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([16, 12]);
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, Math.min(width, height) * 0.28, 0, TWO_PI);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+
+  // 2 Parallax Geometric Shape Layers tailored to each Biome!
+  const layers = [
+    { cell: 245, parallax: 0.13, scale: 1.0, driftX: 6.5, driftY: 2.2, alpha: 0.88 },
+    { cell: 162, parallax: 0.27, scale: 0.66, driftX: -10.5, driftY: -3.4, alpha: 0.68 },
+  ];
+
+  ctx.save();
+  for (let li = 0; li < layers.length; li++) {
+    const layer = layers[li];
+    const ox = camera.x * layer.parallax + time * layer.driftX;
+    const oy = camera.y * layer.parallax + time * layer.driftY;
+
+    const startCol = Math.floor(ox / layer.cell) - 1;
+    const endCol = Math.ceil((ox + width) / layer.cell) + 1;
+    const startRow = Math.floor(oy / layer.cell) - 1;
+    const endRow = Math.ceil((oy + height) / layer.cell) + 1;
+
+    ctx.fillStyle = palette.bgShape;
+    ctx.strokeStyle = palette.bgShape;
+    ctx.globalAlpha = layer.alpha;
+
+    for (let gx = startCol; gx <= endCol; gx++) {
+      for (let gy = startRow; gy <= endRow; gy++) {
+        const h1 = hash2D(gx + li * 97, gy - li * 53);
+        if (h1 < 0.28) continue;
+
+        const h2 = hash2D(gx * 3 + 11, gy * 5 + 17 + li * 19);
+        const h3 = hash2D(gx * 7 - 23, gy * 2 + 41 + li * 31);
+
+        const sx = gx * layer.cell - ox + h2 * layer.cell * 0.8 + layer.cell * 0.1;
+        const sy = gy * layer.cell - oy + h3 * layer.cell * 0.8 + layer.cell * 0.1;
+        if (sx < -90 || sx > width + 90 || sy < -90 || sy > height + 90) continue;
+
+        const size = (15 + h2 * 25) * layer.scale;
+        const shapePick = Math.floor(h1 * 12) % 4;
+        const rot = time * (0.12 + h3 * 0.24) * (h2 > 0.5 ? 1 : -1) + h1 * TWO_PI;
+
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(rot);
+        ctx.lineWidth = 2.2 * layer.scale;
+
+        if (palette.id === 'candy_nebula') {
+          if (shapePick === 0) {
+            ctx.beginPath();
+            ctx.arc(0, 0, size, 0, TWO_PI);
+            ctx.stroke();
+          } else if (shapePick === 1) {
+            ctx.beginPath();
+            ctx.moveTo(0, -size * 0.92);
+            ctx.lineTo(size * 0.65, 0);
+            ctx.lineTo(0, size * 0.92);
+            ctx.lineTo(-size * 0.65, 0);
+            ctx.closePath();
+            if (h3 > 0.5) ctx.fill();
+            else ctx.stroke();
+          } else if (shapePick === 2) {
+            const pulse = 0.85 + 0.2 * Math.sin(time * 2.2 + h2 * 10);
+            drawFourPointStar(ctx, 0, 0, size * 0.76 * pulse, size * 0.22 * pulse);
+            ctx.fill();
+          } else {
+            ctx.setLineDash([5, 6]);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * 0.86, 0, TWO_PI);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(2.2, size * 0.16), 0, TWO_PI);
+            ctx.fill();
+          }
+        } else if (palette.id === 'cryo_core') {
+          if (shapePick === 0) {
+            drawRegularPolygon(ctx, 0, 0, size * 0.88, 6);
+            ctx.stroke();
+          } else if (shapePick === 1) {
+            drawSnowflakeGlyph(ctx, size * 0.82);
+          } else if (shapePick === 2) {
+            // Elongated ice prism shard
+            ctx.beginPath();
+            ctx.moveTo(0, -size);
+            ctx.lineTo(size * 0.34, 0);
+            ctx.lineTo(0, size);
+            ctx.lineTo(-size * 0.34, 0);
+            ctx.closePath();
+            if (h3 > 0.45) ctx.fill();
+            else ctx.stroke();
+          } else {
+            drawRegularPolygon(ctx, 0, 0, size * 0.65, 6);
+            ctx.fill();
+          }
+        } else if (palette.id === 'molten_forge') {
+          if (shapePick === 0) {
+            drawGearOutline(ctx, size * 0.9, 8);
+          } else if (shapePick === 1) {
+            // Forged hex nut
+            drawRegularPolygon(ctx, 0, 0, size * 0.8, 6);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(0, 0, size * 0.28, 0, TWO_PI);
+            ctx.stroke();
+          } else if (shapePick === 2) {
+            // Glowing rising ember diamond
+            const pulse = 0.8 + 0.25 * Math.sin(time * 3.1 + h2 * 9);
+            ctx.beginPath();
+            ctx.moveTo(0, -size * 0.68 * pulse);
+            ctx.lineTo(size * 0.46 * pulse, 0);
+            ctx.lineTo(0, size * 0.68 * pulse);
+            ctx.lineTo(-size * 0.46 * pulse, 0);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            // Concentric industrial rivet ring
+            ctx.setLineDash([9, 6]);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * 0.88, 0, TWO_PI);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        } else {
+          // void_abyss
+          if (shapePick === 0) {
+            // Dimensional hollow triangle
+            drawRegularPolygon(ctx, 0, 0, size * 0.92, 3);
+            ctx.stroke();
+          } else if (shapePick === 1) {
+            // Void rift arc + bright center dot
+            ctx.beginPath();
+            ctx.arc(0, 0, size * 0.85, 0, Math.PI * 1.35);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(0, 0, size * 0.2, 0, TWO_PI);
+            ctx.fill();
+          } else if (shapePick === 2) {
+            // Neon crosshair star
+            const pulse = 0.8 + 0.25 * Math.sin(time * 3.5 + h3 * 12);
+            drawFourPointStar(ctx, 0, 0, size * 0.82 * pulse, size * 0.16 * pulse);
+            ctx.fill();
+          } else {
+            // Nested inverted diamonds
+            drawRegularPolygon(ctx, 0, 0, size * 0.78, 4);
+            ctx.stroke();
+            drawRegularPolygon(ctx, 0, 0, size * 0.36, 4);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+// ============================================================================
+// 2. GRAVITY FIELDS & ORBITING PLANET TRACKS
+// ============================================================================
+
+export function renderGravityFieldsAndTracks(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  player: PlayerState,
+  planetMap: Map<number, Planet>,
+  palette: BiomePalette
+): void {
+  const time = level.timeElapsed;
+
+  // Orbiting planet dashed orbit rings around orbitParentId + harmonic motion tracks
+  for (const p of level.planets) {
+    if (p.kind === 'orbiting' && p.orbitParentId !== null && p.orbitRadius > 4) {
+      const parent = planetMap.get(p.orbitParentId);
+      if (parent) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 8]);
+        ctx.lineDashOffset = -time * Math.sign(p.orbitSpeed || 1) * 18;
+        ctx.beginPath();
+        ctx.arc(parent.x, parent.y, p.orbitRadius, 0, TWO_PI);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Tiny directional orbit arrow ahead of the orbiting moon
+        const aheadAngle = p.orbitAngle + (p.orbitSpeed >= 0 ? 0.22 : -0.22);
+        const ax = parent.x + Math.cos(aheadAngle) * p.orbitRadius;
+        const ay = parent.y + Math.sin(aheadAngle) * p.orbitRadius;
+        const tangentAngle = aheadAngle + (p.orbitSpeed >= 0 ? Math.PI / 2 : -Math.PI / 2);
+        ctx.translate(ax, ay);
+        ctx.rotate(tangentAngle);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(-4, -3.5);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-4, 3.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (Math.abs(p.moveAmpX) > 2 || Math.abs(p.moveAmpY) > 2) {
+      const ax = Math.abs(p.moveAmpX);
+      const ay = Math.abs(p.moveAmpY);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 8]);
+      ctx.beginPath();
+      if (ax > 2 && ay > 2) {
+        ctx.ellipse(p.baseX, p.baseY, ax, ay, 0, 0, TWO_PI);
+      } else if (ax >= ay) {
+        ctx.moveTo(p.baseX - ax, p.baseY);
+        ctx.lineTo(p.baseX + ax, p.baseY);
+      } else {
+        ctx.moveTo(p.baseX, p.baseY - ay);
+        ctx.lineTo(p.baseX, p.baseY + ay);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.beginPath();
+      ctx.arc(p.baseX, p.baseY, 3.2, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Gravity wells around all solid/fading/shaking planets
+  for (const p of level.planets) {
+    if (!isPlanetSolid(p)) continue;
+
+    const isActiveGrav = player.gravityPlanetId === p.id;
+    const expand = p.kind === 'monster' ? 48 : p.kind === 'singularity' ? 46 : 36;
+    const ringColor =
+      p.kind === 'singularity'
+        ? palette.singularityRim
+        : p.kind === 'phase'
+          ? palette.phaseRim
+          : palette.accent;
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rotation);
+
+    if (p.kind === 'singularity') {
+      // Subtle swirling purple-magenta gravity well glow
+      const outer = planetMinRadius(p) + expand + 16;
+      const g = ctx.createRadialGradient(0, 0, planetMinRadius(p) * 0.8, 0, 0, outer);
+      g.addColorStop(0, 'rgba(199, 125, 255, 0.22)');
+      g.addColorStop(1, 'rgba(199, 125, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, outer, 0, TWO_PI);
+      ctx.fill();
+    }
+
+    if (isActiveGrav) {
+      tracePlanetPath(ctx, p, expand + 10);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.fill();
+
+      tracePlanetPath(ctx, p, expand);
+      ctx.strokeStyle = ringColor;
+      ctx.globalAlpha = 0.58 + 0.16 * Math.sin(time * 4.5);
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -time * 26;
+      ctx.stroke();
+
+      tracePlanetPath(ctx, p, expand * 0.52);
+      ctx.globalAlpha = 0.24;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 8]);
+      ctx.lineDashOffset = time * 14;
+      ctx.stroke();
+    } else {
+      tracePlanetPath(ctx, p, expand);
+      ctx.strokeStyle = p.kind === 'singularity' ? palette.singularityRim : 'rgba(255, 255, 255, 0.22)';
+      ctx.globalAlpha = p.kind === 'singularity' ? 0.42 : 1;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 9]);
+      ctx.stroke();
+    }
+
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+}
+
+// ============================================================================
+// 3. ALL 11 PLANET KINDS
+// ============================================================================
+
+function getPlanetColors(p: Planet, palette: BiomePalette): { fill: string; rim: string } {
+  if (p.frozenOverlayTimer > 0) {
+    return { fill: palette.iceFill, rim: palette.iceRim };
+  }
+  switch (p.kind) {
+    case 'bounce':
+      return { fill: palette.planetFill, rim: palette.bounceRim };
+    case 'ice':
+      return { fill: palette.iceFill, rim: palette.iceRim };
+    case 'crumble':
+      return { fill: palette.crumbleFill, rim: palette.crumbleRim };
+    case 'molten':
+      return {
+        fill: palette.moltenFill,
+        rim: p.moltenState === 'hot' ? '#ffd166' : p.moltenState === 'warning' ? '#ff9f43' : palette.moltenRim,
+      };
+    case 'phase':
+      return { fill: palette.phaseFill, rim: palette.phaseRim };
+    case 'singularity':
+      return { fill: palette.singularityFill, rim: palette.singularityRim };
+    case 'monster':
+      return { fill: palette.planetFill, rim: palette.monsterBelly };
+    default:
+      return { fill: palette.planetFill, rim: palette.planetRim };
+  }
+}
+
+function drawFractureLines(ctx: CanvasRenderingContext2D, r: number, seed: number): void {
+  const baseA = (seed % 31) * 0.2;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(Math.cos(baseA) * r * 0.45, Math.sin(baseA) * r * 0.45);
+  ctx.lineTo(Math.cos(baseA + 0.35) * r * 0.78, Math.sin(baseA + 0.35) * r * 0.78);
+  ctx.lineTo(Math.cos(baseA + 0.12) * r, Math.sin(baseA + 0.12) * r);
+
+  ctx.moveTo(0, 0);
+  ctx.lineTo(Math.cos(baseA + 2.1) * r * 0.5, Math.sin(baseA + 2.1) * r * 0.5);
+  ctx.lineTo(Math.cos(baseA + 1.8) * r * 0.92, Math.sin(baseA + 1.8) * r * 0.92);
+
+  ctx.moveTo(0, 0);
+  ctx.lineTo(Math.cos(baseA - 1.9) * r * 0.42, Math.sin(baseA - 1.9) * r * 0.42);
+  ctx.lineTo(Math.cos(baseA - 2.25) * r * 0.85, Math.sin(baseA - 2.25) * r * 0.85);
+}
+
+function renderCollapsedPlanet(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  palette: BiomePalette
+): void {
+  const progress = clamp(p.crumbleTimer / Math.max(0.01, p.respawnDuration), 0, 1);
+  const remaining = Math.max(0, p.respawnDuration - p.crumbleTimer);
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.rotation);
+
+  tracePlanetPath(ctx, p, 0);
+  ctx.fillStyle = 'rgba(255, 190, 118, 0.08)';
+  ctx.fill();
+
+  ctx.strokeStyle = palette.crumbleRim;
+  ctx.globalAlpha = 0.55 + progress * 0.35;
+  ctx.lineWidth = 2.6;
+  ctx.setLineDash([8, 7]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  const ringR = clamp(planetMinRadius(p) * 0.54, 18, 30);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR + 3, 0, TWO_PI);
+  ctx.fillStyle = 'rgba(18, 12, 26, 0.6)';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, TWO_PI);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + progress * TWO_PI);
+  ctx.strokeStyle = palette.crumbleRim;
+  ctx.lineWidth = 3.8;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  ctx.font = '800 12px "Inter", "PingFang SC", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff6e5';
+  ctx.fillText(`${remaining.toFixed(1)}s`, 0, 0.5);
+  ctx.restore();
+}
+
+function renderGhostPhasePlanet(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  palette: BiomePalette,
+  time: number
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5 + p.seed);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.rotation);
+
+  tracePlanetPath(ctx, p, 0);
+  ctx.fillStyle = 'rgba(224, 86, 253, 0.05)';
+  ctx.fill();
+
+  ctx.strokeStyle = palette.phaseRim;
+  ctx.globalAlpha = 0.24 + pulse * 0.18;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([4, 7]);
+  ctx.lineDashOffset = -time * 16;
+  ctx.stroke();
+
+  tracePlanetPath(ctx, p, -8);
+  ctx.globalAlpha = 0.14;
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([3, 8]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Tiny center phase crystal diamond
+  ctx.globalAlpha = 0.32 + pulse * 0.2;
+  ctx.fillStyle = palette.phaseRim;
+  drawFourPointStar(ctx, 0, 0, 9, 3.2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function renderCrumbleOverlay(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  palette: BiomePalette
+): void {
+  const minR = planetMinRadius(p);
+  const progress =
+    p.crumbleState === 'shaking'
+      ? clamp(p.crumbleTimer / Math.max(0.01, p.crumbleDuration), 0, 1)
+      : 0;
+
+  const crackScale = p.crumbleState === 'shaking' ? 0.55 + progress * 0.42 : 0.45;
+  const crackLen = minR * crackScale;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (p.crumbleState === 'shaking') {
+    ctx.strokeStyle = `rgba(255, 190, 118, ${0.45 + progress * 0.55})`;
+    ctx.lineWidth = 3.5 + progress * 4;
+    drawFractureLines(ctx, crackLen, p.seed);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = p.crumbleState === 'shaking' ? '#fff3d6' : palette.crumbleRim;
+  ctx.globalAlpha = p.crumbleState === 'shaking' ? 0.95 : 0.72;
+  ctx.lineWidth = p.crumbleState === 'shaking' ? 2 + progress * 1.6 : 2;
+  drawFractureLines(ctx, crackLen, p.seed);
+  ctx.stroke();
+
+  const notchCount = 6;
+  ctx.strokeStyle = palette.crumbleRim;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 2;
+  for (let i = 0; i < notchCount; i++) {
+    const a = (i / notchCount) * TWO_PI + (p.seed % 10) * 0.2;
+    const rOut = minR * 0.92;
+    const rIn = minR * (0.76 - progress * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * rOut, Math.sin(a) * rOut);
+    ctx.lineTo(Math.cos(a + 0.08) * ((rOut + rIn) * 0.5), Math.sin(a + 0.08) * ((rOut + rIn) * 0.5));
+    ctx.lineTo(Math.cos(a - 0.04) * rIn, Math.sin(a - 0.04) * rIn);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  if (p.crumbleState === 'shaking') {
+    const arcR = clamp(minR * 0.52, 16, 28);
+    ctx.save();
+    ctx.rotate(-p.rotation);
+    ctx.beginPath();
+    ctx.arc(0, 0, arcR, 0, TWO_PI);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, arcR, -Math.PI / 2, -Math.PI / 2 + (1 - progress) * TWO_PI);
+    ctx.strokeStyle = progress > 0.65 ? '#ff5e7e' : palette.crumbleRim;
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function renderRotatingGearDetails(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  rim: string
+): void {
+  const minR = planetMinRadius(p);
+  const spinSign = p.spinSpeed >= 0 ? 1 : -1;
+
+  // Subtle geometric gear teeth notches along rim for circle planets
+  if (p.shape === 'circle') {
+    const teeth = clamp(Math.round(p.radius / 7.5), 8, 18);
+    ctx.save();
+    ctx.fillStyle = rim;
+    for (let i = 0; i < teeth; i++) {
+      const a = (i * TWO_PI) / teeth;
+      ctx.save();
+      ctx.rotate(a);
+      traceRoundedRect(ctx, p.radius - 2.5, -3, 6.2, 6, 1.4);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // Interior rotational spokes & directional spin arrows
+  ctx.save();
+  ctx.strokeStyle = rim;
+  ctx.globalAlpha = 0.26;
+  ctx.lineWidth = 2.4;
+  const spokeCount = 6;
+  for (let i = 0; i < spokeCount; i++) {
+    const a = (i * TWO_PI) / spokeCount;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (minR * 0.25), Math.sin(a) * (minR * 0.25));
+    ctx.lineTo(Math.cos(a) * (minR * 0.72), Math.sin(a) * (minR * 0.72));
+    ctx.stroke();
+  }
+
+  // Center axle hub
+  ctx.beginPath();
+  ctx.arc(0, 0, minR * 0.22, 0, TWO_PI);
+  ctx.stroke();
+
+  // Two crisp curved spin direction arrows so player instantly reads CW vs CCW
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 2;
+  const arrowR = minR * 0.48;
+  for (let i = 0; i < 2; i++) {
+    const startA = i * Math.PI + 0.35;
+    const endA = startA + spinSign * 0.85;
+    ctx.beginPath();
+    ctx.arc(0, 0, arrowR, startA, endA, spinSign < 0);
+    ctx.stroke();
+
+    // Arrowhead at endA
+    const tipX = Math.cos(endA) * arrowR;
+    const tipY = Math.sin(endA) * arrowR;
+    const headAngle = endA + (spinSign >= 0 ? Math.PI / 2 : -Math.PI / 2);
+    ctx.save();
+    ctx.translate(tipX, tipY);
+    ctx.rotate(headAngle);
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.moveTo(4.5, 0);
+    ctx.lineTo(-3, -3);
+    ctx.lineTo(-3, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function renderSingularityInterior(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  palette: BiomePalette,
+  time: number
+): void {
+  const minR = planetMinRadius(p);
+
+  // Deep event horizon core
+  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, minR * 0.92);
+  g.addColorStop(0, '#04010a');
+  g.addColorStop(0.55, palette.singularityFill);
+  g.addColorStop(1, 'rgba(199, 125, 255, 0.32)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, minR, 0, TWO_PI);
+  ctx.fill();
+
+  // Swirling inward gravity spiral arms
+  ctx.save();
+  ctx.rotate(-time * 1.9);
+  ctx.strokeStyle = palette.singularityRim;
+  ctx.lineCap = 'round';
+  const arms = 3;
+  for (let arm = 0; arm < arms; arm++) {
+    const baseAngle = (arm * TWO_PI) / arms;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let step = 0; step <= 22; step++) {
+      const t = step / 22;
+      const r = minR * (0.14 + t * 0.74);
+      const a = baseAngle + t * 2.5;
+      const sx = Math.cos(a) * r;
+      const sy = Math.sin(a) * r;
+      if (step === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+  }
+
+  // Pulsing contracting inner gravity rings
+  for (let i = 0; i < 2; i++) {
+    const frac = 1 - ((time * 0.65 + i * 0.5) % 1);
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(4, minR * 0.84 * frac), 0, TWO_PI);
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = (1 - frac) * 0.4;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderMoltenEffects(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  time: number
+): void {
+  const minR = planetMinRadius(p);
+
+  if (p.moltenState === 'warning') {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 16 + p.seed);
+    tracePlanetPath(ctx, p, 5 + pulse * 6);
+    ctx.strokeStyle = '#ff6348';
+    ctx.globalAlpha = 0.45 + pulse * 0.5;
+    ctx.lineWidth = 3 + pulse * 1.8;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  } else if (p.moltenState === 'hot') {
+    const flicker = 0.5 + 0.5 * Math.sin(time * 24 + p.seed);
+    // Blazing lava outer glow halo
+    tracePlanetPath(ctx, p, 7 + flicker * 3);
+    ctx.strokeStyle = '#ff4757';
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 7;
+    ctx.stroke();
+
+    tracePlanetPath(ctx, p, 2);
+    ctx.strokeStyle = '#ffd166';
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Animated rising ember flickers around perimeter
+    const emberCount = 10;
+    for (let i = 0; i < emberCount; i++) {
+      const a = (i * TWO_PI) / emberCount + time * 0.5 + p.seed;
+      const rise = ((time * 1.8 + i * 0.37) % 1);
+      const r = minR + 3 + rise * 14;
+      const ex = Math.cos(a) * r;
+      const ey = Math.sin(a) * r;
+      const sz = (1 - rise) * 3.8;
+      ctx.fillStyle = rise < 0.45 ? '#fff3b0' : '#ff6348';
+      ctx.globalAlpha = (1 - rise) * 0.9;
+      ctx.beginPath();
+      ctx.arc(ex, ey, Math.max(0.8, sz), 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function renderStartPlanetMarker(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  palette: BiomePalette,
+  time: number
+): void {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.strokeStyle = palette.planetRim;
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.min(20, planetMinRadius(p) * 0.4), 0, TWO_PI);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.min(10, planetMinRadius(p) * 0.2), 0, TWO_PI);
+  ctx.stroke();
+  ctx.restore();
+
+  const pt = pointOnPlanetAtAngle(p, -Math.PI / 2 - 0.32, 0);
+  const wave = Math.sin(time * 5.2) * 2.2;
+  ctx.save();
+  ctx.translate(pt.x, pt.y);
+  ctx.rotate(normalAngle(pt.nx, pt.ny));
+
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 1);
+  ctx.lineTo(0, -18);
+  ctx.stroke();
+
+  ctx.fillStyle = palette.planetRim;
+  ctx.beginPath();
+  ctx.moveTo(0, -18);
+  ctx.lineTo(13, -14 + wave * 0.4);
+  ctx.lineTo(0, -9);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = palette.accent;
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.5, 0, TWO_PI);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function renderPlanets(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  palette: BiomePalette
+): void {
+  const time = level.timeElapsed;
+
+  for (const p of level.planets) {
+    if (p.kind === 'crumble' && p.crumbleState === 'collapsed') {
+      renderCollapsedPlanet(ctx, p, palette);
+      continue;
+    }
+    if (p.kind === 'phase' && p.phaseState === 'ghost') {
+      renderGhostPhasePlanet(ctx, p, palette, time);
+      continue;
+    }
+
+    const { fill, rim } = getPlanetColors(p, palette);
+    const minR = planetMinRadius(p);
+    const isIceLook = p.kind === 'ice' || p.frozenOverlayTimer > 0;
+
+    let jitterX = 0;
+    let jitterY = 0;
+    if (p.kind === 'crumble' && p.crumbleState === 'shaking') {
+      const prog = clamp(p.crumbleTimer / Math.max(0.01, p.crumbleDuration), 0, 1);
+      const amp = 1.6 + prog * 4.4;
+      jitterX = Math.sin(time * 62 + p.seed) * amp;
+      jitterY = Math.cos(time * 74 + p.seed * 1.7) * amp;
+    }
+
+    const phaseAlpha =
+      p.kind === 'phase' && p.phaseState === 'fading'
+        ? 0.38 + 0.42 * (0.5 + 0.5 * Math.sin(time * 24 + p.seed))
+        : 1;
+
+    ctx.save();
+    ctx.translate(p.x + jitterX, p.y + jitterY);
+    ctx.rotate(p.rotation);
+    ctx.globalAlpha = phaseAlpha;
+
+    // Outer special effects behind planet body
+    if (p.kind === 'bounce') {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + p.seed);
+      tracePlanetPath(ctx, p, 6 + pulse * 5);
+      ctx.strokeStyle = palette.bounceRim;
+      ctx.globalAlpha = (0.32 + pulse * 0.28) * phaseAlpha;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.globalAlpha = phaseAlpha;
+    } else if (p.kind === 'molten') {
+      renderMoltenEffects(ctx, p, time);
+    }
+
+    // Soft drop shadow
+    ctx.save();
+    ctx.translate(3, 5);
+    tracePlanetPath(ctx, p, 0);
+    ctx.fillStyle = 'rgba(10, 6, 20, 0.26)';
+    ctx.fill();
+    ctx.restore();
+
+    // Rotating gear teeth (drawn slightly protruding under/with main silhouette)
+    if (p.kind === 'rotating') {
+      renderRotatingGearDetails(ctx, p, rim);
+    }
+
+    // Iconic dark geometric silhouette fill
+    tracePlanetPath(ctx, p, 0);
+    ctx.fillStyle = fill;
+    ctx.fill();
+
+    // Clipped interior surface styling
+    ctx.save();
+    tracePlanetPath(ctx, p, -3);
+    ctx.clip();
+
+    if (isIceLook) {
+      const span = Math.max(p.radius, p.halfW, p.halfH) * 2.2;
+      ctx.fillStyle = 'rgba(168, 249, 255, 0.18)';
+      ctx.rotate(-0.52);
+      ctx.fillRect(-span, -minR * 0.65, span * 2, minR * 0.28);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.fillRect(-span, -minR * 0.12, span * 2, minR * 0.14);
+      ctx.fillStyle = 'rgba(116, 242, 255, 0.12)';
+      ctx.fillRect(-span, minR * 0.28, span * 2, minR * 0.22);
+    } else if (p.kind === 'bounce') {
+      ctx.strokeStyle = palette.bounceRim;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 3;
+      tracePlanetPath(ctx, p, -10);
+      ctx.stroke();
+      ctx.globalAlpha = 0.3;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(8, minR * 0.3), 0, TWO_PI);
+      ctx.stroke();
+    } else if (p.kind === 'molten') {
+      // Glowing magma ember veins
+      const veinAlpha =
+        p.moltenState === 'hot' ? 0.92 : p.moltenState === 'warning' ? 0.68 : 0.28;
+      ctx.strokeStyle = p.moltenState === 'hot' ? '#ffd166' : '#ff6348';
+      ctx.globalAlpha = veinAlpha;
+      ctx.lineWidth = p.moltenState === 'hot' ? 3.4 : 2.2;
+      ctx.lineCap = 'round';
+      drawFractureLines(ctx, minR * 0.85, p.seed + 7);
+      ctx.stroke();
+    } else if (p.kind === 'phase') {
+      // Faceted crystalline grid
+      ctx.strokeStyle = palette.phaseRim;
+      ctx.globalAlpha = 0.24;
+      ctx.lineWidth = 1.6;
+      drawRegularPolygon(ctx, 0, 0, minR * 0.62, 6, time * 0.2);
+      ctx.stroke();
+      drawRegularPolygon(ctx, 0, 0, minR * 0.32, 6, -time * 0.3);
+      ctx.stroke();
+    } else if (p.kind === 'singularity') {
+      renderSingularityInterior(ctx, p, palette, time);
+    } else if (p.kind === 'rotating') {
+      renderRotatingGearDetails(ctx, p, rim);
+    } else {
+      // Classic TNTBF subtle flat craters
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+      const dot1x = Math.cos(p.seed * 1.1) * minR * 0.34;
+      const dot1y = Math.sin(p.seed * 1.1) * minR * 0.34;
+      ctx.beginPath();
+      ctx.arc(dot1x, dot1y, minR * 0.18, 0, TWO_PI);
+      ctx.fill();
+
+      const dot2x = Math.cos(p.seed * 2.3 + 2.1) * minR * 0.42;
+      const dot2y = Math.sin(p.seed * 2.3 + 2.1) * minR * 0.42;
+      ctx.beginPath();
+      ctx.arc(dot2x, dot2y, minR * 0.11, 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Bold crisp colored rim
+    tracePlanetPath(ctx, p, -1.5);
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = p.kind === 'bounce' || (p.kind === 'molten' && p.moltenState === 'hot') ? 5.5 : 4.5;
+    if (p.kind === 'phase' && p.phaseState === 'fading') {
+      ctx.setLineDash([10, 6]);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Secondary crisp rim accents
+    if (isIceLook) {
+      tracePlanetPath(ctx, p, -5);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else if (p.kind === 'bounce') {
+      tracePlanetPath(ctx, p, -7);
+      ctx.strokeStyle = '#d8ffe7';
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 8]);
+      ctx.lineDashOffset = -time * 22;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = phaseAlpha;
+    } else if (p.kind === 'singularity') {
+      tracePlanetPath(ctx, p, -5);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+
+    // Crumble fracture & countdown overlay
+    if (p.kind === 'crumble') {
+      renderCrumbleOverlay(ctx, p, palette);
+    }
+
+    // Respawn recovery flash
+    if (p.respawnFlash > 0) {
+      const f = clamp(p.respawnFlash, 0, 1);
+      tracePlanetPath(ctx, p, 0);
+      ctx.fillStyle = `rgba(255, 245, 210, ${f * 0.45})`;
+      ctx.fill();
+
+      tracePlanetPath(ctx, p, (1 - f) * 34);
+      ctx.strokeStyle = palette.crumbleRim;
+      ctx.globalAlpha = f;
+      ctx.lineWidth = 4 * f + 1;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+
+    if (p.kind === 'start') {
+      renderStartPlanetMarker(ctx, p, palette, time);
+    }
+  }
+}
+
+// ============================================================================
+// 4. SPIKES
+// ============================================================================
+
+function renderSpikeCluster(
+  ctx: CanvasRenderingContext2D,
+  host: Planet,
+  s: SpikeHazard,
+  palette: BiomePalette
+): void {
+  const denom = Math.max(1, s.count - 1);
+  for (let i = 0; i < s.count; i++) {
+    const offset = (i - (s.count - 1) / 2) * (s.widthAngle / denom);
+    const pt = pointOnPlanetAtAngle(host, s.angle + offset, 0);
+
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(normalAngle(pt.nx, pt.ny));
+
+    ctx.beginPath();
+    ctx.moveTo(-4.8, 1.2);
+    ctx.lineTo(0, -12.8);
+    ctx.lineTo(4.8, 1.2);
+    ctx.closePath();
+
+    ctx.fillStyle = s.destructible ? '#ffd166' : palette.spikeFill;
+    ctx.fill();
+
+    ctx.strokeStyle = palette.planetFill;
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -11.9);
+    ctx.lineTo(3.8, 0.9);
+    ctx.lineTo(0, 0.9);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
+
+export function renderSpikes(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  planetMap: Map<number, Planet>,
+  palette: BiomePalette
+): void {
+  for (const s of level.spikes) {
+    if (s.dead) continue;
+    const host = planetMap.get(s.planetId);
+    if (!host || !isPlanetSolid(host)) continue;
+    renderSpikeCluster(ctx, host, s, palette);
+  }
+}
+
+// ============================================================================
+// 5. PICKUPS (Diamond, MP Orb, Heart, 4 Distinct Seasonings)
+// ============================================================================
+
+function renderSeasoningPickup(
+  ctx: CanvasRenderingContext2D,
+  kind: SeasoningKind,
+  time: number,
+  bobPhase: number
+): void {
+  const def = SEASONINGS[kind];
+  const pulse = 1 + 0.12 * Math.sin(time * 5.2 + bobPhase);
+
+  // Outer glowing aura
+  ctx.beginPath();
+  ctx.arc(0, 0, 15 * pulse, 0, TWO_PI);
+  ctx.fillStyle = def.color;
+  ctx.globalAlpha = 0.24;
+  ctx.fill();
+
+  // Crisp rotating accent ring
+  ctx.save();
+  ctx.rotate(time * 2.2 + bobPhase);
+  ctx.beginPath();
+  ctx.arc(0, 0, 12.2, 0, TWO_PI);
+  ctx.strokeStyle = def.color;
+  ctx.globalAlpha = 0.72;
+  ctx.lineWidth = 1.7;
+  ctx.setLineDash([5, 5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  ctx.globalAlpha = 1;
+
+  // Distinct geometric silhouette per Seasoning
+  if (kind === 'spicy') {
+    // 🔥 Fiery teardrop crystal
+    ctx.beginPath();
+    ctx.moveTo(0, -11.5);
+    ctx.bezierCurveTo(8, -4, 9.5, 5.5, 0, 10.5);
+    ctx.bezierCurveTo(-9.5, 5.5, -8, -4, 0, -11.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ff6348';
+    ctx.fill();
+    ctx.strokeStyle = '#fff5e6';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -5);
+    ctx.bezierCurveTo(4, -1, 4.5, 4, 0, 6.8);
+    ctx.bezierCurveTo(-4.5, 4, -4, -1, 0, -5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+  } else if (kind === 'volt_pop') {
+    // ⚡ Electric gold lightning bolt inside dark medallion
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, TWO_PI);
+    ctx.fillStyle = '#1f1633';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(1.5, -8);
+    ctx.lineTo(-4.5, 0.5);
+    ctx.lineTo(0.5, 0.5);
+    ctx.lineTo(-2, 8);
+    ctx.lineTo(5, -1);
+    ctx.lineTo(0, -1);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  } else if (kind === 'frost_mint') {
+    // ❄️ Hexagonal frost crystal
+    drawRegularPolygon(ctx, 0, 0, 10, 6, Math.PI / 6);
+    ctx.fillStyle = '#14334d';
+    ctx.fill();
+    ctx.strokeStyle = '#74f2ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#e8fcff';
+    ctx.lineWidth = 1.5;
+    drawSnowflakeGlyph(ctx, 6.8);
+  } else {
+    // ✨ Radiant golden 4-point star
+    drawFourPointStar(ctx, 0, 0, 12.2 * pulse, 4.4 * pulse);
+    ctx.fillStyle = '#ffeaa7';
+    ctx.fill();
+    ctx.strokeStyle = '#ff9f43';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    drawFourPointStar(ctx, 0, 0, 6.2, 2.2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
+}
+
+function renderPickup(
+  ctx: CanvasRenderingContext2D,
+  pk: Pickup,
+  palette: BiomePalette,
+  time: number
+): void {
+  ctx.save();
+  ctx.translate(pk.x, pk.y);
+
+  if (pk.kind === 'diamond') {
+    const spin = Math.sin(time * 3.8 + pk.bobPhase);
+    const scaleX = 0.65 + 0.35 * Math.abs(spin);
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 12.5, 0, TWO_PI);
+    ctx.fillStyle = palette.diamondColor;
+    ctx.globalAlpha = 0.2;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.save();
+    ctx.scale(scaleX, 1);
+
+    ctx.beginPath();
+    ctx.moveTo(0, -10.5);
+    ctx.lineTo(8.2, 0);
+    ctx.lineTo(0, 10.5);
+    ctx.lineTo(-8.2, 0);
+    ctx.closePath();
+    ctx.fillStyle = palette.diamondColor;
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Facet specular highlight
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(-4.8, 0);
+    ctx.lineTo(0, 2);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.fill();
+
+    ctx.restore();
+  } else if (pk.kind === 'mp_orb') {
+    const pulse = 1 + 0.14 * Math.sin(time * 6 + pk.bobPhase);
+    // Cyan-blue mana aura
+    ctx.beginPath();
+    ctx.arc(0, 0, 12 * pulse, 0, TWO_PI);
+    ctx.fillStyle = palette.mpOrbColor;
+    ctx.globalAlpha = 0.28;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Orbiting mini mana ring
+    ctx.save();
+    ctx.rotate(time * 3.4 + pk.bobPhase);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 10.5, 5.2, 0.4, 0, TWO_PI);
+    ctx.strokeStyle = '#a8f9ff';
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+
+    // Glowing orb body
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.8 * pulse, 0, TWO_PI);
+    ctx.fillStyle = palette.mpOrbColor;
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Crisp star glint inside
+    ctx.fillStyle = '#ffffff';
+    drawFourPointStar(ctx, 0, 0, 4.2, 1.4);
+    ctx.fill();
+  } else if (pk.kind === 'heart') {
+    const pulse = 1 + 0.13 * Math.sin(time * 5.8 + pk.bobPhase);
+    ctx.scale(pulse, pulse);
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 13, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(255, 77, 109, 0.24)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, 8.5);
+    ctx.bezierCurveTo(-11, 1.5, -11, -8.5, -4.5, -8.5);
+    ctx.bezierCurveTo(-1.2, -8.5, 0, -5.8, 0, -4.4);
+    ctx.bezierCurveTo(0, -5.8, 1.2, -8.5, 4.5, -8.5);
+    ctx.bezierCurveTo(11, -8.5, 11, 1.5, 0, 8.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ff4d6d';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Glossy highlight dot
+    ctx.beginPath();
+    ctx.arc(-4.2, -4.2, 2.0, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fill();
+  } else if (pk.kind === 'seasoning') {
+    renderSeasoningPickup(ctx, pk.seasoningKind ?? 'star_gold', time, pk.bobPhase);
+  }
+
+  ctx.restore();
+}
+
+export function renderPickups(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  palette: BiomePalette
+): void {
+  const time = level.timeElapsed;
+  for (const pk of level.pickups) {
+    if (pk.collected) continue;
+    renderPickup(ctx, pk, palette, time);
+  }
+}
+
+// ============================================================================
+// 6. DROPPED WEAPONS (Rarity Light Pillar + Bobbing Silhouette + Floating Pill)
+// ============================================================================
+
+function drawWeaponCategoryGlyph(
+  ctx: CanvasRenderingContext2D,
+  category: WeaponCategory,
+  color: string
+): void {
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (category === 'melee') {
+    // Sleek angled energy blade
+    ctx.beginPath();
+    ctx.moveTo(-7, 7);
+    ctx.lineTo(8, -8);
+    ctx.lineTo(3, -1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-7, 7);
+    ctx.lineTo(8, -8);
+    ctx.moveTo(-6, 2);
+    ctx.lineTo(-2, 6);
+    ctx.stroke();
+  } else if (category === 'rapid') {
+    // Twin pulse barrel rifle
+    traceRoundedRect(ctx, -8, -3.5, 14, 5.5, 2);
+    ctx.fill();
+    ctx.fillRect(-5, 2, 4, 4.5);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(5, -2.2, 4.5, 2.8);
+  } else if (category === 'blast') {
+    // Heavy cannon / rocket pod
+    traceRoundedRect(ctx, -8, -4.5, 13, 9, 2.5);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(5, -5.5);
+    ctx.lineTo(9.5, 0);
+    ctx.lineTo(5, 5.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  } else if (category === 'laser') {
+    // Prism beam emitter
+    drawRegularPolygon(ctx, -3, 0, 5.5, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(2, 0);
+    ctx.lineTo(9.5, 0);
+    ctx.stroke();
+  } else {
+    // Gravity ringed orb
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.5, 0, TWO_PI);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 9.5, 4, -0.45, 0, TWO_PI);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+}
+
+function renderDroppedWeapon(
+  ctx: CanvasRenderingContext2D,
+  dw: DroppedWeapon,
+  isNearby: boolean,
+  time: number
+): void {
+  const def = WEAPONS[dw.weapon.weaponId];
+  const rarity = RARITY_META[dw.weapon.rarity];
+  const bob = Math.sin(time * 4.2 + dw.bobPhase) * 4.5;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 6 + dw.bobPhase);
+
+  ctx.save();
+  ctx.translate(dw.x, dw.y);
+
+  // 1. Vertical rarity-colored light pillar!
+  const pillarH = isNearby ? 104 : 84;
+  const pillarW = isNearby ? 26 : 19;
+  const pillarGrad = ctx.createLinearGradient(0, 10, 0, -pillarH);
+  pillarGrad.addColorStop(0, rarity.color);
+  pillarGrad.addColorStop(0.55, `${rarity.color}44`);
+  pillarGrad.addColorStop(1, `${rarity.color}00`);
+
+  ctx.save();
+  ctx.globalAlpha = isNearby ? 0.42 + pulse * 0.14 : 0.28 + pulse * 0.1;
+  ctx.fillStyle = pillarGrad;
+  ctx.fillRect(-pillarW * 0.5, -pillarH, pillarW, pillarH + 8);
+
+  // Thin crisp bright center light shaft
+  ctx.globalAlpha = isNearby ? 0.72 : 0.46;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-1.4, -pillarH * 0.82, 2.8, pillarH * 0.82 + 4);
+  ctx.restore();
+
+  // Base pedestal halo ring
+  ctx.beginPath();
+  ctx.ellipse(0, 8, 15 + pulse * 2.5, 5.2, 0, 0, TWO_PI);
+  ctx.strokeStyle = rarity.color;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // 2. Bobbing geometric weapon badge medallion
+  ctx.save();
+  ctx.translate(0, -10 + bob);
+
+  // Outer rarity glow
+  ctx.beginPath();
+  ctx.arc(0, 0, 17 + pulse * 2, 0, TWO_PI);
+  ctx.fillStyle = rarity.color;
+  ctx.globalAlpha = 0.22;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Crisp hexagon weapon badge
+  drawRegularPolygon(ctx, 0, 0, 15, 6, Math.PI / 6);
+  ctx.fillStyle = '#150e24';
+  ctx.fill();
+  ctx.strokeStyle = rarity.color;
+  ctx.lineWidth = isNearby ? 2.8 : 2.2;
+  ctx.stroke();
+
+  drawWeaponCategoryGlyph(ctx, def.category, def.color);
+
+  // Installed Star Core Mod indicator dots along bottom of medallion
+  if (dw.weapon.mods.length > 0) {
+    for (let i = 0; i < dw.weapon.mods.length; i++) {
+      const ox = (i - (dw.weapon.mods.length - 1) * 0.5) * 6;
+      ctx.beginPath();
+      ctx.arc(ox, 12.5, 2.4, 0, TWO_PI);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
+      ctx.strokeStyle = '#120b1d';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // 3. Crisp floating name + rarity pill
+  const labelY = -36 + bob * 0.6;
+  const tagText = `[${rarity.label}] ${def.name}`;
+  ctx.font = '800 11.5px "Inter", "PingFang SC", system-ui, sans-serif';
+  const tw = ctx.measureText(tagText).width;
+  const pw = tw + 16;
+  const ph = 20;
+
+  traceRoundedRect(ctx, -pw * 0.5, labelY - ph * 0.5, pw, ph, 10);
+  ctx.fillStyle = isNearby ? 'rgba(18, 12, 30, 0.94)' : 'rgba(18, 12, 30, 0.8)';
+  ctx.fill();
+  ctx.strokeStyle = rarity.color;
+  ctx.lineWidth = isNearby ? 2 : 1.4;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = rarity.color;
+  ctx.fillText(tagText, 0, labelY + 0.5);
+
+  if (isNearby) {
+    const hintText = '按 E 拾取';
+    ctx.font = '900 10.5px "Inter", "PingFang SC", system-ui, sans-serif';
+    const hw = ctx.measureText(hintText).width + 14;
+    traceRoundedRect(ctx, -hw * 0.5, labelY - 26, hw, 17, 8.5);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.fillStyle = '#1a1026';
+    ctx.fillText(hintText, 0, labelY - 17);
+  }
+
+  ctx.restore();
+}
+
+export function renderDroppedWeapons(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState
+): void {
+  const time = level.timeElapsed;
+  const nearbyId = level.nearbyWeapon?.id ?? -1;
+  for (const dw of level.droppedWeapons) {
+    renderDroppedWeapon(ctx, dw, dw.id === nearbyId, time);
+  }
+}
