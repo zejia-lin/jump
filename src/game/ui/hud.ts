@@ -1,6 +1,7 @@
 import {
   evaluateFeedingAlchemy,
   getBiomePalette,
+  getSeasoningRecipeHint,
   getSectorDifficulty,
   SEASONINGS,
 } from '../data/biomes';
@@ -623,14 +624,24 @@ function renderTopLeftHud(
   ctx.textAlign = 'center';
   ctx.fillText(nodeMeta.label, x + panelW - nodeTagW / 2 - 12, tagY + 9);
 
-  // Carried Seasonings Strip (below main vitals panel)
+  // Compact Seasoning Alchemy Strip (always visible right below biome/diamonds row)
   let nextY = y + panelH + 8;
+  const hintText = getSeasoningRecipeHint(level.seasonings);
   if (hasSeasonings) {
     const grouped = summarizeSeasonings(level.seasonings);
     const preview = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
     const hasRecipe = preview.recipes.length > 0;
-    const stripH = hasRecipe ? 44 : 28;
+    const pulse = hasRecipe ? 0.5 + 0.5 * Math.sin(nowSec * 5.2) : 0;
 
+    ctx.font = `700 10.5px ${FONT_SANS}`;
+    const hintLines = wrapText(ctx, hintText, panelW - 20).slice(0, 2);
+    const stripH = 29 + Math.max(1, hintLines.length) * 14 + 5;
+
+    ctx.save();
+    if (hasRecipe) {
+      ctx.shadowColor = `rgba(255, 209, 102, ${0.3 + pulse * 0.25})`;
+      ctx.shadowBlur = 12;
+    }
     drawPanel(
       ctx,
       x,
@@ -638,28 +649,46 @@ function renderTopLeftHud(
       panelW,
       stripH,
       10,
-      'rgba(18, 10, 32, 0.8)',
-      hasRecipe ? '#ffd166' : 'rgba(255, 255, 255, 0.2)',
-      hasRecipe ? 1.6 : 1.2,
+      hasRecipe ? 'rgba(30, 18, 44, 0.9)' : 'rgba(18, 10, 32, 0.84)',
+      hasRecipe ? '#ffd166' : 'rgba(255, 230, 160, 0.42)',
+      hasRecipe ? 1.8 : 1.3,
       false
     );
+    ctx.restore();
+
+    if (hasRecipe) {
+      ctx.save();
+      roundRectPath(ctx, x + 2, nextY + 2, panelW - 4, stripH - 4, 8);
+      ctx.fillStyle = `rgba(255, 209, 102, ${0.06 + pulse * 0.05})`;
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.font = `800 11px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffeaa7';
+    ctx.fillStyle = hasRecipe ? '#ffd166' : '#ffeaa7';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('调味', x + 10, nextY + 14);
+    ctx.fillText('调味', x + 10, nextY + 14.5);
 
-    let cx = x + 44;
+    let cx = x + 42;
     for (const entry of grouped) {
       const def = SEASONINGS[entry.kind];
       const txt = entry.count > 1 ? `${def.icon}×${entry.count}` : def.icon;
       ctx.font = `800 12px ${FONT_SANS}`;
       const pillW = Math.max(28, ctx.measureText(txt).width + 12);
-      drawPill(ctx, cx, nextY + 4, pillW, 20, 'rgba(255, 255, 255, 0.1)', def.color, 1.1);
+      drawPill(
+        ctx,
+        cx,
+        nextY + 4.5,
+        pillW,
+        20,
+        entry.count > 1 ? `${def.color}28` : 'rgba(255, 255, 255, 0.1)',
+        def.color,
+        entry.count > 1 ? 1.4 : 1.1
+      );
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.fillText(txt, cx + pillW / 2, nextY + 14.5);
+      ctx.fillText(txt, cx + pillW / 2, nextY + 15);
       cx += pillW + 5;
     }
 
@@ -675,7 +704,7 @@ function renderTopLeftHud(
     drawPill(
       ctx,
       x + panelW - 44,
-      nextY + 4,
+      nextY + 4.5,
       34,
       20,
       'rgba(255, 255, 255, 0.12)',
@@ -685,17 +714,42 @@ function renderTopLeftHud(
     ctx.font = `900 11px ${FONT_DISPLAY}`;
     ctx.fillStyle = gradeColor;
     ctx.textAlign = 'center';
-    ctx.fillText(`${preview.grade}级`, x + panelW - 27, nextY + 14.5);
+    ctx.fillText(`${preview.grade}级`, x + panelW - 27, nextY + 15);
 
-    if (hasRecipe) {
-      const names = preview.recipes.map((r) => `${r.icon}${r.name}`).join(' · ');
-      ctx.font = `700 10px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffd166';
-      ctx.textAlign = 'left';
-      ctx.fillText(`食谱就绪: ${names}`, x + 10, nextY + 34, panelW - 20);
+    // Live Recipe Hint / Synergy Guide right below carried seasoning icons
+    ctx.font = hasRecipe ? `800 10.5px ${FONT_SANS}` : `700 10px ${FONT_SANS}`;
+    ctx.fillStyle = hasRecipe ? '#ffd166' : '#fff4cc';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (let li = 0; li < hintLines.length; li++) {
+      ctx.fillText(hintLines[li], x + 10, nextY + 29 + li * 14, panelW - 20);
     }
 
     nextY += stripH + 6;
+  } else {
+    const emptyH = 24;
+    drawPanel(
+      ctx,
+      x,
+      nextY,
+      panelW,
+      emptyH,
+      9,
+      'rgba(16, 10, 30, 0.72)',
+      'rgba(255, 255, 255, 0.16)',
+      1.1,
+      false
+    );
+    ctx.font = `800 10px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffeaa7';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🌶 调味', x + 9, nextY + emptyH / 2 + 0.5);
+
+    ctx.font = `700 10px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(255, 244, 204, 0.82)';
+    ctx.fillText(hintText, x + 52, nextY + emptyH / 2 + 0.5, panelW - 60);
+    nextY += emptyH + 6;
   }
 
   // Relic Icon Strip
@@ -1201,6 +1255,7 @@ function renderStarClusterMinimap(
   const isSpecialPlanet = (p: Planet): boolean =>
     p.kind === 'start' ||
     p.kind === 'bounce' ||
+    p.kind === 'conveyor' ||
     p.kind === 'orbiting' ||
     p.orbitParentId !== null ||
     p.kind === 'crumble' ||
@@ -1297,6 +1352,8 @@ function renderStarClusterMinimap(
       );
     } else if (p.kind === 'bounce') {
       drawMinimapPlanetShape(ctx, p, px, py, scale, '#38ef7d', '#d3ffe4', 1.1);
+    } else if (p.kind === 'conveyor') {
+      drawMinimapPlanetShape(ctx, p, px, py, scale, '#1c2a4a', '#00f5d4', 1.2);
     } else if (p.kind === 'crumble') {
       if (p.crumbleState === 'collapsed') {
         drawMinimapPlanetShape(
@@ -1326,6 +1383,66 @@ function renderStarClusterMinimap(
       // Orbiting moon: bright cyan-white dot
       drawMinimapPlanetShape(ctx, p, px, py, scale, '#b8f7ff', '#ffffff', 1.1);
     }
+  }
+
+  // 2.5 Faint Paired Wormhole Portals (cyan rings) & Directional Boost Rings on Star Radar
+  if (level.portals && level.portals.length > 0) {
+    ctx.save();
+    const pairMap = new Map<number, { x: number; y: number; color: string }[]>();
+    for (const portal of level.portals) {
+      const mx = toX(portal.x);
+      const my = toY(portal.y);
+      const list = pairMap.get(portal.pairId);
+      if (list) list.push({ x: mx, y: my, color: portal.color });
+      else pairMap.set(portal.pairId, [{ x: mx, y: my, color: portal.color }]);
+    }
+    ctx.setLineDash([2, 3]);
+    ctx.lineWidth = 0.85;
+    for (const [, pair] of pairMap) {
+      if (pair.length >= 2) {
+        ctx.strokeStyle = pair[0].color || '#00f5d4';
+        ctx.globalAlpha = 0.28;
+        ctx.beginPath();
+        ctx.moveTo(pair[0].x, pair[0].y);
+        ctx.lineTo(pair[1].x, pair[1].y);
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
+    for (const portal of level.portals) {
+      const mx = toX(portal.x);
+      const my = toY(portal.y);
+      ctx.beginPath();
+      ctx.arc(mx, my, 2.7, 0, Math.PI * 2);
+      ctx.strokeStyle = portal.color || '#00f5d4';
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  if (level.boostRings && level.boostRings.length > 0) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const ring of level.boostRings) {
+      const rx = toX(ring.x);
+      const ry = toY(ring.y);
+      ctx.save();
+      ctx.translate(rx, ry);
+      ctx.rotate(ring.angle);
+      ctx.strokeStyle = '#ffd166';
+      ctx.globalAlpha = 0.62;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(-2.2, -2.3);
+      ctx.lineTo(1.8, 0);
+      ctx.lineTo(-2.2, 2.3);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   // 3. Uncollected droppedWeapons: tiny golden sparkle dots

@@ -13,6 +13,7 @@ import {
 } from './combat';
 import {
   evaluateFeedingAlchemy,
+  getShopSeasoningSynergyHint,
   SEASONING_LIST,
   SEASONINGS,
 } from './data/biomes';
@@ -769,7 +770,7 @@ export class GameEngine {
       shieldRegenAccum: 0,
       mp: char.maxMp,
       maxMp: char.maxMp,
-      diamonds: 10,
+      diamonds: 8,
       totalKills: 0,
       vampireCounter: 0,
       stagesCleared: 0,
@@ -926,13 +927,14 @@ export class GameEngine {
       const sIdx = Math.floor(Math.random() * seasonPool.length);
       const kind = seasonPool.splice(sIdx, 1)[0];
       const def = SEASONINGS[kind];
+      const seasonPrice = kind === 'star_gold' ? 9 : 8;
       items.push({
         id: `shop_season_${kind}_${i}`,
         shelf: 'seasoning',
         name: def.name,
         desc: def.buffDesc,
-        subText: '带入下关并参与喂食食谱结算',
-        price: def.price,
+        subText: getShopSeasoningSynergyHint(run.carriedSeasonings, kind),
+        price: seasonPrice,
         color: def.color,
         icon: def.icon,
         tag: '调味料',
@@ -1290,7 +1292,7 @@ export class GameEngine {
     level.monster.feedReaction = alchemy.reaction;
 
     const clearBonus =
-      level.nodeKind === 'boss' ? 10 : level.nodeKind === 'elite' ? 6 : 3;
+      level.nodeKind === 'boss' ? 7 : level.nodeKind === 'elite' ? 4 : 2;
     let bonusDiamonds = alchemy.bonusDiamonds + clearBonus;
 
     // Apply recipe permanent & next-stage rewards
@@ -1301,6 +1303,14 @@ export class GameEngine {
     if (alchemy.grantBonusMp > 0) {
       run.maxMp += alchemy.grantBonusMp;
       run.mp = Math.min(run.maxMp, run.mp + alchemy.grantBonusMp);
+    }
+    if (alchemy.grantCooldownMult < 1) {
+      run.mods.cooldownMult *= alchemy.grantCooldownMult;
+      run.shield = run.maxShield;
+      run.mp = run.maxMp;
+    }
+    if (alchemy.grantHealHp > 0) {
+      run.hp = Math.min(run.maxHp, run.hp + alchemy.grantHealHp);
     }
     if (alchemy.grantNextStageHpCut) {
       run.nextStageEnemyHpCut = true;

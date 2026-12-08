@@ -1,4 +1,10 @@
-import { getBiomePalette, getSectorDifficulty, SEASONINGS } from '../data/biomes';
+import {
+  evaluateFeedingAlchemy,
+  getBiomePalette,
+  getSectorDifficulty,
+  getShopSeasoningSynergyHint,
+  SEASONINGS,
+} from '../data/biomes';
 import { CHARACTERS, getCharacter } from '../data/characters';
 import {
   getEffectiveMpCost,
@@ -1713,7 +1719,7 @@ function renderRewardScreen(
     ctx.fillStyle = 'rgba(255, 234, 167, 0.78)';
     ctx.textAlign = 'left';
     ctx.fillText(
-      '炼金提示：集齐 🔥+🔥 / ❄️+✨ / ⚡+🔥 或四种全齐喂食巨兽，可触发隐藏食谱大奖！',
+      '炼金提示：集齐 🔥+🔥 / ❄️+✨ / ⚡+🔥 / ⚡+❄️ / ✨+✨ 或四种全齐喂食巨兽，可触发隐藏食谱大奖！',
       headerX + 112,
       headerY + 80,
       headerW - 130
@@ -1884,6 +1890,19 @@ function drawShopItemCard(
     item.shelf === 'mod' && activeWeapon !== undefined && activeWeapon.mods.length >= 2;
   const buyable = !item.sold && canAfford && !modSlotsFull;
 
+  // Live seasoning recipe synergy check for seasoning rack cards
+  let seasoningHint: string | null = null;
+  let seasoningCompletesRecipe = false;
+  if (item.shelf === 'seasoning' && item.seasoningKind && !item.sold) {
+    seasoningHint = getShopSeasoningSynergyHint(run.carriedSeasonings, item.seasoningKind);
+    const beforeIds = evaluateFeedingAlchemy(run.carriedSeasonings, 1).recipes.map((r) => r.id);
+    const afterRecipes = evaluateFeedingAlchemy(
+      [...run.carriedSeasonings, item.seasoningKind],
+      1
+    ).recipes;
+    seasoningCompletesRecipe = afterRecipes.some((r) => !beforeIds.includes(r.id));
+  }
+
   drawPanel(
     ctx,
     x,
@@ -1895,14 +1914,18 @@ function drawShopItemCard(
       ? 'rgba(14, 10, 24, 0.5)'
       : active
         ? 'rgba(30, 18, 56, 0.96)'
-        : 'rgba(18, 11, 34, 0.88)',
+        : seasoningCompletesRecipe
+          ? 'rgba(34, 22, 46, 0.92)'
+          : 'rgba(18, 11, 34, 0.88)',
     item.sold
       ? 'rgba(255, 255, 255, 0.12)'
       : active
         ? '#ffffff'
-        : item.color,
-    active ? 2.5 : 1.5,
-    active && !item.sold
+        : seasoningCompletesRecipe
+          ? '#ffd166'
+          : item.color,
+    active ? 2.5 : seasoningCompletesRecipe ? 2.2 : 1.5,
+    (active || seasoningCompletesRecipe) && !item.sold
   );
 
   // Sold overlay badge
@@ -2077,7 +2100,7 @@ function drawShopItemCard(
   // Description
   ctx.font = `700 10.5px ${FONT_SANS}`;
   ctx.fillStyle = '#e5dff5';
-  const maxLines = item.shelf === 'weapon' ? 2 : 3;
+  const maxLines = item.shelf === 'weapon' || seasoningHint ? 2 : 3;
   drawWrappedText(ctx, item.desc, x + 10, bodyY, w - 20, 14, 'left', maxLines);
 
   // Subtext / warning footer inside card
@@ -2087,6 +2110,32 @@ function drawShopItemCard(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.fillText('当前武器芯片已满 (2/2)，请切武', x + 10, y + h - 7, w - 20);
+  } else if (seasoningHint) {
+    if (seasoningCompletesRecipe) {
+      const pillH = 20;
+      const pillY = y + h - pillH - 6;
+      drawPill(
+        ctx,
+        x + 8,
+        pillY,
+        w - 16,
+        pillH,
+        'rgba(255, 209, 102, 0.22)',
+        '#ffd166',
+        1.4
+      );
+      ctx.font = `900 10.5px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`★ ${seasoningHint}`, x + w / 2, pillY + pillH / 2 + 0.5, w - 26);
+    } else {
+      ctx.font = `700 10px ${FONT_SANS}`;
+      ctx.fillStyle = buyable ? '#ffeaa7' : 'rgba(255, 234, 167, 0.62)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(seasoningHint, x + 10, y + h - 7, w - 20);
+    }
   } else if (item.subText) {
     ctx.font = `700 10px ${FONT_SANS}`;
     ctx.fillStyle = buyable ? '#ffeaa7' : 'rgba(255, 255, 255, 0.5)';
