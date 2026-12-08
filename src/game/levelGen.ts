@@ -7,11 +7,13 @@ import {
   pointOnPlanetAtAngle,
 } from './math';
 import type {
+  BoostRing,
   BossId,
   DroppedWeapon,
   Enemy,
   EnemyKind,
   EnemyTier,
+  ExplosiveBarrel,
   LevelState,
   MapNodeKind,
   Monster,
@@ -23,6 +25,7 @@ import type {
   SeasoningKind,
   SpikeHazard,
   WeaponInstance,
+  WormholePortal,
 } from './types';
 
 interface BossConfig {
@@ -58,6 +61,9 @@ export function generateLevel(
 
   const planets: Planet[] = [];
   const spikes: SpikeHazard[] = [];
+  const portals: WormholePortal[] = [];
+  const boostRings: BoostRing[] = [];
+  const barrels: ExplosiveBarrel[] = [];
   const enemies: Enemy[] = [];
   const pickups: Pickup[] = [];
   const droppedWeapons: DroppedWeapon[] = [];
@@ -171,7 +177,8 @@ export function generateLevel(
       kind !== 'start' &&
       kind !== 'orbiting' &&
       kind !== 'singularity' &&
-      kind !== 'rotating';
+      kind !== 'rotating' &&
+      kind !== 'conveyor';
     const useBox = canBeBox && rng() < (clampedSector === 0 ? 0.36 : 0.28);
     const radius = Math.round((47 + rng() * 20) * sizeScale);
     const halfW = Math.round((44 + rng() * 22) * sizeScale);
@@ -230,8 +237,225 @@ export function generateLevel(
       phaseTimer: kind === 'phase' ? rng() * 2.2 : 0,
 
       frozenOverlayTimer: 0,
+      ...(kind === 'conveyor' ? { conveyorDir: (rng() < 0.5 ? 1 : -1) as 1 | -1 } : {}),
       seed: Math.floor(rng() * 10000),
     };
+  };
+
+  const isPointClearOfOtherPlanets = (
+    x: number,
+    y: number,
+    radius: number,
+    ignorePlanetId: number | null,
+    margin = 6
+  ): boolean => {
+    for (const q of planets) {
+      if (ignorePlanetId !== null && q.id === ignorePlanetId) continue;
+      if (q.orbitParentId !== null) {
+        const qp = planets.find((p) => p.id === q.orbitParentId);
+        if (!qp) continue;
+        const dParent = Math.hypot(x - qp.baseX, y - qp.baseY);
+        if (Math.abs(dParent - q.orbitRadius) < planetOuterRadius(q) + radius + margin) {
+          return false;
+        }
+      } else {
+        const d = Math.hypot(x - q.baseX, y - q.baseY);
+        const qOuter = planetOuterRadius(q) + Math.hypot(q.moveAmpX, q.moveAmpY);
+        if (d < qOuter + radius + margin) return false;
+      }
+    }
+    return true;
+  };
+
+  const pickPortalAngle = (p: Planet, forbiddenAngles: number[] = []): number => {
+    const portalRadius = 22;
+    const portalAlt = 28;
+    const existingOnPlanet = portals.filter((pt) => pt.planetId === p.id).map((pt) => pt.angle);
+    const allForbidden = [...forbiddenAngles, ...existingOnPlanet];
+
+    const isClear = (ang: number, requireSafe: boolean): boolean => {
+      if (requireSafe && !isAngleSafeFrom(p.id, ang, 0.55)) return false;
+      for (const fa of allForbidden) {
+        if (Math.abs(angleDiff(ang, fa)) < 0.75) return false;
+      }
+      const pt = pointOnPlanetAtAngle(p, ang, portalAlt);
+      return isPointClearOfOtherPlanets(pt.x, pt.y, portalRadius, p.id, 6);
+    };
+
+    for (let tries = 0; tries < 24; tries++) {
+      const ang = rng() * Math.PI * 2 - Math.PI;
+      if (isClear(ang, true)) return ang;
+    }
+    for (let tries = 0; tries < 24; tries++) {
+      const ang = rng() * Math.PI * 2 - Math.PI;
+      if (isClear(ang, false)) return ang;
+    }
+    // Fallback: deterministic sweep for any open angle
+    for (let step = 0; step < 24; step++) {
+      const ang = (step / 24) * Math.PI * 2 - Math.PI;
+      if (isClear(ang, false)) return ang;
+    }
+    return -Math.PI / 2;
+  };
+
+  const addPortalPair = (
+    pA: Planet,
+    pB: Planet,
+    pairId: number,
+    color: string,
+    forbiddenA: number[] = [],
+    forbiddenB: number[] = []
+  ): boolean => {
+    if (pA.id === pB.id) return false;
+    const angA = pickPortalAngle(pA, forbiddenA);
+    const angB = pickPortalAngle(pB, forbiddenB);
+    const ptA = pointOnPlanetAtAngle(pA, angA, 28);
+    const ptB = pointOnPlanetAtAngle(pB, angB, 28);
+    portals.push(
+      {
+        id: nextId++,
+        pairId,
+        x: ptA.x,
+        y: ptA.y,
+        radius: 22,
+        color,
+        planetId: pA.id,
+        angle: angA,
+        altitude: 28,
+      },
+      {
+        id: nextId++,
+        pairId,
+        x: ptB.x,
+        y: ptB.y,
+        radius: 22,
+        color,
+        planetId: pB.id,
+        angle: angB,
+        altitude: 28,
+      }
+    );
+    markSafe(pA.id, angA);
+    markSafe(pB.id, angB);
+    return true;
+  };
+
+  const isBoostRingClear = (x: number, y: number, ringRadius: number): boolean => {
+    if (!isPointClearOfOtherPlanets(x, y, ringRadius, null, 4)) return false;
+    for (const r of boostRings) {
+      if (Math.hypot(x - r.x, y - r.y) < r.radius + ringRadius + 24) return false;
+    }
+    for (const pt of portals) {
+      if (Math.hypot(x - pt.x, y - pt.y) < pt.radius + ringRadius + 10) return false;
+    }
+    return true;
+  };
+
+  const tryAddBoostRingBetween = (fromP: Planet, toP: Planet): boolean => {
+    const dx = toP.baseX - fromP.baseX;
+    const dy = toP.baseY - fromP.baseY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) return false;
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const rFrom = sweptRadiusForPlanet(fromP);
+    const rTo = sweptRadiusForPlanet(toP);
+    const gap = dist - rFrom - rTo;
+    const midDist = rFrom + gap * 0.5;
+    const baseRx = fromP.baseX + ux * midDist;
+    const baseRy = fromP.baseY + uy * midDist;
+    const px = -uy;
+    const py = ux;
+    const ringRadius = 24;
+
+    const offsets = [0, 18, -18, 34, -34];
+    for (const off of offsets) {
+      const cx = baseRx + px * off;
+      const cy = baseRy + py * off;
+      if (isBoostRingClear(cx, cy, ringRadius)) {
+        boostRings.push({
+          id: nextId++,
+          x: cx,
+          y: cy,
+          angle: Math.atan2(toP.baseY - cy, toP.baseX - cx),
+          radius: ringRadius,
+          boostSpeed: 560,
+          color: '#ffd166',
+          cooldown: 0,
+        });
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const tryAddBarrelOnPlanet = (p: Planet, forbiddenAngles: number[] = []): boolean => {
+    const barrelRadius = 13;
+    const barrelHp = Math.max(1, Math.round(20 * diff.enemyHpMult));
+    const surfaceEnemyAngles = enemies
+      .filter((e) => e.planetId === p.id)
+      .map((e) => e.angle);
+    const blockedAngles = [
+      ...forbiddenAngles,
+      ...portals.filter((pt) => pt.planetId === p.id).map((pt) => pt.angle),
+      ...spikes.filter((s) => s.planetId === p.id).map((s) => s.angle),
+      ...barrels.filter((b) => b.planetId === p.id).map((b) => b.angle),
+    ];
+
+    const isGoodAngle = (ang: number): boolean => {
+      for (const ba of blockedAngles) {
+        if (Math.abs(angleDiff(ang, ba)) < 0.58) return false;
+      }
+      for (const ea of surfaceEnemyAngles) {
+        if (Math.abs(angleDiff(ang, ea)) < 0.36) return false;
+      }
+      const pt = pointOnPlanetAtAngle(p, ang, barrelRadius - 1);
+      return isPointClearOfOtherPlanets(pt.x, pt.y, barrelRadius, p.id, 6);
+    };
+
+    let chosenAng: number | null = null;
+    for (let tries = 0; tries < 24; tries++) {
+      let cand: number;
+      if (tries < 12 && surfaceEnemyAngles.length > 0) {
+        const ref = surfaceEnemyAngles[tries % surfaceEnemyAngles.length];
+        const side = rng() < 0.5 ? 1 : -1;
+        cand = ref + side * (0.45 + rng() * 0.65);
+      } else {
+        cand = rng() * Math.PI * 2 - Math.PI;
+      }
+      if (isGoodAngle(cand)) {
+        chosenAng = cand;
+        break;
+      }
+    }
+
+    if (chosenAng === null) {
+      for (let step = 0; step < 24; step++) {
+        const cand = (step / 24) * Math.PI * 2 - Math.PI;
+        if (isGoodAngle(cand)) {
+          chosenAng = cand;
+          break;
+        }
+      }
+    }
+
+    if (chosenAng === null) return false;
+    const pt = pointOnPlanetAtAngle(p, chosenAng, barrelRadius - 1);
+    barrels.push({
+      id: nextId++,
+      planetId: p.id,
+      angle: chosenAng,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      radius: barrelRadius,
+      hp: barrelHp,
+      maxHp: barrelHp,
+      hitFlash: 0,
+      dead: false,
+    });
+    return true;
   };
 
   const makeOrbitingMoon = (
@@ -308,7 +532,7 @@ export function generateLevel(
         baseHp = 68 * diff.enemyHpMult;
         fireTimer = 99;
         fireInterval = 99;
-        rewardDiamonds = 4;
+        rewardDiamonds = 2;
         break;
       }
       case 'crawler':
@@ -334,7 +558,7 @@ export function generateLevel(
         baseHp = 78 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.7 + rng() * 1.4;
         fireInterval = scaleFireInterval(3.9);
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
       case 'sniper_bee':
         radius = 13;
@@ -352,14 +576,14 @@ export function generateLevel(
         baseHp = 82 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
       case 'frost_cannon':
         radius = 15;
         altitude = 15;
         baseHp = 72 * diff.enemyHpMult * eliteNodeMult;
         fireInterval = scaleFireInterval(3.1);
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
       case 'bomber':
         radius = 15;
@@ -374,7 +598,7 @@ export function generateLevel(
         baseHp = 70 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = scaleFireInterval(3.4);
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
       case 'spark_bug':
         radius = 13;
@@ -392,7 +616,7 @@ export function generateLevel(
         baseHp = 76 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.3;
         fireInterval = scaleFireInterval(3.5);
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
       case 'repair_bee':
         radius = 13;
@@ -400,7 +624,7 @@ export function generateLevel(
         baseHp = 56 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.0;
         fireInterval = scaleFireInterval(2.6);
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
       case 'phase_worm':
         radius = 15;
@@ -410,7 +634,7 @@ export function generateLevel(
         baseHp = 80 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = scaleFireInterval(3.0);
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
       case 'shadow_blink':
         radius = 14;
@@ -418,9 +642,9 @@ export function generateLevel(
         baseHp = 72 * diff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
         fireInterval = scaleFireInterval(2.7);
-        rewardDiamonds = 2;
+        rewardDiamonds = 1;
         break;
-      // ===== 6 ELITE ARCHETYPES (1.4x radius, high HP & diamond rewards) =====
+      // ===== 6 ELITE ARCHETYPES (1.4x radius, high HP & lean diamond rewards) =====
       case 'elite_slime':
         radius = 21;
         altitude = 21;
@@ -429,7 +653,7 @@ export function generateLevel(
         baseHp = 205 * diff.enemyHpMult;
         fireTimer = 1.6;
         fireInterval = scaleFireInterval(2.7);
-        rewardDiamonds = 7;
+        rewardDiamonds = 3;
         break;
       case 'elite_frost_tower':
         radius = 22;
@@ -437,7 +661,7 @@ export function generateLevel(
         baseHp = 225 * diff.enemyHpMult;
         fireTimer = 1.9;
         fireInterval = scaleFireInterval(4.2);
-        rewardDiamonds = 7;
+        rewardDiamonds = 3;
         break;
       case 'elite_shield_captain':
         radius = 22;
@@ -448,7 +672,7 @@ export function generateLevel(
         shieldHp = Math.round(55 * diff.enemyHpMult);
         fireTimer = 1.8;
         fireInterval = scaleFireInterval(3.1);
-        rewardDiamonds = 8;
+        rewardDiamonds = 4;
         break;
       case 'elite_roller_mech':
         radius = 22;
@@ -458,7 +682,7 @@ export function generateLevel(
         baseHp = 245 * diff.enemyHpMult;
         fireTimer = 2.0;
         fireInterval = scaleFireInterval(3.4);
-        rewardDiamonds = 8;
+        rewardDiamonds = 4;
         break;
       case 'elite_missile_carrier':
         radius = 23;
@@ -467,7 +691,7 @@ export function generateLevel(
         shieldHp = Math.round(55 * diff.enemyHpMult);
         fireTimer = 1.8;
         fireInterval = scaleFireInterval(3.2);
-        rewardDiamonds = 8;
+        rewardDiamonds = 4;
         break;
       case 'elite_twin_oracle':
         radius = 20;
@@ -477,7 +701,7 @@ export function generateLevel(
         baseHp = 200 * diff.enemyHpMult;
         fireTimer = 2.0;
         fireInterval = scaleFireInterval(3.2);
-        rewardDiamonds = 6;
+        rewardDiamonds = 3;
         break;
     }
 
@@ -640,6 +864,39 @@ export function generateLevel(
       planets.push(makeOrbitingMoon(bossPlanet, 206, 30, 0.56, Math.PI, 'orbiting'));
     }
 
+    // 1 pair of opposite flanking wormhole portals across the Boss arena
+    const oppIdx = Math.floor(ringPlanets.length / 2) + 1;
+    if (ringPlanets[1] && ringPlanets[oppIdx]) {
+      addPortalPair(ringPlanets[1], ringPlanets[oppIdx], 1, '#00f5d4');
+    }
+
+    // 2 tangential Star Boost Rings around the outer ring to slingshot between outer planets
+    const bossRingPairs: Array<[number, number]> = [
+      [0, 1],
+      [Math.floor(ringPlanets.length / 2), (Math.floor(ringPlanets.length / 2) + 1) % ringPlanets.length],
+    ];
+    for (const [idxA, idxB] of bossRingPairs) {
+      const pA = ringPlanets[idxA];
+      const pB = ringPlanets[idxB];
+      if (!pA || !pB) continue;
+      const a0 = Math.atan2(pA.baseY, pA.baseX);
+      const a1 = Math.atan2(pB.baseY, pB.baseX);
+      const midA = a0 + angleDiff(a1, a0) * 0.5;
+      const rx = Math.cos(midA) * outerDist;
+      const ry = Math.sin(midA) * outerDist;
+      const aimAngle = Math.atan2(pB.baseY - ry, pB.baseX - rx);
+      boostRings.push({
+        id: nextId++,
+        x: rx,
+        y: ry,
+        angle: aimAngle,
+        radius: 24,
+        boostSpeed: 560,
+        color: '#ffd166',
+        cooldown: 0,
+      });
+    }
+
     // Spawn 2-3 biome support enemies across outer ring planets (never on ringPlanets[0] start planet!)
     const supportCandidates = ringPlanets.slice(1);
     for (let k = supportCandidates.length - 1; k > 0; k--) {
@@ -662,7 +919,22 @@ export function generateLevel(
       enemies.push(createEnemy(rp, sKind, outwardAng, 1));
     }
 
-    // Add 1 seasoning, 2 diamonds (value 1), and 2 MP orbs (value 8) across outer ring planets
+    // Place 2 Explosive Plasma Barrels on outer ring planets (never on ringPlanets[0] start planet!)
+    const bossBarrelHosts = ringPlanets.slice(1).sort((a, b) => {
+      const aPortal = portals.some((pt) => pt.planetId === a.id) ? 1 : 0;
+      const bPortal = portals.some((pt) => pt.planetId === b.id) ? 1 : 0;
+      return aPortal - bPortal;
+    });
+    let bossBarrelsPlaced = 0;
+    for (const bp of bossBarrelHosts) {
+      if (bossBarrelsPlaced >= 2) break;
+      const bossFacingAng = Math.atan2(-bp.baseY, -bp.baseX);
+      if (tryAddBarrelOnPlanet(bp, [bossFacingAng])) {
+        bossBarrelsPlaced++;
+      }
+    }
+
+    // Add 1 seasoning and 2 MP orbs (value 8) across outer ring planets (0 ambient diamonds on Boss!)
     for (let i = 1; i < ringPlanets.length; i++) {
       const p = ringPlanets[i];
       if (i === 1) {
@@ -673,25 +945,6 @@ export function generateLevel(
           seasoningKind: pickSeasoning(),
           x: ptS.x,
           y: ptS.y,
-          planetId: p.id,
-          angle: 0.7,
-          altitude: 24,
-          vx: 0,
-          vy: 0,
-          freeFlying: false,
-          collected: false,
-          bobPhase: rng() * Math.PI * 2,
-          value: 1,
-        });
-      }
-
-      if (i === 2 || i === 4) {
-        const ptA = pointOnPlanetAtAngle(p, 0.7, 24);
-        pickups.push({
-          id: nextId++,
-          kind: 'diamond',
-          x: ptA.x,
-          y: ptA.y,
           planetId: p.id,
           angle: 0.7,
           altitude: 24,
@@ -797,7 +1050,12 @@ export function generateLevel(
 
     const pickBiomeMainKind = (idx: number): PlanetKind => {
       if (idx === mainCount - 1) return 'monster';
-      if (nodeKind === 'treasure') return idx === 1 ? 'bounce' : 'normal';
+      if (nodeKind === 'treasure') {
+        if (idx === 1) return 'bounce';
+        if (idx === 2) return 'conveyor';
+        if (idx === 4) return 'rotating';
+        return 'normal';
+      }
       if (wideHubIndices.has(idx)) {
         // Wide-Orbit Hubs stay solid & non-crumbling so orbital ferrying feels crisp
         if (clampedSector === 1) return 'ice';
@@ -808,26 +1066,38 @@ export function generateLevel(
 
       const roll = rng();
       if (clampedSector === 0) {
-        // Candy Nebula: circle, rounded_box, bounce
-        if (roll < 0.34) return 'bounce';
+        // Candy Nebula: bounce (22%), crumble (18%), rotating (16%), conveyor (18%), normal (26%)
+        if (roll < 0.22) return 'bounce';
+        if (roll < 0.4) return 'crumble';
+        if (roll < 0.56) return 'rotating';
+        if (roll < 0.74) return 'conveyor';
         return 'normal';
       }
       if (clampedSector === 1) {
-        // Cryo Core: ice, crumble, normal
-        if (roll < 0.44) return 'ice';
-        if (roll < 0.78) return 'crumble';
+        // Cryo Core: ice (28%), crumble (22%), conveyor (16%), rotating (12%), bounce (10%), normal (12%)
+        if (roll < 0.28) return 'ice';
+        if (roll < 0.5) return 'crumble';
+        if (roll < 0.66) return 'conveyor';
+        if (roll < 0.78) return 'rotating';
+        if (roll < 0.88) return 'bounce';
         return 'normal';
       }
       if (clampedSector === 2) {
-        // Molten Forge: rotating gears, molten pulse, normal
-        if (roll < 0.42) return 'rotating';
-        if (roll < 0.78) return 'molten';
+        // Molten Forge: rotating (26%), molten (24%), conveyor (18%), crumble (14%), bounce (8%), normal (10%)
+        if (roll < 0.26) return 'rotating';
+        if (roll < 0.5) return 'molten';
+        if (roll < 0.68) return 'conveyor';
+        if (roll < 0.82) return 'crumble';
+        if (roll < 0.9) return 'bounce';
         return 'normal';
       }
-      // Void Abyss: phase blink, singularity, rotating
-      if (roll < 0.42) return 'phase';
-      if (roll < 0.78) return 'singularity';
-      return 'rotating';
+      // Void Abyss: phase (26%), singularity (22%), conveyor (16%), rotating (14%), crumble (12%), normal (10%)
+      if (roll < 0.26) return 'phase';
+      if (roll < 0.48) return 'singularity';
+      if (roll < 0.64) return 'conveyor';
+      if (roll < 0.78) return 'rotating';
+      if (roll < 0.9) return 'crumble';
+      return 'normal';
     };
 
     for (let i = 1; i < mainCount; i++) {
@@ -949,20 +1219,52 @@ export function generateLevel(
     }
 
     const branchPlanets: Planet[] = [];
+    const branchPairs: Array<{ host: Planet; branch: Planet }> = [];
     for (let pass = 0; pass < 2 && branchPlanets.length < targetBranches; pass++) {
       for (const host of eligibleBranchHosts) {
         if (branchPlanets.length >= targetBranches) break;
 
         for (let attempt = 0; attempt < 36; attempt++) {
           const sideAngle = rng() * Math.PI * 2;
-          const bKind: PlanetKind =
-            clampedSector === 1 && rng() < 0.45
-              ? 'crumble'
-              : clampedSector === 2 && rng() < 0.4
+          const bRoll = rng();
+          let bKind: PlanetKind;
+          if (clampedSector === 0) {
+            bKind =
+              bRoll < 0.28
+                ? 'conveyor'
+                : bRoll < 0.54
+                  ? 'crumble'
+                  : bRoll < 0.74
+                    ? 'bounce'
+                    : 'normal';
+          } else if (clampedSector === 1) {
+            bKind =
+              bRoll < 0.3
+                ? 'crumble'
+                : bRoll < 0.56
+                  ? 'conveyor'
+                  : bRoll < 0.78
+                    ? 'ice'
+                    : 'normal';
+          } else if (clampedSector === 2) {
+            bKind =
+              bRoll < 0.28
                 ? 'rotating'
-                : clampedSector === 3 && rng() < 0.4
-                  ? 'phase'
-                  : 'normal';
+                : bRoll < 0.54
+                  ? 'conveyor'
+                  : bRoll < 0.74
+                    ? 'crumble'
+                    : 'normal';
+          } else {
+            bKind =
+              bRoll < 0.28
+                ? 'phase'
+                : bRoll < 0.54
+                  ? 'conveyor'
+                  : bRoll < 0.74
+                    ? 'crumble'
+                    : 'normal';
+          }
           const bp = makePlanet(0, 0, bKind, false, 0.88);
           bp.isBranch = true;
           const dist = planetOuterRadius(host) + planetOuterRadius(bp) + (68 + rng() * 32);
@@ -977,6 +1279,7 @@ export function generateLevel(
             bp.prevY = by;
             planets.push(bp);
             branchPlanets.push(bp);
+            branchPairs.push({ host, branch: bp });
             markSafe(host.id, sideAngle - host.rotation);
             markSafe(bp.id, sideAngle + Math.PI - bp.rotation);
             break;
@@ -1022,6 +1325,94 @@ export function generateLevel(
       fed: false,
       feedReaction: 'none',
     };
+
+    // ===== PAIRED WORMHOLE PORTALS (1-2 linked pairs) =====
+    const p1A = mainChain[Math.min(2, mainChain.length - 2)];
+    let p1B: Planet | undefined;
+    if (branchPlanets.length > 0) {
+      let bestDist = -1;
+      for (const bp of branchPlanets) {
+        const d = Math.hypot(bp.baseX - p1A.baseX, bp.baseY - p1A.baseY);
+        if (d > bestDist) {
+          bestDist = d;
+          p1B = bp;
+        }
+      }
+    } else {
+      const laterIdx = Math.max(3, mainCount - 3);
+      p1B = mainChain[Math.min(laterIdx, mainChain.length - 2)];
+      if (p1B && p1B.id === p1A.id) {
+        p1B = mainChain[mainChain.length - 2];
+      }
+    }
+    if (p1A && p1B && p1A.id !== p1B.id) {
+      addPortalPair(p1A, p1B, 1, '#00f5d4');
+    }
+
+    if ((nodeKind === 'normal' || nodeKind === 'elite') && branchPlanets.length >= 2) {
+      const midIdx = Math.min(mainChain.length - 2, Math.max(4, Math.floor(mainCount * 0.6)));
+      const p2A =
+        mainChain[midIdx] && mainChain[midIdx].id !== p1A.id
+          ? mainChain[midIdx]
+          : mainChain.find(
+              (p) => p.id !== startPlanet.id && p.id !== endPlanet.id && p.id !== p1A.id
+            );
+      const remainingBranches = branchPlanets.filter((bp) => bp.id !== p1B?.id);
+      let p2B: Planet | undefined;
+      if (p2A && remainingBranches.length > 0) {
+        let bestDist = -1;
+        for (const bp of remainingBranches) {
+          const d = Math.hypot(bp.baseX - p2A.baseX, bp.baseY - p2A.baseY);
+          if (d > bestDist) {
+            bestDist = d;
+            p2B = bp;
+          }
+        }
+      }
+      if (p2A && p2B && p2A.id !== p2B.id) {
+        addPortalPair(p2A, p2B, 2, '#ff9ff3');
+      }
+    }
+
+    // ===== DIRECTIONAL STAR BOOST RINGS (2-3 rings suspended in open gaps) =====
+    const targetRings = nodeKind === 'treasure' ? 2 : rng() < 0.55 ? 3 : 2;
+    const ringCandidates: Array<[Planet, Planet]> = [];
+
+    // 1. Early main-chain gap
+    if (mainChain.length >= 3) {
+      ringCandidates.push([mainChain[1], mainChain[2]]);
+    }
+    // 2. Main -> Branch slingshot
+    if (branchPairs.length > 0) {
+      const pickedBranch = branchPairs[Math.floor(rng() * branchPairs.length)];
+      ringCandidates.push([pickedBranch.host, pickedBranch.branch]);
+    }
+    // 3. Mid-late main-chain gap
+    if (mainChain.length >= 6) {
+      const midRingIdx = Math.max(3, Math.floor(mainChain.length * 0.6));
+      if (midRingIdx + 1 < mainChain.length) {
+        ringCandidates.push([mainChain[midRingIdx], mainChain[midRingIdx + 1]]);
+      }
+    }
+    // Fallback pool: all consecutive main-chain gaps & remaining branch gaps
+    const fallbackPairs: Array<[Planet, Planet]> = [];
+    for (let i = 0; i < mainChain.length - 1; i++) {
+      fallbackPairs.push([mainChain[i], mainChain[i + 1]]);
+    }
+    for (const bp of branchPairs) {
+      fallbackPairs.push([bp.host, bp.branch]);
+    }
+    for (let k = fallbackPairs.length - 1; k > 0; k--) {
+      const swapIdx = Math.floor(rng() * (k + 1));
+      const tmp = fallbackPairs[k];
+      fallbackPairs[k] = fallbackPairs[swapIdx];
+      fallbackPairs[swapIdx] = tmp;
+    }
+
+    for (const [fromP, toP] of [...ringCandidates, ...fallbackPairs]) {
+      if (boostRings.length >= targetRings) break;
+      tryAddBoostRingBetween(fromP, toP);
+    }
 
     // ===== DROPPED WEAPONS (Rare & Special: strict stage-level cap of at most 1) =====
     const weaponDropChance =
@@ -1185,16 +1576,16 @@ export function generateLevel(
       const isEnd = p.id === endPlanet.id;
       const isMoon = p.orbitParentId !== null;
 
-      // Diamonds
+      // Tight ambient diamonds: ZERO on plain main-chain planets!
       const diamondCount = isMoon
-        ? 1
+        ? rng() < 0.35
+          ? 1
+          : 0
         : p.isBranch
-          ? 2
-          : nodeKind === 'treasure'
-            ? 3
-            : rng() < 0.55
-              ? 1
-              : 0;
+          ? nodeKind === 'treasure'
+            ? 2
+            : 1
+          : 0;
       for (let d = 0; d < diamondCount; d++) {
         const ang = (d / diamondCount) * Math.PI * 2 + rng() * 0.5;
         if (isEnd && Math.abs(angleDiff(ang, monsterLocalAngle)) < 0.78) continue;
@@ -1387,6 +1778,44 @@ export function generateLevel(
         }
       }
     }
+
+    // ===== EXPLOSIVE PLASMA BARRELS (3-5 on normal/elite perched on enemy planets, 2 on treasure) =====
+    const targetBarrels =
+      nodeKind === 'treasure' ? 2 : 3 + Math.floor(rng() * 3); // 3..5 on normal & elite
+    const hasEnemyOnOrNearPlanet = (p: Planet): boolean => {
+      for (const e of enemies) {
+        if (e.planetId === p.id) return true;
+        if (
+          e.planetId === -1 &&
+          Math.hypot(e.homeX - p.baseX, e.homeY - p.baseY) <= planetOuterRadius(p) + 110
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const nonStartEndPlanets = planets.filter(
+      (p) => p.id !== startPlanet.id && p.id !== endPlanet.id && p.orbitParentId === null
+    );
+    const enemyPopulatedPlanets = nonStartEndPlanets.filter((p) => hasEnemyOnOrNearPlanet(p));
+    const fallbackBarrelPlanets = nonStartEndPlanets.filter((p) => !hasEnemyOnOrNearPlanet(p));
+
+    const shuffleInPlace = <T,>(arr: T[]): void => {
+      for (let k = arr.length - 1; k > 0; k--) {
+        const swapIdx = Math.floor(rng() * (k + 1));
+        const tmp = arr[k];
+        arr[k] = arr[swapIdx];
+        arr[swapIdx] = tmp;
+      }
+    };
+    shuffleInPlace(enemyPopulatedPlanets);
+    shuffleInPlace(fallbackBarrelPlanets);
+
+    for (const bp of [...enemyPopulatedPlanets, ...fallbackBarrelPlanets]) {
+      if (barrels.length >= targetBarrels) break;
+      tryAddBarrelOnPlanet(bp);
+    }
   }
 
   // Compute world bounds for deep-space out-of-bounds rescue
@@ -1419,6 +1848,9 @@ export function generateLevel(
     nodeKind,
     planets,
     spikes,
+    portals,
+    boostRings,
+    barrels,
     enemies,
     monster,
     pickups,
