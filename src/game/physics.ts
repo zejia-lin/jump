@@ -532,8 +532,8 @@ export function updatePlayerPhysics(
       player.x += dx;
       player.y += dy;
       if (dt > 1e-5) {
-        carryOrbVx = clamp(dx / dt, -260, 260);
-        carryOrbVy = clamp(dy / dt, -260, 260);
+        carryOrbVx = clamp(dx / dt, -180, 180);
+        carryOrbVy = clamp(dy / dt, -180, 180);
       }
       if (Math.abs(dRot) > 1e-6) {
         const rx = player.x - groundedPlanet.x;
@@ -649,17 +649,17 @@ export function updatePlayerPhysics(
     player.vx = nextSample.tangentCW.x * targetTan;
     player.vy = nextSample.tangentCW.y * targetTan;
 
-    // Jump from ground — inherits rotating tangential fling & orbital velocity!
+    // Jump from ground — controlled tangential carryover & capped rotating-planet fling
     if (player.jumpBufferTimer > 0) {
       const surfaceR =
         activeGround.shape === 'circle'
           ? activeGround.radius
           : Math.hypot(nextSample.closest.x - activeGround.x, nextSample.closest.y - activeGround.y);
-      const spinFling = activeGround.spinSpeed * surfaceR;
-      const launchVx =
-        nextSample.tangentCW.x * (targetTan * 0.92 + spinFling) + carryOrbVx;
-      const launchVy =
-        nextSample.tangentCW.y * (targetTan * 0.92 + spinFling) + carryOrbVy;
+      const spinFling = clamp(activeGround.spinSpeed * surfaceR, -165, 165);
+      const maxAirTan = maxSpeed * 1.12;
+      const launchTan = clamp(targetTan * 0.76 + spinFling, -maxAirTan, maxAirTan);
+      const launchVx = nextSample.tangentCW.x * launchTan + carryOrbVx;
+      const launchVy = nextSample.tangentCW.y * launchTan + carryOrbVy;
       performJump(
         level,
         player,
@@ -694,13 +694,15 @@ export function updatePlayerPhysics(
       player.nx = nSmooth.x;
       player.ny = nSmooth.y;
 
-      // Gravitational pull (Singularity exerts 1.45x gravity!)
+      // Crisp, weighty gravity with fall-acceleration (Singularity exerts 1.45x gravity)
       const singMult = gravPlanet.kind === 'singularity' ? 1.45 : 1;
-      const distFactor = gSample.distance < gravPlanet.gravityRadius ? 1 : 0.65;
-      let gForce = gravPlanet.gravityStrength * singMult * distFactor;
+      const distFactor = gSample.distance < gravPlanet.gravityRadius ? 1.0 : 0.85;
+      const vRadNow = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
+      const fallGravityMult = vRadNow < 0 ? 1.24 : 1.0;
+      const baseGravity = Math.max(1150, gravPlanet.gravityStrength);
+      let gForce = baseGravity * singMult * distFactor * fallGravityMult;
 
       // Cyclone Ring hover glide & Stardust Gatling airborne glide
-      const vRadNow = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
       if (player.cycloneActive) {
         gForce *= 0.68;
         if (vRadNow < -120) {
@@ -716,23 +718,34 @@ export function updatePlayerPhysics(
       player.vx -= gSample.normal.x * gForce * dt;
       player.vy -= gSample.normal.y * gForce * dt;
 
-      // Crisp, responsive air steering along planet tangent
+      // Crisp, responsive air steering along planet tangent with gentle drag & speed cap
+      const maxAirTanSpeed = maxSpeed * 1.12;
+      const radVelAfterG = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
+      let tanVel = dot(player.vx, player.vy, gSample.tangentCW.x, gSample.tangentCW.y);
       if (input.moveDir !== 0) {
         const airAccel = 860;
-        const tanSpeed = dot(player.vx, player.vy, gSample.tangentCW.x, gSample.tangentCW.y);
-        const desired = input.moveDir * maxSpeed * 1.08;
-        if ((input.moveDir > 0 && tanSpeed < desired) || (input.moveDir < 0 && tanSpeed > desired)) {
-          player.vx += gSample.tangentCW.x * input.moveDir * airAccel * dt;
-          player.vy += gSample.tangentCW.y * input.moveDir * airAccel * dt;
+        const desired = input.moveDir * maxSpeed * 1.06;
+        if (input.moveDir * tanVel < 0) {
+          tanVel *= Math.pow(0.68, dt);
         }
+        if ((input.moveDir > 0 && tanVel < desired) || (input.moveDir < 0 && tanVel > desired)) {
+          tanVel += input.moveDir * airAccel * dt;
+          if (input.moveDir > 0 && tanVel > desired) tanVel = desired;
+          if (input.moveDir < 0 && tanVel < desired) tanVel = desired;
+        }
+      } else {
+        tanVel *= Math.pow(0.68, dt);
       }
+      tanVel = clamp(tanVel, -maxAirTanSpeed, maxAirTanSpeed);
+      player.vx = gSample.normal.x * radVelAfterG + gSample.tangentCW.x * tanVel;
+      player.vy = gSample.normal.y * radVelAfterG + gSample.tangentCW.y * tanVel;
 
-      // Variable jump height on early release
+      // Variable jump height on early release — tight, crisp short hops
       if (input.jumpJustReleased) {
         const vRad = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
-        if (vRad > 110) {
-          player.vx -= gSample.normal.x * vRad * 0.45;
-          player.vy -= gSample.normal.y * vRad * 0.45;
+        if (vRad > 90) {
+          player.vx -= gSample.normal.x * vRad * 0.52;
+          player.vy -= gSample.normal.y * vRad * 0.52;
         }
       }
 
@@ -740,13 +753,14 @@ export function updatePlayerPhysics(
       if (player.jumpBufferTimer > 0) {
         if (player.coyoteTimer > 0) {
           const tanV = dot(player.vx, player.vy, gSample.tangentCW.x, gSample.tangentCW.y);
+          const launchTan = clamp(tanV * 0.76, -maxAirTanSpeed, maxAirTanSpeed);
           performJump(
             level,
             player,
             gSample.normal.x,
             gSample.normal.y,
-            gSample.tangentCW.x * tanV * 0.92,
-            gSample.tangentCW.y * tanV * 0.92,
+            gSample.tangentCW.x * launchTan,
+            gSample.tangentCW.y * launchTan,
             jumpForce,
             false,
             hooks
@@ -754,7 +768,11 @@ export function updatePlayerPhysics(
         } else if (player.airJumpsLeft > 0) {
           player.airJumpsLeft -= 1;
           const tanV = dot(player.vx, player.vy, gSample.tangentCW.x, gSample.tangentCW.y);
-          const boostTan = input.moveDir !== 0 ? input.moveDir * maxSpeed * 0.92 : tanV * 0.85;
+          const boostTan = clamp(
+            input.moveDir !== 0 ? input.moveDir * maxSpeed * 0.84 : tanV * 0.76,
+            -maxAirTanSpeed,
+            maxAirTanSpeed
+          );
           performJump(
             level,
             player,
@@ -770,11 +788,13 @@ export function updatePlayerPhysics(
       }
     }
 
-    // Clamp terminal speed
+    // Clamp airborne terminal speed cleanly at 580 (allowing brief bounce-planet upward launch impulse)
     const spd = Math.hypot(player.vx, player.vy);
-    if (spd > 720) {
-      player.vx = (player.vx / spd) * 720;
-      player.vy = (player.vy / spd) * 720;
+    const upwardRad = gravPlanet ? dot(player.vx, player.vy, player.nx, player.ny) : 0;
+    const maxTermSpeed = upwardRad > 580 ? Math.min(jumpForce * 1.28, 700) : 580;
+    if (spd > maxTermSpeed) {
+      player.vx = (player.vx / spd) * maxTermSpeed;
+      player.vy = (player.vy / spd) * maxTermSpeed;
     }
 
     player.x += player.vx * dt;
@@ -808,14 +828,18 @@ export function updatePlayerPhysics(
           player.peakAltitude = 0;
 
           if (p.kind === 'bounce') {
-            const tanV = dot(
-              player.vx - pOrbVx,
-              player.vy - pOrbVy,
-              sample.tangentCW.x,
-              sample.tangentCW.y
+            const tanV = clamp(
+              dot(
+                player.vx - pOrbVx,
+                player.vy - pOrbVy,
+                sample.tangentCW.x,
+                sample.tangentCW.y
+              ) * 0.78,
+              -maxSpeed * 1.12,
+              maxSpeed * 1.12
             );
-            player.vx = sample.tangentCW.x * tanV * 0.9 + pOrbVx + sample.normal.x * (jumpForce * 1.38);
-            player.vy = sample.tangentCW.y * tanV * 0.9 + pOrbVy + sample.normal.y * (jumpForce * 1.38);
+            player.vx = sample.tangentCW.x * tanV + pOrbVx + sample.normal.x * (jumpForce * 1.26);
+            player.vy = sample.tangentCW.y * tanV + pOrbVy + sample.normal.y * (jumpForce * 1.26);
             player.grounded = false;
             player.planetId = null;
             player.airJumpsLeft = run.mods.extraJumps;
