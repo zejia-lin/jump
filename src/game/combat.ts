@@ -1,6 +1,6 @@
 import { sfx } from './audio';
 import { evaluateFeedingAlchemy, SEASONINGS } from './data/biomes';
-import { getWeaponDef, RARITY_META } from './data/weapons';
+import { getWeaponCritChance, getWeaponDef, RARITY_META } from './data/weapons';
 import {
   clamp,
   isPlanetSolid,
@@ -795,10 +795,19 @@ function updateEnemyAI(
         }
         if (e.fireTimer <= 0) {
           e.fireTimer = e.fireInterval;
-          const sx = e.x + e.nx * 12;
-          const sy = e.y + e.ny * 12;
+          const sx = e.x + e.nx * 16;
+          const sy = e.y + e.ny * 16;
           const aim = Math.atan2(player.y - sy, player.x - sx);
           e.aimAngle = aim;
+          const initHit = raycastPlanets(
+            level.planets,
+            sx,
+            sy,
+            Math.cos(aim),
+            Math.sin(aim),
+            580,
+            null
+          );
           level.beams.push({
             id: nextCombatId(),
             sourceId: e.id,
@@ -807,7 +816,7 @@ function updateEnemyAI(
             angle: aim,
             sweepSpeed: 0,
             length: 580,
-            actualLength: 580,
+            actualLength: initHit ? Math.max(2, initHit.distance) : 580,
             width: 14,
             phase: 'telegraph',
             timer: 0.95,
@@ -1010,17 +1019,29 @@ function updateEnemyAI(
       if (e.fireTimer <= 0.6) e.chargeProgress = clamp(1 - e.fireTimer / 0.6, 0, 1);
       if (e.fireTimer <= 0) {
         e.fireTimer = e.fireInterval;
-        const baseAim = Math.atan2(player.y - e.y, player.x - e.x) + 0.5;
+        const sx = e.x + e.nx * 16;
+        const sy = e.y + e.ny * 16;
+        const baseAim = Math.atan2(player.y - sy, player.x - sx) + 0.5;
         for (const offset of [0, Math.PI]) {
+          const beamAngle = baseAim + offset;
+          const initHit = raycastPlanets(
+            level.planets,
+            sx,
+            sy,
+            Math.cos(beamAngle),
+            Math.sin(beamAngle),
+            560,
+            null
+          );
           level.beams.push({
             id: nextCombatId(),
             sourceId: e.id,
-            x: e.x + e.nx * 12,
-            y: e.y + e.ny * 12,
-            angle: baseAim + offset,
+            x: sx,
+            y: sy,
+            angle: beamAngle,
             sweepSpeed: 0.85,
             length: 560,
-            actualLength: 560,
+            actualLength: initHit ? Math.max(2, initHit.distance) : 560,
             width: 15,
             phase: 'telegraph',
             timer: 1.0,
@@ -1095,17 +1116,69 @@ function updateEnemyAI(
       if (twin && e.id < twin.id) {
         const pulseOn = Math.sin(level.timeElapsed * 2.1) > 0.15;
         if (pulseOn) {
-          level.tethers.push({
-            x1: e.x,
-            y1: e.y,
-            x2: twin.x,
-            y2: twin.y,
-            color: '#ff3ea5',
-            width: 8,
-            kind: 'oracle',
-          });
-          if (!player.eaten && pointToSegmentDist(player.x, player.y, e.x, e.y, twin.x, twin.y) < player.radius + 5) {
-            damagePlayer(level, player, run, (e.x + twin.x) * 0.5, (e.y + twin.y) * 0.5, 1, onAegisPop, onShieldBreak);
+          const dx = twin.x - e.x;
+          const dy = twin.y - e.y;
+          const segDist = Math.hypot(dx, dy);
+          if (segDist > 4) {
+            const dirX = dx / segDist;
+            const dirY = dy / segDist;
+            const hitA = raycastPlanets(level.planets, e.x, e.y, dirX, dirY, segDist, null);
+            if (!hitA) {
+              level.tethers.push({
+                x1: e.x,
+                y1: e.y,
+                x2: twin.x,
+                y2: twin.y,
+                color: '#ff3ea5',
+                width: 8,
+                kind: 'oracle',
+              });
+              if (!player.eaten && pointToSegmentDist(player.x, player.y, e.x, e.y, twin.x, twin.y) < player.radius + 5) {
+                damagePlayer(level, player, run, (e.x + twin.x) * 0.5, (e.y + twin.y) * 0.5, 1, onAegisPop, onShieldBreak);
+              }
+            } else {
+              // Blocked by a solid planet/moon: clip tether cleanly from each oracle to the planet silhouette!
+              level.tethers.push({
+                x1: e.x,
+                y1: e.y,
+                x2: hitA.point.x,
+                y2: hitA.point.y,
+                color: '#ff3ea5',
+                width: 8,
+                kind: 'oracle',
+              });
+              if (Math.random() < dt * 14) {
+                spawnParticles(level, hitA.point.x, hitA.point.y, 1, '#ff3ea5', 30, 100, 2, 4, 'diamond');
+              }
+              if (
+                !player.eaten &&
+                pointToSegmentDist(player.x, player.y, e.x, e.y, hitA.point.x, hitA.point.y) < player.radius + 5
+              ) {
+                damagePlayer(level, player, run, hitA.point.x, hitA.point.y, 1, onAegisPop, onShieldBreak);
+              }
+
+              const hitB = raycastPlanets(level.planets, twin.x, twin.y, -dirX, -dirY, segDist, null);
+              if (hitB) {
+                level.tethers.push({
+                  x1: twin.x,
+                  y1: twin.y,
+                  x2: hitB.point.x,
+                  y2: hitB.point.y,
+                  color: '#ff3ea5',
+                  width: 8,
+                  kind: 'oracle',
+                });
+                if (Math.random() < dt * 14) {
+                  spawnParticles(level, hitB.point.x, hitB.point.y, 1, '#ff3ea5', 30, 100, 2, 4, 'diamond');
+                }
+                if (
+                  !player.eaten &&
+                  pointToSegmentDist(player.x, player.y, twin.x, twin.y, hitB.point.x, hitB.point.y) < player.radius + 5
+                ) {
+                  damagePlayer(level, player, run, hitB.point.x, hitB.point.y, 1, onAegisPop, onShieldBreak);
+                }
+              }
+            }
           }
         }
       }
@@ -1154,7 +1227,39 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
   const pattern = ((m.bossPatternIndex % 3) + 3) % 3;
   const aimToPlayer = Math.atan2(player.y - monsterPlanet.y, player.x - monsterPlanet.x);
   const spawnR = planetOuterRadius(monsterPlanet) + 20;
+  const bossRim = (monsterPlanet.shape === 'circle' ? monsterPlanet.radius : planetOuterRadius(monsterPlanet)) + 4;
   const bossId = m.bossId ?? 'glutton_prime';
+
+  const spawnBossBeam = (
+    angle: number,
+    sweepSpeed: number,
+    length: number,
+    width: number,
+    telegraphDur: number,
+    color: string
+  ): void => {
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    const bx = monsterPlanet.x + cosA * bossRim;
+    const by = monsterPlanet.y + sinA * bossRim;
+    const initHit = raycastPlanets(level.planets, bx, by, cosA, sinA, length, null);
+    level.beams.push({
+      id: nextCombatId(),
+      sourceId: -1,
+      x: bx,
+      y: by,
+      angle,
+      sweepSpeed,
+      length,
+      actualLength: initHit ? Math.max(2, initHit.distance) : length,
+      width,
+      phase: 'telegraph',
+      timer: telegraphDur,
+      maxTimer: telegraphDur,
+      color,
+      dead: false,
+    });
+  };
 
   if (bossId === 'glutton_prime') {
     if (pattern === 0) {
@@ -1213,22 +1318,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     } else {
       // Twin Telegraphed V-Beams
       for (const offset of [-0.36, 0.36]) {
-        level.beams.push({
-          id: nextCombatId(),
-          sourceId: -1,
-          x: monsterPlanet.x,
-          y: monsterPlanet.y,
-          angle: aimToPlayer + offset,
-          sweepSpeed: 0,
-          length: 620,
-          actualLength: 620,
-          width: 16,
-          phase: 'telegraph',
-          timer: 1.0,
-          maxTimer: 1.0,
-          color: '#ff4d6d',
-          dead: false,
-        });
+        spawnBossBeam(aimToPlayer + offset, 0, 620, 16, 1.0, '#ff4d6d');
       }
       m.bossFireTimer = isP2 ? 2.2 : 2.85;
     }
@@ -1248,22 +1338,14 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       // Rotating Cross (P1: 4 beams) / Hex Wheel (P2: 6 beams)
       const beamCount = isP2 ? 6 : 4;
       for (let i = 0; i < beamCount; i++) {
-        level.beams.push({
-          id: nextCombatId(),
-          sourceId: -1,
-          x: monsterPlanet.x,
-          y: monsterPlanet.y,
-          angle: m.bossPhaseAngle + (i / beamCount) * Math.PI * 2,
-          sweepSpeed: isP2 ? 0.55 : 0.42,
-          length: 620,
-          actualLength: 620,
-          width: 15,
-          phase: 'telegraph',
-          timer: 1.05,
-          maxTimer: 1.05,
-          color: '#74f2ff',
-          dead: false,
-        });
+        spawnBossBeam(
+          m.bossPhaseAngle + (i / beamCount) * Math.PI * 2,
+          isP2 ? 0.55 : 0.42,
+          620,
+          15,
+          1.05,
+          '#74f2ff'
+        );
       }
       m.bossFireTimer = isP2 ? 2.5 : 3.0;
     } else {
@@ -1347,22 +1429,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       // Heavy Forge Laser(s) — P2 fires twin sweeping beams!
       const offsets = isP2 ? [-0.4, 0.4] : [0];
       for (const offset of offsets) {
-        level.beams.push({
-          id: nextCombatId(),
-          sourceId: -1,
-          x: monsterPlanet.x,
-          y: monsterPlanet.y,
-          angle: aimToPlayer + offset,
-          sweepSpeed: isP2 ? 0.55 : 0,
-          length: 660,
-          actualLength: 660,
-          width: 22,
-          phase: 'telegraph',
-          timer: 1.05,
-          maxTimer: 1.05,
-          color: '#ff9f43',
-          dead: false,
-        });
+        spawnBossBeam(aimToPlayer + offset, isP2 ? 0.55 : 0, 660, 22, 1.05, '#ff9f43');
       }
       m.bossFireTimer = isP2 ? 2.3 : 2.8;
     }
@@ -1395,22 +1462,14 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       // Beat-timed telegraphed Void Laser Grid (with safe lanes!)
       const count = isP2 ? 5 : 4;
       for (let i = 0; i < count; i++) {
-        level.beams.push({
-          id: nextCombatId(),
-          sourceId: -1,
-          x: monsterPlanet.x,
-          y: monsterPlanet.y,
-          angle: aimToPlayer + (i / count) * Math.PI * 2 + 0.32,
-          sweepSpeed: isP2 ? 0.35 * (m.bossTideSign || 1) : 0,
-          length: 680,
-          actualLength: 680,
-          width: 15,
-          phase: 'telegraph',
-          timer: 1.05,
-          maxTimer: 1.05,
-          color: '#ff3ea5',
-          dead: false,
-        });
+        spawnBossBeam(
+          aimToPlayer + (i / count) * Math.PI * 2 + 0.32,
+          isP2 ? 0.35 * (m.bossTideSign || 1) : 0,
+          680,
+          15,
+          1.05,
+          '#ff3ea5'
+        );
       }
       m.bossFireTimer = isP2 ? 2.15 : 2.75;
     } else {
@@ -1479,8 +1538,8 @@ export function updateCombatAndWorld(
     run.shieldRegenAccum = 0;
   }
 
-  // MP natural regen (Flare passive 5 MP/s + relic mpRegenBonus)
-  const mpRegenRate = (run.characterId === 'flare' ? 5 : 0) + run.mods.mpRegenBonus;
+  // MP natural regen (Flare passive 3.5 MP/s + relic mpRegenBonus)
+  const mpRegenRate = (run.characterId === 'flare' ? 3.5 : 0) + run.mods.mpRegenBonus;
   if (mpRegenRate > 0 && run.mp < run.maxMp && !player.eaten) {
     run.mp = Math.min(run.maxMp, run.mp + mpRegenRate * dt);
   }
@@ -1665,7 +1724,7 @@ export function updateCombatAndWorld(
     }
   }
 
-  // ===== 6. UPDATE BEAMS WITH PLANET & MOON COVER (raycastPlanets!) =====
+  // ===== 6. UPDATE BEAMS WITH PLANET & MOON COVER (100% Consistent raycastPlanets!) =====
   let playedLaserSfxThisFrame = false;
   for (let i = level.beams.length - 1; i >= 0; i--) {
     const beam = level.beams[i];
@@ -1674,28 +1733,20 @@ export function updateCombatAndWorld(
       continue;
     }
 
-    let hostPlanetId: number | null = null;
+    let srcEnemy: Enemy | undefined;
     if (beam.sourceId >= 0) {
-      const src = level.enemies.find((en) => en.id === beam.sourceId);
-      const srcHost = src ? findPlanetById(level, src.planetId) : undefined;
-      if (!src || src.dead || src.stunTimer > 0 || !srcHost || !isPlanetSolid(srcHost)) {
+      srcEnemy = level.enemies.find((en) => en.id === beam.sourceId);
+      const srcHost = srcEnemy ? findPlanetById(level, srcEnemy.planetId) : undefined;
+      if (!srcEnemy || srcEnemy.dead || srcEnemy.stunTimer > 0 || !srcHost || !isPlanetSolid(srcHost)) {
         beam.dead = true;
         level.beams.splice(i, 1);
         continue;
       }
-      hostPlanetId = src.planetId;
-      beam.x = src.x + src.nx * 12;
-      beam.y = src.y + src.ny * 12;
     } else if (beam.sourceId === -1) {
       if (level.monster.vulnerable || level.monster.fed) {
         beam.dead = true;
         level.beams.splice(i, 1);
         continue;
-      }
-      hostPlanetId = level.monster.planetId;
-      if (monsterPlanet) {
-        beam.x = monsterPlanet.x;
-        beam.y = monsterPlanet.y;
       }
     }
 
@@ -1720,9 +1771,21 @@ export function updateCombatAndWorld(
       }
     }
 
-    // Raycast against all solid planets & orbiting moons for true Laser Cover!
     const cosA = Math.cos(beam.angle);
     const sinA = Math.sin(beam.angle);
+
+    // Anchor beam origin cleanly outside its emitter/planet rim
+    if (srcEnemy) {
+      beam.x = srcEnemy.x + srcEnemy.nx * 16;
+      beam.y = srcEnemy.y + srcEnemy.ny * 16;
+    } else if (beam.sourceId === -1 && monsterPlanet) {
+      const bossRim =
+        (monsterPlanet.shape === 'circle' ? monsterPlanet.radius : planetOuterRadius(monsterPlanet)) + 4;
+      beam.x = monsterPlanet.x + cosA * bossRim;
+      beam.y = monsterPlanet.y + sinA * bossRim;
+    }
+
+    // Raycast against ALL solid planets & orbiting moons (ignorePlanetId = null ALWAYS!)
     const coverHit = raycastPlanets(
       level.planets,
       beam.x,
@@ -1730,9 +1793,9 @@ export function updateCombatAndWorld(
       cosA,
       sinA,
       beam.length,
-      hostPlanetId
+      null
     );
-    beam.actualLength = coverHit ? coverHit.distance : beam.length;
+    beam.actualLength = coverHit ? Math.max(2, coverHit.distance) : beam.length;
 
     if (beam.phase === 'firing') {
       if (coverHit && Math.random() < dt * 20) {
@@ -2154,6 +2217,14 @@ export function updateCombatAndWorld(
     }
 
     if (p.fromPlayer) {
+      const activeWeapon = getActiveWeapon(run);
+      const twinAirCrit =
+        p.kind === 'bolt' &&
+        !player.grounded &&
+        activeWeapon.weaponId === 'twin_pulse_rifle'
+          ? getWeaponCritChance(activeWeapon, run)
+          : 0;
+
       // Katana Wave cleaves enemy parryable projectiles along its flight!
       if (p.cleaveProjectiles) {
         const cleaved = destroyEnemyProjectilesInRadius(level, player, run, p.x, p.y, p.radius + 8, p.color, true);
@@ -2192,6 +2263,7 @@ export function updateCombatAndWorld(
             sourceY: p.y - p.vy * 0.02,
             applyBurn: p.burn,
             allowSplitStardust: p.splitStardust,
+            bonusCrit: twinAirCrit,
           });
           if (!landed) {
             // Blocked by frontal ice shield!
@@ -2235,7 +2307,10 @@ export function updateCombatAndWorld(
               p.dead = true;
               break;
             }
-            applyDamageToCore(level, player, run, c.id, p.damage, { allowSplitStardust: p.splitStardust });
+            applyDamageToCore(level, player, run, c.id, p.damage, {
+              allowSplitStardust: p.splitStardust,
+              bonusCrit: twinAirCrit,
+            });
             if (p.pierce > 0) {
               p.pierce -= 1;
             } else {
@@ -2269,7 +2344,10 @@ export function updateCombatAndWorld(
             );
             p.dead = true;
           } else {
-            applyDamageToBossBody(level, player, run, p.damage, { allowSplitStardust: p.splitStardust });
+            applyDamageToBossBody(level, player, run, p.damage, {
+              allowSplitStardust: p.splitStardust,
+              bonusCrit: twinAirCrit,
+            });
             if (p.pierce > 0) {
               p.pierce -= 1;
             } else {
@@ -2376,8 +2454,13 @@ export function updateCombatAndWorld(
   }
 
   for (let i = level.meleeSwings.length - 1; i >= 0; i--) {
-    level.meleeSwings[i].timer -= dt;
-    if (level.meleeSwings[i].timer <= 0) level.meleeSwings.splice(i, 1);
+    const sw = level.meleeSwings[i];
+    sw.timer -= dt;
+    if (sw.followPlayer) {
+      sw.x = player.x;
+      sw.y = player.y;
+    }
+    if (sw.timer <= 0) level.meleeSwings.splice(i, 1);
   }
 
   for (let i = level.slashes.length - 1; i >= 0; i--) {

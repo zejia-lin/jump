@@ -866,92 +866,145 @@ function renderMeleeSwing(ctx: CanvasRenderingContext2D, sw: MeleeSwingFx): void
   ctx.translate(sw.x, sw.y);
 
   if (sw.kind === 'ring' || sw.arc >= TWO_PI - 0.05) {
-    // 360° Whirlwind Blade Ring!
-    const spin = progress * Math.PI * 1.6;
+    // 360° Whirlwind Blade Ring anchored around the player's body!
+    const spin = progress * Math.PI * 1.85;
     ctx.rotate(sw.angle + spin);
+
+    // Swept translucent aura band
+    ctx.beginPath();
+    ctx.arc(0, 0, sw.radius, 0, TWO_PI);
+    ctx.arc(0, 0, Math.max(10, sw.radius - 16), TWO_PI, 0, true);
+    ctx.closePath();
+    ctx.fillStyle = sw.color;
+    ctx.globalAlpha = alpha * 0.22;
+    ctx.fill();
 
     ctx.beginPath();
     ctx.arc(0, 0, sw.radius, 0, TWO_PI);
     ctx.strokeStyle = sw.color;
-    ctx.globalAlpha = alpha * 0.35;
+    ctx.globalAlpha = alpha * 0.42;
     ctx.lineWidth = 14 * alpha + 3;
     ctx.stroke();
 
     for (let i = 0; i < 3; i++) {
       const a = (i * TWO_PI) / 3;
       ctx.beginPath();
-      ctx.arc(0, 0, sw.radius, a, a + 1.45);
+      ctx.arc(0, 0, sw.radius, a, a + 1.55);
       ctx.strokeStyle = sw.color;
-      ctx.globalAlpha = alpha * 0.95;
-      ctx.lineWidth = 6 * alpha + 2;
+      ctx.globalAlpha = alpha * 0.96;
+      ctx.lineWidth = 6.5 * alpha + 2.2;
       ctx.lineCap = 'round';
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(0, 0, sw.radius * 0.88, a + 0.15, a + 1.3);
+      ctx.arc(0, 0, sw.radius * 0.88, a + 0.18, a + 1.42);
       ctx.strokeStyle = '#ffffff';
-      ctx.globalAlpha = alpha * 0.85;
-      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
     }
   } else {
-    // Sweeping directional crescent arc
+    // Animated body-centered wrap-around curved blade-sweep wedge!
     const halfArc = sw.arc * 0.5;
     const sweepStart = sw.angle - halfArc;
-    const sweepEnd = sw.angle + halfArc;
+    const leadProg = Math.min(1, Math.pow(Math.max(0.06, progress) / 0.5, 0.55));
+    const tailProg = Math.max(0, (progress - 0.16) / 0.84) * 0.62;
+    const curLead = sweepStart + sw.arc * leadProg;
+    const curTail = sweepStart + sw.arc * tailProg;
+    const span = Math.max(0.12, curLead - curTail);
     const thickness =
       sw.kind === 'hammer'
-        ? 22
+        ? 25
         : sw.kind === 'shield'
-          ? 18
+          ? 21
           : sw.kind === 'katana'
-            ? 16
-            : 13;
+            ? 19
+            : 16;
 
-    // Filled crescent ribbon
+    // 1. Subtle residual full-sweep coverage arc
     ctx.beginPath();
-    ctx.arc(0, 0, sw.radius, sweepStart, sweepEnd);
-    ctx.arc(0, 0, Math.max(8, sw.radius - thickness), sweepEnd, sweepStart, true);
+    ctx.arc(0, 0, sw.radius, sweepStart, curLead);
+    ctx.arc(0, 0, Math.max(8, sw.radius - thickness * 0.65), curLead, sweepStart, true);
     ctx.closePath();
     ctx.fillStyle = sw.color;
-    ctx.globalAlpha = alpha * (sw.kind === 'shield' ? 0.42 : 0.34);
+    ctx.globalAlpha = alpha * 0.16;
     ctx.fill();
 
-    // Outer razor edge glow
+    // 2. Chunky tapered curved blade-sweep wedge from curTail -> curLead
+    const steps = 16;
     ctx.beginPath();
-    ctx.arc(0, 0, sw.radius, sweepStart, sweepEnd);
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const a = curTail + span * u;
+      const px = Math.cos(a) * sw.radius;
+      const py = Math.sin(a) * sw.radius;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const u = i / steps;
+      const a = curTail + span * u;
+      const taper = 0.2 + 1.0 * Math.pow(u, 0.68);
+      const innerR = Math.max(8, sw.radius - thickness * taper);
+      ctx.lineTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+    }
+    ctx.closePath();
+    ctx.fillStyle = sw.color;
+    ctx.globalAlpha = alpha * (sw.kind === 'shield' ? 0.52 : 0.44);
+    ctx.fill();
+
+    // 3. Vivid outer neon blade rim
+    ctx.beginPath();
+    ctx.arc(0, 0, sw.radius, curTail, curLead);
     ctx.strokeStyle = sw.color;
-    ctx.globalAlpha = alpha * 0.96;
-    ctx.lineWidth = (sw.kind === 'hammer' ? 8 : 5.5) * alpha + 2;
+    ctx.globalAlpha = alpha * 0.98;
+    ctx.lineWidth = (sw.kind === 'hammer' ? 9 : 6.2) * alpha + 2.2;
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Hot white inner slash edge
+    // 4. Hot white leading razor edge
+    const hotStart = curTail + span * 0.22;
     ctx.beginPath();
-    ctx.arc(0, 0, sw.radius - 2.5, sweepStart + 0.08, sweepEnd - 0.08);
+    ctx.arc(0, 0, sw.radius - 2.2, hotStart, curLead);
     ctx.strokeStyle = '#ffffff';
     ctx.globalAlpha = alpha;
-    ctx.lineWidth = sw.kind === 'katana' ? 3.4 : 2.4;
+    ctx.lineWidth = sw.kind === 'katana' ? 3.8 : 2.8;
     ctx.stroke();
 
+    // 5. Crisp leading tip spark flare
+    const tipX = Math.cos(curLead) * (sw.radius - 2);
+    const tipY = Math.sin(curLead) * (sw.radius - 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = alpha * 0.95;
+    drawFourPointStar(ctx, tipX, tipY, (sw.kind === 'hammer' ? 14 : 10) * alpha + 3, 3.2 * alpha + 1);
+    ctx.fill();
+
     if (sw.kind === 'shield') {
-      // Extra blue hexagonal shield shimmer arcs
+      // Extra blue hexagonal shield shimmer arc
       ctx.beginPath();
-      ctx.arc(0, 0, sw.radius - 9, sweepStart + 0.12, sweepEnd - 0.12);
+      ctx.arc(0, 0, sw.radius - 10, curTail + 0.08, curLead);
       ctx.strokeStyle = '#a8f9ff';
-      ctx.globalAlpha = alpha * 0.78;
-      ctx.lineWidth = 2;
+      ctx.globalAlpha = alpha * 0.82;
+      ctx.lineWidth = 2.2;
       ctx.setLineDash([7, 5]);
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (sw.kind === 'hammer') {
-      // Heavy impact spark at center of swing arc
-      const hx = Math.cos(sw.angle) * (sw.radius - 6);
-      const hy = Math.sin(sw.angle) * (sw.radius - 6);
+      // Heavy golden impact burst along swing head
+      const hx = Math.cos(curLead) * (sw.radius - 8);
+      const hy = Math.sin(curLead) * (sw.radius - 8);
       ctx.fillStyle = '#ffd166';
       ctx.globalAlpha = alpha;
-      drawFourPointStar(ctx, hx, hy, 14 * alpha + 4, 4.5 * alpha + 1);
+      drawFourPointStar(ctx, hx, hy, 16 * alpha + 5, 5 * alpha + 1.5);
       ctx.fill();
+    } else if (sw.kind === 'katana') {
+      // Secondary razor inner echo slash
+      ctx.beginPath();
+      ctx.arc(0, 0, sw.radius * 0.78, hotStart, curLead);
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = alpha * 0.55;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
     }
   }
 
