@@ -35,10 +35,10 @@ interface BossConfig {
 }
 
 const BOSS_CONFIGS: BossConfig[] = [
-  { id: 'glutton_prime', name: '贪食原初巨兽', hp: 260, coreCount: 3, coreHp: 75 },
-  { id: 'frost_whale', name: '冰冠巨鲸', hp: 380, coreCount: 4, coreHp: 105 },
-  { id: 'forge_tyrant', name: '锻炉暴君', hp: 500, coreCount: 4, coreHp: 135 },
-  { id: 'void_god', name: '噬星古神', hp: 640, coreCount: 5, coreHp: 165 },
+  { id: 'glutton_prime', name: '贪食原初巨兽', hp: 580, coreCount: 3, coreHp: 155 },
+  { id: 'frost_whale', name: '冰冠巨鲸', hp: 860, coreCount: 4, coreHp: 215 },
+  { id: 'forge_tyrant', name: '锻炉暴君', hp: 1180, coreCount: 4, coreHp: 280 },
+  { id: 'void_god', name: '噬星古神', hp: 1550, coreCount: 5, coreHp: 350 },
 ];
 
 interface SafeZones {
@@ -146,9 +146,9 @@ export function generateLevel(
     host: Planet,
     orbitRadius: number,
     moonRadius: number,
-    minClearance = 22
+    minClearance = 24
   ): boolean => {
-    if (orbitRadius < planetOuterRadius(host) + moonRadius + 22) return false;
+    if (orbitRadius < planetOuterRadius(host) + moonRadius + 24) return false;
     const moonSweptR = orbitRadius + moonRadius;
     for (const q of planets) {
       if (q.id === host.id || q.orbitParentId === host.id) continue;
@@ -159,7 +159,8 @@ export function generateLevel(
         if (d < moonSweptR + q.orbitRadius + planetOuterRadius(q) + minClearance) return false;
       } else {
         const d = Math.hypot(host.baseX - q.baseX, host.baseY - q.baseY);
-        if (d < moonSweptR + planetOuterRadius(q) + minClearance) return false;
+        const qOuter = planetOuterRadius(q) + Math.hypot(q.moveAmpX, q.moveAmpY);
+        if (d < moonSweptR + qOuter + minClearance) return false;
       }
     }
     return true;
@@ -263,7 +264,7 @@ export function generateLevel(
     moon.orbitRadius = orbitRadius;
     moon.orbitSpeed = orbitSpeed;
     moon.orbitAngle = startAngle;
-    moon.gravityRadius = 195;
+    moon.gravityRadius = moonRadius >= 28 ? 225 : 195;
     moon.gravityStrength = 740;
     return moon;
   };
@@ -299,7 +300,7 @@ export function generateLevel(
     let altitude = 14;
     let speed = 0;
     let dir = 0;
-    let baseHp = 24 + clampedSector * 11;
+    let baseHp = 64 + clampedSector * 34;
     let shieldHp = 0;
     let fireTimer = 1.4 + rng() * 1.4;
     let fireInterval = 3.0;
@@ -307,10 +308,9 @@ export function generateLevel(
 
     switch (kind) {
       case 'crystal': {
-        const diff = 1 + clampedSector * 0.45 + (nodeKind === 'elite' ? 0.45 : 0);
         radius = 16;
         altitude = 15;
-        baseHp = 28 * diff;
+        baseHp = 72 * (1 + clampedSector * 0.45);
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 7;
@@ -321,7 +321,7 @@ export function generateLevel(
         altitude = 13;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.85 + rng() * 0.3 + clampedSector * 0.1;
-        baseHp = (22 + clampedSector * 10) * eliteNodeMult;
+        baseHp = (64 + clampedSector * 34) * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 3;
@@ -329,14 +329,14 @@ export function generateLevel(
       case 'spitter':
         radius = 14;
         altitude = 14;
-        baseHp = (24 + clampedSector * 10) * eliteNodeMult;
+        baseHp = (70 + clampedSector * 36) * eliteNodeMult;
         fireInterval = Math.max(2.1, 3.1 - clampedSector * 0.28);
         rewardDiamonds = 4;
         break;
       case 'laser_tower':
         radius = 15;
         altitude = 15;
-        baseHp = (30 + clampedSector * 12) * eliteNodeMult;
+        baseHp = (86 + clampedSector * 42) * eliteNodeMult;
         fireTimer = 1.7 + rng() * 1.4;
         fireInterval = Math.max(2.7, 3.9 - clampedSector * 0.3);
         rewardDiamonds = 5;
@@ -344,7 +344,7 @@ export function generateLevel(
       case 'sniper_bee':
         radius = 13;
         altitude = 76;
-        baseHp = (20 + clampedSector * 9) * eliteNodeMult;
+        baseHp = (58 + clampedSector * 30) * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
         fireInterval = Math.max(2.2, 3.1 - clampedSector * 0.22);
         rewardDiamonds = 5;
@@ -354,7 +354,7 @@ export function generateLevel(
         altitude = 15;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.65 + clampedSector * 0.08;
-        baseHp = (32 + clampedSector * 12) * eliteNodeMult;
+        baseHp = (92 + clampedSector * 44) * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 5;
@@ -362,21 +362,21 @@ export function generateLevel(
       case 'frost_cannon':
         radius = 15;
         altitude = 15;
-        baseHp = (28 + clampedSector * 11) * eliteNodeMult;
+        baseHp = (80 + clampedSector * 38) * eliteNodeMult;
         fireInterval = Math.max(2.2, 3.1 - clampedSector * 0.22);
         rewardDiamonds = 5;
         break;
       case 'bomber':
         radius = 15;
         altitude = 15;
-        baseHp = (28 + clampedSector * 11) * eliteNodeMult;
+        baseHp = (82 + clampedSector * 40) * eliteNodeMult;
         fireInterval = Math.max(2.3, 3.3 - clampedSector * 0.25);
         rewardDiamonds = 4;
         break;
       case 'gravity_jelly':
         radius = 16;
         altitude = 82;
-        baseHp = (28 + clampedSector * 11) * eliteNodeMult;
+        baseHp = (78 + clampedSector * 36) * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = Math.max(2.6, 3.4 - clampedSector * 0.2);
         rewardDiamonds = 5;
@@ -386,7 +386,7 @@ export function generateLevel(
         altitude = 13;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 1.05 + clampedSector * 0.1;
-        baseHp = (20 + clampedSector * 8) * eliteNodeMult;
+        baseHp = (56 + clampedSector * 28) * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 4;
@@ -394,7 +394,7 @@ export function generateLevel(
       case 'turret':
         radius = 15;
         altitude = 15;
-        baseHp = (28 + clampedSector * 12) * eliteNodeMult;
+        baseHp = (84 + clampedSector * 42) * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.3;
         fireInterval = Math.max(2.4, 3.5 - clampedSector * 0.28);
         rewardDiamonds = 5;
@@ -402,7 +402,7 @@ export function generateLevel(
       case 'repair_bee':
         radius = 13;
         altitude = 78;
-        baseHp = (22 + clampedSector * 10) * eliteNodeMult;
+        baseHp = (62 + clampedSector * 30) * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.0;
         fireInterval = 2.6;
         rewardDiamonds = 6;
@@ -412,7 +412,7 @@ export function generateLevel(
         altitude = 15;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.78;
-        baseHp = (34 + clampedSector * 10) * eliteNodeMult;
+        baseHp = (98 + clampedSector * 38) * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = 3.0;
         rewardDiamonds = 6;
@@ -420,7 +420,7 @@ export function generateLevel(
       case 'shadow_blink':
         radius = 14;
         altitude = 14;
-        baseHp = (30 + clampedSector * 10) * eliteNodeMult;
+        baseHp = (86 + clampedSector * 36) * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
         fireInterval = 2.7;
         rewardDiamonds = 6;
@@ -431,7 +431,7 @@ export function generateLevel(
         altitude = 21;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.92;
-        baseHp = 84 + clampedSector * 28;
+        baseHp = 220 + clampedSector * 85;
         fireTimer = 1.6;
         fireInterval = 2.7;
         rewardDiamonds = 14;
@@ -439,7 +439,7 @@ export function generateLevel(
       case 'elite_frost_tower':
         radius = 22;
         altitude = 22;
-        baseHp = 98 + clampedSector * 30;
+        baseHp = 255 + clampedSector * 95;
         fireTimer = 1.9;
         fireInterval = 4.2;
         rewardDiamonds = 15;
@@ -449,8 +449,8 @@ export function generateLevel(
         altitude = 22;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.76;
-        baseHp = 104 + clampedSector * 32;
-        shieldHp = 25;
+        baseHp = 270 + clampedSector * 100;
+        shieldHp = 65;
         fireTimer = 1.8;
         fireInterval = 3.1;
         rewardDiamonds = 16;
@@ -460,7 +460,7 @@ export function generateLevel(
         altitude = 22;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 1.1;
-        baseHp = 112 + clampedSector * 32;
+        baseHp = 285 + clampedSector * 105;
         fireTimer = 2.0;
         fireInterval = 3.4;
         rewardDiamonds = 16;
@@ -468,8 +468,8 @@ export function generateLevel(
       case 'elite_missile_carrier':
         radius = 23;
         altitude = 88;
-        baseHp = 108 + clampedSector * 32;
-        shieldHp = 35;
+        baseHp = 275 + clampedSector * 100;
+        shieldHp = 85;
         fireTimer = 1.8;
         fireInterval = 3.2;
         rewardDiamonds = 17;
@@ -479,7 +479,7 @@ export function generateLevel(
         altitude = 20;
         dir = 1;
         speed = 0.78;
-        baseHp = 82 + clampedSector * 24;
+        baseHp = 205 + clampedSector * 75;
         fireTimer = 2.0;
         fireInterval = 3.2;
         rewardDiamonds = 12;
@@ -530,54 +530,72 @@ export function generateLevel(
   let monster: Monster;
 
   if (nodeKind === 'boss') {
-    // ===== 4 BESPOKE BOSS ARENAS (docs/v2-design-spec.md §7.4) =====
+    // ===== 4 GRAND BESPOKE BOSS ARENAS (with 2 wide-orbit ferry/shield moons on ALL 4!) =====
     const cfg = BOSS_CONFIGS[clampedSector];
     const bossPlanet = makePlanet(0, 0, 'monster', true, 1);
-    bossPlanet.radius = clampedSector === 0 || clampedSector === 2 ? 90 : 92;
-    bossPlanet.gravityRadius = 330;
+    bossPlanet.radius = 96;
+    bossPlanet.gravityRadius = 350;
     planets.push(bossPlanet);
 
     const ringPlanets: Planet[] = [];
+    const outerDist = 355;
 
     if (clampedSector === 0) {
-      // Sector 1: Glutton Prime — Center Boss + 3 circle planets + 1 orbiting bounce moon
-      const outerDist = 252;
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+      // Sector 1: Glutton Prime — Center Boss + 5 outer ring planets (start + 4 normal/bounce) + 2 wide-orbit bounce moons
+      const spec: Array<{ kind: PlanetKind; r: number }> = [
+        { kind: 'start', r: 54 },
+        { kind: 'normal', r: 55 },
+        { kind: 'bounce', r: 52 },
+        { kind: 'normal', r: 55 },
+        { kind: 'bounce', r: 52 },
+      ];
+      for (let i = 0; i < spec.length; i++) {
+        const a = (i / spec.length) * Math.PI * 2 - Math.PI / 2;
         const px = Math.cos(a) * outerDist;
         const py = Math.sin(a) * outerDist;
-        const p = makePlanet(px, py, i === 0 ? 'start' : 'normal', true, 1);
-        p.radius = 50;
+        const p = makePlanet(px, py, spec[i].kind, true, 1);
+        p.radius = spec[i].r;
         planets.push(p);
         ringPlanets.push(p);
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
-      // Orbiting bounce satellite (inner gap 33px, outer gap 29px — zero overlap!)
-      const bounceMoon = makeOrbitingMoon(bossPlanet, 148, 25, 0.56, 0, 'bounce');
-      planets.push(bounceMoon);
+      // 2 grand wide-orbit bounce moons (inner gap 86px, outer gap 58px — zero overlap, 100% jumpable!)
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.48, 0, 'bounce'));
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.48, Math.PI, 'bounce'));
     } else if (clampedSector === 1) {
-      // Sector 2: Frost Whale — Center Boss + start + 2 ice + 2 crumble
-      const kinds: PlanetKind[] = ['start', 'ice', 'crumble', 'ice', 'crumble'];
-      const outerDist = 240;
-      for (let i = 0; i < kinds.length; i++) {
-        const a = (i / kinds.length) * Math.PI * 2 - Math.PI / 2;
+      // Sector 2: Frost Whale — Center Boss + 6 outer ring planets (start + 3 ice + 2 crumble) + 2 wide-orbit ice-shield moons
+      const spec: Array<{ kind: PlanetKind; r: number }> = [
+        { kind: 'start', r: 54 },
+        { kind: 'ice', r: 54 },
+        { kind: 'crumble', r: 52 },
+        { kind: 'ice', r: 54 },
+        { kind: 'crumble', r: 52 },
+        { kind: 'ice', r: 54 },
+      ];
+      for (let i = 0; i < spec.length; i++) {
+        const a = (i / spec.length) * Math.PI * 2 - Math.PI / 2;
         const px = Math.cos(a) * outerDist;
         const py = Math.sin(a) * outerDist;
-        const p = makePlanet(px, py, kinds[i], true, 1);
-        p.radius = kinds[i] === 'crumble' ? 48 : 50;
+        const p = makePlanet(px, py, spec[i].kind, true, 1);
+        p.radius = spec[i].r;
         planets.push(p);
         ringPlanets.push(p);
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
+      // 2 grand wide-orbit ice-shield moons (inner gap 88px, outer gap 61px — zero overlap!)
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.5, 0, 'orbiting'));
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.5, Math.PI, 'orbiting'));
     } else if (clampedSector === 2) {
-      // Sector 3: Forge Tyrant — Center Boss + start + 2 rotating gear planets + 2 orbiting shield moons
-      const outerDist = 254;
-      const spec: Array<{ kind: PlanetKind; spin: number; r: number }> = [
-        { kind: 'start', spin: 0, r: 48 },
-        { kind: 'rotating', spin: 0.85, r: 52 },
-        { kind: 'rotating', spin: -0.85, r: 52 },
+      // Sector 3: Forge Tyrant — Center Boss + 6 outer ring planets (start + 3 rotating gear + 2 molten) + 2 wide-orbit shield moons
+      const spec: Array<{ kind: PlanetKind; spin: number; r: number; moltenOffset?: number }> = [
+        { kind: 'start', spin: 0, r: 54 },
+        { kind: 'rotating', spin: 0.82, r: 54 },
+        { kind: 'molten', spin: 0, r: 52, moltenOffset: 0 },
+        { kind: 'rotating', spin: -0.82, r: 54 },
+        { kind: 'molten', spin: 0, r: 52, moltenOffset: 2.5 },
+        { kind: 'rotating', spin: 0.82, r: 54 },
       ];
       for (let i = 0; i < spec.length; i++) {
         const a = (i / spec.length) * Math.PI * 2 - Math.PI / 2;
@@ -586,31 +604,62 @@ export function generateLevel(
         const p = makePlanet(px, py, spec[i].kind, true, 1);
         p.radius = spec[i].r;
         p.spinSpeed = spec[i].spin;
+        if (spec[i].moltenOffset !== undefined) p.moltenTimer = spec[i].moltenOffset;
         planets.push(p);
         ringPlanets.push(p);
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
-      // 2 orbiting shield moons acting as dynamic laser/missile cover!
-      planets.push(makeOrbitingMoon(bossPlanet, 148, 25, 0.65, 0, 'orbiting'));
-      planets.push(makeOrbitingMoon(bossPlanet, 148, 25, 0.65, Math.PI, 'orbiting'));
+      // 2 grand wide-orbit shield moons (inner gap 86px, outer gap 59px — dynamic laser/missile cover!)
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.54, 0, 'orbiting'));
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 30, 0.54, Math.PI, 'orbiting'));
     } else {
-      // Sector 4: Void God — Center Boss + start + 2 staggered phase planets + 2 singularity planets
-      const kinds: PlanetKind[] = ['start', 'phase', 'singularity', 'phase', 'singularity'];
-      const outerDist = 240;
-      for (let i = 0; i < kinds.length; i++) {
-        const a = (i / kinds.length) * Math.PI * 2 - Math.PI / 2;
+      // Sector 4: Void God — Center Boss + 6 outer ring planets (start + 3 staggered phase + 2 singularity) + 2 wide-orbit moons
+      const spec: Array<{ kind: PlanetKind; r: number; phaseOffset?: number }> = [
+        { kind: 'start', r: 54 },
+        { kind: 'phase', r: 52, phaseOffset: 0 },
+        { kind: 'singularity', r: 55 },
+        { kind: 'phase', r: 52, phaseOffset: 2.0 },
+        { kind: 'singularity', r: 55 },
+        { kind: 'phase', r: 52, phaseOffset: 4.0 },
+      ];
+      for (let i = 0; i < spec.length; i++) {
+        const a = (i / spec.length) * Math.PI * 2 - Math.PI / 2;
         const px = Math.cos(a) * outerDist;
         const py = Math.sin(a) * outerDist;
-        const p = makePlanet(px, py, kinds[i], true, 1);
-        p.radius = 49;
-        if (i === 1) p.phaseTimer = 0;
-        if (i === 3) p.phaseTimer = 2.6; // staggered so both phase planets aren't ghost simultaneously
+        const p = makePlanet(px, py, spec[i].kind, true, 1);
+        p.radius = spec[i].r;
+        if (spec[i].phaseOffset !== undefined) p.phaseTimer = spec[i].phaseOffset;
         planets.push(p);
         ringPlanets.push(p);
         markSafe(p.id, Math.atan2(-py, -px));
         if (i === 0) markSafe(p.id, -Math.PI / 2);
       }
+      // 2 grand wide-orbit moons (inner gap 88px, outer gap 60px — zero overlap!)
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.56, 0, 'orbiting'));
+      planets.push(makeOrbitingMoon(bossPlanet, 212, 28, 0.56, Math.PI, 'orbiting'));
+    }
+
+    // Spawn 2-3 biome support enemies across outer ring planets (never on ringPlanets[0] start planet!)
+    const supportCandidates = ringPlanets.slice(1);
+    for (let k = supportCandidates.length - 1; k > 0; k--) {
+      const swapIdx = Math.floor(rng() * (k + 1));
+      const tmp = supportCandidates[k];
+      supportCandidates[k] = supportCandidates[swapIdx];
+      supportCandidates[swapIdx] = tmp;
+    }
+    const supportCount = Math.min(
+      supportCandidates.length,
+      clampedSector >= 2 ? 3 : rng() < 0.5 ? 3 : 2
+    );
+    for (let s = 0; s < supportCount; s++) {
+      const rp = supportCandidates[s];
+      let sKind = pickBiomeNormalEnemy(clampedSector, true, rng);
+      if (rp.kind === 'crumble' || rp.kind === 'phase') {
+        sKind = clampedSector === 3 ? 'phase_worm' : 'crawler';
+      }
+      const outwardAng = Math.atan2(rp.baseY, rp.baseX) + (rng() - 0.5) * 0.9;
+      enemies.push(createEnemy(rp, sKind, outwardAng, 1));
     }
 
     // Add diamonds, MP orbs & 1-2 seasonings around outer ring planets
@@ -701,13 +750,13 @@ export function generateLevel(
       feedReaction: 'none',
     };
   } else {
-    // ===== BIOME-AUTHENTIC GOLDEN PATH STAR-CLUSTER =====
+    // ===== LARGE BIOME-AUTHENTIC STAR-CLUSTER WITH WIDE-ORBIT HUBS =====
     const mainCount =
       nodeKind === 'treasure'
-        ? 4
+        ? 6
         : nodeKind === 'elite'
-          ? 6 + Math.min(2, clampedSector)
-          : 5 + Math.min(2, clampedSector);
+          ? 10 + Math.min(2, clampedSector)
+          : 9 + Math.min(2, clampedSector);
 
     const startPlanet = makePlanet(0, 0, 'start', true, 1);
     startPlanet.radius = 56;
@@ -715,14 +764,19 @@ export function generateLevel(
     markSafe(startPlanet.id, -Math.PI / 2);
 
     const mainChain: Planet[] = [startPlanet];
-    const moonHostIdx = Math.max(1, Math.min(mainCount - 2, Math.floor(mainCount / 2)));
-    let heading = -0.15 + (rng() - 0.5) * 0.45;
+    const wideHubIndices = new Set<number>(
+      nodeKind === 'treasure' ? [3] : mainCount >= 12 ? [3, 8] : [3, 7]
+    );
+    const orbitingMoons: Planet[] = [];
+
+    const baseHeading = -0.15 + (rng() - 0.5) * 0.45;
+    let heading = baseHeading;
 
     const pickBiomeMainKind = (idx: number): PlanetKind => {
       if (idx === mainCount - 1) return 'monster';
       if (nodeKind === 'treasure') return idx === 1 ? 'bounce' : 'normal';
-      if (idx === moonHostIdx) {
-        // Moon host stays solid & non-crumbling so the orbital interaction feels crisp
+      if (wideHubIndices.has(idx)) {
+        // Wide-Orbit Hubs stay solid & non-crumbling so orbital ferrying feels crisp
         if (clampedSector === 1) return 'ice';
         if (clampedSector === 2) return 'rotating';
         if (clampedSector === 3) return 'singularity';
@@ -756,21 +810,36 @@ export function generateLevel(
     for (let i = 1; i < mainCount; i++) {
       const prev = mainChain[mainChain.length - 1];
       const isLast = i === mainCount - 1;
+      const isWideHub = wideHubIndices.has(i);
+      const prevIsWideHub = wideHubIndices.has(i - 1);
       const kind = pickBiomeMainKind(i);
-      const nearMoonHost = i === moonHostIdx || i === moonHostIdx + 1;
+
+      // Pre-roll grand wide-orbit hub specs so placement guarantees 0 overlap & exact ferry spacing!
+      const hubR = isWideHub ? 54 + Math.round(rng() * 8) : 0;
+      const moonR = isWideHub ? 28 + Math.round(rng() * 4) : 0;
+      const orbitR = isWideHub ? hubR + 120 + Math.round(rng() * 34) : 0;
+      const hubSweptR = orbitR + moonR;
+      const prevSweptR = prevIsWideHub ? sweptRadiusForPlanet(prev) : planetOuterRadius(prev);
 
       let placed: Planet | null = null;
-      for (let attempt = 0; attempt < 32; attempt++) {
-        const turn = (rng() - 0.5) * 1.1;
-        const candAngle = heading + turn;
-        const candidate = makePlanet(0, 0, kind, isLast || i === moonHostIdx, isLast ? 1.1 : 1);
-        // Physics-validated jump surface gap strictly inside 78..118px!
-        const surfaceGap = nearMoonHost ? 108 + rng() * 10 : 78 + rng() * 40;
-        const dist = planetOuterRadius(prev) + planetOuterRadius(candidate) + surfaceGap;
+      for (let attempt = 0; attempt < 36; attempt++) {
+        const turn = (rng() - 0.5) * 1.05;
+        const candAngle = Math.max(
+          baseHeading - 1.12,
+          Math.min(baseHeading + 1.12, heading + turn)
+        );
+        const candidate = makePlanet(0, 0, kind, isLast || isWideHub, isLast ? 1.1 : 1);
+        if (isWideHub) candidate.radius = hubR;
+
+        const candOuterR = isWideHub ? hubSweptR : planetOuterRadius(candidate);
+        const surfaceGap =
+          isWideHub || prevIsWideHub ? 58 + rng() * 24 : 78 + rng() * 38;
+        const minClear = isWideHub || prevIsWideHub ? 52 : 58;
+        const dist = prevSweptR + candOuterR + surfaceGap;
         const cx = prev.baseX + Math.cos(candAngle) * dist;
         const cy = prev.baseY + Math.sin(candAngle) * dist;
 
-        if (!overlapsExisting(cx, cy, planetOuterRadius(candidate), 64)) {
+        if (!overlapsExisting(cx, cy, candOuterR, minClear)) {
           candidate.x = cx;
           candidate.y = cy;
           candidate.baseX = cx;
@@ -778,23 +847,25 @@ export function generateLevel(
           candidate.prevX = cx;
           candidate.prevY = cy;
           placed = candidate;
-          heading = candAngle * 0.7 + heading * 0.3;
+          heading = candAngle * 0.65 + baseHeading * 0.35;
           break;
         }
       }
 
-      // Guaranteed non-overlapping fallback sweep
+      // Guaranteed non-overlapping fallback sweep around baseHeading
       if (!placed) {
         const candidate = makePlanet(0, 0, kind, true, isLast ? 1.1 : 1);
-        const surfaceGap = nearMoonHost ? 112 : 96;
-        const dist = planetOuterRadius(prev) + planetOuterRadius(candidate) + surfaceGap;
-        let chosenAngle = heading;
-        for (let step = 0; step < 16; step++) {
-          const offset = (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * 0.28;
-          const a = heading + offset;
+        if (isWideHub) candidate.radius = hubR;
+        const candOuterR = isWideHub ? hubSweptR : planetOuterRadius(candidate);
+        const surfaceGap = isWideHub || prevIsWideHub ? 64 : 94;
+        const dist = prevSweptR + candOuterR + surfaceGap;
+        let chosenAngle = baseHeading;
+        for (let step = 0; step < 36; step++) {
+          const offset = (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 18);
+          const a = baseHeading + offset;
           const cx = prev.baseX + Math.cos(a) * dist;
           const cy = prev.baseY + Math.sin(a) * dist;
-          if (!overlapsExisting(cx, cy, planetOuterRadius(candidate), 54)) {
+          if (!overlapsExisting(cx, cy, candOuterR, 50)) {
             chosenAngle = a;
             break;
           }
@@ -812,75 +883,81 @@ export function generateLevel(
       planets.push(placed);
       mainChain.push(placed);
 
+      // Immediately attach 2 opposite grand wide-orbit moons to Wide-Orbit Hub so all later planets respect its swept orbit!
+      if (isWideHub && canPlaceOrbitingMoon(placed, orbitR, moonR, 40)) {
+        const speed = (rng() < 0.5 ? 1 : -1) * (0.42 + rng() * 0.14);
+        const startAngle = rng() * Math.PI * 2;
+        const moonA = makeOrbitingMoon(placed, orbitR, moonR, speed, startAngle, 'orbiting');
+        const moonB = makeOrbitingMoon(
+          placed,
+          orbitR,
+          moonR,
+          speed,
+          startAngle + Math.PI,
+          'orbiting'
+        );
+        planets.push(moonA, moonB);
+        orbitingMoons.push(moonA, moonB);
+      }
+
       const dirToNext = Math.atan2(placed.baseY - prev.baseY, placed.baseX - prev.baseX);
       const dirToPrev = dirToNext + Math.PI;
       markSafe(prev.id, dirToNext - prev.rotation);
       markSafe(placed.id, dirToPrev - placed.rotation);
     }
 
-    // Spawn 1-2 Biome-Authentic Orbiting Moons with strict zero-overlap verification!
-    const orbitingMoons: Planet[] = [];
-    const moonHostsToTry: Planet[] = [
-      mainChain[moonHostIdx],
-      ...mainChain.slice(1, mainChain.length - 1).filter((_, idx) => idx + 1 !== moonHostIdx),
-    ];
-    const desiredMoons = nodeKind === 'treasure' ? 1 : clampedSector >= 1 ? 2 : 1;
+    // Add 3-5 Risk/Reward Branch Planets spread across non-hub middle planets
+    const targetBranches =
+      nodeKind === 'treasure'
+        ? 3
+        : nodeKind === 'elite'
+          ? 4 + (rng() < 0.5 ? 1 : 0)
+          : 3 + (rng() < 0.5 ? 1 : 0);
 
-    for (const host of moonHostsToTry) {
-      if (orbitingMoons.length >= desiredMoons) break;
-      const moonR = 23;
-      const orbitR = planetOuterRadius(host) + moonR + 25;
-      if (canPlaceOrbitingMoon(host, orbitR, moonR, 20)) {
-        const baseSpeed =
-          clampedSector === 0
-            ? 0.48 + rng() * 0.16 // slow candy moon
-            : clampedSector === 1
-              ? 0.58 + rng() * 0.18 // cryo binary moon
-              : 0.64 + rng() * 0.22; // molten shield / void moon
-        const speed = (rng() < 0.5 ? 1 : -1) * baseSpeed;
-        const startAngle = rng() * Math.PI * 2;
-        const moon = makeOrbitingMoon(host, orbitR, moonR, speed, startAngle, 'orbiting');
-        planets.push(moon);
-        orbitingMoons.push(moon);
-      }
+    const eligibleBranchHosts = mainChain
+      .slice(1, mainChain.length - 1)
+      .filter((p) => !orbitingMoons.some((m) => m.orbitParentId === p.id));
+
+    for (let k = eligibleBranchHosts.length - 1; k > 0; k--) {
+      const swapIdx = Math.floor(rng() * (k + 1));
+      const tmp = eligibleBranchHosts[k];
+      eligibleBranchHosts[k] = eligibleBranchHosts[swapIdx];
+      eligibleBranchHosts[swapIdx] = tmp;
     }
 
-    // Add 1-2 Risk/Reward Branch Planets off the middle of the chain
-    const branchCount = nodeKind === 'treasure' ? 2 : 1 + (rng() < 0.58 ? 1 : 0);
     const branchPlanets: Planet[] = [];
-    for (let b = 0; b < branchCount; b++) {
-      const hostIdx = 1 + Math.floor(rng() * Math.max(1, mainChain.length - 2));
-      const host = mainChain[hostIdx];
-      // Skip hosts that already carry an orbiting moon so branch planets stay clear of moon orbits
-      if (orbitingMoons.some((m) => m.orbitParentId === host.id)) continue;
+    for (let pass = 0; pass < 2 && branchPlanets.length < targetBranches; pass++) {
+      for (const host of eligibleBranchHosts) {
+        if (branchPlanets.length >= targetBranches) break;
 
-      for (let attempt = 0; attempt < 24; attempt++) {
-        const sideAngle = rng() * Math.PI * 2;
-        const bKind: PlanetKind =
-          clampedSector === 1 && rng() < 0.45
-            ? 'crumble'
-            : clampedSector === 2 && rng() < 0.4
-              ? 'rotating'
-              : clampedSector === 3 && rng() < 0.4
-                ? 'phase'
-                : 'normal';
-        const bp = makePlanet(0, 0, bKind, false, 0.88);
-        bp.isBranch = true;
-        const dist = planetOuterRadius(host) + planetOuterRadius(bp) + (88 + rng() * 24);
-        const bx = host.baseX + Math.cos(sideAngle) * dist;
-        const by = host.baseY + Math.sin(sideAngle) * dist;
-        if (!overlapsExisting(bx, by, planetOuterRadius(bp), 60)) {
-          bp.x = bx;
-          bp.y = by;
-          bp.baseX = bx;
-          bp.baseY = by;
-          bp.prevX = bx;
-          bp.prevY = by;
-          planets.push(bp);
-          branchPlanets.push(bp);
-          markSafe(host.id, sideAngle - host.rotation);
-          markSafe(bp.id, sideAngle + Math.PI - bp.rotation);
-          break;
+        for (let attempt = 0; attempt < 36; attempt++) {
+          const sideAngle = rng() * Math.PI * 2;
+          const bKind: PlanetKind =
+            clampedSector === 1 && rng() < 0.45
+              ? 'crumble'
+              : clampedSector === 2 && rng() < 0.4
+                ? 'rotating'
+                : clampedSector === 3 && rng() < 0.4
+                  ? 'phase'
+                  : 'normal';
+          const bp = makePlanet(0, 0, bKind, false, 0.88);
+          bp.isBranch = true;
+          const dist = planetOuterRadius(host) + planetOuterRadius(bp) + (80 + rng() * 28);
+          const bx = host.baseX + Math.cos(sideAngle) * dist;
+          const by = host.baseY + Math.sin(sideAngle) * dist;
+          if (!overlapsExisting(bx, by, planetOuterRadius(bp), 56)) {
+            bp.x = bx;
+            bp.y = by;
+            bp.baseX = bx;
+            bp.baseY = by;
+            bp.prevX = bx;
+            bp.prevY = by;
+            planets.push(bp);
+            branchPlanets.push(bp);
+            markSafe(host.id, sideAngle - host.rotation);
+            markSafe(bp.id, sideAngle + Math.PI - bp.rotation);
+            break;
+          }
         }
       }
     }
@@ -924,10 +1001,11 @@ export function generateLevel(
     };
 
     // ===== DROPPED WEAPONS =====
-    // Guaranteed 1 on treasure stages + ~40% on branch planets
+    // Guaranteed 1 on treasure stages + up to 2 across branch planets
     let spawnedWeaponCount = 0;
     for (const bp of branchPlanets) {
-      const chance = nodeKind === 'treasure' ? 0.85 : 0.42;
+      if (spawnedWeaponCount >= 2) break;
+      const chance = nodeKind === 'treasure' ? 0.72 : 0.36;
       if (rng() < chance) {
         const wAng = rng() * Math.PI * 2;
         spawnDroppedWeapon(bp, wAng, nodeKind === 'treasure' ? 0.25 : 0.1);
@@ -941,9 +1019,18 @@ export function generateLevel(
       }
     }
 
-    // ===== GUARANTEE 1-2 ELITE ENEMIES ON ELITE NODES =====
+    const isHoverClearOfStart = (p: Planet, ang: number): boolean => {
+      const pt = pointOnPlanetAtAngle(p, ang, 88);
+      return (
+        Math.hypot(pt.x - startPlanet.baseX, pt.y - startPlanet.baseY) >=
+        planetOuterRadius(startPlanet) + 115
+      );
+    };
+
+    // ===== ELITE ENEMIES (2-3 on elite stages, 65% chance for 1 mini-boss on normal stages!) =====
     const eliteHostIds = new Set<number>();
-    if (nodeKind === 'elite') {
+    const eliteAnglesByPlanetId = new Map<number, number[]>();
+    if (nodeKind === 'elite' || (nodeKind === 'normal' && rng() < 0.65)) {
       const elitePool: EnemyKind[] =
         clampedSector === 0
           ? ['elite_slime']
@@ -953,8 +1040,14 @@ export function generateLevel(
               ? ['elite_roller_mech', 'elite_missile_carrier']
               : ['elite_twin_oracle', 'elite_roller_mech'];
 
-      const candidateHosts = mainChain.slice(1, mainChain.length - 1);
-      const desiredElites = clampedSector >= 1 && candidateHosts.length >= 3 ? 2 : 1;
+      const candidateHosts =
+        nodeKind === 'elite'
+          ? mainChain.slice(1, mainChain.length - 1)
+          : mainChain.slice(2, Math.max(3, mainChain.length - 2));
+      const desiredElites =
+        nodeKind === 'elite'
+          ? Math.min(candidateHosts.length, rng() < 0.5 ? 3 : 2)
+          : Math.min(candidateHosts.length, 1);
 
       for (let e = 0; e < desiredElites && candidateHosts.length > 0; e++) {
         const pickIdx = Math.floor(rng() * candidateHosts.length);
@@ -970,14 +1063,95 @@ export function generateLevel(
           enemies.push(
             createEnemy(host, 'elite_twin_oracle', baseAng + Math.PI, 1, sharedPairId)
           );
+          eliteAnglesByPlanetId.set(host.id, [baseAng, baseAng + Math.PI]);
         } else {
-          const ang = rng() * Math.PI * 2;
+          let ang = Math.atan2(host.baseY - startPlanet.baseY, host.baseX - startPlanet.baseX);
+          if (!isHoverEnemyKind(eliteKind)) {
+            ang = rng() * Math.PI * 2;
+          } else {
+            for (let tries = 0; tries < 16; tries++) {
+              const cand = rng() * Math.PI * 2 - Math.PI;
+              if (isHoverClearOfStart(host, cand)) {
+                ang = cand;
+                break;
+              }
+            }
+          }
           enemies.push(createEnemy(host, eliteKind, ang, 1));
+          eliteAnglesByPlanetId.set(host.id, [ang]);
         }
       }
     }
 
-    // ===== POPULATE PICKUPS, SEASONINGS, SPARSE SPIKES & BIOME ENEMIES =====
+    const isMobileOrHoverEnemy = (kind: EnemyKind): boolean =>
+      kind === 'crawler' ||
+      kind === 'crystal' ||
+      kind === 'ice_beetle' ||
+      kind === 'spark_bug' ||
+      kind === 'phase_worm' ||
+      isHoverEnemyKind(kind);
+
+    const pickSeparatedAngle = (
+      p: Planet,
+      requireSafeCorridor: boolean,
+      avoidAngles: number[],
+      minSep: number,
+      extraCheck?: (ang: number) => boolean
+    ): number | null => {
+      for (let tries = 0; tries < 24; tries++) {
+        const ang = rng() * Math.PI * 2 - Math.PI;
+        if (requireSafeCorridor && !isAngleSafeFrom(p.id, ang, 0.55)) continue;
+        if (extraCheck && !extraCheck(ang)) continue;
+        let ok = true;
+        for (const a of avoidAngles) {
+          if (Math.abs(angleDiff(ang, a)) < minSep) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) return ang;
+      }
+      return null;
+    };
+
+    const spawnBiomeEnemyOnPlanet = (
+      p: Planet,
+      kind: EnemyKind,
+      eliteNodeMult: number,
+      avoidAngles: number[],
+      minSep = 1.4,
+      extraCheck?: (ang: number) => boolean
+    ): number | null => {
+      const mobile = isMobileOrHoverEnemy(kind);
+      const hover = isHoverEnemyKind(kind);
+      const combinedCheck = hover
+        ? (ang: number): boolean =>
+            isHoverClearOfStart(p, ang) && (!extraCheck || extraCheck(ang))
+        : extraCheck;
+      const ang = pickSeparatedAngle(p, !mobile, avoidAngles, minSep, combinedCheck);
+      if (ang !== null) {
+        enemies.push(createEnemy(p, kind, ang, eliteNodeMult));
+        if (!mobile) markSafe(p.id, ang);
+        return ang;
+      }
+      // Fallback to a mobile unit away from avoidAngles
+      const fallbackKind: EnemyKind =
+        clampedSector === 3
+          ? 'phase_worm'
+          : clampedSector === 2
+            ? 'spark_bug'
+            : clampedSector === 1
+              ? 'ice_beetle'
+              : 'crawler';
+      const fallbackAng = pickSeparatedAngle(p, false, avoidAngles, minSep, extraCheck);
+      if (fallbackAng !== null) {
+        enemies.push(createEnemy(p, fallbackKind, fallbackAng, eliteNodeMult));
+        return fallbackAng;
+      }
+      return null;
+    };
+
+    // ===== POPULATE PICKUPS, SEASONINGS, SPARSE SPIKES & HIGH-DENSITY BIOME ENEMIES =====
     let seasoningCursor = Math.floor(rng() * SEASONING_LIST.length);
     const nextDistinctSeasoning = (): SeasoningKind => {
       const s = SEASONING_LIST[seasoningCursor % SEASONING_LIST.length];
@@ -1015,7 +1189,7 @@ export function generateLevel(
       }
 
       // 4 distinct Seasonings on branch planets, orbiting moons & select main planets
-      if (p.isBranch || isMoon || (!isEnd && rng() < 0.38)) {
+      if (p.isBranch || isMoon || (!isEnd && rng() < 0.34)) {
         const fang = rng() * Math.PI * 2;
         const pt = pointOnPlanetAtAngle(p, fang, 27);
         pickups.push({
@@ -1078,7 +1252,36 @@ export function generateLevel(
         });
       }
 
-      if (isMoon || isEnd) continue;
+      if (isMoon) continue;
+
+      // End Planet (Monster Planet): 0 spikes, but 1-2 guardians away from the friendly monster!
+      if (isEnd) {
+        if (nodeKind !== 'treasure') {
+          const eliteNodeMult = nodeKind === 'elite' ? 1.15 : 1;
+          const guardianCount = nodeKind === 'elite' ? 2 : rng() < 0.55 ? 2 : 1;
+          const placedAngles: number[] = [];
+          let firstKind: EnemyKind | null = null;
+          for (let g = 0; g < guardianCount; g++) {
+            const gKind =
+              g === 0 || !firstKind
+                ? pickBiomeNormalEnemy(clampedSector, true, rng)
+                : pickComplementaryEnemy(clampedSector, firstKind, false, rng);
+            const placedAng = spawnBiomeEnemyOnPlanet(
+              p,
+              gKind,
+              eliteNodeMult,
+              placedAngles,
+              1.4,
+              (ang) => Math.abs(angleDiff(ang, monsterLocalAngle)) > 1.2
+            );
+            if (placedAng !== null) {
+              placedAngles.push(placedAng);
+              if (g === 0) firstKind = gKind;
+            }
+          }
+        }
+        continue;
+      }
 
       // Spikes: ZERO on start/end/boss/treasure/crumble/bounce/molten/phase/rotating/orbiting.
       // Very rare compact 2-spike patch ONLY on plain 'normal' planets.
@@ -1113,49 +1316,46 @@ export function generateLevel(
         continue;
       }
 
+      const eliteNodeMult = nodeKind === 'elite' ? 1.15 : 1;
+
       if (eliteHostIds.has(p.id)) {
-        // Already hosts an elite enemy; optionally add 1 crystal or light support
-        if (rng() < 0.35) {
-          enemies.push(createEnemy(p, 'crystal', rng() * Math.PI * 2, 1));
+        // Already hosts an elite enemy; optionally add 1 light support or crystal separated by >= 1.4 rad
+        if (rng() < (nodeKind === 'elite' ? 0.55 : 0.45)) {
+          const avoid = eliteAnglesByPlanetId.get(p.id) ?? [];
+          const supportKind: EnemyKind =
+            rng() < 0.45 ? 'crystal' : pickBiomeNormalEnemy(clampedSector, true, rng);
+          spawnBiomeEnemyOnPlanet(p, supportKind, eliteNodeMult, avoid, 1.4);
         }
         continue;
       }
 
-      const spawnChance =
-        nodeKind === 'elite' ? 0.78 : 0.58 + clampedSector * 0.07;
-
-      if (rng() < spawnChance) {
-        const eliteNodeMult = nodeKind === 'elite' ? 1.15 : 1;
+      const primaryChance = nodeKind === 'elite' ? 0.96 : 0.9;
+      if (rng() < primaryChance) {
         const mainIdx = mainChain.indexOf(p);
-        const isLatePlanet = mainIdx >= Math.max(3, mainChain.length - 2) || !!p.isBranch;
+        const isLatePlanet = mainIdx >= Math.max(3, mainChain.length - 3) || !!p.isBranch;
+        const unstableSurface = p.kind === 'crumble' || p.kind === 'phase';
 
-        let kind: EnemyKind;
-        if (p.isBranch && rng() < 0.38) {
-          kind = 'crystal';
-        } else if (p.kind === 'crumble' || p.kind === 'phase') {
-          kind = clampedSector === 3 ? 'phase_worm' : 'crawler';
+        let primaryKind: EnemyKind;
+        if (p.isBranch && rng() < 0.28) {
+          primaryKind = 'crystal';
+        } else if (unstableSurface) {
+          primaryKind = clampedSector === 3 ? 'phase_worm' : 'crawler';
         } else {
-          kind = pickBiomeNormalEnemy(clampedSector, isLatePlanet, rng);
+          primaryKind = pickBiomeNormalEnemy(clampedSector, isLatePlanet, rng);
         }
 
-        if (kind === 'crawler' || kind === 'crystal' || kind === 'ice_beetle' || kind === 'spark_bug' || kind === 'phase_worm' || isHoverEnemyKind(kind)) {
-          const eAng = rng() * Math.PI * 2;
-          enemies.push(createEnemy(p, kind, eAng, eliteNodeMult));
-        } else {
-          // Stationary ranged enemy: strictly outside safe jump corridors
-          let placed = false;
-          for (let tries = 0; tries < 12; tries++) {
-            const tAng = rng() * Math.PI * 2 - Math.PI;
-            if (isAngleSafeFrom(p.id, tAng, 0.55)) {
-              enemies.push(createEnemy(p, kind, tAng, eliteNodeMult));
-              markSafe(p.id, tAng);
-              placed = true;
-              break;
-            }
-          }
-          if (!placed) {
-            enemies.push(createEnemy(p, 'crawler', rng() * Math.PI * 2, eliteNodeMult));
-          }
+        const primaryAng = spawnBiomeEnemyOnPlanet(p, primaryKind, eliteNodeMult, [], 1.4);
+
+        // High chance to spawn a 2nd complementary enemy at >= 1.4 rad separation!
+        const secondaryChance = nodeKind === 'elite' ? 0.72 : 0.55;
+        if (primaryAng !== null && rng() < secondaryChance) {
+          const secondKind = pickComplementaryEnemy(
+            clampedSector,
+            primaryKind,
+            unstableSurface,
+            rng
+          );
+          spawnBiomeEnemyOnPlanet(p, secondKind, eliteNodeMult, [primaryAng], 1.4);
         }
       }
     }
@@ -1268,4 +1468,63 @@ function pickBiomeNormalEnemy(
   if (r < 0.74) return 'gravity_jelly';
   if (r < 0.88) return 'sniper_bee';
   return 'turret';
+}
+
+function pickComplementaryEnemy(
+  sectorIndex: number,
+  primaryKind: EnemyKind,
+  unstableSurface: boolean,
+  rng: () => number
+): EnemyKind {
+  const isPrimarySurface =
+    primaryKind === 'crawler' ||
+    primaryKind === 'ice_beetle' ||
+    primaryKind === 'spark_bug' ||
+    primaryKind === 'phase_worm' ||
+    primaryKind === 'crystal';
+
+  const r = rng();
+
+  if (unstableSurface) {
+    // On crumble/phase planets, pair surface crawlers with hovering aerial units!
+    if (sectorIndex === 0) return 'sniper_bee';
+    if (sectorIndex === 1) return 'gravity_jelly';
+    if (sectorIndex === 2) return 'repair_bee';
+    return r < 0.5 ? 'gravity_jelly' : 'sniper_bee';
+  }
+
+  if (isPrimarySurface) {
+    // Pair surface/melee unit with a ranged or hovering unit
+    if (sectorIndex === 0) {
+      if (r < 0.42) return 'spitter';
+      if (r < 0.74) return 'laser_tower';
+      return 'sniper_bee';
+    }
+    if (sectorIndex === 1) {
+      if (r < 0.36) return 'frost_cannon';
+      if (r < 0.68) return 'bomber';
+      return 'gravity_jelly';
+    }
+    if (sectorIndex === 2) {
+      if (r < 0.38) return 'turret';
+      if (r < 0.72) return 'repair_bee';
+      return 'laser_tower';
+    }
+    if (r < 0.35) return 'shadow_blink';
+    if (r < 0.62) return 'gravity_jelly';
+    if (r < 0.82) return 'sniper_bee';
+    return 'turret';
+  }
+
+  // Primary is ranged/hover -> pair with a biome surface unit (or hover support if non-duplicate)
+  if (sectorIndex === 0) {
+    return primaryKind !== 'sniper_bee' && r < 0.32 ? 'sniper_bee' : 'crawler';
+  }
+  if (sectorIndex === 1) {
+    return primaryKind !== 'gravity_jelly' && r < 0.32 ? 'gravity_jelly' : 'ice_beetle';
+  }
+  if (sectorIndex === 2) {
+    return primaryKind !== 'repair_bee' && r < 0.35 ? 'repair_bee' : 'spark_bug';
+  }
+  return primaryKind !== 'shadow_blink' && r < 0.35 ? 'shadow_blink' : 'phase_worm';
 }
