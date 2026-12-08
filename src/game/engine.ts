@@ -255,6 +255,15 @@ export class GameEngine {
     } else if (this.screen === 'SHOP') {
       sfx.uiConfirm();
       this.setScreen('MAP');
+    } else if (this.screen === 'VICTORY' || this.screen === 'GAME_OVER') {
+      sfx.uiMove();
+      this.run = null;
+      this.level = null;
+      this.player = null;
+      this.ui.lastStageSummary = null;
+      this.ui.rewardChoices = [];
+      this.ui.shopOffers = [];
+      this.setScreen('TITLE');
     }
   }
 
