@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "build:static": "node scripts/build.mjs",
-    "serve": "node scripts/serve.mjs"
+    "serve": "node scripts/serve.mjs",
+    "android:sync": "node scripts/build.mjs --sync-android"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
