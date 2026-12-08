@@ -2,9 +2,10 @@ import { getBiomePalette, SEASONINGS } from '../data/biomes';
 import { CHARACTERS, getCharacter } from '../data/characters';
 import {
   getEffectiveMpCost,
-  getNextRarity,
+  getWeaponCritChance,
   getWeaponDamage,
   getWeaponDef,
+  getWeaponFireRate,
   getWeaponSellPrice,
   RARITY_META,
   STAR_CORE_MODS,
@@ -20,6 +21,7 @@ import type {
   RelicRarity,
   RunState,
   ShopItem,
+  WeaponInstance,
 } from '../types';
 import type { ClickRect, UiState } from '../ui';
 import {
@@ -90,7 +92,7 @@ const NODE_META: Record<
     short: '商店',
     icon: '◈',
     color: '#55efc4',
-    desc: '六大服务齐聚：买武器、嵌星核芯片、购调味料、生存补给、卖旧武、重铸升阶！',
+    desc: '五大服务齐聚：买武器、嵌星核芯片、购调味料、生存补给、回收旧武器！',
   },
   boss: {
     name: '星域巨兽首领',
@@ -856,7 +858,7 @@ function renderCharSelectScreen(
 
   ctx.font = `700 12px ${FONT_SANS}`;
   ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fillText('每位角色拥有独立血/盾/蓝面板、0 蓝跳跃联动初武、专属主动技能与被动机制', cx, 55);
+  ctx.fillText('每位角色拥有独立血/盾/蓝面板、专属跳跃联动初武、主动技能与被动机制', cx, 55);
 
   // Back button top-left
   const backRect: ClickRect = { id: 'char:back', x: 18, y: 16, w: 94, h: 30 };
@@ -882,8 +884,8 @@ function renderCharSelectScreen(
   const gapY = 12;
   const maxCardW = 278;
   const cardW = clamp(Math.floor((width - 64 - gapX * 3) / 4), 196, maxCardW);
-  const availH = height - 74 - 134;
-  const cardH = clamp(Math.floor((availH - gapY) / 2), 168, 224);
+  const availH = height - 74 - 140;
+  const cardH = clamp(Math.floor((availH - gapY) / 2), 164, 220);
 
   const row1Y = 74;
   const row2Y = row1Y + cardH + gapY;
@@ -998,7 +1000,8 @@ function renderCharSelectScreen(
 
     ctx.font = `800 11px ${FONT_SANS}`;
     ctx.fillStyle = '#ffeaa7';
-    ctx.fillText(`初武: ${wDef.name} (0蓝)`, x + 12, ty, cardW - 24);
+    const mpLabel = wDef.mpCost === 0 ? '0蓝' : `${wDef.mpCost}蓝`;
+    ctx.fillText(`初武: ${wDef.name} (${mpLabel})`, x + 12, ty, cardW - 24);
     ty += 16;
 
     ctx.font = `700 10px ${FONT_SANS}`;
@@ -1040,10 +1043,22 @@ function renderCharSelectScreen(
 
   // Bottom Focused Hero Detail & Confirm Bar
   const focusedChar = CHARACTERS[focusedIdx];
+  const starterInst: WeaponInstance = {
+    uid: 0,
+    weaponId: focusedChar.weaponId,
+    rarity: 'common',
+    mods: [],
+  };
+  const starterDef = getWeaponDef(focusedChar.weaponId);
+  const sDmg = getWeaponDamage(starterInst);
+  const sRate = getWeaponFireRate(starterInst);
+  const sCrit = Math.round(getWeaponCritChance(starterInst) * 100);
+  const sMp = getEffectiveMpCost(starterInst);
+
   const barW = Math.min(width - 36, row1TotalW);
-  const barH = 74;
+  const barH = 82;
   const barX = (width - barW) / 2;
-  const barY = height - barH - 46;
+  const barY = height - barH - 42;
 
   drawPanel(
     ctx,
@@ -1061,31 +1076,55 @@ function renderCharSelectScreen(
   const confirmW = 196;
   const detailW = barW - confirmW - 34;
 
+  // Row 1: Hero & Skill Title + Starter Weapon 4-Stat Badge
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = `800 12px ${FONT_SANS}`;
   ctx.fillStyle = focusedChar.accentColor;
-  ctx.fillText(
-    `【${focusedChar.name} · ${focusedChar.tacticalSkillName}】`,
-    barX + 14,
-    barY + 10
+  const heroTitleTxt = `【${focusedChar.name} · ${focusedChar.tacticalSkillName}】`;
+  ctx.fillText(heroTitleTxt, barX + 14, barY + 10);
+
+  const heroTitleW = ctx.measureText(heroTitleTxt).width;
+  const starterStatsTxt = `⚔ 初武「${starterDef.name}」 攻 ${sDmg} · 速 ${sRate.toFixed(1)}/s · 暴 ${sCrit}% · ${sMp === 0 ? '0蓝' : `${sMp}蓝`}`;
+  ctx.font = `800 11px ${FONT_SANS}`;
+  const pillAvailW = Math.max(120, detailW - heroTitleW - 12);
+  const pillW = Math.min(pillAvailW, ctx.measureText(starterStatsTxt).width + 18);
+  const pillX = barX + 14 + heroTitleW + 10;
+  drawPill(
+    ctx,
+    pillX,
+    barY + 7,
+    pillW,
+    20,
+    'rgba(255, 209, 102, 0.14)',
+    '#ffd166',
+    1.1
   );
+  ctx.fillStyle = '#ffeaa7';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(starterStatsTxt, pillX + pillW / 2, barY + 17.5, pillW - 12);
+
+  // Row 2: Tactical Skill Description
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
   ctx.font = `700 11.5px ${FONT_SANS}`;
   ctx.fillStyle = '#f5effa';
-  ctx.fillText(focusedChar.tacticalSkillDesc, barX + 14, barY + 27, detailW);
+  ctx.fillText(focusedChar.tacticalSkillDesc, barX + 14, barY + 34, detailW);
 
+  // Row 3: Passive Description
   ctx.fillStyle = '#ffeaa7';
   ctx.fillText(
     `被动「${focusedChar.passiveName}」：${focusedChar.passiveDesc}`,
     barX + 14,
-    barY + 48,
+    barY + 55,
     detailW
   );
 
   // Confirm Button
   const cBtnX = barX + barW - confirmW - 12;
-  const cBtnY = barY + 14;
-  const cBtnH = barH - 28;
+  const cBtnY = barY + 18;
+  const cBtnH = barH - 36;
   const cHov = ui.hoveredId === 'char:confirm';
   pushRect(ui, { id: 'char:confirm', x: cBtnX, y: cBtnY, w: confirmW, h: cBtnH });
   drawPanel(
@@ -1775,7 +1814,7 @@ function renderRewardScreen(
 }
 
 // ============================================================================
-// Screen 5: SHOP (Upgraded 6-Section Interstellar Shop)
+// Screen 5: SHOP (Interstellar Shop — Fixed-Rarity Weapons & Star Core Modding)
 // ============================================================================
 
 function drawShopItemCard(
@@ -1834,14 +1873,18 @@ function drawShopItemCard(
     return;
   }
 
-  // Top row: Tag pill + Price pill
+  // Top row: Tag pill (+ Category tag for weapons) + Price pill
   ctx.font = `800 10px ${FONT_SANS}`;
-  const tagW = Math.max(40, ctx.measureText(item.tag).width + 14);
-  drawPill(ctx, x + 10, y + 9, tagW, 18, `${item.color}26`, item.color, 1.1);
+  const tagLabel =
+    item.shelf === 'weapon' && item.weapon
+      ? `${item.tag}·${CATEGORY_LABEL[getWeaponDef(item.weapon.weaponId).category]}`
+      : item.tag;
+  const tagW = Math.max(40, ctx.measureText(tagLabel).width + 14);
+  drawPill(ctx, x + 10, y + 8, tagW, 18, `${item.color}26`, item.color, 1.1);
   ctx.fillStyle = item.color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(item.tag, x + 10 + tagW / 2, y + 18.5);
+  ctx.fillText(tagLabel, x + 10 + tagW / 2, y + 17.5);
 
   const priceTxt = `◆ ${item.price}`;
   ctx.font = `900 12px ${FONT_DISPLAY}`;
@@ -1849,7 +1892,7 @@ function drawShopItemCard(
   drawPill(
     ctx,
     x + w - priceW - 10,
-    y + 8,
+    y + 7,
     priceW,
     20,
     canAfford ? 'rgba(92, 242, 255, 0.16)' : 'rgba(255, 71, 87, 0.22)',
@@ -1857,61 +1900,143 @@ function drawShopItemCard(
     1.2
   );
   ctx.fillStyle = canAfford ? '#ffffff' : '#ff9eb5';
-  ctx.fillText(priceTxt, x + w - priceW / 2 - 10, y + 18.5);
+  ctx.fillText(priceTxt, x + w - priceW / 2 - 10, y + 17.5);
 
   // Item Title
   ctx.font = `900 13.5px ${FONT_SANS}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(`${item.icon} ${item.name}`, x + 10, y + 33, w - 20);
+  ctx.fillText(`${item.icon} ${item.name}`, x + 10, y + 31, w - 20);
 
-  // Weapon-specific stat comparison line
-  let bodyY = y + 53;
+  // Weapon-specific 4-stat comparison box (攻 / 速 / 暴 / 蓝耗 vs activeWeapon)
+  let bodyY = y + 51;
   if (item.shelf === 'weapon' && item.weapon) {
     const wd = getWeaponDef(item.weapon.weaponId);
     const dmg = getWeaponDamage(item.weapon);
+    const rate = getWeaponFireRate(item.weapon, run);
+    const critPct = Math.round(getWeaponCritChance(item.weapon, run) * 100);
     const mp = getEffectiveMpCost(item.weapon);
-    const currDmg = activeWeapon ? getWeaponDamage(activeWeapon) : dmg;
-    const diff = dmg - currDmg;
 
-    ctx.font = `800 11px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    const dStr = `伤害 ${dmg}`;
-    ctx.fillText(dStr, x + 10, bodyY);
-    let ox = x + 10 + ctx.measureText(dStr).width + 5;
-    if (diff !== 0) {
-      ctx.fillStyle = diff > 0 ? '#2ed573' : '#ff6b81';
-      const deltaStr = diff > 0 ? `(+${diff})` : `(${diff})`;
-      ctx.fillText(deltaStr, ox, bodyY);
-      ox += ctx.measureText(deltaStr).width + 8;
-    } else {
-      ox += 4;
-    }
-    ctx.fillStyle = mp === 0 ? '#7bed9f' : '#74f2ff';
-    ctx.fillText(mp === 0 ? '0蓝' : `${mp}蓝`, ox, bodyY);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-    ctx.textAlign = 'right';
-    ctx.fillText(CATEGORY_LABEL[wd.category], x + w - 10, bodyY);
-    ctx.textAlign = 'left';
-    bodyY += 17;
+    const currDmg = activeWeapon ? getWeaponDamage(activeWeapon) : dmg;
+    const currRate = activeWeapon ? getWeaponFireRate(activeWeapon, run) : rate;
+    const currCritPct = activeWeapon
+      ? Math.round(getWeaponCritChance(activeWeapon, run) * 100)
+      : critPct;
+    const currMp = activeWeapon ? getEffectiveMpCost(activeWeapon) : mp;
+
+    const dmgDiff = dmg - currDmg;
+    const rateDiff = Number((rate - currRate).toFixed(1));
+    const critDiff = critPct - currCritPct;
+    const mpDiff = mp - currMp;
+
+    const boxX = x + 9;
+    const boxW = w - 18;
+    const boxH = 38;
+    roundRectPath(ctx, boxX, bodyY, boxW, boxH, 7);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const halfW = boxW / 2;
+    const drawStatCell = (
+      cx: number,
+      cy: number,
+      maxW: number,
+      baseText: string,
+      baseColor: string,
+      deltaText: string,
+      deltaColor: string
+    ) => {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 10.5px ${FONT_SANS}`;
+      ctx.fillStyle = baseColor;
+      ctx.fillText(baseText, cx, cy, deltaText ? maxW - 36 : maxW);
+      if (deltaText) {
+        const bw = Math.min(ctx.measureText(baseText).width, maxW - 36);
+        ctx.font = `800 9.5px ${FONT_SANS}`;
+        ctx.fillStyle = deltaColor;
+        ctx.fillText(deltaText, cx + bw + 3, cy, Math.max(24, maxW - bw - 3));
+      }
+    };
+
+    const row1Y = bodyY + 11;
+    const row2Y = bodyY + 27;
+    const cellPad = 6;
+    const cellW = halfW - cellPad * 1.5;
+
+    // Top-left: 攻
+    drawStatCell(
+      boxX + cellPad,
+      row1Y,
+      cellW,
+      `攻 ${dmg}`,
+      '#ffffff',
+      dmgDiff !== 0 ? (dmgDiff > 0 ? `▲+${dmgDiff}` : `▼${dmgDiff}`) : '',
+      dmgDiff > 0 ? '#2ed573' : '#ff6b81'
+    );
+
+    // Top-right: 速
+    drawStatCell(
+      boxX + halfW + 2,
+      row1Y,
+      cellW,
+      `速 ${rate.toFixed(1)}/s`,
+      '#e8f7ff',
+      Math.abs(rateDiff) >= 0.05
+        ? rateDiff > 0
+          ? `▲+${rateDiff.toFixed(1)}`
+          : `▼${rateDiff.toFixed(1)}`
+        : '',
+      rateDiff > 0 ? '#2ed573' : '#ff6b81'
+    );
+
+    // Bottom-left: 暴
+    drawStatCell(
+      boxX + cellPad,
+      row2Y,
+      cellW,
+      `暴 ${critPct}%`,
+      '#ffeaa7',
+      critDiff !== 0 ? (critDiff > 0 ? `▲+${critDiff}%` : `▼${critDiff}%`) : '',
+      critDiff > 0 ? '#2ed573' : '#ff6b81'
+    );
+
+    // Bottom-right: 耗蓝 (lower MP = green!)
+    const mpLabel = mp === 0 ? '0蓝' : wd.continuous ? `${mp}蓝/s` : `${mp}蓝`;
+    drawStatCell(
+      boxX + halfW + 2,
+      row2Y,
+      cellW,
+      mpLabel,
+      mp === 0 ? '#7bed9f' : '#74f2ff',
+      mpDiff !== 0 ? (mpDiff < 0 ? `▼${mpDiff}` : `▲+${mpDiff}`) : '',
+      mpDiff < 0 ? '#2ed573' : '#ff6b81'
+    );
+
+    bodyY += boxH + 6;
 
     if (item.weapon.mods.length > 0) {
       ctx.font = `700 10px ${FONT_SANS}`;
       ctx.fillStyle = '#a8f9ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
       const modTxt = item.weapon.mods
         .map((m) => `${STAR_CORE_MODS[m].icon}${STAR_CORE_MODS[m].name}`)
         .join(' ');
       ctx.fillText(`附带芯片: ${modTxt}`, x + 10, bodyY, w - 20);
-      bodyY += 15;
+      bodyY += 14;
     }
   }
 
   // Description
-  ctx.font = `700 11px ${FONT_SANS}`;
+  ctx.font = `700 10.5px ${FONT_SANS}`;
   ctx.fillStyle = '#e5dff5';
   const maxLines = item.shelf === 'weapon' ? 2 : 3;
-  drawWrappedText(ctx, item.desc, x + 10, bodyY, w - 20, 15, 'left', maxLines);
+  drawWrappedText(ctx, item.desc, x + 10, bodyY, w - 20, 14, 'left', maxLines);
 
   // Subtext / warning footer inside card
   if (modSlotsFull) {
@@ -1919,13 +2044,13 @@ function drawShopItemCard(
     ctx.fillStyle = '#ff6b81';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText('当前武器芯片已满 (2/2)，请切武', x + 10, y + h - 8, w - 20);
+    ctx.fillText('当前武器芯片已满 (2/2)，请切武', x + 10, y + h - 7, w - 20);
   } else if (item.subText) {
     ctx.font = `700 10px ${FONT_SANS}`;
     ctx.fillStyle = buyable ? '#ffeaa7' : 'rgba(255, 255, 255, 0.5)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(item.subText, x + 10, y + h - 8, w - 20);
+    ctx.fillText(item.subText, x + 10, y + h - 7, w - 20);
   }
 }
 
@@ -1946,9 +2071,9 @@ function renderShopScreen(
   const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
 
   // =========================================================================
-  // Top Bar: Diamonds, Vitals, Current Weapons [1]/[2] & Swap Button
+  // Top Bar: Diamonds, Vitals, Tip, Current Weapons [1]/[2] & Swap Button
   // =========================================================================
-  const topH = 74;
+  const topH = 78;
   drawPanel(
     ctx,
     margin,
@@ -1962,56 +2087,62 @@ function renderShopScreen(
     true
   );
 
-  // Left: Shop Title + Diamonds + Vitals
-  ctx.font = `900 19px ${FONT_SANS}`;
+  // Right side geometry computed first so left header text never collides
+  const swapBtnW = 114;
+  const slotW = clamp((contentW - 106 - 370 - swapBtnW) / 2, 148, 220);
+  const swapBtnX = margin + contentW - 106 - swapBtnW - 10;
+  const slotsStartX = swapBtnX - slotW * 2 - 16;
+  const leftMaxW = Math.max(200, slotsStartX - margin - 24);
+
+  // Left: Shop Title + Fixed-Rarity Tip + Diamonds + Vitals
+  ctx.font = `900 18px ${FONT_SANS}`;
   ctx.fillStyle = '#55efc4';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('◈ 星际驿站商店', margin + 14, 20);
+  ctx.fillText('◈ 星际驿站商店', margin + 14, 18);
+
+  ctx.font = `700 10.5px ${FONT_SANS}`;
+  ctx.fillStyle = 'rgba(255, 234, 167, 0.86)';
+  ctx.fillText('武器品质固定 · 镶嵌星核芯片即可强化词条', margin + 14, 40, leftMaxW);
 
   let sx = margin + 14;
-  const svY = 56;
+  const svY = 67;
   ctx.font = `900 13px ${FONT_DISPLAY}`;
   ctx.textBaseline = 'middle';
   drawDiamondIcon(ctx, sx + 6, svY, 12, palette.diamondColor);
   ctx.fillStyle = '#ffffff';
   ctx.fillText(`${run.diamonds}`, sx + 18, svY);
-  sx += 68;
+  sx += 66;
 
   drawHeart(ctx, sx, svY, 13, true);
   ctx.fillStyle = '#ffb8c2';
   ctx.fillText(`${run.hp}/${run.maxHp}`, sx + 11, svY);
-  sx += 62;
+  sx += 60;
 
   drawShieldIcon(ctx, sx, svY, 12, '#74f2ff', true);
   ctx.fillStyle = '#9ceeff';
   ctx.fillText(`${run.shield}/${run.maxShield}`, sx + 11, svY);
-  sx += 62;
+  sx += 60;
 
   ctx.fillStyle = '#70a1ff';
   ctx.fillText(`💧${Math.floor(run.mp)}/${run.maxMp}`, sx, svY);
-  sx += 80;
+  sx += 78;
 
-  if (run.carriedSeasonings.length > 0) {
-    ctx.font = `800 12px ${FONT_SANS}`;
+  if (run.carriedSeasonings.length > 0 && sx < slotsStartX - 40) {
+    ctx.font = `800 11.5px ${FONT_SANS}`;
     ctx.fillStyle = '#ffeaa7';
     ctx.fillText(
       `调味: ${run.carriedSeasonings.map((s) => SEASONINGS[s].icon).join('')}`,
       sx,
-      svY
+      svY,
+      slotsStartX - sx - 10
     );
   }
 
-  // Right side of Top Bar: Interactive Current Weapons [1] & [2] + Swap Button
-  const swapBtnW = 114;
-  const slotW = clamp((contentW - 106 - 370 - swapBtnW) / 2, 140, 210);
-  const swapBtnX = margin + contentW - 106 - swapBtnW - 10;
-  const slotsStartX = swapBtnX - slotW * 2 - 16;
-
   for (let i = 0; i < 2; i++) {
     const wx = slotsStartX + i * (slotW + 8);
-    const wy = 20;
-    const wh = 56;
+    const wy = 19;
+    const wh = 64;
     const inst = run.weapons[i];
     const isAct = i === run.activeWeaponIdx && inst !== undefined;
     const slotId = `shop_weapon_slot:${i}`;
@@ -2023,6 +2154,11 @@ function renderShopScreen(
     if (inst) {
       const wd = getWeaponDef(inst.weaponId);
       const rar = RARITY_META[inst.rarity];
+      const dmg = getWeaponDamage(inst);
+      const rate = getWeaponFireRate(inst, run);
+      const critPct = Math.round(getWeaponCritChance(inst, run) * 100);
+      const mp = getEffectiveMpCost(inst);
+
       drawPanel(
         ctx,
         wx,
@@ -2035,38 +2171,48 @@ function renderShopScreen(
         isAct ? 2.4 : 1.3,
         false
       );
-      ctx.font = `900 12px ${FONT_SANS}`;
+      ctx.font = `900 11.5px ${FONT_SANS}`;
       ctx.fillStyle = rar.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(
         `[${i + 1}] ${wd.name}`,
         wx + 8,
-        wy + 7,
+        wy + 6,
         slotW - (isAct ? 48 : 16)
       );
 
       if (isAct) {
-        drawPill(ctx, wx + slotW - 42, wy + 6, 36, 15, rar.color);
+        drawPill(ctx, wx + slotW - 42, wy + 5, 36, 15, rar.color);
         ctx.font = `900 9px ${FONT_SANS}`;
         ctx.fillStyle = '#140d21';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('操作中', wx + slotW - 24, wy + 14);
+        ctx.fillText('操作中', wx + slotW - 24, wy + 13);
       }
 
-      ctx.font = `700 10px ${FONT_SANS}`;
-      ctx.fillStyle = '#dfe6e9';
+      ctx.font = `800 10px ${FONT_SANS}`;
+      ctx.fillStyle = '#f5f8ff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
+      ctx.fillText(
+        `攻${dmg} · 速${rate.toFixed(1)}/s · 暴${critPct}%`,
+        wx + 8,
+        wy + 24,
+        slotW - 16
+      );
+
+      ctx.font = `700 9.5px ${FONT_SANS}`;
+      ctx.fillStyle = '#c8d6e5';
       const modStr =
         inst.mods.length > 0
           ? inst.mods.map((m) => STAR_CORE_MODS[m].icon).join('')
           : '空';
+      const mpTxt = mp === 0 ? '0蓝' : `${mp}蓝`;
       ctx.fillText(
-        `${rar.label} · 伤${getWeaponDamage(inst)} · 核${inst.mods.length}/2(${modStr})`,
+        `${rar.label} · ${mpTxt} · 核${inst.mods.length}/2(${modStr})`,
         wx + 8,
-        wy + 30,
+        wy + 42,
         slotW - 16
       );
     } else {
@@ -2091,14 +2237,14 @@ function renderShopScreen(
   }
 
   // [Shift / Q] Swap Active Weapon Button
-  pushRect(ui, { id: 'shop_swap_weapon', x: swapBtnX, y: 22, w: swapBtnW, h: 52 });
+  pushRect(ui, { id: 'shop_swap_weapon', x: swapBtnX, y: 22, w: swapBtnW, h: 58 });
   const swapHov = ui.hoveredId === 'shop_swap_weapon';
   drawPanel(
     ctx,
     swapBtnX,
     22,
     swapBtnW,
-    52,
+    58,
     10,
     run.weapons.length > 1
       ? swapHov
@@ -2113,19 +2259,19 @@ function renderShopScreen(
   ctx.fillStyle = run.weapons.length > 1 ? '#ffd166' : 'rgba(255, 255, 255, 0.35)';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('⇄ 切换操作武器', swapBtnX + swapBtnW / 2, 39);
+  ctx.fillText('⇄ 切换操作武器', swapBtnX + swapBtnW / 2, 42);
   ctx.font = `800 10px ${FONT_SANS}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('[Shift / Q]', swapBtnX + swapBtnW / 2, 57);
+  ctx.fillText('[Shift / Q]', swapBtnX + swapBtnW / 2, 60);
 
   // =========================================================================
   // Middle 4 Shelves (2-Row Structured Grid)
   // =========================================================================
-  const shelvesTopY = 96;
+  const shelvesTopY = 100;
   const footerY = height - 102;
   const shelvesAvailH = footerY - shelvesTopY - 12;
   const rowGap = 14;
-  const row1H = Math.floor(shelvesAvailH * 0.54);
+  const row1H = Math.floor(shelvesAvailH * 0.56);
   const row2H = shelvesAvailH - row1H - rowGap;
   const row2Y = shelvesTopY + row1H + rowGap;
 
@@ -2236,16 +2382,11 @@ function renderShopScreen(
   );
 
   // =========================================================================
-  // Action Footer Bar: Sell / Reforge / Reroll / Leave
+  // Action Footer Bar: Sell / Reroll / Leave (3 Action Buttons)
   // =========================================================================
   const actionBaseIdx = ui.shopItems.length;
   const sellPrice = activeWeapon ? getWeaponSellPrice(activeWeapon) : 0;
   const canSell = run.weapons.length > 1 && activeWeapon !== undefined;
-
-  const nextRarity = activeWeapon ? getNextRarity(activeWeapon.rarity) : null;
-  const reforgeCost = activeWeapon ? RARITY_META[activeWeapon.rarity].reforgeCost : 0;
-  const canReforge =
-    activeWeapon !== undefined && nextRarity !== null && run.diamonds >= reforgeCost;
 
   const rerollCost = run.shopRerollCost;
   const canReroll = run.diamonds >= rerollCost;
@@ -2267,22 +2408,8 @@ function renderShopScreen(
       accent: '#ff9f43',
     },
     {
-      id: 'shop_action:reforge',
-      idx: actionBaseIdx + 1,
-      label:
-        nextRarity && activeWeapon
-          ? `重铸升阶 (${reforgeCost} ◆)`
-          : '重铸升阶 (已满阶)',
-      sub:
-        nextRarity && activeWeapon
-          ? `${RARITY_META[activeWeapon.rarity].label} → ${RARITY_META[nextRarity].label}`
-          : '当前武器已达传说品质',
-      enabled: canReforge,
-      accent: '#c77dff',
-    },
-    {
       id: 'shop_action:reroll',
-      idx: actionBaseIdx + 2,
+      idx: actionBaseIdx + 1,
       label: `刷新货架 (${rerollCost} ◆)`,
       sub: '重新抽取全部未售出商品',
       enabled: canReroll,
@@ -2290,7 +2417,7 @@ function renderShopScreen(
     },
     {
       id: 'shop_action:leave',
-      idx: actionBaseIdx + 3,
+      idx: actionBaseIdx + 2,
       label: '离开商店 [Esc]',
       sub: '返回星图继续航程',
       enabled: true,
@@ -2298,8 +2425,8 @@ function renderShopScreen(
     },
   ];
 
-  const actGap = 12;
-  const actW = (contentW - actGap * 3) / 4;
+  const actGap = 14;
+  const actW = (contentW - actGap * 2) / 3;
   const actH = 52;
 
   for (let i = 0; i < actions.length; i++) {

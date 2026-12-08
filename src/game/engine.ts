@@ -24,7 +24,6 @@ import {
 } from './data/relics';
 import {
   ALL_STAR_CORE_MOD_IDS,
-  getNextRarity,
   getWeaponDef,
   getWeaponSellPrice,
   RARITY_META,
@@ -249,12 +248,10 @@ export class GameEngine {
         }
       } else if (id === 'shop_action:sell') {
         this.ui.selectedIndex = this.ui.shopItems.length;
-      } else if (id === 'shop_action:reforge') {
-        this.ui.selectedIndex = this.ui.shopItems.length + 1;
       } else if (id === 'shop_action:reroll') {
-        this.ui.selectedIndex = this.ui.shopItems.length + 2;
+        this.ui.selectedIndex = this.ui.shopItems.length + 1;
       } else if (id === 'shop_action:leave') {
-        this.ui.selectedIndex = this.ui.shopItems.length + 3;
+        this.ui.selectedIndex = this.ui.shopItems.length + 2;
       }
     } else if (this.screen === 'SECTOR3_CHOICE') {
       if (id === 'sector3:victory') this.ui.selectedIndex = 0;
@@ -500,8 +497,6 @@ export class GameEngine {
           }
         } else if (id === 'shop_action:sell') {
           this.sellActiveWeapon();
-        } else if (id === 'shop_action:reforge') {
-          this.reforgeActiveWeapon();
         } else if (id === 'shop_action:reroll') {
           this.rerollShop();
         } else if (id === 'shop_action:leave') {
@@ -564,7 +559,7 @@ export class GameEngine {
       case 'REWARD':
         return Math.max(1, this.ui.rewardChoices.length);
       case 'SHOP':
-        return this.ui.shopItems.length + 4; // Sell, Reforge, Reroll, Leave
+        return this.ui.shopItems.length + 3; // Sell, Reroll, Leave
       case 'SECTOR3_CHOICE':
         return 2;
       case 'PAUSED':
@@ -665,8 +660,6 @@ export class GameEngine {
         } else if (this.ui.selectedIndex === n) {
           this.sellActiveWeapon();
         } else if (this.ui.selectedIndex === n + 1) {
-          this.reforgeActiveWeapon();
-        } else if (this.ui.selectedIndex === n + 2) {
           this.rerollShop();
         } else {
           sfx.uiConfirm();
@@ -776,7 +769,7 @@ export class GameEngine {
       shieldRegenAccum: 0,
       mp: char.maxMp,
       maxMp: char.maxMp,
-      diamonds: 15,
+      diamonds: 10,
       totalKills: 0,
       vampireCounter: 0,
       stagesCleared: 0,
@@ -789,7 +782,7 @@ export class GameEngine {
       relicCounts: {},
       mods: createDefaultModifiers(),
       sectorMap: generateSectorMap(0, this.runSeed),
-      shopRerollCost: 8,
+      shopRerollCost: 6,
     };
 
     this.level = null;
@@ -809,7 +802,7 @@ export class GameEngine {
       this.run.sectorMap.currentNodeId = node.id;
       node.cleared = true;
       this.activeMapNode = null;
-      this.run.shopRerollCost = 8 + this.run.sectorIndex * 2;
+      this.run.shopRerollCost = 6 + this.run.sectorIndex * 2;
       this.ui.shopItems = this.generateShopItems(this.run);
       this.setScreen('SHOP');
       return;
@@ -838,7 +831,7 @@ export class GameEngine {
   }
 
   // ==========================================================================
-  // Upgraded 6-Section Interstellar Shop Logic
+  // Interstellar Shop Logic (Fixed-Rarity Weapons + Star Core Modding)
   // ==========================================================================
 
   private swapShopActiveWeapon(): void {
@@ -955,7 +948,7 @@ export class GameEngine {
       name: '星蜜急救包',
       desc: '立即回复 2 点生命值。',
       subText: `当前生命 ${run.hp}/${run.maxHp}`,
-      price: 12 + run.sectorIndex * 2,
+      price: 10 + run.sectorIndex * 2,
       color: '#ff6b81',
       icon: '♥',
       tag: '回复',
@@ -984,7 +977,7 @@ export class GameEngine {
         name: '星能储液罐',
         desc: '最大蓝量 +30，并立即回复 30 蓝量。',
         subText: `当前蓝量上限 ${run.maxMp}`,
-        price: 15 + run.sectorIndex * 2,
+        price: 14 + run.sectorIndex * 2,
         color: '#54a0ff',
         icon: '💧',
         tag: '蓝量',
@@ -996,14 +989,14 @@ export class GameEngine {
     const relicPick = rollRelicChoices(run, 1, 0.45 + run.sectorIndex * 0.2)[0];
     if (relicPick) {
       const baseP =
-        relicPick.rarity === 'epic' ? 34 : relicPick.rarity === 'rare' ? 24 : 16;
+        relicPick.rarity === 'epic' ? 24 : relicPick.rarity === 'rare' ? 20 : 16;
       items.push({
         id: `shop_supply_relic_${relicPick.id}`,
         shelf: 'supply',
         name: relicPick.name,
         desc: relicPick.desc,
         subText: `${relicPick.tag}遗物`,
-        price: baseP + run.sectorIndex * 4,
+        price: baseP + run.sectorIndex * 2,
         color: relicPick.color,
         icon: relicPick.icon,
         tag: relicPick.rarity === 'epic' ? '史诗遗物' : relicPick.rarity === 'rare' ? '稀有遗物' : '遗物',
@@ -1017,7 +1010,7 @@ export class GameEngine {
         shelf: 'supply',
         name: '星能储液罐',
         desc: '最大蓝量 +30，并立即回复 30 蓝量。',
-        price: 15 + run.sectorIndex * 2,
+        price: 14 + run.sectorIndex * 2,
         color: '#54a0ff',
         icon: '💧',
         tag: '蓝量',
@@ -1110,24 +1103,6 @@ export class GameEngine {
     this.run.weapons.splice(idx, 1);
     this.run.activeWeaponIdx = 0;
     sfx.diamond();
-  }
-
-  private reforgeActiveWeapon(): void {
-    if (!this.run) return;
-    const active = this.run.weapons[this.run.activeWeaponIdx];
-    if (!active) {
-      sfx.hurt();
-      return;
-    }
-    const nextRarity = getNextRarity(active.rarity);
-    const cost = RARITY_META[active.rarity].reforgeCost;
-    if (!nextRarity || cost <= 0 || this.run.diamonds < cost) {
-      sfx.hurt();
-      return;
-    }
-    this.run.diamonds -= cost;
-    active.rarity = nextRarity;
-    sfx.weaponPickup();
   }
 
   private rerollShop(): void {
@@ -1315,7 +1290,7 @@ export class GameEngine {
     level.monster.feedReaction = alchemy.reaction;
 
     const clearBonus =
-      level.nodeKind === 'boss' ? 16 : level.nodeKind === 'elite' ? 10 : 6;
+      level.nodeKind === 'boss' ? 10 : level.nodeKind === 'elite' ? 6 : 3;
     let bonusDiamonds = alchemy.bonusDiamonds + clearBonus;
 
     // Apply recipe permanent & next-stage rewards
