@@ -31,11 +31,13 @@ import type {
   BlackHole,
   EnemyKind,
   EnemyTier,
+  ExplosiveBarrel,
   LevelState,
   LockTarget,
   PlayerState,
   Projectile,
   RunState,
+  SeasoningKind,
   SlashEffect,
   StarCoreModId,
   Vec2,
@@ -65,6 +67,14 @@ export function countMod(inst: WeaponInstance | null | undefined, mod: StarCoreM
   let c = 0;
   for (const m of inst.mods) {
     if (m === mod) c += 1;
+  }
+  return c;
+}
+
+export function countSeasoning(level: LevelState, kind: SeasoningKind): number {
+  let c = 0;
+  for (const s of level.seasonings) {
+    if (s === kind) c += 1;
   }
   return c;
 }
@@ -278,8 +288,17 @@ export function registerKill(
   level.killsInStage += 1;
   run.totalKills += 1;
 
-  const hasStarGold = level.seasonings.includes('star_gold');
-  const totalDiamonds = rewardDiamonds + (hasStarGold ? (tier === 'elite' ? 3 : 1) : 0);
+  const hasStarGold = countSeasoning(level, 'star_gold') >= 1;
+  let totalDiamonds = 0;
+  if (isBossCore) {
+    totalDiamonds = 1;
+  } else if (tier === 'elite') {
+    totalDiamonds = clamp(rewardDiamonds, 3, 4) + (hasStarGold ? 1 : 0);
+  } else if (kind === 'crystal') {
+    totalDiamonds = hasStarGold ? 3 : 2;
+  } else if (Math.random() < (hasStarGold ? 0.55 : 0.28)) {
+    totalDiamonds = 1;
+  }
 
   // Drop collectible diamonds
   for (let i = 0; i < totalDiamonds; i++) {
@@ -392,6 +411,14 @@ export function registerKill(
       sfx.shieldRegen();
     }
     player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 1.2);
+  }
+
+  // 2-stack Frost Mint: killing any enemy immediately restores +1 Shield!
+  if (countSeasoning(level, 'frost_mint') >= 2 && run.shield < run.maxShield) {
+    run.shield = Math.min(run.maxShield, run.shield + 1);
+    sfx.shieldRegen();
+    spawnParticles(level, player.x, player.y, 6, '#74f2ff', 35, 110, 2, 4, 'diamond');
+    addFloatingText(level, player.x, player.y - 24, '+1 护盾 ❄️', '#74f2ff', 0.95);
   }
 
   // Star Core Mod: rapid_shield (kill halves shieldRegenDelay!)
@@ -695,7 +722,7 @@ export function applyDamageToCore(
     sfx.enemyDie();
     addScreenShake(level, 8, 0.24);
     spawnParticles(level, core.x, core.y, 22, '#ff6b81', 80, 280, 4, 9, 'diamond');
-    registerKill(level, player, run, core.x, core.y, 2, 'normal', undefined, true);
+    registerKill(level, player, run, core.x, core.y, 1, 'normal', undefined, true);
 
     // Core break deals chunk damage to Boss HP
     if (level.monster.isBoss && level.monster.bossHp > 0) {
@@ -841,6 +868,88 @@ export function destroyEnemyProjectilesInRadius(
   return cleared;
 }
 
+export function damageBarrel(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  barrelId: number,
+  dmg: number
+): boolean {
+  const barrel = level.barrels.find((b) => b.id === barrelId && !b.dead);
+  if (!barrel) return false;
+
+  barrel.hp -= Math.max(1, dmg);
+  barrel.hitFlash = 0.14;
+  sfx.hit(false);
+  spawnParticles(level, barrel.x, barrel.y, 4, '#ffd166', 35, 115, 2, 4, 'diamond');
+
+  if (barrel.hp <= 0) {
+    barrel.dead = true;
+    const blastRadius = 135;
+    const blastDmg = Math.round(75 * getSectorDifficulty(level.sectorIndex).enemyHpMult);
+
+    level.slashes.push({
+      x: barrel.x,
+      y: barrel.y,
+      radius: 16,
+      maxRadius: blastRadius,
+      timer: 0.34,
+      duration: 0.34,
+      color: '#ffd166',
+      kind: 'mortar_blast',
+    });
+    sfx.mortarPop();
+    addScreenShake(level, 9, 0.24);
+    spawnParticles(level, barrel.x, barrel.y, 26, '#ffd166', 75, 290, 4, 8, 'diamond');
+    spawnParticles(level, barrel.x, barrel.y, 14, '#ff6348', 50, 210, 3, 7, 'circle');
+    addFloatingText(level, barrel.x, barrel.y - 26, 'BOOM!', '#ffd166', 1.45);
+
+    // Damage ALL enemies within 135px (ignoreShield: true)
+    for (const e of level.enemies) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - barrel.x, e.y - barrel.y) <= blastRadius + e.radius) {
+        applyDamageToEnemy(level, player, run, e.id, blastDmg, {
+          ignoreShield: true,
+          breakFrontShield: true,
+          sourceX: barrel.x,
+          sourceY: barrel.y,
+          knockback: 180,
+        });
+      }
+    }
+
+    // Damage Boss cores & Boss body within 135px
+    if (level.monster.isBoss && !level.monster.vulnerable) {
+      for (const c of level.monster.cores) {
+        if (c.dead) continue;
+        if (Math.hypot(c.x - barrel.x, c.y - barrel.y) <= blastRadius + c.radius) {
+          applyDamageToCore(level, player, run, c.id, blastDmg, { ignoreShield: true });
+        }
+      }
+      if (
+        level.monster.bossHp > 0 &&
+        Math.hypot(level.monster.x - barrel.x, level.monster.y - barrel.y) <=
+          blastRadius + level.monster.radius + 10
+      ) {
+        applyDamageToBossBody(level, player, run, blastDmg, { ignoreShield: true });
+      }
+    }
+
+    // Destroy all enemy parryable projectiles within 135px
+    destroyEnemyProjectilesInRadius(level, player, run, barrel.x, barrel.y, blastRadius, '#ffd166', false);
+
+    // Chain-detonate any other alive ExplosiveBarrel within 135px
+    for (const other of level.barrels) {
+      if (other.dead || other.id === barrel.id) continue;
+      if (Math.hypot(other.x - barrel.x, other.y - barrel.y) <= blastRadius + other.radius) {
+        damageBarrel(level, player, run, other.id, Math.max(1, other.hp) + 999);
+      }
+    }
+  }
+
+  return true;
+}
+
 export function triggerRadialBlast(
   level: LevelState,
   player: PlayerState,
@@ -893,6 +1002,13 @@ export function triggerRadialBlast(
         Math.hypot(level.monster.x - x, level.monster.y - y) <= radius + level.monster.radius + 10
       ) {
         applyDamageToBossBody(level, player, run, damage, { ignoreShield });
+      }
+    }
+
+    for (const b of level.barrels) {
+      if (b.dead) continue;
+      if (Math.hypot(b.x - x, b.y - y) <= radius + b.radius) {
+        damageBarrel(level, player, run, b.id, damage);
       }
     }
   }
@@ -948,7 +1064,39 @@ function getEffectiveFireRateMult(
   }
   const lwStacks = countMod(inst, 'lightweight');
   if (lwStacks > 0) mult *= 1 + lwStacks * 0.15;
+  if (countSeasoning(level, 'volt_pop') >= 2) {
+    mult *= 1.15;
+  }
   return mult;
+}
+
+function findBestBarrelInRange(
+  level: LevelState,
+  player: PlayerState,
+  maxRange: number
+): ExplosiveBarrel | null {
+  let best: ExplosiveBarrel | null = null;
+  let bestScore = Infinity;
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    const d = Math.hypot(b.x - player.x, b.y - player.y);
+    if (d > maxRange) continue;
+    // Prefer barrels with at least 1 alive enemy within 130px
+    let hasNearbyEnemy = false;
+    for (const e of level.enemies) {
+      if (e.dead || e.aiState === 'phased') continue;
+      if (Math.hypot(e.x - b.x, e.y - b.y) <= 130) {
+        hasNearbyEnemy = true;
+        break;
+      }
+    }
+    const score = hasNearbyEnemy ? d * 0.55 : d;
+    if (score < bestScore) {
+      bestScore = score;
+      best = b;
+    }
+  }
+  return best;
 }
 
 function getAimDir(player: PlayerState, target: LockTarget | null): Vec2 {
@@ -1075,6 +1223,11 @@ function getMeleeCenterAngle(
     considerThreat(p.x, p.y, p.radius);
   }
 
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    considerThreat(b.x, b.y, b.radius - 12);
+  }
+
   if (bestX !== null && bestY !== null) {
     return Math.atan2(bestY - player.y, bestX - player.x);
   }
@@ -1183,6 +1336,14 @@ function performMeleeArc(
     }
   }
 
+  // Hit Explosive Plasma Barrels
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    if (inArc(b.x, b.y, b.radius + 4)) {
+      damageBarrel(level, player, run, b.id, damage);
+    }
+  }
+
   // Cleave or reflect parryable enemy projectiles!
   let parried = 0;
   for (const p of level.projectiles) {
@@ -1258,6 +1419,10 @@ function performEmergencySwipe(
   );
 }
 
+type ChainNode =
+  | LockTarget
+  | { kind: 'barrel'; id: number; x: number; y: number; radius: number; dist: number };
+
 function fireChainLightning(
   level: LevelState,
   player: PlayerState,
@@ -1274,57 +1439,59 @@ function fireChainLightning(
   const points: Vec2[] = [{ x: originX, y: originY }];
   const visited = new Set<string>();
 
-  if (!initialTarget) {
-    const dir = getAimDir(player, null);
-    const emptyHit = raycastPlanets(level.planets, originX, originY, dir.x, dir.y, 125, null);
-    if (emptyHit) {
-      points.push({ x: emptyHit.point.x, y: emptyHit.point.y });
-      spawnParticles(level, emptyHit.point.x, emptyHit.point.y, 6, color, 40, 130, 2, 4, 'diamond');
-    } else {
-      points.push({ x: originX + dir.x * 125, y: originY + dir.y * 125 });
+  let nextTarget: ChainNode | null = initialTarget;
+  if (!nextTarget) {
+    const barrel = findBestBarrelInRange(
+      level,
+      player,
+      getWeaponDef('arc_zapper').range + run.mods.lockRangeBonus
+    );
+    if (barrel) {
+      nextTarget = {
+        kind: 'barrel',
+        id: barrel.id,
+        x: barrel.x,
+        y: barrel.y,
+        radius: barrel.radius,
+        dist: Math.hypot(barrel.x - originX, barrel.y - originY),
+      };
     }
+  }
+
+  if (!nextTarget) {
+    const dir = getAimDir(player, null);
+    points.push({ x: originX + dir.x * 125, y: originY + dir.y * 125 });
     level.lightnings.push({ points, timer: 0.16, duration: 0.16, color });
     return;
   }
 
   let currX = originX;
   let currY = originY;
-  let nextTarget: LockTarget | null = initialTarget;
 
   for (let hop = 0; hop < maxHops && nextTarget; hop++) {
-    const segDx = nextTarget.x - currX;
-    const segDy = nextTarget.y - currY;
-    const segDist = Math.hypot(segDx, segDy);
-    const blockHit =
-      segDist > 10
-        ? raycastPlanets(level.planets, currX, currY, segDx, segDy, segDist - 8, null)
-        : null;
-    if (blockHit) {
-      // Solid planet blocks line-of-sight: lightning strikes the surface with sparks and stops!
-      points.push({ x: blockHit.point.x, y: blockHit.point.y });
-      spawnParticles(level, blockHit.point.x, blockHit.point.y, 8, color, 45, 150, 2, 5, 'diamond');
-      break;
-    }
-
     points.push({ x: nextTarget.x, y: nextTarget.y });
     visited.add(`${nextTarget.kind}:${nextTarget.id}`);
 
-    const falloff = hop === 0 ? 1.0 : hop === 1 ? 0.65 : 0.45;
+    const falloff = hop === 0 ? 1.0 : hop === 1 ? 0.75 : 0.55;
     const dmg = Math.max(3, Math.round(baseDmg * falloff));
-    applyDamageToTarget(level, player, run, nextTarget, dmg, {
-      stunDur,
-      forceCrit: forceCrit && hop === 0,
-      sourceX: currX,
-      sourceY: currY,
-      allowSplitStardust: hop === 0,
-    });
+    if (nextTarget.kind === 'barrel') {
+      damageBarrel(level, player, run, nextTarget.id, dmg);
+    } else {
+      applyDamageToTarget(level, player, run, nextTarget, dmg, {
+        stunDur,
+        forceCrit: forceCrit && hop === 0,
+        sourceX: currX,
+        sourceY: currY,
+        allowSplitStardust: hop === 0,
+      });
+    }
 
     currX = nextTarget.x;
     currY = nextTarget.y;
 
-    // Tight hop radius (135px): only chains between clustered enemies on the same/adjacent rim!
-    let candidate: LockTarget | null = null;
-    let bestD = 135;
+    // Tight hop radius (145px): only chains between closely clustered targets!
+    let candidate: ChainNode | null = null;
+    let bestD = 145;
     for (const e of level.enemies) {
       if (e.dead || e.aiState === 'phased' || visited.has(`enemy:${e.id}`)) continue;
       const d = Math.hypot(e.x - currX, e.y - currY);
@@ -1357,6 +1524,14 @@ function fireChainLightning(
         }
       }
     }
+    for (const b of level.barrels) {
+      if (b.dead || visited.has(`barrel:${b.id}`)) continue;
+      const d = Math.hypot(b.x - currX, b.y - currY);
+      if (d < bestD) {
+        bestD = d;
+        candidate = { kind: 'barrel', id: b.id, x: b.x, y: b.y, radius: b.radius, dist: d };
+      }
+    }
     nextTarget = candidate;
   }
 
@@ -1386,6 +1561,7 @@ function firePrismLaser(
 
   const hitEnemyIds = new Set<number>();
   const hitCoreIds = new Set<number>();
+  const hitBarrelIds = new Set<number>();
   let hitBoss = false;
   let hitsUsed = 0;
 
@@ -1452,6 +1628,15 @@ function firePrismLaser(
         ey = oy + dy * stopT;
         stoppedByCap = true;
         break;
+      }
+    }
+
+    // Also detonate any explosive barrels intersecting this laser segment
+    for (const b of level.barrels) {
+      if (b.dead || hitBarrelIds.has(b.id)) continue;
+      if (pointToSegmentDist(b.x, b.y, ox, oy, ex, ey) <= b.radius + 9) {
+        hitBarrelIds.add(b.id);
+        damageBarrel(level, player, run, b.id, segDmg);
       }
     }
 
@@ -1586,6 +1771,17 @@ function fireRailgunBeam(
     }
   }
 
+  // Also hit any explosive barrels along the railgun beam
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    if (pointToSegmentDist(b.x, b.y, originX, originY, ex, ey) <= b.radius + 14) {
+      const along = (b.x - originX) * dir.x + (b.y - originY) * dir.y;
+      const piercedPlanet = hit1 !== null && along > hit1.distance;
+      const dmg = piercedPlanet ? Math.max(1, Math.round(baseDmg * 0.7)) : baseDmg;
+      damageBarrel(level, player, run, b.id, dmg);
+    }
+  }
+
   addScreenShake(level, 9, 0.22);
   level.hitstopTimer = Math.max(level.hitstopTimer, 0.035);
 }
@@ -1657,7 +1853,13 @@ export function fireWeapon(
 
   const rateMult = getEffectiveFireRateMult(level, player, run, inst);
   const target = level.lockTarget;
-  const dir = getAimDir(player, target);
+  const smartBarrel =
+    !target && !def.melee
+      ? findBestBarrelInRange(level, player, def.range + run.mods.lockRangeBonus)
+      : null;
+  const dir = smartBarrel
+    ? normalize(smartBarrel.x - player.x, smartBarrel.y - player.y)
+    : getAimDir(player, target);
   const baseAngle = Math.atan2(dir.y, dir.x);
   const mpCost = getEffectiveMpCost(inst);
   const extra = run.mods.extraProjectiles;
@@ -1701,8 +1903,8 @@ export function fireWeapon(
 
   // Plasma beam & Magnet chain continuous tether beams
   if (inst.weaponId === 'plasma_beam' && (mpCost === 0 || run.mp >= mpCost * def.fireInterval)) {
-    const rawEndX = target ? target.x : player.x + dir.x * 240;
-    const rawEndY = target ? target.y : player.y + dir.y * 240;
+    const rawEndX = target ? target.x : smartBarrel ? smartBarrel.x : player.x + dir.x * 240;
+    const rawEndY = target ? target.y : smartBarrel ? smartBarrel.y : player.y + dir.y * 240;
     const rawDist = Math.hypot(rawEndX - player.x, rawEndY - player.y);
     const plasmaBlock =
       rawDist > 10
@@ -1727,8 +1929,8 @@ export function fireWeapon(
   if (inst.weaponId === 'magnet_chain' && (mpCost === 0 || run.mp >= mpCost * def.fireInterval)) {
     const magnetMaxRange = def.range + run.mods.lockRangeBonus;
     const lockedInRange = target && target.dist <= magnetMaxRange ? target : null;
-    const endX = lockedInRange ? lockedInRange.x : player.x + dir.x * 320;
-    const endY = lockedInRange ? lockedInRange.y : player.y + dir.y * 320;
+    const endX = lockedInRange ? lockedInRange.x : smartBarrel ? smartBarrel.x : player.x + dir.x * 320;
+    const endY = lockedInRange ? lockedInRange.y : smartBarrel ? smartBarrel.y : player.y + dir.y * 320;
     level.tethers.push({
       x1: player.x,
       y1: player.y,
@@ -2292,6 +2494,14 @@ export function fireWeapon(
                 null
               )
             : null;
+        const endX = blockHit ? blockHit.point.x : target.x;
+        const endY = blockHit ? blockHit.point.y : target.y;
+        for (const b of level.barrels) {
+          if (b.dead) continue;
+          if (pointToSegmentDist(b.x, b.y, player.x, player.y, endX, endY) <= b.radius + 9) {
+            damageBarrel(level, player, run, b.id, baseDmg);
+          }
+        }
         if (blockHit) {
           // Blocked by a solid planet: sparks on surface, reset ramp, deal 0 damage!
           player.plasmaRampStack = 0;
@@ -2312,6 +2522,23 @@ export function fireWeapon(
           sourceY: player.y,
           allowSplitStardust: true,
         });
+      } else if (smartBarrel) {
+        const beamDist = Math.hypot(smartBarrel.x - player.x, smartBarrel.y - player.y);
+        const blockHit =
+          beamDist > 10
+            ? raycastPlanets(
+                level.planets,
+                player.x,
+                player.y,
+                smartBarrel.x - player.x,
+                smartBarrel.y - player.y,
+                beamDist - 8,
+                null
+              )
+            : null;
+        if (!blockHit) {
+          damageBarrel(level, player, run, smartBarrel.id, baseDmg);
+        }
       }
       break;
     }
@@ -2341,15 +2568,15 @@ export function fireWeapon(
           kind: 'glaive',
           x: player.x + Math.cos(a) * 14,
           y: player.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 500,
-          vy: Math.sin(a) * 500,
+          vx: Math.cos(a) * 450,
+          vy: Math.sin(a) * 450,
           radius: 9,
           damage: baseDmg,
-          life: 1.25,
-          maxLife: 1.25,
+          life: 0.88,
+          maxLife: 0.88,
           gravityFactor: 0.36,
-          homing: 2.4,
-          pierce: 2 + (stareyeFourth ? 2 : 0),
+          homing: 2.0,
+          pierce: stareyeFourth ? 1 : 0,
           color: def.color,
         });
       }
@@ -2360,15 +2587,15 @@ export function fireWeapon(
           kind: 'glaive',
           x: player.x + Math.cos(a) * 12,
           y: player.y + Math.sin(a) * 12,
-          vx: Math.cos(a) * 520,
-          vy: Math.sin(a) * 520,
+          vx: Math.cos(a) * 460,
+          vy: Math.sin(a) * 460,
           radius: 6,
           damage: Math.round(baseDmg * 0.6),
-          life: 1.0,
-          maxLife: 1.0,
+          life: 0.72,
+          maxLife: 0.72,
           gravityFactor: 0.38,
-          homing: 2.6,
-          pierce: 1,
+          homing: 2.2,
+          pierce: 0,
           color: '#a8f9ff',
         });
       }
@@ -2388,15 +2615,15 @@ export function fireWeapon(
           kind: 'rivet',
           x: player.x + Math.cos(a) * 14,
           y: player.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 510,
-          vy: Math.sin(a) * 510,
+          vx: Math.cos(a) * 455,
+          vy: Math.sin(a) * 455,
           radius: 6,
           damage: baseDmg,
-          life: 1.15,
-          maxLife: 1.15,
+          life: 0.84,
+          maxLife: 0.84,
           gravityFactor: 0.42,
-          homing: 2.2,
-          pierce: stareyeFourth ? 2 : 0,
+          homing: 1.9,
+          pierce: stareyeFourth ? 1 : 0,
           color: def.color,
         });
       }
@@ -2416,15 +2643,15 @@ export function fireWeapon(
           kind: 'staff_orb',
           x: player.x + Math.cos(a) * 15,
           y: player.y + Math.sin(a) * 15,
-          vx: Math.cos(a) * 485,
-          vy: Math.sin(a) * 485,
+          vx: Math.cos(a) * 440,
+          vy: Math.sin(a) * 440,
           radius: 7.5,
           damage: firstHit ? Math.round(baseDmg * 0.8) : baseDmg,
-          life: 1.25,
-          maxLife: 1.25,
+          life: 0.9,
+          maxLife: 0.9,
           gravityFactor: 0.16,
-          homing: 3.4,
-          pierce: stareyeFourth ? 2 : 0,
+          homing: 2.8,
+          pierce: stareyeFourth ? 1 : 0,
           color: def.color,
         });
       }
@@ -2474,9 +2701,9 @@ export function fireWeapon(
           sourceY: player.y,
           allowSplitStardust: true,
         });
-        // Jump a secondary arc (50% damage) to 1 nearby enemy/boss target within 130px!
+        // Jump a secondary arc (50% damage) to 1 nearby enemy/boss/barrel target within 130px!
         const primaryKey = `${target.kind}:${target.id}`;
-        let secTarget: LockTarget | null = null;
+        let secTarget: ChainNode | null = null;
         let bestD = 130;
         for (const e of level.enemies) {
           if (e.dead || e.aiState === 'phased' || `enemy:${e.id}` === primaryKey) continue;
@@ -2510,11 +2737,24 @@ export function fireWeapon(
             }
           }
         }
+        for (const b of level.barrels) {
+          if (b.dead) continue;
+          const d = Math.hypot(b.x - target.x, b.y - target.y);
+          if (d <= bestD) {
+            bestD = d;
+            secTarget = { kind: 'barrel', id: b.id, x: b.x, y: b.y, radius: b.radius, dist: d };
+          }
+        }
         if (secTarget) {
-          applyDamageToTarget(level, player, run, secTarget, Math.max(4, Math.round(baseDmg * 0.5)), {
-            sourceX: target.x,
-            sourceY: target.y,
-          });
+          const secDmg = Math.max(4, Math.round(baseDmg * 0.5));
+          if (secTarget.kind === 'barrel') {
+            damageBarrel(level, player, run, secTarget.id, secDmg);
+          } else {
+            applyDamageToTarget(level, player, run, secTarget, secDmg, {
+              sourceX: target.x,
+              sourceY: target.y,
+            });
+          }
           level.lightnings.push({
             points: [
               { x: target.x, y: target.y },
@@ -2525,6 +2765,8 @@ export function fireWeapon(
             color: def.color,
           });
         }
+      } else if (smartBarrel) {
+        damageBarrel(level, player, run, smartBarrel.id, baseDmg);
       }
       break;
     }
@@ -2542,10 +2784,10 @@ export function fireWeapon(
         fromPlayer: true,
         x: player.x + dir.x * 26,
         y: player.y + dir.y * 26,
-        vx: dir.x * 390,
-        vy: dir.y * 390,
+        vx: dir.x * 320,
+        vy: dir.y * 320,
         radius: 22,
-        pullRadius: 165,
+        pullRadius: 150,
         timer: 2.5,
         maxTimer: 2.5,
         damage: baseDmg,
