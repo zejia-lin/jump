@@ -2,6 +2,7 @@ import { getCharacter } from './data/characters';
 import { getPalette } from './data/palettes';
 import { clamp, pointOnPlanetAtAngle } from './math';
 import type {
+  BeamHazard,
   CharacterId,
   Enemy,
   FloatingText,
@@ -734,11 +735,11 @@ function renderSpikeCluster(
     ctx.translate(pt.x, pt.y);
     ctx.rotate(normalAngle(pt.nx, pt.ny));
 
-    // Crisp sharp TNTBF triangle spike
+    // Crisp sharp TNTBF triangle spike (~15% sleeker & more compact)
     ctx.beginPath();
-    ctx.moveTo(-6, 1.5);
-    ctx.lineTo(0, -15.5);
-    ctx.lineTo(6, 1.5);
+    ctx.moveTo(-5.0, 1.2);
+    ctx.lineTo(0, -13.2);
+    ctx.lineTo(5.0, 1.2);
     ctx.closePath();
 
     ctx.fillStyle = palette.spikeFill;
@@ -746,15 +747,15 @@ function renderSpikeCluster(
 
     // Dark crisp outline for bold contrast against bright skies
     ctx.strokeStyle = palette.planetFill;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.lineJoin = 'round';
     ctx.stroke();
 
     // Subtle shaded right facet
     ctx.beginPath();
-    ctx.moveTo(0, -14.5);
-    ctx.lineTo(4.8, 1);
-    ctx.lineTo(0, 1);
+    ctx.moveTo(0, -12.3);
+    ctx.lineTo(4.0, 0.9);
+    ctx.lineTo(0, 0.9);
     ctx.closePath();
     ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
     ctx.fill();
@@ -914,7 +915,7 @@ function renderPickup(
 }
 
 // ============================================================================
-// 6. ENEMIES (Crawler, Turret, Crystal + Hit Flash + Dizzy Stars + HP Bar)
+// 6. ENEMIES (Crawler, Turret, Spitter, Laser Tower, Bomber, Crystal)
 // ============================================================================
 
 function renderEnemies(
@@ -940,10 +941,12 @@ function renderEnemy(
   time: number
 ): void {
   const flash = e.hitFlash > 0;
+  const chargeProg = clamp(e.chargeProgress, 0, 1);
+  const rot = normalAngle(e.nx, e.ny);
 
   ctx.save();
   ctx.translate(e.x, e.y);
-  ctx.rotate(normalAngle(e.nx, e.ny));
+  ctx.rotate(rot);
 
   if (e.kind === 'crawler') {
     const scuttle = Math.sin(time * 14 + e.id) * 2.4;
@@ -996,7 +999,7 @@ function renderEnemy(
     // Two glowing menacing eyes shifted toward movement dir
     const lookX = e.dir * 2.5;
     if (!flash) {
-      ctx.fillStyle = '#ff5e7e';
+      ctx.fillStyle = chargeProg > 0.05 ? '#ff9f43' : '#ff5e7e';
       ctx.beginPath();
       ctx.ellipse(-4.2 + lookX, 0.5, 3.2, 2.5, 0.25, 0, TWO_PI);
       ctx.ellipse(4.2 + lookX, 0.5, 3.2, 2.5, -0.25, 0, TWO_PI);
@@ -1007,10 +1010,40 @@ function renderEnemy(
       ctx.arc(-3.8 + lookX, 0.2, 1.3, 0, TWO_PI);
       ctx.arc(4.6 + lookX, 0.2, 1.3, 0, TWO_PI);
       ctx.fill();
+
+      // Brief orange alert glint when crawler is telegraphing/charging
+      if (chargeProg > 0.05) {
+        const pulse = 0.75 + 0.25 * Math.sin(time * 26 + e.id);
+        const gx = lookX * 1.4;
+        const gy = -e.radius - 4;
+        ctx.save();
+        ctx.globalAlpha = clamp(0.45 + chargeProg * 0.55, 0, 1);
+        ctx.fillStyle = '#ff9f43';
+        drawFourPointStar(ctx, gx, gy, (6.5 + chargeProg * 3.5) * pulse, 2.0 * pulse);
+        ctx.fill();
+        ctx.fillStyle = '#fff8dc';
+        drawFourPointStar(ctx, gx, gy, (3.6 + chargeProg * 1.8) * pulse, 1.1 * pulse);
+        ctx.fill();
+        ctx.restore();
+      }
     }
   } else if (e.kind === 'turret') {
     const charge = clamp(1 - e.fireTimer / Math.max(0.1, e.fireInterval), 0, 1);
-    const aboutToFire = e.fireTimer < 0.7;
+    const aboutToFire = e.fireTimer < 0.7 || chargeProg > 0.05;
+
+    // Subtle pulsing amber/red telegraph ring when charging to launch
+    if (!flash && chargeProg > 0.05) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * (18 + chargeProg * 18) + e.id);
+      const ringR = 13 + (1 - chargeProg) * 7 + pulse * 2.5;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, -6.5, ringR, 0, TWO_PI);
+      ctx.strokeStyle = chargeProg > 0.65 ? '#ff4757' : '#ff9f43';
+      ctx.globalAlpha = 0.32 + chargeProg * 0.52;
+      ctx.lineWidth = 2.0 + chargeProg * 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Armored base bolted onto planet
     ctx.beginPath();
@@ -1029,7 +1062,7 @@ function renderEnemy(
     traceRoundedRect(ctx, -8, -14, 16, 13, 4);
     ctx.fillStyle = flash ? '#ffffff' : '#2c1f3d';
     ctx.fill();
-    ctx.strokeStyle = flash ? '#ffffff' : '#ff6b81';
+    ctx.strokeStyle = flash ? '#ffffff' : chargeProg > 0.5 ? '#ffd166' : '#ff6b81';
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
@@ -1043,7 +1076,7 @@ function renderEnemy(
 
       // Charge ring around lens
       ctx.beginPath();
-      ctx.arc(0, -6.5, 7.5, -Math.PI / 2, -Math.PI / 2 + charge * TWO_PI);
+      ctx.arc(0, -6.5, 7.5, -Math.PI / 2, -Math.PI / 2 + Math.max(charge, chargeProg) * TWO_PI);
       ctx.strokeStyle = aboutToFire ? '#ffd166' : 'rgba(255, 107, 129, 0.65)';
       ctx.lineWidth = 2;
       ctx.stroke();
@@ -1059,6 +1092,387 @@ function renderEnemy(
       ctx.beginPath();
       ctx.arc(-8.5, 7, 1.5, 0, TWO_PI);
       ctx.arc(8.5, 7, 1.5, 0, TWO_PI);
+      ctx.fill();
+    }
+  } else if (e.kind === 'spitter') {
+    // SPITTER: Plump horned dark silhouette creature hugging planet surface,
+    // 3 expressive orange/magenta glowing eyes & pulsing mouth orb + 3-way fan charge halo
+    const breath = Math.sin(time * 5.2 + e.id) * 0.05;
+    const swell = 1 + chargeProg * 0.14;
+
+    // Expanding/pulsing warm charge halo behind body when telegraphing fan shot
+    if (!flash && chargeProg > 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * (16 + chargeProg * 26) + e.id);
+      const haloR = e.radius + 7 + chargeProg * 11 + pulse * 3.5;
+
+      ctx.save();
+      const grad = ctx.createRadialGradient(0, -1, 4, 0, -1, haloR + 6);
+      grad.addColorStop(0, `rgba(255, 159, 67, ${0.18 + chargeProg * 0.28})`);
+      grad.addColorStop(0.65, `rgba(255, 94, 126, ${0.12 + chargeProg * 0.22})`);
+      grad.addColorStop(1, 'rgba(255, 94, 126, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, -1, haloR + 6, 0, TWO_PI);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, -1, haloR, 0, TWO_PI);
+      ctx.strokeStyle = chargeProg > 0.65 ? '#ffd166' : '#ff7f50';
+      ctx.globalAlpha = 0.38 + chargeProg * 0.55;
+      ctx.lineWidth = 1.8 + chargeProg * 1.8;
+      ctx.stroke();
+
+      // Subtle 3-way fan aim ticks when charge is near firing
+      if (chargeProg > 0.25) {
+        const localAim = e.aimAngle - rot;
+        ctx.globalAlpha = (chargeProg - 0.25) * 0.95;
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        for (let k = -1; k <= 1; k++) {
+          const fanA = localAim + k * 0.34;
+          const r1 = e.radius + 4;
+          const r2 = e.radius + 10 + chargeProg * 7;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(fanA) * r1, -1 + Math.sin(fanA) * r1);
+          ctx.lineTo(Math.cos(fanA) * r2, -1 + Math.sin(fanA) * r2);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.scale((1 + breath) * swell, (1 - breath) * swell);
+
+    // Curved stubby horns flanking plump silhouette
+    ctx.fillStyle = flash ? '#ffffff' : '#1b1029';
+    ctx.strokeStyle = flash ? '#ffffff' : '#ff6b81';
+    ctx.lineWidth = 1.6;
+
+    // Left horn
+    ctx.beginPath();
+    ctx.moveTo(-11, -5);
+    ctx.quadraticCurveTo(-20, -14, -15, -21);
+    ctx.quadraticCurveTo(-11, -14, -6, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Right horn
+    ctx.beginPath();
+    ctx.moveTo(11, -5);
+    ctx.quadraticCurveTo(20, -14, 15, -21);
+    ctx.quadraticCurveTo(11, -14, 6, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Plump dome body hugging planet surface
+    ctx.beginPath();
+    ctx.moveTo(-16, 11);
+    ctx.bezierCurveTo(-18, -3, -12, -13, 0, -13.5);
+    ctx.bezierCurveTo(12, -13, 18, -3, 16, 11);
+    ctx.quadraticCurveTo(0, 13.5, -16, 11);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : '#1b1029';
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : chargeProg > 0.4 ? '#ffd166' : '#ff7f50';
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    if (!flash) {
+      // 3 expressive bright orange/magenta glowing eyes across upper brow
+      const eyeGlow = 1 + chargeProg * 0.25;
+      const eyes = [
+        { x: -7.5, y: -4.2, r: 2.6, col: '#ff6b9d' },
+        { x: 0, y: -7.4, r: 3.3, col: '#ff9f43' },
+        { x: 7.5, y: -4.2, r: 2.6, col: '#ff6b9d' },
+      ];
+      for (const eye of eyes) {
+        ctx.beginPath();
+        ctx.arc(eye.x, eye.y, eye.r * eyeGlow, 0, TWO_PI);
+        ctx.fillStyle = eye.col;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(eye.x, eye.y - 0.3, eye.r * 0.48, 0, TWO_PI);
+        ctx.fillStyle = '#fff9db';
+        ctx.fill();
+      }
+
+      // Pulsing glowing mouth orb
+      const mouthPulse = 1 + 0.16 * Math.sin(time * (9 + chargeProg * 26) + e.id);
+      const mouthR = (3.6 + chargeProg * 4.2) * mouthPulse;
+
+      // Dark mouth cavity rim
+      ctx.beginPath();
+      ctx.ellipse(0, 4.2, 6.2 + chargeProg * 2.2, 4.4 + chargeProg * 2.4, 0, 0, TWO_PI);
+      ctx.fillStyle = '#2d0b24';
+      ctx.fill();
+      ctx.strokeStyle = '#ff5e7e';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Glowing plasma orb inside mouth
+      ctx.beginPath();
+      ctx.arc(0, 4.2, mouthR + 2.5, 0, TWO_PI);
+      ctx.fillStyle = chargeProg > 0 ? 'rgba(255, 165, 60, 0.45)' : 'rgba(255, 94, 126, 0.25)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 4.2, mouthR, 0, TWO_PI);
+      ctx.fillStyle = chargeProg > 0.55 ? '#ffd166' : '#ff9f43';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 4.2, mouthR * 0.5, 0, TWO_PI);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (e.kind === 'laser_tower') {
+    // LASER TOWER: Sleek dark geometric obelisk/prism bolted to planet surface
+    // with vivid crimson/cyan crystal emitter tip & contracting energy ring on charge
+    const tipY = -19;
+
+    // Armored plinth bolted onto planet
+    ctx.beginPath();
+    ctx.moveTo(-14, 12);
+    ctx.lineTo(-10, 2);
+    ctx.lineTo(10, 2);
+    ctx.lineTo(14, 12);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : '#161124';
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : palette.planetRim;
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    // Sleek dark geometric obelisk spire
+    ctx.beginPath();
+    ctx.moveTo(-8.5, 3);
+    ctx.lineTo(-5.5, -14);
+    ctx.lineTo(0, -17.5);
+    ctx.lineTo(5.5, -14);
+    ctx.lineTo(8.5, 3);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : '#1d1530';
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : chargeProg > 0.1 ? '#ff4757' : '#5cf2ff';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Side prism stabilizer fins
+    ctx.beginPath();
+    ctx.moveTo(-8, 1);
+    ctx.lineTo(-13, -5);
+    ctx.lineTo(-7, -7);
+    ctx.closePath();
+    ctx.moveTo(8, 1);
+    ctx.lineTo(13, -5);
+    ctx.lineTo(7, -7);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : '#161124';
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : '#5cf2ff';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    if (!flash) {
+      // Central glowing energy conduit slit along obelisk
+      ctx.strokeStyle = chargeProg > 0.2 ? '#ff4757' : '#5cf2ff';
+      ctx.lineWidth = 2.2 + chargeProg * 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 5);
+      ctx.lineTo(0, -12);
+      ctx.stroke();
+
+      // Base mounting bolts
+      ctx.fillStyle = '#5cf2ff';
+      ctx.beginPath();
+      ctx.arc(-8.5, 7.5, 1.5, 0, TWO_PI);
+      ctx.arc(8.5, 7.5, 1.5, 0, TWO_PI);
+      ctx.fill();
+
+      // Contracting energy ring & flare around crystal emitter during charge
+      if (chargeProg > 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(time * (22 + chargeProg * 28) + e.id);
+        const contractR = Math.max(5.5, 22 * (1 - chargeProg * 0.74));
+
+        ctx.save();
+        ctx.translate(0, tipY);
+
+        // Soft crimson/cyan glow halo
+        ctx.beginPath();
+        ctx.arc(0, 0, 9 + chargeProg * 8 + pulse * 2.5, 0, TWO_PI);
+        ctx.fillStyle = chargeProg > 0.45 ? 'rgba(255, 71, 87, 0.35)' : 'rgba(92, 242, 255, 0.28)';
+        ctx.fill();
+
+        // Contracting energy ring
+        ctx.rotate(time * (3.5 + chargeProg * 6));
+        ctx.beginPath();
+        ctx.arc(0, 0, contractR, 0, TWO_PI);
+        ctx.strokeStyle = chargeProg > 0.5 ? '#ff4757' : '#5cf2ff';
+        ctx.globalAlpha = 0.45 + chargeProg * 0.55;
+        ctx.lineWidth = 2.2 + chargeProg * 1.2;
+        ctx.setLineDash([7, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // Vivid crimson/cyan crystal emitter tip perched at apex
+      const tipScale = 1 + chargeProg * 0.32 + 0.08 * Math.sin(time * 10 + e.id);
+      ctx.save();
+      ctx.translate(0, tipY);
+      ctx.scale(tipScale, tipScale);
+
+      ctx.beginPath();
+      ctx.moveTo(0, -7.5);
+      ctx.lineTo(5.2, 0);
+      ctx.lineTo(0, 6.2);
+      ctx.lineTo(-5.2, 0);
+      ctx.closePath();
+      ctx.fillStyle = chargeProg > 0.35 ? '#ff4757' : '#ff5e7e';
+      ctx.fill();
+      ctx.strokeStyle = chargeProg > 0.6 ? '#ffffff' : '#5cf2ff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Inner crystal bright facet
+      ctx.beginPath();
+      ctx.moveTo(0, -4.2);
+      ctx.lineTo(2.4, 0);
+      ctx.lineTo(0, 3.2);
+      ctx.lineTo(-2.4, 0);
+      ctx.closePath();
+      ctx.fillStyle = chargeProg > 0.5 ? '#ffffff' : '#b8fbff';
+      ctx.fill();
+
+      ctx.restore();
+    }
+  } else if (e.kind === 'bomber') {
+    // BOMBER: Stout dark armored mortar-beetle with tilted barrel silhouette
+    // & glowing amber fuse spark pulsing brighter during charge
+    const tiltDir = e.dir >= 0 ? 1 : -1;
+    const recoil = chargeProg > 0 ? chargeProg * 1.8 : 0;
+
+    // Subtle pulsing amber telegraph aura during charge
+    if (!flash && chargeProg > 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * (18 + chargeProg * 22) + e.id);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, e.radius + 6 + pulse * 4 + chargeProg * 5, 0, TWO_PI);
+      ctx.strokeStyle = '#ff9f43';
+      ctx.globalAlpha = 0.26 + chargeProg * 0.5;
+      ctx.lineWidth = 2.0 + chargeProg * 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Tilted mortar barrel silhouette emerging from armored back
+    ctx.save();
+    ctx.translate(tiltDir * 2, -3 + recoil * 0.6);
+    ctx.rotate(tiltDir * 0.42);
+
+    // Barrel tube
+    traceRoundedRect(ctx, -6, -18, 12, 16, 2.5);
+    ctx.fillStyle = flash ? '#ffffff' : '#251a36';
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : '#ff9f43';
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    // Reinforced muzzle collar
+    traceRoundedRect(ctx, -7.8, -20.5, 15.6, 5, 2);
+    ctx.fillStyle = flash ? '#ffffff' : '#181026';
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : chargeProg > 0.5 ? '#ffd166' : '#ff9f43';
+    ctx.lineWidth = 1.7;
+    ctx.stroke();
+
+    // Glowing amber fuse spark at muzzle/breech
+    if (!flash) {
+      const sparkFlicker = 0.8 + 0.35 * Math.sin(time * (28 + chargeProg * 36) + e.id);
+      const sparkR = (3.2 + chargeProg * 5.2) * sparkFlicker;
+
+      // Short curved fuse wire
+      ctx.strokeStyle = '#d4a373';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -20.5);
+      ctx.quadraticCurveTo(tiltDir * 3, -24.5, tiltDir * 1.5, -26.5);
+      ctx.stroke();
+
+      // Glowing amber fuse spark aura + crisp star core
+      const sx = tiltDir * 1.5;
+      const sy = -26.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sparkR * 1.45, 0, TWO_PI);
+      ctx.fillStyle = `rgba(255, 159, 67, ${0.32 + chargeProg * 0.48})`;
+      ctx.fill();
+
+      ctx.fillStyle = chargeProg > 0.55 ? '#ffd166' : '#ff9f43';
+      drawFourPointStar(ctx, sx, sy, sparkR * 1.35, sparkR * 0.45);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, sparkR * 0.4, 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Sturdy beetle claws gripping surface
+    ctx.strokeStyle = flash ? '#ffffff' : '#140c1f';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-11, 7);
+    ctx.lineTo(-14.5, 13);
+    ctx.moveTo(-4, 8);
+    ctx.lineTo(-5, 13.5);
+    ctx.moveTo(4, 8);
+    ctx.lineTo(5, 13.5);
+    ctx.moveTo(11, 7);
+    ctx.lineTo(14.5, 13);
+    ctx.stroke();
+
+    // Stout armored beetle shell
+    ctx.beginPath();
+    ctx.moveTo(-16.5, 10);
+    ctx.bezierCurveTo(-17.5, -3, -11, -10.5, 0, -10.5);
+    ctx.bezierCurveTo(11, -10.5, 17.5, -3, 16.5, 10);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : '#1a1226';
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : '#ff9f43';
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    if (!flash) {
+      // Segmented shell armor ridge
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-13, 3.5);
+      ctx.quadraticCurveTo(0, -0.5, 13, 3.5);
+      ctx.stroke();
+
+      // Fierce glowing amber beetle eyes
+      const eyeShift = tiltDir * 3.2;
+      ctx.fillStyle = chargeProg > 0.5 ? '#ffd166' : '#ff9f43';
+      ctx.beginPath();
+      ctx.ellipse(-4.5 + eyeShift, 0.2, 2.8, 2.0, 0.22, 0, TWO_PI);
+      ctx.ellipse(4.5 + eyeShift, 0.2, 2.8, 2.0, -0.22, 0, TWO_PI);
+      ctx.fill();
+
+      ctx.fillStyle = '#fff9db';
+      ctx.beginPath();
+      ctx.arc(-4.2 + eyeShift, 0, 1.0, 0, TWO_PI);
+      ctx.arc(4.8 + eyeShift, 0, 1.0, 0, TWO_PI);
       ctx.fill();
     }
   } else {
@@ -1122,7 +1536,15 @@ function renderEnemy(
 
   // Sleek HP bar positioned cleanly outward along planet normal
   if (e.hp < e.maxHp) {
-    const barDist = e.radius + 16;
+    const barDist = e.radius + (e.kind === 'laser_tower' ? 22 : 16);
+    const barColor =
+      e.kind === 'crystal'
+        ? '#5cf2ff'
+        : e.kind === 'bomber'
+          ? '#ff9f43'
+          : e.kind === 'laser_tower'
+            ? '#ff4757'
+            : '#ff5e7e';
     drawHpBar(
       ctx,
       e.x + e.nx * barDist,
@@ -1130,7 +1552,7 @@ function renderEnemy(
       e.hp / Math.max(1, e.maxHp),
       28,
       4.5,
-      e.kind === 'crystal' ? '#5cf2ff' : '#ff5e7e'
+      barColor
     );
   }
 }
@@ -1389,11 +1811,59 @@ function renderMonsterBody(
     ctx.fill();
   }
 
+  // Boss pre-attack telegraph warning aura (for its 3 attack patterns)
+  const bossTelegraph = m.isBoss && !m.vulnerable && !m.fed ? clamp(m.bossTelegraph, 0, 1) : 0;
+  const telegraphColor =
+    m.bossPatternIndex === 1 ? '#ff9f43' : m.bossPatternIndex === 2 ? '#ff385c' : '#ff4757';
+  const telegraphAccent =
+    m.bossPatternIndex === 1 ? '#ffd166' : m.bossPatternIndex === 2 ? '#ff9ff3' : '#ff6b81';
+
+  if (bossTelegraph > 0) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * (18 + bossTelegraph * 26));
+    const auraR = 40 + bossTelegraph * 22 + pulse * 5;
+
+    ctx.save();
+    // Soft radial danger glow
+    const tg = ctx.createRadialGradient(0, -6, 6, 0, -6, auraR);
+    tg.addColorStop(0, `rgba(255, 71, 87, ${0.24 + bossTelegraph * 0.36})`);
+    tg.addColorStop(0.6, `rgba(255, 159, 67, ${0.12 + bossTelegraph * 0.2})`);
+    tg.addColorStop(1, 'rgba(255, 71, 87, 0)');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.arc(0, -6, auraR, 0, TWO_PI);
+    ctx.fill();
+
+    // Expanding crisp warning ring
+    const expandR = 31 + bossTelegraph * 21;
+    ctx.beginPath();
+    ctx.arc(0, -6, expandR, 0, TWO_PI);
+    ctx.strokeStyle = telegraphColor;
+    ctx.globalAlpha = 0.38 + bossTelegraph * 0.58;
+    ctx.lineWidth = 2.4 + bossTelegraph * 2.2;
+    ctx.stroke();
+
+    // Counter-rotating dashed inner telegraph halo
+    ctx.save();
+    ctx.translate(0, -6);
+    ctx.rotate(-time * (2.6 + bossTelegraph * 4.2));
+    ctx.beginPath();
+    ctx.arc(0, 0, 34 + pulse * 4, 0, TWO_PI);
+    ctx.strokeStyle = telegraphAccent;
+    ctx.globalAlpha = 0.3 + bossTelegraph * 0.5;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([8, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
   // Boss dramatic curved horns + golden crown
   if (m.isBoss) {
     ctx.fillStyle = palette.monsterBody;
-    ctx.strokeStyle = m.vulnerable ? '#ffd166' : '#ff6b81';
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = m.vulnerable ? '#ffd166' : bossTelegraph > 0 ? telegraphAccent : '#ff6b81';
+    ctx.lineWidth = bossTelegraph > 0 ? 2.6 : 2.2;
 
     // Left horn
     ctx.beginPath();
@@ -1423,7 +1893,7 @@ function renderMonsterBody(
     ctx.lineTo(13, -41);
     ctx.lineTo(11, -29);
     ctx.closePath();
-    ctx.fillStyle = m.vulnerable ? '#ffd166' : '#ff6b81';
+    ctx.fillStyle = m.vulnerable ? '#ffd166' : bossTelegraph > 0.35 ? '#ffd166' : '#ff6b81';
     ctx.fill();
     ctx.strokeStyle = palette.monsterBody;
     ctx.lineWidth = 1.6;
@@ -1457,9 +1927,15 @@ function renderMonsterBody(
   ctx.fill();
 
   // Crisp subtle silhouette rim
-  ctx.strokeStyle = m.isBoss && m.vulnerable ? '#ffd166' : palette.planetRim;
-  ctx.globalAlpha = m.isBoss && m.vulnerable ? 0.9 : 0.45;
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle =
+    m.isBoss && m.vulnerable
+      ? '#ffd166'
+      : bossTelegraph > 0
+        ? telegraphColor
+        : palette.planetRim;
+  ctx.globalAlpha =
+    m.isBoss && m.vulnerable ? 0.9 : bossTelegraph > 0 ? 0.55 + bossTelegraph * 0.45 : 0.45;
+  ctx.lineWidth = bossTelegraph > 0 ? 2.6 + bossTelegraph * 1.2 : 2.2;
   ctx.stroke();
   ctx.globalAlpha = 1;
 
@@ -1555,10 +2031,10 @@ function renderMonsterBody(
       continue;
     }
 
-    // Crisp white sclera
+    // Crisp white sclera (shifts warm-tinted during boss attack telegraph)
     ctx.beginPath();
     ctx.arc(eye.x, eye.y, eye.r, 0, TWO_PI);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = bossTelegraph > 0.35 ? '#fff3d6' : '#ffffff';
     ctx.fill();
 
     // Dynamic pupil tracking player!
@@ -1571,7 +2047,7 @@ function renderMonsterBody(
 
     ctx.beginPath();
     ctx.arc(px, py, 3.4, 0, TWO_PI);
-    ctx.fillStyle = '#120b1d';
+    ctx.fillStyle = bossTelegraph > 0.45 ? telegraphColor : '#120b1d';
     ctx.fill();
 
     // Tiny glossy white glint
@@ -1579,6 +2055,44 @@ function renderMonsterBody(
     ctx.arc(px - 1.1, py - 1.1, 1.2, 0, TWO_PI);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
+
+    // Dramatic Boss glowing eye flare during attack telegraph
+    if (bossTelegraph > 0) {
+      const flarePulse = 0.85 + 0.25 * Math.sin(time * 32 + eye.x);
+      ctx.save();
+      ctx.translate(px, py);
+
+      // Fiery eye halo
+      ctx.beginPath();
+      ctx.arc(0, 0, (6 + bossTelegraph * 6) * flarePulse, 0, TWO_PI);
+      ctx.fillStyle = telegraphColor;
+      ctx.globalAlpha = 0.28 + bossTelegraph * 0.4;
+      ctx.fill();
+
+      // Rotating crisp 4-point star flare
+      ctx.rotate(time * 4.5);
+      ctx.globalAlpha = 0.55 + bossTelegraph * 0.45;
+      ctx.fillStyle = telegraphAccent;
+      drawFourPointStar(
+        ctx,
+        0,
+        0,
+        (6.5 + bossTelegraph * 9.5) * flarePulse,
+        (1.6 + bossTelegraph * 2.0) * flarePulse
+      );
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      drawFourPointStar(
+        ctx,
+        0,
+        0,
+        (3.5 + bossTelegraph * 5.0) * flarePulse,
+        (0.9 + bossTelegraph * 1.1) * flarePulse
+      );
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // Fierce brows while Boss shield is active
@@ -2062,6 +2576,185 @@ function renderAutoLockReticle(
   ctx.restore();
 }
 
+function renderBeams(ctx: CanvasRenderingContext2D, level: LevelState): void {
+  const time = level.timeElapsed;
+  for (const b of level.beams) {
+    if (b.dead) continue;
+    renderBeamHazard(ctx, b, time);
+  }
+}
+
+function renderBeamHazard(ctx: CanvasRenderingContext2D, b: BeamHazard, time: number): void {
+  const progress = clamp(1 - b.timer / Math.max(0.001, b.maxTimer), 0, 1);
+
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.rotate(b.angle);
+
+  if (b.phase === 'telegraph') {
+    const pulseWave = 0.5 + 0.5 * Math.sin(time * (14 + progress * 36) + b.id);
+    const lineColor = progress < 0.5 ? '#ff9f43' : '#ff385c';
+    const hotFlash = progress > 0.78 && pulseWave > 0.55;
+
+    // Soft tightening danger corridor preview
+    const corridorW = Math.max(3, b.width * (1.28 - progress * 0.68));
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(b.length, 0);
+    ctx.strokeStyle = progress < 0.5 ? '#ff9f43' : '#ff4757';
+    ctx.globalAlpha = 0.08 + progress * 0.14 + pulseWave * 0.06;
+    ctx.lineWidth = corridorW;
+    ctx.lineCap = 'butt';
+    ctx.stroke();
+
+    // Crisp dashed warning sightline that pulses faster, tightens, and brightens -> vivid crimson
+    const sightW = Math.max(1.6, 3.4 - progress * 1.4) + pulseWave * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(b.length, 0);
+    ctx.strokeStyle = hotFlash ? '#fff0f3' : lineColor;
+    ctx.globalAlpha = 0.42 + progress * 0.56;
+    ctx.lineWidth = sightW;
+    ctx.lineCap = 'round';
+    ctx.setLineDash([12, 8]);
+    ctx.lineDashOffset = -time * (75 + progress * 130);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Sharp warning centerline flash right before discharge
+    if (progress > 0.62) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(b.length, 0);
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = (progress - 0.62) * 1.45 * (0.45 + 0.55 * pulseWave);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
+    // Glowing charging circle & rotating cross-ticks at the beam origin
+    const originR = 5.5 + progress * 6.5 + pulseWave * 2.2;
+    const contractR = Math.max(7, 22 * (1 - progress * 0.62));
+
+    ctx.globalAlpha = 0.28 + progress * 0.45;
+    ctx.fillStyle = lineColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, originR + 5, 0, TWO_PI);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.65 + progress * 0.35;
+    ctx.fillStyle = hotFlash ? '#ffffff' : lineColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, originR * 0.65, 0, TWO_PI);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.7 + progress * 0.3;
+    ctx.beginPath();
+    ctx.arc(0, 0, originR * 0.3, 0, TWO_PI);
+    ctx.fill();
+
+    // Rotating cross-ticks & contracting lock ring at origin
+    ctx.save();
+    ctx.rotate(time * (3.2 + progress * 6.5));
+    ctx.strokeStyle = hotFlash ? '#ffffff' : lineColor;
+    ctx.globalAlpha = 0.55 + progress * 0.45;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, contractR, 0, TWO_PI);
+    ctx.stroke();
+
+    const tickInner = contractR * 0.65;
+    const tickOuter = contractR + 5.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.moveTo(Math.cos(a) * tickInner, Math.sin(a) * tickInner);
+      ctx.lineTo(Math.cos(a) * tickOuter, Math.sin(a) * tickOuter);
+    }
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    // FIRING PHASE: Dramatic blazing laser beam!
+    const tailFade = clamp(b.timer / Math.min(0.11, Math.max(0.02, b.maxTimer * 0.28)), 0, 1);
+    const introBoost = progress < 0.14 ? 1 + (1 - progress / 0.14) * 0.34 : 1;
+    const flicker =
+      (0.92 + 0.12 * Math.sin(time * 78 + b.id * 9) + 0.05 * Math.cos(time * 135)) * introBoost;
+
+    ctx.lineCap = 'round';
+
+    // 1. Wide soft outer glow
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(b.length, 0);
+    ctx.strokeStyle = b.color;
+    ctx.globalAlpha = 0.22 * tailFade;
+    ctx.lineWidth = b.width * 2.45 * flicker;
+    ctx.stroke();
+
+    // 2. Luminous mid-glow envelope
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(b.length, 0);
+    ctx.strokeStyle = b.color;
+    ctx.globalAlpha = 0.48 * tailFade;
+    ctx.lineWidth = b.width * 1.48 * flicker;
+    ctx.stroke();
+
+    // 3. Bright colored beam body
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(b.length, 0);
+    ctx.strokeStyle = b.color;
+    ctx.globalAlpha = 0.96 * tailFade;
+    ctx.lineWidth = b.width * flicker;
+    ctx.stroke();
+
+    // 4. Crisp pure-white inner laser core (b.width * 0.45)
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(b.length, 0);
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = tailFade;
+    ctx.lineWidth = b.width * 0.45 * flicker;
+    ctx.stroke();
+
+    // Bright origin flare
+    ctx.save();
+    ctx.globalAlpha = 0.42 * tailFade;
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, b.width * 1.35 * flicker, 0, TWO_PI);
+    ctx.fill();
+
+    ctx.rotate(time * 12 + b.id);
+    ctx.globalAlpha = tailFade;
+    ctx.fillStyle = '#ffffff';
+    drawFourPointStar(ctx, 0, 0, b.width * 1.15 * flicker, b.width * 0.36 * flicker);
+    ctx.fill();
+    ctx.restore();
+
+    // Bright tip flare
+    ctx.save();
+    ctx.translate(b.length, 0);
+    ctx.globalAlpha = 0.36 * tailFade;
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, b.width * 1.15 * flicker, 0, TWO_PI);
+    ctx.fill();
+
+    ctx.rotate(-time * 14 + b.id);
+    ctx.globalAlpha = tailFade;
+    ctx.fillStyle = '#ffffff';
+    drawFourPointStar(ctx, 0, 0, b.width * 0.92 * flicker, b.width * 0.3 * flicker);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 function renderProjectiles(ctx: CanvasRenderingContext2D, level: LevelState): void {
   const time = level.timeElapsed;
   for (const p of level.projectiles) {
@@ -2074,18 +2767,50 @@ function renderProjectile(ctx: CanvasRenderingContext2D, p: Projectile, time: nu
   // Trail
   if (p.trail.length >= 2) {
     ctx.save();
-    ctx.lineCap = 'round';
-    for (let i = 0; i < p.trail.length - 1; i++) {
-      const a = p.trail[i];
-      const b = p.trail[i + 1];
-      const frac = 1 - i / (p.trail.length - 1);
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = p.kind === 'missile' ? 'rgba(255, 210, 160, 0.55)' : p.color;
-      ctx.globalAlpha = frac * 0.55;
-      ctx.lineWidth = Math.max(1.5, p.radius * 1.15 * frac);
-      ctx.stroke();
+    if (p.kind === 'mortar') {
+      // Crisp dotted parabolic trail for instant mid-air arc readability
+      for (let i = 0; i < p.trail.length; i++) {
+        const pt = p.trail[i];
+        const frac = 1 - i / Math.max(1, p.trail.length - 1);
+        const dotR = Math.max(1.3, 3.4 * frac);
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, dotR + 1.2, 0, TWO_PI);
+        ctx.fillStyle = 'rgba(20, 12, 30, 0.55)';
+        ctx.globalAlpha = frac * 0.7;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, dotR, 0, TWO_PI);
+        ctx.fillStyle = i % 2 === 0 ? '#ffd166' : '#ff9f43';
+        ctx.globalAlpha = frac * 0.85;
+        ctx.fill();
+      }
+    } else {
+      ctx.lineCap = 'round';
+      for (let i = 0; i < p.trail.length - 1; i++) {
+        const a = p.trail[i];
+        const b = p.trail[i + 1];
+        const frac = 1 - i / (p.trail.length - 1);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = p.kind === 'missile' ? 'rgba(255, 210, 160, 0.55)' : p.color;
+        ctx.globalAlpha = frac * (p.kind === 'spread_orb' ? 0.68 : 0.55);
+        ctx.lineWidth = Math.max(1.5, p.radius * (p.kind === 'spread_orb' ? 1.35 : 1.15) * frac);
+        ctx.stroke();
+
+        // Luminous inner core streak for spread_orb
+        if (p.kind === 'spread_orb') {
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = '#fff9db';
+          ctx.globalAlpha = frac * 0.55;
+          ctx.lineWidth = Math.max(1, p.radius * 0.52 * frac);
+          ctx.stroke();
+        }
+      }
     }
     ctx.restore();
   }
@@ -2214,6 +2939,84 @@ function renderProjectile(ctx: CanvasRenderingContext2D, p: Projectile, time: nu
     ctx.arc(0, 0, p.radius * 0.42, 0, TWO_PI);
     ctx.fillStyle = '#fff0f5';
     ctx.fill();
+  } else if (p.kind === 'spread_orb') {
+    // Glowing warm plasma orb with crisp bright white core
+    const pulse = 1 + 0.12 * Math.sin(time * 22 + p.id);
+
+    // Warm outer plasma halo
+    ctx.beginPath();
+    ctx.arc(0, 0, (p.radius + 4.8) * pulse, 0, TWO_PI);
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = 0.28;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Vivid plasma body + crisp outline
+    ctx.beginPath();
+    ctx.arc(0, 0, p.radius * pulse, 0, TWO_PI);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    ctx.strokeStyle = '#fff3d6';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Crisp bright white core
+    ctx.beginPath();
+    ctx.arc(0, 0, p.radius * 0.48, 0, TWO_PI);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  } else if (p.kind === 'mortar') {
+    // Chunky spinning dark-outlined gravity bomb with glowing amber pulsing fuse core
+    const fusePulse = 0.85 + 0.3 * Math.sin(time * 34 + p.id);
+
+    // Subtle amber danger aura
+    ctx.beginPath();
+    ctx.arc(0, 0, p.radius + 5.5, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(255, 159, 67, 0.26)';
+    ctx.fill();
+
+    ctx.rotate(p.spin + time * 6.5);
+
+    // Chunky bomb casing with 4 stubby lugs so spin is super readable
+    const r = p.radius + 1.5;
+    ctx.fillStyle = '#181024';
+    ctx.strokeStyle = '#ff9f43';
+    ctx.lineWidth = 2.0;
+
+    // 4 small armor lugs around shell
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 2);
+      traceRoundedRect(ctx, -2.4, -r - 2.6, 4.8, 3.6, 1.2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Main heavy bomb sphere
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TWO_PI);
+    ctx.fillStyle = '#181024';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+
+    // Glowing amber pulsing fuse core in center
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.56 * fusePulse, 0, TWO_PI);
+    ctx.fillStyle = '#ff9f43';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.3 * fusePulse, 0, TWO_PI);
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+
+    // Sparkling fuse tip on top lug
+    ctx.fillStyle = '#ffd166';
+    drawFourPointStar(ctx, 0, -r - 4.2, 4.5 * fusePulse, 1.4 * fusePulse);
+    ctx.fill();
   } else {
     // Fallback arc spark orb
     ctx.beginPath();
@@ -2304,6 +3107,58 @@ function renderSlashEffect(ctx: CanvasRenderingContext2D, s: SlashEffect): void 
       ctx.beginPath();
       ctx.moveTo(Math.cos(a) * (s.radius - 10), Math.sin(a) * (s.radius - 10));
       ctx.lineTo(Math.cos(a) * s.radius, Math.sin(a) * s.radius);
+      ctx.stroke();
+    }
+  } else if (s.kind === 'mortar_blast') {
+    // Mortar Blast: vibrant expanding orange-gold danger shock-ring with fading warm core flash
+    const blastR = Math.max(4, s.radius);
+
+    // Fading warm core flash
+    const coreGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, blastR);
+    coreGrad.addColorStop(0, `rgba(255, 248, 220, ${alpha * 0.68})`);
+    coreGrad.addColorStop(0.45, `rgba(255, 195, 75, ${alpha * 0.36})`);
+    coreGrad.addColorStop(1, 'rgba(255, 94, 58, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, blastR, 0, TWO_PI);
+    ctx.fill();
+
+    // Fiery outer danger halo
+    ctx.beginPath();
+    ctx.arc(0, 0, blastR, 0, TWO_PI);
+    ctx.strokeStyle = '#ff5e3a';
+    ctx.globalAlpha = alpha * 0.55;
+    ctx.lineWidth = 10 * alpha + 3;
+    ctx.stroke();
+
+    // Vibrant expanding orange-gold shock-ring
+    ctx.beginPath();
+    ctx.arc(0, 0, blastR, 0, TWO_PI);
+    ctx.strokeStyle = '#ff9f43';
+    ctx.globalAlpha = alpha * 0.96;
+    ctx.lineWidth = 5.5 * alpha + 2;
+    ctx.stroke();
+
+    // Crisp golden-white inner shock-ring
+    ctx.beginPath();
+    ctx.arc(0, 0, blastR * 0.74, 0, TWO_PI);
+    ctx.strokeStyle = '#fff3b0';
+    ctx.globalAlpha = alpha * 0.82;
+    ctx.lineWidth = 2.6 * alpha + 1;
+    ctx.stroke();
+
+    // 8 crisp geometric radial blast sparks
+    ctx.strokeStyle = '#ffd166';
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.lineWidth = 2.4 * alpha + 0.8;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 8; i++) {
+      const a = (i * TWO_PI) / 8 + progress * 0.35;
+      const rIn = blastR * 0.55;
+      const rOut = blastR * 0.96;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+      ctx.lineTo(Math.cos(a) * rOut, Math.sin(a) * rOut);
       ctx.stroke();
     }
   } else {
@@ -2653,8 +3508,9 @@ export function renderWorld(
   // 9. Player (dash ghosts, scarf ribbon, 4 distinct silhouettes, shield)
   renderPlayer(ctx, level, player, run);
 
-  // 10. Combat FX (slashes, projectiles, lightnings, particles, floating texts)
+  // 10. Combat FX (slashes, beams, projectiles, lightnings, particles, floating texts)
   renderSlashes(ctx, level);
+  renderBeams(ctx, level);
   renderProjectiles(ctx, level);
   renderLightnings(ctx, level);
   renderParticles(ctx, level.particles);
