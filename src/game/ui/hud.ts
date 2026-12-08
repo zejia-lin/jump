@@ -12,6 +12,7 @@ import { clamp } from '../math';
 import type {
   LevelState,
   MapNodeKind,
+  Planet,
   PlayerState,
   RunState,
   SeasoningKind,
@@ -954,6 +955,470 @@ function renderTopRightHud(
   ctx.fillText(hint2, rightX - 10, y + 61);
 }
 
+function drawMinimapPlanetShape(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  px: number,
+  py: number,
+  scale: number,
+  fill: string | null,
+  stroke: string | null,
+  lineWidth: number,
+  dash?: number[]
+): void {
+  ctx.save();
+  ctx.translate(px, py);
+  if (dash && dash.length > 0) {
+    ctx.setLineDash(dash);
+  }
+  if (p.shape === 'rounded_box') {
+    const hw = Math.max(2.6, p.halfW * scale);
+    const hh = Math.max(2.6, p.halfH * scale);
+    const cr = Math.min(hw, hh, Math.max(1.2, p.cornerR * scale));
+    ctx.rotate(p.rotation);
+    roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, cr);
+  } else {
+    const r = Math.max(2.6, p.radius * scale);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+  }
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke && lineWidth > 0) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderStarClusterMinimap(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  nowSec: number
+): void {
+  const mapW = 156;
+  const mapH = 106;
+  const mapX = width - 16 - mapW;
+  const mapY = 94; // 8px neatly below top-right controls hint pill (y=48..86)
+  const palette = getBiomePalette(run.sectorIndex);
+
+  // Outer bold geometric dark ink card
+  drawPanel(
+    ctx,
+    mapX,
+    mapY,
+    mapW,
+    mapH,
+    12,
+    'rgba(14, 8, 28, 0.84)',
+    'rgba(245, 239, 250, 0.34)',
+    2,
+    true
+  );
+
+  // Clip all radar layers cleanly inside the card
+  ctx.save();
+  roundRectPath(ctx, mapX + 2, mapY + 2, mapW - 4, mapH - 4, 10);
+  ctx.clip();
+
+  // Subtle geometric radar backdrop (crosshair + faint concentric ring)
+  const frameCx = mapX + mapW * 0.5;
+  const frameCy = mapY + mapH * 0.5;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(mapX + 10, frameCy);
+  ctx.lineTo(mapX + mapW - 10, frameCy);
+  ctx.moveTo(frameCx, mapY + 10);
+  ctx.lineTo(frameCx, mapY + mapH - 10);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(frameCx, frameCy, 34, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Crisp subtle biome-tinted corner brackets
+  ctx.save();
+  ctx.strokeStyle = palette.planetRim;
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 1.5;
+  const bLen = 7;
+  const bi = 5;
+  ctx.beginPath();
+  // Top-left
+  ctx.moveTo(mapX + bi, mapY + bi + bLen);
+  ctx.lineTo(mapX + bi, mapY + bi);
+  ctx.lineTo(mapX + bi + bLen, mapY + bi);
+  // Top-right
+  ctx.moveTo(mapX + mapW - bi - bLen, mapY + bi);
+  ctx.lineTo(mapX + mapW - bi, mapY + bi);
+  ctx.lineTo(mapX + mapW - bi, mapY + bi + bLen);
+  // Bottom-left
+  ctx.moveTo(mapX + bi, mapY + mapH - bi - bLen);
+  ctx.lineTo(mapX + bi, mapY + mapH - bi);
+  ctx.lineTo(mapX + bi + bLen, mapY + mapH - bi);
+  // Bottom-right
+  ctx.moveTo(mapX + mapW - bi - bLen, mapY + mapH - bi);
+  ctx.lineTo(mapX + mapW - bi, mapY + mapH - bi);
+  ctx.lineTo(mapX + mapW - bi, mapY + mapH - bi - bLen);
+  ctx.stroke();
+  ctx.restore();
+
+  // Subtle micro-label in top-left corner
+  ctx.font = `800 8.5px ${FONT_DISPLAY}`;
+  ctx.fillStyle = 'rgba(245, 239, 250, 0.44)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText('星图 RADAR', mapX + 10, mapY + 6);
+
+  if (level.planets.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  // Build planet lookup & auto-fit bounding box across all planets, orbits, and outer radii
+  const planetById = new Map<number, Planet>();
+  for (const p of level.planets) {
+    planetById.set(p.id, p);
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const expandBounds = (wx: number, wy: number, r: number): void => {
+    if (wx - r < minX) minX = wx - r;
+    if (wx + r > maxX) maxX = wx + r;
+    if (wy - r < minY) minY = wy - r;
+    if (wy + r > maxY) maxY = wy + r;
+  };
+
+  for (const p of level.planets) {
+    const outerR =
+      p.shape === 'rounded_box'
+        ? Math.max(p.radius, Math.hypot(p.halfW, p.halfH))
+        : p.radius;
+    const moveAmp = Math.max(Math.abs(p.moveAmpX), Math.abs(p.moveAmpY));
+    expandBounds(p.x, p.y, outerR);
+    expandBounds(p.baseX, p.baseY, outerR + moveAmp);
+
+    if (p.orbitParentId !== null && p.orbitRadius > 0) {
+      const parent = planetById.get(p.orbitParentId);
+      if (parent) {
+        const parentAmp = Math.max(Math.abs(parent.moveAmpX), Math.abs(parent.moveAmpY));
+        expandBounds(parent.baseX, parent.baseY, p.orbitRadius + outerR + parentAmp);
+        expandBounds(parent.x, parent.y, p.orbitRadius + outerR);
+      }
+    }
+  }
+
+  expandBounds(level.monster.x, level.monster.y, level.monster.radius);
+
+  const rawSpanX = Math.max(120, maxX - minX);
+  const rawSpanY = Math.max(120, maxY - minY);
+  const worldPad = Math.max(60, Math.max(rawSpanX, rawSpanY) * 0.065);
+  minX -= worldPad;
+  maxX += worldPad;
+  minY -= worldPad;
+  maxY += worldPad;
+
+  const padLeft = 11;
+  const padRight = 11;
+  const padTop = 16;
+  const padBottom = 10;
+  const availW = mapW - padLeft - padRight;
+  const availH = mapH - padTop - padBottom;
+  const scale = Math.min(availW / (maxX - minX), availH / (maxY - minY));
+
+  const worldCx = (minX + maxX) * 0.5;
+  const worldCy = (minY + maxY) * 0.5;
+  const plotCx = mapX + padLeft + availW * 0.5;
+  const plotCy = mapY + padTop + availH * 0.5;
+
+  const toX = (wx: number): number => plotCx + (wx - worldCx) * scale;
+  const toY = (wy: number): number => plotCy + (wy - worldCy) * scale;
+
+  // 1. Subtle dashed orbit circles for orbiting moons
+  ctx.save();
+  ctx.setLineDash([2.5, 3]);
+  ctx.strokeStyle = 'rgba(140, 238, 255, 0.28)';
+  ctx.lineWidth = 1;
+  for (const p of level.planets) {
+    if (p.orbitParentId !== null && p.orbitRadius > 0) {
+      const parent = planetById.get(p.orbitParentId);
+      if (parent) {
+        ctx.beginPath();
+        ctx.arc(
+          toX(parent.x),
+          toY(parent.y),
+          Math.max(3, p.orbitRadius * scale),
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+
+  // 2. Planets (two-pass: muted solid planets first, then highlighted special planets on top)
+  const isSpecialPlanet = (p: Planet): boolean =>
+    p.kind === 'start' ||
+    p.kind === 'bounce' ||
+    p.kind === 'orbiting' ||
+    p.orbitParentId !== null ||
+    p.kind === 'crumble' ||
+    p.kind === 'monster';
+
+  for (const p of level.planets) {
+    if (isSpecialPlanet(p)) continue;
+    const px = toX(p.x);
+    const py = toY(p.y);
+    if (p.kind === 'phase' && p.phaseState === 'ghost') {
+      drawMinimapPlanetShape(
+        ctx,
+        p,
+        px,
+        py,
+        scale,
+        'rgba(148, 138, 182, 0.16)',
+        'rgba(205, 198, 232, 0.35)',
+        0.9,
+        [2, 2]
+      );
+    } else {
+      drawMinimapPlanetShape(
+        ctx,
+        p,
+        px,
+        py,
+        scale,
+        'rgba(148, 138, 182, 0.72)',
+        'rgba(216, 210, 240, 0.38)',
+        0.9
+      );
+    }
+  }
+
+  for (const p of level.planets) {
+    if (!isSpecialPlanet(p)) continue;
+    const px = toX(p.x);
+    const py = toY(p.y);
+
+    if (p.kind === 'monster') {
+      const mPulse = 0.5 + 0.5 * Math.sin(nowSec * 6.5);
+      const isVuln = level.monster.vulnerable && !level.monster.fed;
+      const baseR = Math.max(3.6, p.radius * scale);
+
+      // Base monster planet silhouette
+      drawMinimapPlanetShape(
+        ctx,
+        p,
+        px,
+        py,
+        scale,
+        isVuln ? 'rgba(255, 209, 102, 0.34)' : 'rgba(255, 106, 178, 0.34)',
+        isVuln ? '#ffd166' : '#ff70c8',
+        1.2
+      );
+
+      // Pulsing pink/gold outer ring
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, baseR + 2.2 + mPulse * 2.8, 0, Math.PI * 2);
+      ctx.strokeStyle = isVuln ? '#ffd166' : '#ff70c8';
+      ctx.globalAlpha = 0.4 + 0.55 * (1 - mPulse);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+
+      // Crisp pulsing star marker
+      drawStarIcon(
+        ctx,
+        px,
+        py,
+        4.1 + mPulse * 0.85,
+        1.9 + mPulse * 0.3,
+        5,
+        isVuln ? '#ffd166' : '#ff85d0'
+      );
+    } else if (p.kind === 'start') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(4.4, p.radius * scale + 1.8), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fill();
+      ctx.restore();
+      drawMinimapPlanetShape(
+        ctx,
+        p,
+        px,
+        py,
+        scale,
+        '#f4f6ff',
+        'rgba(255, 255, 255, 0.92)',
+        1.1
+      );
+    } else if (p.kind === 'bounce') {
+      drawMinimapPlanetShape(ctx, p, px, py, scale, '#38ef7d', '#d3ffe4', 1.1);
+    } else if (p.kind === 'crumble') {
+      if (p.crumbleState === 'collapsed') {
+        drawMinimapPlanetShape(
+          ctx,
+          p,
+          px,
+          py,
+          scale,
+          null,
+          '#ffb347',
+          1.2,
+          [2, 2]
+        );
+      } else {
+        drawMinimapPlanetShape(
+          ctx,
+          p,
+          px,
+          py,
+          scale,
+          p.crumbleState === 'shaking' ? '#ffd166' : '#f59e0b',
+          '#ffe6a7',
+          1
+        );
+      }
+    } else {
+      // Orbiting moon: bright cyan-white dot
+      drawMinimapPlanetShape(ctx, p, px, py, scale, '#b8f7ff', '#ffffff', 1.1);
+    }
+  }
+
+  // 3. Uncollected droppedWeapons: tiny golden sparkle dots
+  for (const dw of level.droppedWeapons) {
+    const wx = toX(dw.x);
+    const wy = toY(dw.y);
+    const twinkle = 0.78 + 0.32 * Math.sin(nowSec * 7.5 + dw.id * 1.7);
+    const outer = 3.1 * twinkle;
+    const inner = 0.95 * twinkle;
+
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.beginPath();
+    ctx.arc(0, 0, outer * 0.95, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 209, 102, 0.28)';
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 === 0 ? outer : inner;
+      const a = (i * Math.PI) / 4;
+      const sx = Math.cos(a) * r;
+      const sy = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.95, 0, Math.PI * 2);
+    ctx.fillStyle = '#fffdf0';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 4. Alive elite enemies: tiny pulsing orange-red warning dots
+  for (const e of level.enemies) {
+    if (e.dead || e.tier !== 'elite') continue;
+    const ex = toX(e.x);
+    const ey = toY(e.y);
+    const ePulse = 0.5 + 0.5 * Math.sin(nowSec * 9.5 + e.id * 1.3);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(ex, ey, 3.2 + ePulse * 2.4, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ff5733';
+    ctx.globalAlpha = 0.35 + 0.55 * (1 - ePulse);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 2.1 + ePulse * 0.35, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff5733';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd6c4';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 5. Player position: bright pulsing white/accent dot with tiny facing/up indicator
+  const px = clamp(toX(player.x), mapX + 7, mapX + mapW - 7);
+  const py = clamp(toY(player.y), mapY + 7, mapY + mapH - 7);
+  const char = getCharacter(run.characterId);
+  const pPulse = 0.5 + 0.5 * Math.sin(nowSec * 8.2);
+
+  const nLen = Math.hypot(player.nx, player.ny);
+  const ux = nLen > 0.01 ? player.nx / nLen : 0;
+  const uy = nLen > 0.01 ? player.ny / nLen : -1;
+  const facingDir = player.facing >= 0 ? 1 : -1;
+  const indicatorAngle = Math.atan2(uy, ux) + facingDir * 0.28;
+
+  ctx.save();
+  ctx.translate(px, py);
+
+  // Pulsing outer accent ring
+  ctx.beginPath();
+  ctx.arc(0, 0, 4.4 + pPulse * 2.3, 0, Math.PI * 2);
+  ctx.strokeStyle = char.accentColor;
+  ctx.globalAlpha = 0.45 + 0.5 * (1 - pPulse);
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Tiny directional facing/up chevron
+  ctx.save();
+  ctx.rotate(indicatorAngle);
+  ctx.beginPath();
+  ctx.moveTo(6.4, 0);
+  ctx.lineTo(2.4, -2.1);
+  ctx.lineTo(2.4, 2.1);
+  ctx.closePath();
+  ctx.fillStyle = char.accentColor;
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  ctx.restore();
+
+  // High-contrast ink halo + bright white core with accent rim
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.3, 0, Math.PI * 2);
+  ctx.fillStyle = '#120d1d';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.4 + pPulse * 0.25, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = char.accentColor;
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Restore outer card clip
+  ctx.restore();
+}
+
 function drawWeaponSlotCard(
   ctx: CanvasRenderingContext2D,
   inst: WeaponInstance | undefined,
@@ -1529,6 +1994,7 @@ export function renderHud(
   renderTopLeftHud(ctx, level, player, run, nowSec);
   renderTopCenterHud(ctx, width, level, run, nowSec);
   renderTopRightHud(ctx, width, muted);
+  renderStarClusterMinimap(ctx, width, level, player, run, nowSec);
   const actionTopY = renderBottomActionBar(ctx, width, height, player, run, nowSec);
 
   if (level.nearbyWeapon && !player.eaten) {
