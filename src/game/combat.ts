@@ -1,5 +1,5 @@
 import { sfx } from './audio';
-import { evaluateFeedingAlchemy, getSectorDifficulty, SEASONINGS } from './data/biomes';
+import { getSectorDifficulty } from './data/biomes';
 import { getWeaponCritChance, getWeaponDef, RARITY_META } from './data/weapons';
 import {
   angleDiff,
@@ -45,7 +45,6 @@ import {
   applyDamageToCore,
   applyDamageToEnemy,
   cancelBeamsFromSource,
-  countSeasoning,
   damageBarrel,
   destroyEnemyProjectilesInRadius,
   detonateBlackHole,
@@ -58,7 +57,6 @@ import {
 } from './combat/weapons';
 
 export {
-  countSeasoning,
   damageBarrel,
   fireWeapon,
   handlePlayerJump,
@@ -1667,11 +1665,10 @@ export function updateCombatAndWorld(
     if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
     e.contactCooldown = Math.max(0, (e.contactCooldown ?? 0) - dt);
 
-    // Burn DoT (from ember_burn mod, spicy seasoning, or flamethrower; 2-stack spicy doubles burn DPS!)
+    // Burn DoT (from ember_burn mod or flamethrower)
     if (e.burnTimer > 0) {
       e.burnTimer = Math.max(0, e.burnTimer - dt);
-      const burnMult = countSeasoning(level, 'spicy') >= 2 ? 2 : 1;
-      const burnTick = e.burnDps * burnMult * dt;
+      const burnTick = e.burnDps * dt;
       e.hp -= burnTick;
       if (Math.random() < dt * 9) {
         spawnParticles(level, e.x, e.y, 1, '#ff6348', 20, 70, 2, 4);
@@ -1815,7 +1812,7 @@ export function updateCombatAndWorld(
           : 0.16;
     m.mouthOpen += (targetOpen - m.mouthOpen) * Math.min(1, dt * 8);
 
-    // Check feeding completion & Feeding Alchemy reaction!
+    // Check feeding completion!
     if (!m.fed && m.vulnerable && !player.eaten && distToMonster < m.radius + player.radius * 0.78) {
       m.fed = true;
       m.chompAnim = 1;
@@ -1826,18 +1823,10 @@ export function updateCombatAndWorld(
         if (!p.fromPlayer) p.dead = true;
       }
 
-      const alchemy = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
-      m.feedReaction = alchemy.reaction;
-
       sfx.chomp();
       addScreenShake(level, 10, 0.28);
       spawnParticles(level, m.x, m.y, 28, '#ffd166', 70, 260, 4, 8, 'diamond');
-      const bonusMsg =
-        alchemy.recipes.length > 0
-          ? `${alchemy.recipes[0].icon} ${alchemy.recipes[0].name}!`
-          : level.seasonings.length > 0
-            ? `美味评级 ${alchemy.grade}! 调味 x${level.seasonings.length}`
-            : '啊呜! 喂食成功!';
+      const bonusMsg = m.isBoss ? '处决成功! 巨兽饱餐!' : '啊呜! 喂食成功!';
       addFloatingText(level, m.x, m.y - 46, bonusMsg, '#ffd166', 1.35);
     }
 
@@ -2803,7 +2792,7 @@ export function updateCombatAndWorld(
     }
   }
 
-  // ===== 11. UPDATE PICKUPS (Diamonds, MP Orbs, Seasonings, Hearts) =====
+  // ===== 11. UPDATE PICKUPS (Diamonds, MP Orbs, Hearts) =====
   for (const pk of level.pickups) {
     if (pk.collected) continue;
     pk.bobPhase += dt * 4.2;
@@ -2845,37 +2834,9 @@ export function updateCombatAndWorld(
         sfx.mpOrb();
         spawnParticles(level, pk.x, pk.y, 8, '#54a0ff', 40, 140, 2, 5, 'diamond');
         addFloatingText(level, pk.x, pk.y - 16, `+${gain} MP`, '#54a0ff', 0.95);
-      } else if (pk.kind === 'seasoning' && pk.seasoningKind) {
-        const prevRecipeIds = evaluateFeedingAlchemy(
-          level.seasonings,
-          run.mods.flavorBonusMult
-        ).recipes.map((r) => r.id);
-        level.seasonings.push(pk.seasoningKind);
-        const sDef = SEASONINGS[pk.seasoningKind];
-        const stackCount = countSeasoning(level, pk.seasoningKind);
-        sfx.flavor();
-        spawnParticles(level, pk.x, pk.y, 12, sDef.color, 60, 180, 3, 6, 'diamond');
-
-        let effectMsg = `${sDef.icon} ${sDef.name}!`;
-        if (pk.seasoningKind === 'spicy') {
-          effectMsg = stackCount >= 2 ? '🔥 炽辣粉 x2: 灼烧伤害翻倍!' : '🔥 炽辣粉: 攻击灼烧!';
-        } else if (pk.seasoningKind === 'volt_pop') {
-          effectMsg = stackCount >= 2 ? '⚡ 跳跳电 x2: 射速 +15%!' : '⚡ 跳跳电: 移速跳跃↑!';
-        } else if (pk.seasoningKind === 'frost_mint') {
-          effectMsg = stackCount >= 2 ? '❄️ 极寒薄荷 x2: 击杀回盾!' : '❄️ 极寒薄荷: 极速回盾!';
-        } else if (pk.seasoningKind === 'star_gold') {
-          effectMsg = '✨ 星尘金粉: 掉宝翻倍!';
-        }
-        addFloatingText(level, pk.x, pk.y - 18, effectMsg, sDef.color, 1.15);
-
-        const afterAlchemy = evaluateFeedingAlchemy(level.seasonings, run.mods.flavorBonusMult);
-        if (afterAlchemy.recipes.some((r) => !prevRecipeIds.includes(r.id))) {
-          spawnParticles(level, pk.x, pk.y, 14, '#ffd166', 70, 200, 3, 7, 'diamond');
-          addFloatingText(level, pk.x, pk.y - 42, '✨ 食谱已凑齐! 喂巨兽生效!', '#ffd166', 1.22);
-        }
       } else if (pk.kind === 'heart') {
         run.hp = Math.min(run.maxHp, run.hp + 1);
-        sfx.flavor();
+        sfx.weaponPickup();
         spawnParticles(level, pk.x, pk.y, 12, '#ff4d6d', 60, 180, 3, 6, 'diamond');
         addFloatingText(level, pk.x, pk.y - 16, '+1 ♥', '#ff4d6d', 1.2);
       }

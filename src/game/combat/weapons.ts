@@ -1,5 +1,5 @@
 import { sfx } from '../audio';
-import { getSectorDifficulty, SEASONING_LIST } from '../data/biomes';
+import { getSectorDifficulty } from '../data/biomes';
 import {
   getEffectiveMpCost,
   getWeaponCritChance,
@@ -37,7 +37,6 @@ import type {
   PlayerState,
   Projectile,
   RunState,
-  SeasoningKind,
   SlashEffect,
   StarCoreModId,
   Vec2,
@@ -67,14 +66,6 @@ export function countMod(inst: WeaponInstance | null | undefined, mod: StarCoreM
   let c = 0;
   for (const m of inst.mods) {
     if (m === mod) c += 1;
-  }
-  return c;
-}
-
-export function countSeasoning(level: LevelState, kind: SeasoningKind): number {
-  let c = 0;
-  for (const s of level.seasonings) {
-    if (s === kind) c += 1;
   }
   return c;
 }
@@ -288,15 +279,14 @@ export function registerKill(
   level.killsInStage += 1;
   run.totalKills += 1;
 
-  const hasStarGold = countSeasoning(level, 'star_gold') >= 1;
   let totalDiamonds = 0;
   if (isBossCore) {
     totalDiamonds = 1;
   } else if (tier === 'elite') {
-    totalDiamonds = clamp(rewardDiamonds, 3, 4) + (hasStarGold ? 1 : 0);
+    totalDiamonds = clamp(rewardDiamonds, 3, 4);
   } else if (kind === 'crystal') {
-    totalDiamonds = hasStarGold ? 3 : 2;
-  } else if (Math.random() < (hasStarGold ? 0.55 : 0.28)) {
+    totalDiamonds = 2;
+  } else if (Math.random() < 0.28) {
     totalDiamonds = 1;
   }
 
@@ -321,19 +311,19 @@ export function registerKill(
     });
   }
 
-  // Tighter MP orb economy: normal 38% (70% w/ star_gold) x1 (8 MP); elite x2 (10 MP); boss core x1 (10 MP)
+  // Tighter MP orb economy: normal 38% x1 (8 MP); elite x2 (10 MP); boss core x1 (10 MP)
   let mpDropCount = 0;
   let mpOrbValue = 8;
   if (isBossCore) {
     mpDropCount = 1;
     mpOrbValue = 10;
   } else if (tier === 'elite') {
-    mpDropCount = 2 + (hasStarGold ? 1 : 0);
+    mpDropCount = 2;
     mpOrbValue = 10;
   } else if (kind === 'crystal') {
     mpDropCount = 1;
     mpOrbValue = 8;
-  } else if (Math.random() < (hasStarGold ? 0.7 : 0.38)) {
+  } else if (Math.random() < 0.38) {
     mpDropCount = 1;
     mpOrbValue = 8;
   }
@@ -357,7 +347,7 @@ export function registerKill(
     });
   }
 
-  // Elite guaranteed special loot: rare weapon drop (26%) OR seasoning!
+  // Elite special loot: rare weapon drop (26%)
   if (tier === 'elite') {
     const nearest = selectGravityPlanet(level, x, y, null);
     if (nearest && Math.random() < 0.26) {
@@ -367,7 +357,7 @@ export function registerKill(
       const weapon = rollWeaponInstance(
         run.nextWeaponUid++,
         level.sectorIndex,
-        0.35 + run.nextStageBonusRarity,
+        0.35,
         exclude
       );
       level.droppedWeapons.push({
@@ -383,24 +373,6 @@ export function registerKill(
         bobPhase: 0,
       });
       addFloatingText(level, pt.x, pt.y - 30, '精英掉落武器!', RARITY_META[weapon.rarity].color, 1.15);
-    } else {
-      const sKind = SEASONING_LIST[Math.floor(Math.random() * SEASONING_LIST.length)];
-      level.pickups.push({
-        id: nextCombatId(),
-        kind: 'seasoning',
-        seasoningKind: sKind,
-        x,
-        y,
-        planetId: -1,
-        angle: 0,
-        altitude: 0,
-        vx: (Math.random() - 0.5) * 90,
-        vy: (Math.random() - 0.5) * 90,
-        freeFlying: true,
-        collected: false,
-        bobPhase: 0,
-        value: 1,
-      });
     }
   }
 
@@ -411,14 +383,6 @@ export function registerKill(
       sfx.shieldRegen();
     }
     player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 1.2);
-  }
-
-  // 2-stack Frost Mint: killing any enemy immediately restores +1 Shield!
-  if (countSeasoning(level, 'frost_mint') >= 2 && run.shield < run.maxShield) {
-    run.shield = Math.min(run.maxShield, run.shield + 1);
-    sfx.shieldRegen();
-    spawnParticles(level, player.x, player.y, 6, '#74f2ff', 35, 110, 2, 4, 'diamond');
-    addFloatingText(level, player.x, player.y - 24, '+1 护盾 ❄️', '#74f2ff', 0.95);
   }
 
   // Star Core Mod: rapid_shield (kill halves shieldRegenDelay!)
@@ -526,14 +490,11 @@ export function applyDamageToEnemy(
     e.vulnTimer = Math.max(e.vulnTimer, opts.vulnDur);
   }
 
-  // Burn DoT from ember_burn mod, spicy seasoning, or flame weapon
+  // Burn DoT from ember_burn mod or flame weapon
   const hasBurnMod = hasMod(activeInst, 'ember_burn');
-  const hasSpicy = level.seasonings.includes('spicy');
-  if (opts.applyBurn || hasBurnMod || hasSpicy) {
+  if (opts.applyBurn || hasBurnMod) {
     let dps = opts.burnDps ?? 7;
-    if (hasBurnMod && hasSpicy) {
-      dps = Math.max(dps, 16);
-    } else if (hasBurnMod) {
+    if (hasBurnMod) {
       dps = Math.max(dps, 8);
     }
     e.burnTimer = Math.max(e.burnTimer, 3.0);
@@ -1064,9 +1025,6 @@ function getEffectiveFireRateMult(
   }
   const lwStacks = countMod(inst, 'lightweight');
   if (lwStacks > 0) mult *= 1 + lwStacks * 0.15;
-  if (countSeasoning(level, 'volt_pop') >= 2) {
-    mult *= 1.15;
-  }
   return mult;
 }
 
@@ -1795,7 +1753,6 @@ function makePlayerProj(
   const hasOrbitWrap = hasMod(inst, 'orbit_wrap');
   const hasSplit = hasMod(inst, 'split_stardust');
   const hasBurnMod = hasMod(inst, 'ember_burn');
-  const hasSpicy = level.seasonings.includes('spicy');
   const modPierce = countMod(inst, 'pierce_prism');
 
   const proj: Projectile = {
@@ -1808,7 +1765,7 @@ function makePlayerProj(
     spin: 0,
     trail: [],
     parryable: false,
-    burn: base.burn || hasBurnMod || hasSpicy,
+    burn: base.burn || hasBurnMod,
     orbitWrap: hasOrbitWrap,
     orbitingPlanetId: null,
     orbitRemaining: 0,
