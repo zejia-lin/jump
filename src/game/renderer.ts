@@ -917,11 +917,18 @@ function renderPickup(
 // 6. ENEMIES (Crawler, Turret, Crystal + Hit Flash + Dizzy Stars + HP Bar)
 // ============================================================================
 
-function renderEnemies(ctx: CanvasRenderingContext2D, level: LevelState, palette: WorldPalette): void {
+function renderEnemies(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  planetMap: Map<number, Planet>,
+  palette: WorldPalette
+): void {
   const time = level.timeElapsed;
 
   for (const e of level.enemies) {
     if (e.dead) continue;
+    const host = planetMap.get(e.planetId);
+    if (host && host.crumbleState === 'collapsed') continue;
     renderEnemy(ctx, e, palette, time);
   }
 }
@@ -2608,9 +2615,17 @@ export function renderWorld(
   // 1. Backdrop (screen space)
   renderBackdrop(ctx, width, height, palette, camera, level.timeElapsed);
 
-  // Enter World Camera Transform
+  // Enter World Camera Transform (with active screen shake)
+  let shakeX = 0;
+  let shakeY = 0;
+  if (level.shakeTime > 0 && level.shakeIntensity > 0) {
+    const mag = level.shakeIntensity * clamp(level.shakeTime / 0.16, 0.35, 1);
+    shakeX = (Math.random() * 2 - 1) * mag;
+    shakeY = (Math.random() * 2 - 1) * mag;
+  }
+
   ctx.save();
-  ctx.translate(width * 0.5, height * 0.5);
+  ctx.translate(width * 0.5 + shakeX, height * 0.5 + shakeY);
   ctx.scale(zoom, zoom);
   ctx.translate(-camera.x, -camera.y);
 
@@ -2630,7 +2645,7 @@ export function renderWorld(
   renderMonsterAndBoss(ctx, level, player, planetMap, palette);
 
   // 7. Enemies
-  renderEnemies(ctx, level, palette);
+  renderEnemies(ctx, level, planetMap, palette);
 
   // 8. Auto-Lock Reticle & Aim Line
   renderAutoLockReticle(ctx, player, level.lockTarget, level.timeElapsed);

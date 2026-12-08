@@ -54,10 +54,19 @@ export function generateLevel(
     return true;
   };
 
-  const overlapsExisting = (x: number, y: number, outerR: number, minClearance = 68): boolean => {
+  const moveRadius = (p: Planet): number => Math.hypot(p.moveAmpX, p.moveAmpY);
+
+  const overlapsExisting = (
+    x: number,
+    y: number,
+    outerR: number,
+    minClearance = 68,
+    candMoveR = 0
+  ): boolean => {
     for (const p of planets) {
       const d = Math.hypot(x - p.baseX, y - p.baseY);
-      const minD = outerR + planetOuterRadius(p) + minClearance;
+      const requiredClearance = Math.max(minClearance, candMoveR + moveRadius(p) + 16);
+      const minD = outerR + planetOuterRadius(p) + requiredClearance;
       if (d < minD) return true;
     }
     return false;
@@ -77,6 +86,19 @@ export function generateLevel(
     const cornerR = Math.min(20, Math.floor(Math.min(halfW, halfH) * 0.45));
 
     const moving = kind === 'moving';
+    let moveAmpX = 0;
+    let moveAmpY = 0;
+    if (moving) {
+      const moveMode = rng();
+      if (moveMode < 0.38) {
+        moveAmpX = 28 + rng() * 14;
+      } else if (moveMode < 0.76) {
+        moveAmpY = 28 + rng() * 14;
+      } else {
+        moveAmpX = 22 + rng() * 10;
+        moveAmpY = 22 + rng() * 10;
+      }
+    }
     const rot = useBox ? (rng() - 0.5) * 0.7 : 0;
     const spinSpeed =
       kind === 'normal' && useBox && rng() < 0.25 ? (rng() < 0.5 ? 1 : -1) * (0.28 + rng() * 0.22) : 0;
@@ -100,8 +122,8 @@ export function generateLevel(
       gravityRadius: 285,
       gravityStrength: 780,
       kind,
-      moveAmpX: moving ? (rng() < 0.5 ? 36 + rng() * 22 : 0) : 0,
-      moveAmpY: moving ? (rng() < 0.5 ? 36 + rng() * 22 : 24) : 0,
+      moveAmpX,
+      moveAmpY,
       moveFreq: moving ? 1.15 + rng() * 0.45 : 0,
       movePhase: rng() * Math.PI * 2,
       crumbleState: 'solid',
@@ -279,12 +301,13 @@ export function generateLevel(
         const candAngle = heading + turn;
         const candidate = makePlanet(0, 0, kind, isLast, isLast ? 1.12 : 1);
         // Physics-validated jump surface-to-surface gap: 82..126px (always comfortably jumpable!)
-        const surfaceGap = 82 + rng() * 44;
+        const minDynamicGap = moveRadius(prev) + moveRadius(candidate) + 18;
+        const surfaceGap = Math.max(82 + rng() * 44, minDynamicGap);
         const dist = planetOuterRadius(prev) + planetOuterRadius(candidate) + surfaceGap;
         const cx = prev.baseX + Math.cos(candAngle) * dist;
         const cy = prev.baseY + Math.sin(candAngle) * dist;
 
-        if (!overlapsExisting(cx, cy, planetOuterRadius(candidate), 64)) {
+        if (!overlapsExisting(cx, cy, planetOuterRadius(candidate), 64, moveRadius(candidate))) {
           candidate.x = cx;
           candidate.y = cy;
           candidate.baseX = cx;
@@ -332,10 +355,10 @@ export function generateLevel(
         const bKind: PlanetKind = rng() < 0.4 ? 'crumble' : 'normal';
         const bp = makePlanet(0, 0, bKind, false, 0.88);
         bp.isBranch = true;
-        const dist = planetOuterRadius(host) + planetOuterRadius(bp) + 92;
+        const dist = planetOuterRadius(host) + planetOuterRadius(bp) + Math.max(92, moveRadius(host) + 20);
         const bx = host.baseX + Math.cos(sideAngle) * dist;
         const by = host.baseY + Math.sin(sideAngle) * dist;
-        if (!overlapsExisting(bx, by, planetOuterRadius(bp), 60)) {
+        if (!overlapsExisting(bx, by, planetOuterRadius(bp), 60, moveRadius(bp))) {
           bp.x = bx;
           bp.y = by;
           bp.baseX = bx;
