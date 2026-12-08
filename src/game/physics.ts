@@ -142,6 +142,7 @@ export function createInitialPlayer(level: LevelState, run: RunState): PlayerSta
     fireCooldown: 0,
     invulnTimer: 0,
     hazardTickTimer: 0,
+    portalCooldown: 0,
     chillTimer: 0,
     aegisShieldHp: 0,
     aegisTimer: 0,
@@ -465,6 +466,32 @@ export function updatePlayerPhysics(
   }
   level.nearbyWeapon = closestDrop;
 
+  // Sync wormhole portals & alive explosive barrels to their host planets
+  for (const portal of level.portals) {
+    const host = findPlanetById(level, portal.planetId);
+    if (host) {
+      const pt = pointOnPlanetAtAngle(host, portal.angle, portal.altitude);
+      portal.x = pt.x;
+      portal.y = pt.y;
+    }
+  }
+  for (const barrel of level.barrels) {
+    if (barrel.dead) continue;
+    const host = findPlanetById(level, barrel.planetId);
+    if (host) {
+      const pt = pointOnPlanetAtAngle(host, barrel.angle, barrel.radius - 1);
+      barrel.x = pt.x;
+      barrel.y = pt.y;
+      barrel.nx = pt.nx;
+      barrel.ny = pt.ny;
+    }
+  }
+  for (const ring of level.boostRings) {
+    if (ring.cooldown > 0) {
+      ring.cooldown = Math.max(0, ring.cooldown - dt);
+    }
+  }
+
   // Update visual squash/stretch spring back
   player.squashX = lerp(player.squashX, 1, Math.min(1, dt * 14));
   player.squashY = lerp(player.squashY, 1, Math.min(1, dt * 14));
@@ -481,6 +508,7 @@ export function updatePlayerPhysics(
   // Cooldowns & status timers
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   player.hazardTickTimer = Math.max(0, player.hazardTickTimer - dt);
+  player.portalCooldown = Math.max(0, player.portalCooldown - dt);
   if (player.tacticalCooldown > 0) player.tacticalCooldown = Math.max(0, player.tacticalCooldown - dt);
   if (player.fireCooldown > 0) player.fireCooldown = Math.max(0, player.fireCooldown - dt);
   if (player.landedNewPlanetTimer > 0) {
@@ -615,12 +643,22 @@ export function updatePlayerPhysics(
 
     const currentTanSpeed = dot(player.vx, player.vy, sample.tangentCW.x, sample.tangentCW.y);
     const isIce = activeGround.kind === 'ice' || activeGround.frozenOverlayTimer > 0;
+    const isConveyor = activeGround.kind === 'conveyor';
+    const conveyorDir = isConveyor ? (activeGround.conveyorDir ?? 1) : 0;
+    const conveyorPush = conveyorDir * 135;
     const accel = isIce ? 640 : 2250;
     const friction = isIce ? 135 : 2000;
 
     let targetTan = currentTanSpeed;
     if (input.moveDir !== 0) {
-      const desired = input.moveDir * maxSpeed;
+      let desired = input.moveDir * maxSpeed;
+      if (isConveyor) {
+        if (input.moveDir * conveyorDir > 0) {
+          desired = Math.sign(desired) * Math.min(maxSpeed + 135, maxSpeed * 1.55);
+        } else {
+          desired = Math.sign(desired) * Math.max(maxSpeed - 135, maxSpeed * 0.55);
+        }
+      }
       const diff = desired - currentTanSpeed;
       const step = Math.sign(diff) * Math.min(Math.abs(diff), accel * dt);
       targetTan = currentTanSpeed + step;
@@ -631,11 +669,28 @@ export function updatePlayerPhysics(
           sample.closest.x,
           sample.closest.y,
           1,
-          isIce ? '#a8f9ff' : 'rgba(255,255,255,0.6)',
+          isIce ? '#a8f9ff' : isConveyor ? '#ffd166' : 'rgba(255,255,255,0.6)',
           15,
           45,
           2,
           4
+        );
+      }
+    } else if (isConveyor) {
+      const diff = conveyorPush - currentTanSpeed;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), friction * dt);
+      targetTan = currentTanSpeed + step;
+      if (Math.random() < dt * 10) {
+        spawnParticles(
+          level,
+          sample.closest.x,
+          sample.closest.y,
+          1,
+          '#ffd166',
+          12,
+          38,
+          2,
+          3.5
         );
       }
     } else {
@@ -662,7 +717,7 @@ export function updatePlayerPhysics(
           ? activeGround.radius
           : Math.hypot(nextSample.closest.x - activeGround.x, nextSample.closest.y - activeGround.y);
       const spinFling = clamp(activeGround.spinSpeed * surfaceR, -165, 165);
-      const maxAirTan = maxSpeed * 1.12;
+      const maxAirTan = isConveyor ? maxSpeed * 1.35 : maxSpeed * 1.12;
       const launchTan = clamp(targetTan * 0.76 + spinFling, -maxAirTan, maxAirTan);
       const launchVx = nextSample.tangentCW.x * launchTan + carryOrbVx;
       const launchVy = nextSample.tangentCW.y * launchTan + carryOrbVy;
@@ -883,6 +938,68 @@ export function updatePlayerPhysics(
           }
           break;
         }
+      }
+    }
+  }
+
+  // Wormhole portal teleportation
+  if (!player.eaten && player.portalCooldown <= 0) {
+    for (const portal of level.portals) {
+      if (Math.hypot(player.x - portal.x, player.y - portal.y) < portal.radius + player.radius) {
+        const other = level.portals.find(
+          (p) => p.pairId === portal.pairId && p.id !== portal.id
+        );
+        if (other) {
+          const otherHost = findPlanetById(level, other.planetId);
+          const otherPt = otherHost
+            ? pointOnPlanetAtAngle(otherHost, other.angle, other.altitude)
+            : { x: other.x, y: other.y, nx: 0, ny: -1 };
+
+          spawnParticles(level, portal.x, portal.y, 16, portal.color, 65, 220, 3, 7, 'diamond');
+
+          player.x = otherPt.x;
+          player.y = otherPt.y;
+          player.nx = otherPt.nx;
+          player.ny = otherPt.ny;
+          player.vx = otherPt.nx * 240;
+          player.vy = otherPt.ny * 240;
+          player.portalCooldown = 0.7;
+          player.grounded = false;
+          player.planetId = null;
+          player.gravityPlanetId = otherHost ? otherHost.id : null;
+          player.airJumpsLeft = run.mods.extraJumps;
+          player.squashX = 0.7;
+          player.squashY = 1.38;
+          player.scarfTrail.length = 0;
+
+          sfx.orbitFlow();
+          spawnParticles(level, otherPt.x, otherPt.y, 18, other.color, 75, 240, 3, 7, 'diamond');
+          addFloatingText(level, otherPt.x, otherPt.y - 24, '虫洞跃迁!', other.color, 1.15);
+          break;
+        }
+      }
+    }
+  }
+
+  // Directional Star Boost Ring slingshot
+  if (!player.eaten) {
+    for (const ring of level.boostRings) {
+      if (
+        ring.cooldown <= 0 &&
+        Math.hypot(player.x - ring.x, player.y - ring.y) < ring.radius + player.radius
+      ) {
+        player.vx = Math.cos(ring.angle) * ring.boostSpeed;
+        player.vy = Math.sin(ring.angle) * ring.boostSpeed;
+        ring.cooldown = 0.55;
+        player.grounded = false;
+        player.planetId = null;
+        player.airJumpsLeft = run.mods.extraJumps;
+        player.squashX = 0.68;
+        player.squashY = 1.4;
+        sfx.bounce();
+        spawnParticles(level, ring.x, ring.y, 16, '#ffd166', 70, 240, 3, 7, 'diamond');
+        addFloatingText(level, ring.x, ring.y - 22, '星环弹射!', '#ffd166', 1.15);
+        break;
       }
     }
   }
