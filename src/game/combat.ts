@@ -274,7 +274,9 @@ export function findLockTarget(
   run: RunState
 ): LockTarget | null {
   const activeDef = getWeaponDef(getActiveWeapon(run).weaponId);
-  const maxRange = Math.max(390, activeDef.range) + run.mods.lockRangeBonus;
+  // Strictly respect each ranged/laser/gravity weapon's own range stat!
+  const baseRange = activeDef.melee ? Math.max(240, activeDef.range * 2.6) : activeDef.range;
+  const maxRange = baseRange + run.mods.lockRangeBonus;
   // Gravity weapons & orbital_railgun lock cleanly behind planets; others heavily prefer clear LOS!
   const checkLos = activeDef.category !== 'gravity' && activeDef.id !== 'orbital_railgun';
   const losPenalty = (tx: number, ty: number, dist: number): number => {
@@ -2076,17 +2078,17 @@ export function updateCombatAndWorld(
       continue;
     }
 
-    // Periodic auto-zap bolt (~0.85s) at any enemy/boss target within 560px!
+    // Periodic auto-zap bolt (~1.15s) at any enemy/boss target within 310px!
     let zapCd = satFireCooldowns.get(sat);
     if (zapCd === undefined) {
-      zapCd = 0.25 + (sat.id % 5) * 0.1;
+      zapCd = 0.35 + (sat.id % 5) * 0.12;
     } else {
       zapCd -= dt;
     }
     if (zapCd <= 0) {
       let bestX: number | null = null;
       let bestY: number | null = null;
-      let bestD = 560;
+      let bestD = 310;
       for (const e of level.enemies) {
         if (e.dead || e.aiState === 'phased') continue;
         const d = Math.hypot(e.x - sat.x, e.y - sat.y);
@@ -2123,14 +2125,14 @@ export function updateCombatAndWorld(
           kind: 'bolt',
           x: sat.x + aim.x * 10,
           y: sat.y + aim.y * 10,
-          vx: aim.x * 640,
-          vy: aim.y * 640,
+          vx: aim.x * 540,
+          vy: aim.y * 540,
           radius: 4.5,
-          damage: Math.max(4, Math.round(sat.damage * 0.55)),
-          life: 1.25,
-          maxLife: 1.25,
+          damage: Math.max(4, Math.round(sat.damage * 0.45)),
+          life: 0.78,
+          maxLife: 0.78,
           gravityFactor: 0.08,
-          homing: 5.0 + run.mods.homingBonus * 2.0,
+          homing: 3.6 + run.mods.homingBonus * 1.5,
           pierce: 0,
           hitIds: new Set<number>(),
           spin: 0,
@@ -2140,7 +2142,7 @@ export function updateCombatAndWorld(
           dead: false,
         });
         spawnParticles(level, sat.x, sat.y, 4, '#48f5ff', 30, 95, 2, 4, 'diamond');
-        zapCd = 0.85;
+        zapCd = 1.15;
       } else {
         zapCd = 0.15;
       }
