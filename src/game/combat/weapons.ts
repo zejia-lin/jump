@@ -158,7 +158,7 @@ export function spawnSkyMeteor(level: LevelState, player: PlayerState, run: RunS
     pierce: 0,
     hitIds: new Set<number>(),
     spin: 0,
-    color: '#c77dff',
+    color: '#74b9ff',
     trail: [],
     parryable: false,
     burn: true,
@@ -167,8 +167,8 @@ export function spawnSkyMeteor(level: LevelState, player: PlayerState, run: RunS
   });
 
   sfx.shoot('heavy');
-  spawnParticles(level, startX, startY, 10, '#c77dff', 40, 150, 3, 7, 'diamond');
-  addFloatingText(level, player.x, player.y - 30, '天降陨星!', '#c77dff', 1.0);
+  spawnParticles(level, startX, startY, 10, '#74b9ff', 40, 150, 3, 7, 'diamond');
+  addFloatingText(level, player.x, player.y - 30, '天降陨星!', '#74b9ff', 1.0);
 }
 
 export function spawnSplitStardust(
@@ -199,7 +199,7 @@ export function spawnSplitStardust(
       pierce: 0,
       hitIds: new Set<number>(),
       spin: 0,
-      color: color || '#ff9ff3',
+      color: color || '#81ecec',
       trail: [],
       parryable: false,
       splitStardust: false,
@@ -538,7 +538,7 @@ export function applyDamageToEnemy(
   spawnParticles(level, e.x, e.y, crit ? 9 : 5, crit ? '#ffd166' : '#ffffff', 50, 170, 2, 5);
 
   if (opts.allowSplitStardust && hasMod(activeInst, 'split_stardust')) {
-    spawnSplitStardust(level, e.x, e.y, baseDmg, '#ff9ff3');
+    spawnSplitStardust(level, e.x, e.y, baseDmg, '#81ecec');
   }
 
   // Shadow blink reactive teleport when damaged (if off cooldown)
@@ -687,7 +687,7 @@ export function applyDamageToCore(
   spawnParticles(level, core.x, core.y, 7, '#ff9ff3', 60, 180, 3, 6, 'diamond');
 
   if (opts.allowSplitStardust && hasMod(activeInst, 'split_stardust')) {
-    spawnSplitStardust(level, core.x, core.y, baseDmg, '#ff9ff3');
+    spawnSplitStardust(level, core.x, core.y, baseDmg, '#81ecec');
   }
 
   if (core.hp <= 0) {
@@ -768,7 +768,7 @@ export function applyDamageToBossBody(
   spawnParticles(level, m.x, m.y, crit ? 8 : 4, crit ? '#ffd166' : '#ff6b81', 50, 160, 2, 5);
 
   if (opts.allowSplitStardust && hasMod(activeInst, 'split_stardust')) {
-    spawnSplitStardust(level, m.x, m.y, baseDmg, '#ff9ff3');
+    spawnSplitStardust(level, m.x, m.y, baseDmg, '#81ecec');
   }
 
   checkBossPhaseTransition(level);
@@ -911,12 +911,12 @@ export function detonateBlackHole(
   bh.dead = true;
   bh.overloaded = overload;
   const mult = overload ? 1.5 : 1.0;
-  const blastR = overload ? 175 : 140;
+  const blastR = overload ? 215 : 165;
   sfx.skill('supernova');
-  addScreenShake(level, overload ? 11 : 8, 0.28);
-  spawnParticles(level, bh.x, bh.y, 24, '#c77dff', 80, 290, 3, 8, 'diamond');
+  addScreenShake(level, overload ? 12 : 9, 0.3);
+  spawnParticles(level, bh.x, bh.y, 28, '#48f5ff', 85, 310, 3, 8, 'diamond');
   if (overload) {
-    addFloatingText(level, bh.x, bh.y - 30, '黑洞超载引爆!', '#c77dff', 1.3);
+    addFloatingText(level, bh.x, bh.y - 30, '黑洞超载引爆!', '#48f5ff', 1.35);
   }
   triggerRadialBlast(
     level,
@@ -926,9 +926,9 @@ export function detonateBlackHole(
     bh.y,
     blastR,
     Math.round(bh.damage * mult),
-    '#c77dff',
+    '#48f5ff',
     'blackhole_boom',
-    0.85,
+    0.9,
     0,
     true
   );
@@ -1143,10 +1143,10 @@ function performMeleeArc(
         p.damage = Math.max(damage, 24);
         p.life = 2.0;
         p.maxLife = 2.0;
-        p.color = '#74b9ff';
+        p.color = '#00f5d4';
         p.homing = 2.2 + run.mods.homingBonus * 2;
         p.hitIds = new Set<number>();
-        spawnParticles(level, p.x, p.y, 10, '#74b9ff', 60, 180, 3, 6, 'diamond');
+        spawnParticles(level, p.x, p.y, 10, '#00f5d4', 60, 180, 3, 6, 'diamond');
       } else {
         p.dead = true;
         spawnParticles(level, p.x, p.y, 8, color, 50, 170, 2, 5, 'diamond');
@@ -1158,19 +1158,19 @@ function performMeleeArc(
     sfx.parry();
     grantParryManaIfEquipped(level, player, run, parried);
     if (opts.reflect) {
-      addFloatingText(level, originX, originY - 26, parried > 1 ? `反弹 x${parried}!` : '反弹!', '#74b9ff', 1.05);
+      addFloatingText(level, originX, originY - 26, parried > 1 ? `反弹 x${parried}!` : '反弹!', '#00f5d4', 1.05);
     }
     if (opts.allowAirBounce && !player.grounded) {
       player.vx = player.vx * 0.7 + player.nx * 300;
       player.vy = player.vy * 0.7 + player.ny * 300;
       sfx.bounce();
-      addFloatingText(level, player.x, player.y - 30, '踩弹连跳!', '#74b9ff', 1.05);
-      spawnParticles(level, player.x, player.y, 10, '#74b9ff', 50, 160, 3, 6, 'diamond');
+      addFloatingText(level, player.x, player.y - 30, '踩弹连跳!', '#00f5d4', 1.05);
+      spawnParticles(level, player.x, player.y, 10, '#00f5d4', 50, 160, 3, 6, 'diamond');
     }
   }
 
   if (!opts.isEmergency && hasMod(inst, 'jet_recoil') && !player.grounded && !isFullCircle) {
-    applyAirRecoil(player, { x: Math.cos(aimAngle), y: Math.sin(aimAngle) }, 135, level, '#ff9f43');
+    applyAirRecoil(player, { x: Math.cos(aimAngle), y: Math.sin(aimAngle) }, 135, level, '#81ecec');
   }
 
   return parried;
@@ -1215,7 +1215,7 @@ function fireChainLightning(
   baseDmg: number,
   stunDur: number,
   forceCrit: boolean,
-  color = '#a29bfe'
+  color = '#74b9ff'
 ): void {
   const points: Vec2[] = [{ x: originX, y: originY }];
   const visited = new Set<string>();
@@ -1550,7 +1550,7 @@ export function fireWeapon(
       player.vy = (player.vy / spd) * 680;
     }
     if (Math.random() < dt * 22) {
-      spawnParticles(level, player.x + dir.x * 12, player.y + dir.y * 12, 1, '#ff6348', 50, 140, 2, 5);
+      spawnParticles(level, player.x + dir.x * 12, player.y + dir.y * 12, 1, def.color, 50, 140, 2, 5);
     }
   }
 
@@ -1570,8 +1570,10 @@ export function fireWeapon(
   }
 
   if (inst.weaponId === 'magnet_chain' && (mpCost === 0 || run.mp >= mpCost * def.fireInterval)) {
-    const endX = target ? target.x : player.x + dir.x * 220;
-    const endY = target ? target.y : player.y + dir.y * 220;
+    const magnetMaxRange = def.range + run.mods.lockRangeBonus;
+    const lockedInRange = target && target.dist <= magnetMaxRange ? target : null;
+    const endX = lockedInRange ? lockedInRange.x : player.x + dir.x * 320;
+    const endY = lockedInRange ? lockedInRange.y : player.y + dir.y * 320;
     level.tethers.push({
       x1: player.x,
       y1: player.y,
@@ -1581,14 +1583,14 @@ export function fireWeapon(
       width: 4.5,
       kind: 'magnet',
     });
-    // Airborne magnetic pull toward distant enemy (借怪跨星)!
-    if (!player.grounded && target && target.dist > 85) {
-      player.vx += dir.x * 480 * dt;
-      player.vy += dir.y * 480 * dt;
+    // Airborne magnetic pull toward distant enemy out to full 620px range (借怪跨星)!
+    if (!player.grounded && lockedInRange && lockedInRange.dist > 85) {
+      player.vx += dir.x * 520 * dt;
+      player.vy += dir.y * 520 * dt;
       const spd = Math.hypot(player.vx, player.vy);
-      if (spd > 680) {
-        player.vx = (player.vx / spd) * 680;
-        player.vy = (player.vy / spd) * 680;
+      if (spd > 700) {
+        player.vx = (player.vx / spd) * 700;
+        player.vy = (player.vy / spd) * 700;
       }
     }
   }
@@ -1724,11 +1726,11 @@ export function fireWeapon(
             localAngle,
             Math.round(dmg * (0.75 + altScale * 0.45)),
             0.55 + altScale * 0.45,
-            '#ff9f43',
+            def.color,
             true,
             3.1
           );
-          addFloatingText(level, player.x, player.y - 30, '震星冲击波!', '#ff9f43', 1.1);
+          addFloatingText(level, player.x, player.y - 30, '震星冲击波!', def.color, 1.1);
         }
       }
       break;
@@ -1790,7 +1792,7 @@ export function fireWeapon(
       sfx.shoot('melee');
       const isIai = firstHit;
       const dmg = Math.round(baseDmg * meleeDmgMult * (isIai ? 1.45 : 1));
-      const waveColor = isIai ? '#ff2e63' : def.color;
+      const waveColor = isIai ? '#00f5d4' : def.color;
       const swingR = def.range * meleeRangeMult * 0.85;
       const meleeAngle = getMeleeCenterAngle(level, player, swingR);
       performMeleeArc(
@@ -1830,7 +1832,7 @@ export function fireWeapon(
         });
       }
       if (isIai) {
-        addFloatingText(level, player.x, player.y - 32, '赤红居合!', '#ff2e63', 1.2);
+        addFloatingText(level, player.x, player.y - 32, '苍蓝居合!', '#00f5d4', 1.2);
         addScreenShake(level, 6, 0.14);
       }
       break;
@@ -1858,7 +1860,7 @@ export function fireWeapon(
           gravityFactor: 0.26,
           homing: 1.6,
           pierce: stareyeFourth ? 2 : 0,
-          color: stareyeFourth ? '#ffd166' : def.color,
+          color: stareyeFourth ? '#a8f9ff' : def.color,
         });
       }
       break;
@@ -1886,7 +1888,7 @@ export function fireWeapon(
           gravityFactor: 0.18,
           homing: 1.4,
           pierce: stareyeFourth ? 2 : 0,
-          color: stareyeFourth ? '#ffd166' : def.color,
+          color: stareyeFourth ? '#a8f9ff' : def.color,
         });
       }
       break;
@@ -1916,7 +1918,7 @@ export function fireWeapon(
         });
       }
       if (!player.grounded) {
-        applyAirRecoil(player, dir, 120, level, '#ffeaa7');
+        applyAirRecoil(player, dir, 120, level, def.color);
       }
       break;
     }
@@ -1974,7 +1976,7 @@ export function fireWeapon(
         });
       }
       if (splitTriple) {
-        spawnParticles(level, player.x, player.y, 8, '#a29bfe', 40, 140, 2, 5, 'diamond');
+        spawnParticles(level, player.x, player.y, 8, def.color, 40, 140, 2, 5, 'diamond');
       }
       break;
     }
@@ -2005,7 +2007,7 @@ export function fireWeapon(
         });
       }
       if (!player.grounded) {
-        applyAirRecoil(player, dir, 235, level, '#ffd166');
+        applyAirRecoil(player, dir, 235, level, def.color);
       }
       break;
     }
@@ -2092,8 +2094,8 @@ export function fireWeapon(
         });
       }
       if (!player.grounded) {
-        applyAirRecoil(player, dir, 335, level, '#ff4d6d');
-        addFloatingText(level, player.x, player.y - 26, '火箭跳!', '#ff4d6d', 1.0);
+        applyAirRecoil(player, dir, 335, level, def.color);
+        addFloatingText(level, player.x, player.y - 26, '火箭跳!', def.color, 1.0);
       }
       break;
     }
@@ -2106,7 +2108,7 @@ export function fireWeapon(
       const stun = firstHit ? 0.95 : 0.22;
       fireChainLightning(level, player, run, player.x, player.y, target, hops, baseDmg, stun, forceCrit, def.color);
       if (firstHit) {
-        addFloatingText(level, player.x, player.y - 28, '超导连锁!', '#a29bfe', 1.0);
+        addFloatingText(level, player.x, player.y - 28, '超导连锁!', def.color, 1.0);
       }
       break;
     }
@@ -2163,35 +2165,35 @@ export function fireWeapon(
           kind: 'glaive',
           x: player.x + Math.cos(a) * 14,
           y: player.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 445,
-          vy: Math.sin(a) * 445,
-          radius: 9,
+          vx: Math.cos(a) * 620,
+          vy: Math.sin(a) * 620,
+          radius: 9.5,
           damage: baseDmg,
-          life: 1.55,
-          maxLife: 1.55,
-          gravityFactor: 0.88,
-          homing: 2.2,
-          pierce: 2 + (stareyeFourth ? 2 : 0),
+          life: 2.05,
+          maxLife: 2.05,
+          gravityFactor: 0.36,
+          homing: 3.6,
+          pierce: 3 + (stareyeFourth ? 2 : 0),
           color: def.color,
         });
       }
-      // Airborne spawns +1 mini companion glaive!
+      // Airborne spawns +1 fast mini companion glaive!
       if (!player.grounded) {
-        const a = baseAngle + 0.24 * player.facing;
+        const a = baseAngle + 0.22 * player.facing;
         makePlayerProj(level, inst, run, {
           kind: 'glaive',
           x: player.x + Math.cos(a) * 12,
           y: player.y + Math.sin(a) * 12,
-          vx: Math.cos(a) * 490,
-          vy: Math.sin(a) * 490,
-          radius: 6,
-          damage: Math.round(baseDmg * 0.65),
-          life: 1.25,
-          maxLife: 1.25,
-          gravityFactor: 0.92,
-          homing: 2.6,
-          pierce: 1,
-          color: '#ff9ff3',
+          vx: Math.cos(a) * 640,
+          vy: Math.sin(a) * 640,
+          radius: 6.5,
+          damage: Math.round(baseDmg * 0.72),
+          life: 1.75,
+          maxLife: 1.75,
+          gravityFactor: 0.38,
+          homing: 4.0,
+          pierce: 2,
+          color: '#a8f9ff',
         });
       }
       break;
@@ -2208,15 +2210,15 @@ export function fireWeapon(
           kind: 'rivet',
           x: player.x + Math.cos(a) * 14,
           y: player.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 465,
-          vy: Math.sin(a) * 465,
-          radius: 6,
+          vx: Math.cos(a) * 640,
+          vy: Math.sin(a) * 640,
+          radius: 6.5,
           damage: baseDmg,
-          life: 1.5,
-          maxLife: 1.5,
-          gravityFactor: 0.96,
-          homing: 1.8,
-          pierce: stareyeFourth ? 2 : 0,
+          life: 1.95,
+          maxLife: 1.95,
+          gravityFactor: 0.42,
+          homing: 3.3,
+          pierce: 1 + (stareyeFourth ? 2 : 0),
           color: def.color,
         });
       }
@@ -2228,21 +2230,21 @@ export function fireWeapon(
       sfx.shoot('pulse');
       const count = (firstHit ? 3 : 1) + extra;
       for (let i = 0; i < count; i++) {
-        const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.32;
+        const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.3;
         const a = baseAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'staff_orb',
           x: player.x + Math.cos(a) * 15,
           y: player.y + Math.sin(a) * 15,
-          vx: Math.cos(a) * 410,
-          vy: Math.sin(a) * 410,
-          radius: 7.5,
+          vx: Math.cos(a) * 600,
+          vy: Math.sin(a) * 600,
+          radius: 8,
           damage: firstHit ? Math.round(baseDmg * 0.85) : baseDmg,
-          life: 1.4,
-          maxLife: 1.4,
-          gravityFactor: 0.22,
-          homing: 3.8,
-          pierce: stareyeFourth ? 2 : 0,
+          life: 1.95,
+          maxLife: 1.95,
+          gravityFactor: 0.14,
+          homing: 5.2,
+          pierce: 1 + (stareyeFourth ? 2 : 0),
           color: def.color,
         });
       }
@@ -2284,13 +2286,65 @@ export function fireWeapon(
     case 'magnet_chain': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('arc');
-      if (target) {
+      const magnetMaxRange = def.range + run.mods.lockRangeBonus;
+      if (target && target.dist <= magnetMaxRange) {
         applyDamageToTarget(level, player, run, target, baseDmg, {
           forceCrit,
           sourceX: player.x,
           sourceY: player.y,
           allowSplitStardust: true,
         });
+        // Jump a secondary arc (60% damage) to 1 nearby enemy/boss target within 200px!
+        const primaryKey = `${target.kind}:${target.id}`;
+        let secTarget: LockTarget | null = null;
+        let bestD = 200;
+        for (const e of level.enemies) {
+          if (e.dead || e.aiState === 'phased' || `enemy:${e.id}` === primaryKey) continue;
+          const d = Math.hypot(e.x - target.x, e.y - target.y);
+          if (d <= bestD) {
+            bestD = d;
+            secTarget = { kind: 'enemy', id: e.id, x: e.x, y: e.y, radius: e.radius, dist: d };
+          }
+        }
+        if (level.monster.isBoss && !level.monster.vulnerable) {
+          for (const c of level.monster.cores) {
+            if (c.dead || `boss_core:${c.id}` === primaryKey) continue;
+            const d = Math.hypot(c.x - target.x, c.y - target.y);
+            if (d <= bestD) {
+              bestD = d;
+              secTarget = { kind: 'boss_core', id: c.id, x: c.x, y: c.y, radius: c.radius, dist: d };
+            }
+          }
+          if (level.monster.bossHp > 0 && 'boss_body:-1' !== primaryKey) {
+            const d = Math.hypot(level.monster.x - target.x, level.monster.y - target.y);
+            if (d <= bestD) {
+              bestD = d;
+              secTarget = {
+                kind: 'boss_body',
+                id: -1,
+                x: level.monster.x,
+                y: level.monster.y,
+                radius: level.monster.radius + 8,
+                dist: d,
+              };
+            }
+          }
+        }
+        if (secTarget) {
+          applyDamageToTarget(level, player, run, secTarget, Math.max(4, Math.round(baseDmg * 0.6)), {
+            sourceX: target.x,
+            sourceY: target.y,
+          });
+          level.lightnings.push({
+            points: [
+              { x: target.x, y: target.y },
+              { x: secTarget.x, y: secTarget.y },
+            ],
+            timer: 0.16,
+            duration: 0.16,
+            color: def.color,
+          });
+        }
       }
       break;
     }
@@ -2308,10 +2362,10 @@ export function fireWeapon(
         fromPlayer: true,
         x: player.x + dir.x * 26,
         y: player.y + dir.y * 26,
-        vx: dir.x * 165,
-        vy: dir.y * 165,
-        radius: 22,
-        pullRadius: 175,
+        vx: dir.x * 540,
+        vy: dir.y * 540,
+        radius: 26,
+        pullRadius: 215,
         timer: 2.5,
         maxTimer: 2.5,
         damage: baseDmg,
@@ -2324,7 +2378,7 @@ export function fireWeapon(
 
   // Star Core Mod: jet_recoil (airborne recoil on ANY non-melee weapon!)
   if (!def.melee && !player.grounded && hasMod(inst, 'jet_recoil')) {
-    applyAirRecoil(player, dir, 145, level, '#ff9f43');
+    applyAirRecoil(player, dir, 145, level, '#81ecec');
   }
 }
 
