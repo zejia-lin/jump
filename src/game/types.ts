@@ -95,7 +95,7 @@ export interface SpikeHazard {
   dead: boolean;
 }
 
-export type EnemyKind = 'crawler' | 'turret' | 'crystal';
+export type EnemyKind = 'crawler' | 'turret' | 'crystal' | 'spitter' | 'laser_tower' | 'bomber';
 
 export interface Enemy {
   id: number;
@@ -113,10 +113,27 @@ export interface Enemy {
   maxHp: number;
   fireTimer: number;
   fireInterval: number;
+  chargeProgress: number; // 0..1 visual attack telegraph before firing
+  aimAngle: number; // locked telegraph aim angle (used by laser_tower / spitter)
   hitFlash: number;
   stunTimer: number;
   dead: boolean;
   rewardDiamonds: number;
+}
+
+export interface BeamHazard {
+  id: number;
+  sourceId: number; // enemy id or -1 for boss
+  x: number;
+  y: number;
+  angle: number;
+  length: number;
+  width: number;
+  phase: 'telegraph' | 'firing';
+  timer: number;
+  maxTimer: number;
+  color: string;
+  dead: boolean;
 }
 
 export interface MonsterCore {
@@ -147,6 +164,8 @@ export interface Monster {
   cores: MonsterCore[];
   bossFireTimer: number;
   bossPhaseAngle: number;
+  bossPatternIndex: number; // 0: spiral volley, 1: aimed fan, 2: twin telegraphed beams
+  bossTelegraph: number; // 0..1 pre-attack glow
   vulnerable: boolean;
   fed: boolean;
 }
@@ -170,7 +189,7 @@ export interface Pickup {
 export interface Projectile {
   id: number;
   fromPlayer: boolean;
-  kind: 'pulse' | 'glaive' | 'scatter' | 'arc' | 'missile' | 'boss_orb';
+  kind: 'pulse' | 'glaive' | 'scatter' | 'arc' | 'missile' | 'boss_orb' | 'spread_orb' | 'mortar';
   x: number;
   y: number;
   vx: number;
@@ -197,7 +216,7 @@ export interface SlashEffect {
   timer: number;
   duration: number;
   color: string;
-  kind: 'nova' | 'slash' | 'emp' | 'dash_blast' | 'chrono';
+  kind: 'nova' | 'slash' | 'emp' | 'dash_blast' | 'chrono' | 'mortar_blast';
 }
 
 export interface LightningBolt {
@@ -364,6 +383,7 @@ export interface LevelState {
   monster: Monster;
   pickups: Pickup[];
   projectiles: Projectile[];
+  beams: BeamHazard[];
   slashes: SlashEffect[];
   lightnings: LightningBolt[];
   particles: Particle[];

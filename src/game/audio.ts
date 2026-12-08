@@ -206,6 +206,20 @@ class SoundEngine {
   public uiConfirm(): void {
     this.playTone(520, 880, 0.1, 'triangle', 0.11);
   }
+
+  public laserFire(): void {
+    this.playTone(880, 210, 0.24, 'sawtooth', 0.13);
+    this.playNoise(0.18, 0.1, 2200);
+  }
+
+  public mortarPop(): void {
+    this.playTone(260, 80, 0.16, 'triangle', 0.14);
+    this.playNoise(0.14, 0.11, 750);
+  }
+
+  public enemySpread(): void {
+    this.playTone(480, 290, 0.11, 'sine', 0.08);
+  }
 }
 
 export const sfx = new SoundEngine();
