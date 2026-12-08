@@ -962,6 +962,60 @@ function getAimDir(player: PlayerState, target: LockTarget | null): Vec2 {
   );
 }
 
+/**
+ * Computes a smart launch direction for Gravity weapons so projectiles sweep
+ * smoothly around a blocking planet's horizon (shorter CW vs CCW arc) instead
+ * of slamming head-first into the rock!
+ */
+export function computeGravityLaunchDir(
+  level: LevelState,
+  ox: number,
+  oy: number,
+  target: LockTarget | null,
+  fallbackDir: Vec2
+): Vec2 {
+  if (!target) return fallbackDir;
+  const dx = target.x - ox;
+  const dy = target.y - oy;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= 10) return normalize(dx, dy);
+
+  const hit = raycastPlanets(level.planets, ox, oy, dx, dy, dist - 8, null);
+  if (!hit) {
+    return normalize(dx, dy);
+  }
+
+  const blockingPlanet = findPlanetById(level, hit.planetId);
+  if (!blockingPlanet) {
+    return normalize(dx, dy);
+  }
+
+  const aOrigin = Math.atan2(oy - blockingPlanet.y, ox - blockingPlanet.x);
+  const aTarget = Math.atan2(target.y - blockingPlanet.y, target.x - blockingPlanet.x);
+  const sign = angleDiff(aOrigin, aTarget) >= 0 ? 1 : -1;
+
+  const s = samplePlanetSurface(blockingPlanet, ox, oy);
+  const distToCenter = Math.hypot(ox - blockingPlanet.x, oy - blockingPlanet.y);
+  const clearanceR = planetOuterRadius(blockingPlanet) + 26;
+
+  // On or near the blocking planet: launch along its surface tangent tilted slightly outward
+  if (distToCenter <= clearanceR + 28) {
+    return normalize(
+      s.normal.x * 0.35 + s.tangentCW.x * sign * 0.94,
+      s.normal.y * 0.35 + s.tangentCW.y * sign * 0.94
+    );
+  }
+
+  // Blocking planet is further away in space: aim along exact clearance tangent on the shorter side
+  const toPlanet = normalize(blockingPlanet.x - ox, blockingPlanet.y - oy);
+  const sinTheta = clamp(clearanceR / distToCenter, 0, 0.98);
+  const cosTheta = Math.sqrt(Math.max(0, 1 - sinTheta * sinTheta));
+  return normalize(
+    toPlanet.x * cosTheta + s.tangentCW.x * sign * sinTheta,
+    toPlanet.y * cosTheta + s.tangentCW.y * sign * sinTheta
+  );
+}
+
 function applyAirRecoil(player: PlayerState, dir: Vec2, impulse: number, level: LevelState, color: string): void {
   if (player.grounded) return;
   const scaled = impulse * 0.82;
@@ -1222,7 +1276,13 @@ function fireChainLightning(
 
   if (!initialTarget) {
     const dir = getAimDir(player, null);
-    points.push({ x: originX + dir.x * 125, y: originY + dir.y * 125 });
+    const emptyHit = raycastPlanets(level.planets, originX, originY, dir.x, dir.y, 125, null);
+    if (emptyHit) {
+      points.push({ x: emptyHit.point.x, y: emptyHit.point.y });
+      spawnParticles(level, emptyHit.point.x, emptyHit.point.y, 6, color, 40, 130, 2, 4, 'diamond');
+    } else {
+      points.push({ x: originX + dir.x * 125, y: originY + dir.y * 125 });
+    }
     level.lightnings.push({ points, timer: 0.16, duration: 0.16, color });
     return;
   }
@@ -1232,10 +1292,25 @@ function fireChainLightning(
   let nextTarget: LockTarget | null = initialTarget;
 
   for (let hop = 0; hop < maxHops && nextTarget; hop++) {
+    const segDx = nextTarget.x - currX;
+    const segDy = nextTarget.y - currY;
+    const segDist = Math.hypot(segDx, segDy);
+    const blockHit =
+      segDist > 10
+        ? raycastPlanets(level.planets, currX, currY, segDx, segDy, segDist - 8, null)
+        : null;
+    if (blockHit) {
+      // Solid planet blocks line-of-sight: lightning strikes the surface with sparks and stops!
+      points.push({ x: blockHit.point.x, y: blockHit.point.y });
+      spawnParticles(level, blockHit.point.x, blockHit.point.y, 8, color, 45, 150, 2, 5, 'diamond');
+      break;
+    }
+
     points.push({ x: nextTarget.x, y: nextTarget.y });
     visited.add(`${nextTarget.kind}:${nextTarget.id}`);
 
-    const dmg = hop === 0 ? baseDmg : Math.max(8, Math.round(baseDmg * 0.78));
+    const falloff = hop === 0 ? 1.0 : hop === 1 ? 0.7 : 0.5;
+    const dmg = Math.max(4, Math.round(baseDmg * falloff));
     applyDamageToTarget(level, player, run, nextTarget, dmg, {
       stunDur,
       forceCrit: forceCrit && hop === 0,
@@ -1298,7 +1373,8 @@ function firePrismLaser(
   maxBounces: number,
   baseDmg: number,
   forceCrit: boolean,
-  color: string
+  color: string,
+  maxHits = 2
 ): void {
   const points: Vec2[] = [{ x: originX, y: originY }];
   let ox = originX;
@@ -1311,35 +1387,29 @@ function firePrismLaser(
   const hitEnemyIds = new Set<number>();
   const hitCoreIds = new Set<number>();
   let hitBoss = false;
+  let hitsUsed = 0;
 
-  for (let b = 0; b <= maxBounces && remDist > 20; b++) {
+  for (let b = 0; b <= maxBounces && remDist > 20 && hitsUsed < maxHits; b++) {
     const segMax = Math.min(remDist, 420);
     const hit = raycastPlanets(level.planets, ox, oy, dx, dy, segMax, ignoreId);
-    const ex = hit ? hit.point.x : ox + dx * segMax;
-    const ey = hit ? hit.point.y : oy + dy * segMax;
+    let ex = hit ? hit.point.x : ox + dx * segMax;
+    let ey = hit ? hit.point.y : oy + dy * segMax;
     const segLen = hit ? hit.distance : segMax;
-    points.push({ x: ex, y: ey });
+    const segDmg = Math.max(1, Math.round(baseDmg * Math.pow(0.8, b)));
 
-    // Damage all enemies intersecting this segment
+    // Collect intersecting targets along this segment sorted closest-first
+    const segTargets: { kind: 'enemy' | 'boss_core' | 'boss_body'; id: number; along: number }[] = [];
     for (const e of level.enemies) {
       if (e.dead || hitEnemyIds.has(e.id)) continue;
       if (pointToSegmentDist(e.x, e.y, ox, oy, ex, ey) <= e.radius + 9) {
-        hitEnemyIds.add(e.id);
-        applyDamageToEnemy(level, player, run, e.id, baseDmg, {
-          forceCrit,
-          ignoreShield: b > 0, // Bounced ray bypasses frontal shields!
-          sourceX: ox,
-          sourceY: oy,
-          allowSplitStardust: true,
-        });
+        segTargets.push({ kind: 'enemy', id: e.id, along: (e.x - ox) * dx + (e.y - oy) * dy });
       }
     }
     if (level.monster.isBoss && !level.monster.vulnerable) {
       for (const c of level.monster.cores) {
         if (c.dead || hitCoreIds.has(c.id)) continue;
         if (pointToSegmentDist(c.x, c.y, ox, oy, ex, ey) <= c.radius + 9) {
-          hitCoreIds.add(c.id);
-          applyDamageToCore(level, player, run, c.id, baseDmg, { forceCrit, allowSplitStardust: true });
+          segTargets.push({ kind: 'boss_core', id: c.id, along: (c.x - ox) * dx + (c.y - oy) * dy });
         }
       }
       if (
@@ -1347,12 +1417,47 @@ function firePrismLaser(
         level.monster.bossHp > 0 &&
         pointToSegmentDist(level.monster.x, level.monster.y, ox, oy, ex, ey) <= level.monster.radius + 12
       ) {
+        segTargets.push({
+          kind: 'boss_body',
+          id: -1,
+          along: (level.monster.x - ox) * dx + (level.monster.y - oy) * dy,
+        });
+      }
+    }
+    segTargets.sort((a, c) => a.along - c.along);
+
+    let stoppedByCap = false;
+    for (const t of segTargets) {
+      if (hitsUsed >= maxHits) break;
+      if (t.kind === 'enemy') {
+        hitEnemyIds.add(t.id);
+        applyDamageToEnemy(level, player, run, t.id, segDmg, {
+          forceCrit,
+          ignoreShield: b > 0, // Bounced ray bypasses frontal shields!
+          sourceX: ox,
+          sourceY: oy,
+          allowSplitStardust: true,
+        });
+      } else if (t.kind === 'boss_core') {
+        hitCoreIds.add(t.id);
+        applyDamageToCore(level, player, run, t.id, segDmg, { forceCrit, allowSplitStardust: true });
+      } else {
         hitBoss = true;
-        applyDamageToBossBody(level, player, run, baseDmg, { forceCrit, allowSplitStardust: true });
+        applyDamageToBossBody(level, player, run, segDmg, { forceCrit, allowSplitStardust: true });
+      }
+      hitsUsed += 1;
+      if (hitsUsed >= maxHits) {
+        const stopT = clamp(t.along, 0, segLen);
+        ex = ox + dx * stopT;
+        ey = oy + dy * stopT;
+        stoppedByCap = true;
+        break;
       }
     }
 
-    if (!hit) break;
+    points.push({ x: ex, y: ey });
+
+    if (stoppedByCap || !hit) break;
 
     spawnParticles(level, hit.point.x, hit.point.y, 6, color, 40, 140, 2, 5, 'diamond');
     // Reflect direction across planet normal
@@ -1385,11 +1490,35 @@ function fireRailgunBeam(
   dir: Vec2,
   baseDmg: number,
   forceCrit: boolean,
-  color: string
+  color: string,
+  maxTargets = 2
 ): void {
-  const range = 920;
-  const ex = originX + dir.x * range;
-  const ey = originY + dir.y * range;
+  const range = 760;
+  // Max 1 planet pierce: trace 1st planet hit, then stop at 2nd solid planet's surface!
+  const hit1 = raycastPlanets(level.planets, originX, originY, dir.x, dir.y, range, null);
+  let beamDist = range;
+  if (hit1) {
+    spawnParticles(level, hit1.point.x, hit1.point.y, 7, color, 45, 160, 2, 5, 'diamond');
+    const rem = range - hit1.distance;
+    if (rem > 4) {
+      const hit2 = raycastPlanets(
+        level.planets,
+        hit1.point.x,
+        hit1.point.y,
+        dir.x,
+        dir.y,
+        rem,
+        hit1.planetId
+      );
+      if (hit2) {
+        beamDist = hit1.distance + hit2.distance;
+        spawnParticles(level, hit2.point.x, hit2.point.y, 12, color, 55, 190, 3, 6, 'diamond');
+      }
+    }
+  }
+
+  const ex = originX + dir.x * beamDist;
+  const ey = originY + dir.y * beamDist;
 
   level.laserRays.push({
     points: [
@@ -1398,16 +1527,50 @@ function fireRailgunBeam(
     ],
     timer: 0.34,
     duration: 0.34,
-    width: 16,
+    width: 14,
     color,
     piercing: true,
   });
 
-  // Pierces ALL planets & shields!
+  // Collect intersecting targets sorted closest-first, capped at maxTargets!
+  const candidates: { kind: 'enemy' | 'boss_core' | 'boss_body'; id: number; along: number }[] = [];
   for (const e of level.enemies) {
     if (e.dead) continue;
-    if (pointToSegmentDist(e.x, e.y, originX, originY, ex, ey) <= e.radius + 16) {
-      applyDamageToEnemy(level, player, run, e.id, baseDmg, {
+    if (pointToSegmentDist(e.x, e.y, originX, originY, ex, ey) <= e.radius + 14) {
+      candidates.push({ kind: 'enemy', id: e.id, along: (e.x - originX) * dir.x + (e.y - originY) * dir.y });
+    }
+  }
+  if (level.monster.isBoss && !level.monster.vulnerable) {
+    for (const c of level.monster.cores) {
+      if (c.dead) continue;
+      if (pointToSegmentDist(c.x, c.y, originX, originY, ex, ey) <= c.radius + 14) {
+        candidates.push({
+          kind: 'boss_core',
+          id: c.id,
+          along: (c.x - originX) * dir.x + (c.y - originY) * dir.y,
+        });
+      }
+    }
+    if (
+      level.monster.bossHp > 0 &&
+      pointToSegmentDist(level.monster.x, level.monster.y, originX, originY, ex, ey) <= level.monster.radius + 16
+    ) {
+      candidates.push({
+        kind: 'boss_body',
+        id: -1,
+        along: (level.monster.x - originX) * dir.x + (level.monster.y - originY) * dir.y,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => a.along - b.along);
+  const hitLimit = Math.min(candidates.length, maxTargets);
+  for (let i = 0; i < hitLimit; i++) {
+    const cand = candidates[i];
+    const piercedPlanet = hit1 !== null && cand.along > hit1.distance;
+    const dmg = piercedPlanet ? Math.max(1, Math.round(baseDmg * 0.7)) : baseDmg;
+    if (cand.kind === 'enemy') {
+      applyDamageToEnemy(level, player, run, cand.id, dmg, {
         forceCrit,
         ignoreShield: true,
         breakFrontShield: true,
@@ -1416,28 +1579,10 @@ function fireRailgunBeam(
         sourceY: originY,
         allowSplitStardust: true,
       });
-    }
-  }
-  if (level.monster.isBoss && !level.monster.vulnerable) {
-    for (const c of level.monster.cores) {
-      if (c.dead) continue;
-      if (pointToSegmentDist(c.x, c.y, originX, originY, ex, ey) <= c.radius + 16) {
-        applyDamageToCore(level, player, run, c.id, baseDmg, { forceCrit, ignoreShield: true });
-      }
-    }
-    if (
-      level.monster.bossHp > 0 &&
-      pointToSegmentDist(level.monster.x, level.monster.y, originX, originY, ex, ey) <= level.monster.radius + 18
-    ) {
-      applyDamageToBossBody(level, player, run, baseDmg, { forceCrit, ignoreShield: true });
-    }
-  }
-  // Vaporize enemy projectiles along beam
-  for (const p of level.projectiles) {
-    if (p.dead || p.fromPlayer || !p.parryable) continue;
-    if (pointToSegmentDist(p.x, p.y, originX, originY, ex, ey) <= p.radius + 16) {
-      p.dead = true;
-      spawnParticles(level, p.x, p.y, 6, color, 40, 140, 2, 5, 'diamond');
+    } else if (cand.kind === 'boss_core') {
+      applyDamageToCore(level, player, run, cand.id, dmg, { forceCrit, ignoreShield: true });
+    } else {
+      applyDamageToBossBody(level, player, run, dmg, { forceCrit, ignoreShield: true });
     }
   }
 
@@ -1556,15 +1701,25 @@ export function fireWeapon(
 
   // Plasma beam & Magnet chain continuous tether beams
   if (inst.weaponId === 'plasma_beam' && (mpCost === 0 || run.mp >= mpCost * def.fireInterval)) {
-    const endX = target ? target.x : player.x + dir.x * 240;
-    const endY = target ? target.y : player.y + dir.y * 240;
+    const rawEndX = target ? target.x : player.x + dir.x * 240;
+    const rawEndY = target ? target.y : player.y + dir.y * 240;
+    const rawDist = Math.hypot(rawEndX - player.x, rawEndY - player.y);
+    const plasmaBlock =
+      rawDist > 10
+        ? raycastPlanets(level.planets, player.x, player.y, rawEndX - player.x, rawEndY - player.y, rawDist - 8, null)
+        : null;
+    const endX = plasmaBlock ? plasmaBlock.point.x : rawEndX;
+    const endY = plasmaBlock ? plasmaBlock.point.y : rawEndY;
+    if (plasmaBlock && Math.random() < dt * 24) {
+      spawnParticles(level, endX, endY, 1, def.color, 35, 120, 2, 4, 'diamond');
+    }
     level.tethers.push({
       x1: player.x,
       y1: player.y,
       x2: endX,
       y2: endY,
       color: def.color,
-      width: 4.5 + player.plasmaRampStack * 1.4,
+      width: plasmaBlock ? 4.5 : 4.5 + player.plasmaRampStack * 1.4,
       kind: 'plasma',
     });
   }
@@ -1595,24 +1750,21 @@ export function fireWeapon(
     }
   }
 
-  // Orbital railgun ground charging
+  // Orbital railgun charging (ground 0.45s, airborne 0.20s — no instant zero-charge spam!)
   if (inst.weaponId === 'orbital_railgun') {
     if (player.fireCooldown > 0) return;
-    if (player.grounded) {
-      if (mpCost > 0 && run.mp < mpCost) {
-        spendMp(level, player, run, mpCost);
-        performEmergencySwipe(level, player, run, inst);
-        return;
-      }
-      player.railChargeTimer += dt * rateMult;
-      if (Math.random() < dt * 28) {
-        spawnParticles(level, player.x + dir.x * 16, player.y + dir.y * 16, 1, '#5cf2ff', 25, 95, 2, 4, 'diamond');
-      }
-      if (player.railChargeTimer < 0.35) return;
-      player.railChargeTimer = 0;
-    } else {
-      player.railChargeTimer = 0;
+    if (mpCost > 0 && run.mp < mpCost) {
+      spendMp(level, player, run, mpCost);
+      performEmergencySwipe(level, player, run, inst);
+      return;
     }
+    const requiredCharge = player.grounded ? 0.45 : 0.2;
+    player.railChargeTimer += dt * rateMult;
+    if (Math.random() < dt * 28) {
+      spawnParticles(level, player.x + dir.x * 16, player.y + dir.y * 16, 1, '#5cf2ff', 25, 95, 2, 4, 'diamond');
+    }
+    if (player.railChargeTimer < requiredCharge) return;
+    player.railChargeTimer = 0;
   } else {
     player.railChargeTimer = 0;
     if (player.fireCooldown > 0) return;
@@ -2104,7 +2256,7 @@ export function fireWeapon(
     case 'arc_zapper': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('arc');
-      const hops = 3 + extra + (firstHit ? 2 : 0);
+      const hops = 2 + extra + (firstHit ? 1 : 0);
       const stun = firstHit ? 0.95 : 0.22;
       fireChainLightning(level, player, run, player.x, player.y, target, hops, baseDmg, stun, forceCrit, def.color);
       if (firstHit) {
@@ -2116,8 +2268,9 @@ export function fireWeapon(
     case 'prism_cannon': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('laser');
-      const bounces = 3 + (!player.grounded ? 2 : 0) + countMod(inst, 'pierce_prism');
-      firePrismLaser(level, player, run, player.x, player.y, dir, bounces, baseDmg, forceCrit, def.color);
+      const bounces = 2 + (!player.grounded ? 1 : 0);
+      const maxHits = 2 + countMod(inst, 'pierce_prism');
+      firePrismLaser(level, player, run, player.x, player.y, dir, bounces, baseDmg, forceCrit, def.color, maxHits);
       break;
     }
 
@@ -2125,15 +2278,35 @@ export function fireWeapon(
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('laser');
       const targetKey = target ? (target.kind === 'boss_body' ? -1 : target.id) : null;
-      if (targetKey !== null) {
+      if (target && targetKey !== null) {
+        const beamDist = Math.hypot(target.x - player.x, target.y - player.y);
+        const blockHit =
+          beamDist > 10
+            ? raycastPlanets(
+                level.planets,
+                player.x,
+                player.y,
+                target.x - player.x,
+                target.y - player.y,
+                beamDist - 8,
+                null
+              )
+            : null;
+        if (blockHit) {
+          // Blocked by a solid planet: sparks on surface, reset ramp, deal 0 damage!
+          player.plasmaRampStack = 0;
+          player.plasmaTargetId = null;
+          spawnParticles(level, blockHit.point.x, blockHit.point.y, 5, def.color, 40, 130, 2, 4, 'diamond');
+          break;
+        }
         if (player.plasmaTargetId === targetKey || player.landedNewPlanetTimer > 0) {
-          player.plasmaRampStack = Math.min(5, player.plasmaRampStack + 0.55);
+          player.plasmaRampStack = Math.min(4, player.plasmaRampStack + 0.5);
         } else {
           player.plasmaRampStack = 0;
         }
         player.plasmaTargetId = targetKey;
-        const rampMult = 1 + player.plasmaRampStack * 0.24; // up to 2.2x!
-        applyDamageToTarget(level, player, run, target!, Math.round(baseDmg * rampMult), {
+        const rampMult = 1 + player.plasmaRampStack * 0.15; // up to 1.6x!
+        applyDamageToTarget(level, player, run, target, Math.round(baseDmg * rampMult), {
           forceCrit,
           sourceX: player.x,
           sourceY: player.y,
@@ -2146,9 +2319,10 @@ export function fireWeapon(
     case 'orbital_railgun': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('laser');
-      fireRailgunBeam(level, player, run, player.x, player.y, dir, baseDmg, forceCrit, def.color);
+      const maxTargets = 2 + countMod(inst, 'pierce_prism');
+      fireRailgunBeam(level, player, run, player.x, player.y, dir, baseDmg, forceCrit, def.color, maxTargets);
       if (!player.grounded) {
-        addFloatingText(level, player.x, player.y - 30, '瞬发轨炮!', '#5cf2ff', 1.15);
+        addFloatingText(level, player.x, player.y - 30, '速蓄轨炮!', '#5cf2ff', 1.15);
       }
       break;
     }
@@ -2157,10 +2331,12 @@ export function fireWeapon(
     case 'orbit_glaive': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('glaive');
+      const gDir = computeGravityLaunchDir(level, player.x, player.y, target, dir);
+      const gAngle = Math.atan2(gDir.y, gDir.x);
       const count = 1 + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.22;
-        const a = baseAngle + spread;
+        const a = gAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'glaive',
           x: player.x + Math.cos(a) * 14,
@@ -2179,7 +2355,7 @@ export function fireWeapon(
       }
       // Airborne spawns +1 fast mini companion glaive!
       if (!player.grounded) {
-        const a = baseAngle + 0.22 * player.facing;
+        const a = gAngle + 0.22 * player.facing;
         makePlayerProj(level, inst, run, {
           kind: 'glaive',
           x: player.x + Math.cos(a) * 12,
@@ -2202,10 +2378,12 @@ export function fireWeapon(
     case 'orbit_rivet': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('pulse');
+      const gDir = computeGravityLaunchDir(level, player.x, player.y, target, dir);
+      const gAngle = Math.atan2(gDir.y, gDir.x);
       const count = 1 + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.16;
-        const a = baseAngle + spread;
+        const a = gAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'rivet',
           x: player.x + Math.cos(a) * 14,
@@ -2228,10 +2406,12 @@ export function fireWeapon(
     case 'stardust_staff': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('pulse');
+      const gDir = computeGravityLaunchDir(level, player.x, player.y, target, dir);
+      const gAngle = Math.atan2(gDir.y, gDir.x);
       const count = (firstHit ? 3 : 1) + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.3;
-        const a = baseAngle + spread;
+        const a = gAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'staff_orb',
           x: player.x + Math.cos(a) * 15,
@@ -2397,7 +2577,11 @@ export function fireWingmanMirroredShot(
 
   const inst = getActiveWeapon(run);
   const def = getWeaponDef(inst.weaponId);
-  const dir = normalize(target.x - originX, target.y - originY);
+  const rawDir = normalize(target.x - originX, target.y - originY);
+  const dir =
+    inst.weaponId === 'orbit_glaive' || inst.weaponId === 'orbit_rivet' || inst.weaponId === 'stardust_staff'
+      ? computeGravityLaunchDir(level, originX, originY, target, rawDir)
+      : rawDir;
   const baseAngle = Math.atan2(dir.y, dir.x);
   const dmg = Math.max(6, Math.round(getWeaponDamage(inst) * 0.55));
 
@@ -2406,7 +2590,7 @@ export function fireWingmanMirroredShot(
     return;
   }
   if (inst.weaponId === 'prism_cannon' || inst.weaponId === 'orbital_railgun' || inst.weaponId === 'plasma_beam') {
-    firePrismLaser(level, player, run, originX, originY, dir, 1, dmg, false, def.color);
+    firePrismLaser(level, player, run, originX, originY, dir, 1, dmg, false, def.color, 2);
     return;
   }
 
@@ -2414,13 +2598,15 @@ export function fireWingmanMirroredShot(
     ? 'katana_wave'
     : inst.weaponId === 'orbit_glaive'
       ? 'glaive'
-      : inst.weaponId === 'pulse_rocket'
-        ? 'rocket'
-        : inst.weaponId === 'gravity_starbow'
-          ? 'arrow'
-          : inst.weaponId === 'stardust_staff'
-            ? 'staff_orb'
-            : 'bolt';
+      : inst.weaponId === 'orbit_rivet'
+        ? 'rivet'
+        : inst.weaponId === 'pulse_rocket'
+          ? 'rocket'
+          : inst.weaponId === 'gravity_starbow'
+            ? 'arrow'
+            : inst.weaponId === 'stardust_staff'
+              ? 'staff_orb'
+              : 'bolt';
 
   makePlayerProj(level, inst, run, {
     kind,
