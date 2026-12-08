@@ -95,6 +95,12 @@ export class GameEngine {
   private level: LevelState | null = null;
   private player: PlayerState | null = null;
   private activeMapNode: MapNode | null = null;
+  private lastStageAttempt: {
+    sectorIndex: number;
+    nodeKind: MapNodeKind;
+    seed: number;
+    entryDiamonds: number;
+  } | null = null;
   private runSeed = 1;
 
   private readonly camera: CameraState = { x: 0, y: 0, zoom: 1 };
@@ -267,9 +273,13 @@ export class GameEngine {
       if (id === 'pause:resume') this.ui.selectedIndex = 0;
       else if (id === 'pause:map') this.ui.selectedIndex = 1;
       else if (id === 'pause:abandon') this.ui.selectedIndex = 2;
-    } else if (this.screen === 'VICTORY' || this.screen === 'GAME_OVER') {
+    } else if (this.screen === 'VICTORY') {
       if (id === 'end:new_run') this.ui.selectedIndex = 0;
       else if (id === 'end:title') this.ui.selectedIndex = 1;
+    } else if (this.screen === 'GAME_OVER') {
+      if (id === 'end:retry_stage') this.ui.selectedIndex = 0;
+      else if (id === 'end:new_run') this.ui.selectedIndex = 1;
+      else if (id === 'end:title') this.ui.selectedIndex = 2;
     }
   }
 
@@ -563,13 +573,26 @@ export class GameEngine {
         break;
       }
 
-      case 'VICTORY':
-      case 'GAME_OVER': {
+      case 'VICTORY': {
         if (id === 'end:new_run') {
           this.ui.selectedIndex = 0;
           this.confirmMenuSelection();
         } else if (id === 'end:title') {
           this.ui.selectedIndex = 1;
+          this.confirmMenuSelection();
+        }
+        break;
+      }
+
+      case 'GAME_OVER': {
+        if (id === 'end:retry_stage') {
+          this.ui.selectedIndex = 0;
+          this.confirmMenuSelection();
+        } else if (id === 'end:new_run') {
+          this.ui.selectedIndex = 1;
+          this.confirmMenuSelection();
+        } else if (id === 'end:title') {
+          this.ui.selectedIndex = 2;
           this.confirmMenuSelection();
         }
         break;
@@ -597,8 +620,9 @@ export class GameEngine {
       case 'PAUSED':
         return 3;
       case 'VICTORY':
-      case 'GAME_OVER':
         return 2;
+      case 'GAME_OVER':
+        return 3;
       case 'PLAYING':
         return 0;
     }
@@ -632,6 +656,7 @@ export class GameEngine {
     this.level = null;
     this.player = null;
     this.activeMapNode = null;
+    this.lastStageAttempt = null;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
     this.ui.shopItems = [];
@@ -742,8 +767,7 @@ export class GameEngine {
         break;
       }
 
-      case 'VICTORY':
-      case 'GAME_OVER': {
+      case 'VICTORY': {
         sfx.uiConfirm();
         if (this.ui.selectedIndex === 1) {
           this.resetRunToTitle();
@@ -752,6 +776,28 @@ export class GameEngine {
           this.level = null;
           this.player = null;
           this.activeMapNode = null;
+          this.lastStageAttempt = null;
+          this.ui.lastStageSummary = null;
+          this.ui.rewardChoices = [];
+          this.ui.shopItems = [];
+          this.ui.trueVictory = false;
+          this.setScreen('CHAR_SELECT');
+        }
+        break;
+      }
+
+      case 'GAME_OVER': {
+        sfx.uiConfirm();
+        if (this.ui.selectedIndex === 0) {
+          this.retryCurrentStage();
+        } else if (this.ui.selectedIndex === 2) {
+          this.resetRunToTitle();
+        } else {
+          this.run = null;
+          this.level = null;
+          this.player = null;
+          this.activeMapNode = null;
+          this.lastStageAttempt = null;
           this.ui.lastStageSummary = null;
           this.ui.rewardChoices = [];
           this.ui.shopItems = [];
@@ -838,6 +884,12 @@ export class GameEngine {
     }
 
     this.activeMapNode = node;
+    this.lastStageAttempt = {
+      sectorIndex: this.run.sectorIndex,
+      nodeKind: node.kind,
+      seed: node.seed,
+      entryDiamonds: this.run.diamonds,
+    };
     const level = generateLevel(this.run.sectorIndex, node.kind, node.seed, this.run);
 
     // Refill shield on stage entry
@@ -848,6 +900,37 @@ export class GameEngine {
     const player = createInitialPlayer(level, this.run);
     level.lockTarget = findLockTarget(level, player, this.run);
 
+    this.level = level;
+    this.player = player;
+    this.camera.x = player.x;
+    this.camera.y = player.y;
+    this.camera.zoom = this.computeTargetZoom(level, player);
+    this.setScreen('PLAYING');
+  }
+
+  private retryCurrentStage(): void {
+    if (!this.run || !this.lastStageAttempt) {
+      this.setScreen('CHAR_SELECT');
+      return;
+    }
+    const run = this.run;
+    const attempt = this.lastStageAttempt;
+
+    // Restore full vitals & revert stage-entry gold to keep retries clean and fair
+    run.hp = run.maxHp;
+    run.shield = run.maxShield;
+    run.mp = run.maxMp;
+    run.shieldRegenDelay = 0;
+    run.shieldRegenAccum = 0;
+    run.diamonds = Math.min(run.diamonds, attempt.entryDiamonds);
+
+    const level = generateLevel(attempt.sectorIndex, attempt.nodeKind, attempt.seed, run);
+    const player = createInitialPlayer(level, run);
+    level.lockTarget = findLockTarget(level, player, run);
+
+    this.keys.clear();
+    this.mouseLeftDown = false;
+    this.clearTransientInputs();
     this.level = level;
     this.player = player;
     this.camera.x = player.x;
@@ -1676,6 +1759,12 @@ export class GameEngine {
     }
 
     const seed = (Date.now() ^ (clampedSector * 997)) >>> 0;
+    this.lastStageAttempt = {
+      sectorIndex: run.sectorIndex,
+      nodeKind,
+      seed,
+      entryDiamonds: run.diamonds,
+    };
     const level = generateLevel(run.sectorIndex, nodeKind, seed, run);
     run.hp = Math.max(1, run.hp);
     run.shield = run.maxShield;

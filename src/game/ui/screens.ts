@@ -2879,16 +2879,23 @@ function renderEndScreen(
   }
 
   // Action Buttons
-  const btns = [
-    { id: 'end:new_run', label: '再来一局 [Space / Enter]', color: '#2ed573' },
-    { id: 'end:title', label: '返回标题 [Esc]', color: '#5cf2ff' },
-  ];
-  const btnW = 240;
+  const btns = victory
+    ? [
+        { id: 'end:new_run', label: '再来一局 [Space / Enter]', color: '#2ed573' },
+        { id: 'end:title', label: '返回标题 [Esc]', color: '#5cf2ff' },
+      ]
+    : [
+        { id: 'end:retry_stage', label: '重开本关 [Space / Enter]', color: '#ffd166' },
+        { id: 'end:new_run', label: '开启新局', color: '#2ed573' },
+        { id: 'end:title', label: '返回标题 [Esc]', color: '#5cf2ff' },
+      ];
+  const btnGap = 18;
+  const btnW = victory ? 240 : Math.min(220, Math.floor((width - 80 - btnGap * 2) / 3));
   const btnH = 50;
-  const btnGap = 22;
   const btnY = cardY + cardH + 28;
-  const startBtnX = cx - (btnW * 2 + btnGap) / 2;
-  const selIdx = clamp(ui.selectedIndex, 0, 1);
+  const totalBtnsW = btnW * btns.length + btnGap * (btns.length - 1);
+  const startBtnX = cx - totalBtnsW / 2;
+  const selIdx = clamp(ui.selectedIndex, 0, btns.length - 1);
 
   for (let i = 0; i < btns.length; i++) {
     const b = btns[i];
@@ -2908,14 +2915,21 @@ function renderEndScreen(
       active ? 2.8 : 1.8,
       true
     );
-    ctx.font = `900 15px ${FONT_SANS}`;
+    ctx.font = `900 14.5px ${FONT_SANS}`;
     ctx.fillStyle = active ? '#140d21' : '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(b.label, bx + btnW / 2, btnY + btnH / 2 + 0.5);
+    ctx.fillText(b.label, bx + btnW / 2, btnY + btnH / 2 + 0.5, btnW - 18);
   }
 
-  drawFooterHint(ctx, width, height, 'Space / Enter 开始新一局 · Esc 返回主标题');
+  drawFooterHint(
+    ctx,
+    width,
+    height,
+    victory
+      ? 'Space / Enter 开始新一局 · Esc 返回主标题'
+      : '←/→ 选择 · Space / Enter 确认（默认重开本关并保留当前构筑） · Esc 返回主标题'
+  );
 }
 
 // ============================================================================
