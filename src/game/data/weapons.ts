@@ -527,6 +527,43 @@ export function getWeaponSellPrice(inst: WeaponInstance): number {
   return Math.max(5, base + modBonus);
 }
 
+/**
+ * Depth-gated rarity roll:
+ * Sector 0: mostly Common (78%) / Uncommon (22%); high rarityBoost can unlock a small Rare chance.
+ * Sector 1: Common / Uncommon / Rare (20%) + tiny Epic (2%).
+ * Sector 2: Common / Uncommon / Rare (38%) / Epic (18%) / tiny Legendary (2%).
+ * Sector 3 (Void Abyss): Uncommon / Rare (35%) / Epic (36%) / Legendary (14%).
+ */
+function rollDepthRarity(
+  sectorIndex: number,
+  rarityBoost: number,
+  rng: () => number
+): WeaponRarity {
+  const s = Math.max(0, Math.min(3, sectorIndex));
+  const b = Math.max(0, Math.min(1, rarityBoost));
+
+  const table: Record<WeaponRarity, number>[] = [
+    // Sector 0: NO Epic/Legendary! Rare only appears with high Alchemy/Boss rarityBoost
+    { common: 0.78 - b * 0.2, uncommon: 0.22 + b * 0.12, rare: b >= 0.35 ? b * 0.14 : 0, epic: 0, legendary: 0 },
+    // Sector 1: Unlocks Rare; tiny Epic chance
+    { common: 0.34 - b * 0.14, uncommon: 0.44 - b * 0.04, rare: 0.2 + b * 0.12, epic: 0.02 + b * 0.08, legendary: 0 },
+    // Sector 2: Strong Rare & Epic; rare Legendary unlocked
+    { common: 0.12 - b * 0.08, uncommon: 0.3 - b * 0.08, rare: 0.38, epic: 0.18 + b * 0.1, legendary: 0.02 + b * 0.06 },
+    // Sector 3 (Void Abyss): No Common; high Epic & Legendary!
+    { common: 0, uncommon: 0.15 - b * 0.08, rare: 0.35 - b * 0.06, epic: 0.36 + b * 0.04, legendary: 0.14 + b * 0.12 },
+  ];
+
+  const weights = table[s];
+  let total = 0;
+  for (const r of RARITY_ORDER) total += Math.max(0, weights[r]);
+  let roll = rng() * total;
+  for (const r of RARITY_ORDER) {
+    roll -= Math.max(0, weights[r]);
+    if (roll <= 0) return r;
+  }
+  return 'common';
+}
+
 export function rollWeaponInstance(
   uid: number,
   sectorIndex: number,
@@ -534,14 +571,33 @@ export function rollWeaponInstance(
   excludeIds: WeaponId[] = [],
   rng: () => number = Math.random
 ): WeaponInstance {
-  const pool = ALL_WEAPON_IDS.filter((id) => !excludeIds.includes(id));
+  // 1. Roll target rarity FIRST strictly by sector depth
+  const targetRarity = rollDepthRarity(sectorIndex, rarityBoost, rng);
+  const targetIdx = RARITY_ORDER.indexOf(targetRarity);
+
+  // 2. Pick a weapon whose [minRarity..maxRarity] naturally supports targetRarity
+  const matchingPool = ALL_WEAPON_IDS.filter((id) => {
+    if (excludeIds.includes(id)) return false;
+    const def = WEAPONS[id];
+    const minI = RARITY_ORDER.indexOf(def.minRarity);
+    const maxI = RARITY_ORDER.indexOf(def.maxRarity);
+    return targetIdx >= minI && targetIdx <= maxI;
+  });
+
+  // Fallback to any non-excluded weapon allowed at or below targetRarity
+  const pool =
+    matchingPool.length > 0
+      ? matchingPool
+      : ALL_WEAPON_IDS.filter((id) => {
+          const def = WEAPONS[id];
+          return RARITY_ORDER.indexOf(def.minRarity) <= targetIdx;
+        });
+
   let totalW = 0;
   const weights = pool.map((id) => {
     const def = WEAPONS[id];
     let w = 1;
     if (sectorIndex === 0 && def.earlyDropWeight) w *= def.earlyDropWeight;
-    if (def.minRarity === 'legendary' && sectorIndex === 0 && rarityBoost < 0.35) w *= 0.25;
-    if (def.minRarity === 'epic' && sectorIndex === 0) w *= 0.55;
     totalW += w;
     return w;
   });
@@ -557,24 +613,22 @@ export function rollWeaponInstance(
   }
 
   const def = WEAPONS[chosen];
-  const minIdx = RARITY_ORDER.indexOf(def.minRarity);
-  const maxIdx = RARITY_ORDER.indexOf(def.maxRarity);
-  const roll = rng() + sectorIndex * 0.16 + rarityBoost * 0.35;
-  let targetIdx = minIdx;
-  if (roll > 1.25) targetIdx = Math.min(maxIdx, minIdx + 3);
-  else if (roll > 0.9) targetIdx = Math.min(maxIdx, minIdx + 2);
-  else if (roll > 0.52) targetIdx = Math.min(maxIdx, minIdx + 1);
-  targetIdx = Math.max(minIdx, Math.min(maxIdx, targetIdx));
+  const clampedIdx = Math.max(
+    RARITY_ORDER.indexOf(def.minRarity),
+    Math.min(RARITY_ORDER.indexOf(def.maxRarity), targetIdx)
+  );
+  const finalRarity = RARITY_ORDER[clampedIdx];
 
+  // Pre-installed Star Core Mod only appears from Sector 1+ on Rare+ drops
   const mods: StarCoreModId[] = [];
-  if (targetIdx >= 2 && rng() < 0.22 + sectorIndex * 0.1) {
+  if (sectorIndex >= 1 && clampedIdx >= 2 && rng() < 0.14 + sectorIndex * 0.08) {
     mods.push(ALL_STAR_CORE_MOD_IDS[Math.floor(rng() * ALL_STAR_CORE_MOD_IDS.length)]);
   }
 
   return {
     uid,
     weaponId: chosen,
-    rarity: RARITY_ORDER[targetIdx],
+    rarity: finalRarity,
     mods,
   };
 }
