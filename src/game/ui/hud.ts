@@ -1,4 +1,9 @@
-import { evaluateFeedingAlchemy, getBiomePalette, SEASONINGS } from '../data/biomes';
+import {
+  evaluateFeedingAlchemy,
+  getBiomePalette,
+  getSectorDifficulty,
+  SEASONINGS,
+} from '../data/biomes';
 import { getCharacter } from '../data/characters';
 import { getRelicById } from '../data/relics';
 import {
@@ -41,6 +46,13 @@ const NODE_SHORT_LABEL: Record<MapNodeKind, { label: string; color: string }> = 
   treasure: { label: '补给星群', color: '#ffd166' },
   shop: { label: '星际商店', color: '#55efc4' },
   boss: { label: '星域巨兽', color: '#ff9ff3' },
+};
+
+const DIFFICULTY_TIER_COLOR: Record<number, string> = {
+  1: '#55efc4',
+  2: '#74f2ff',
+  3: '#ff9f43',
+  4: '#ff3ea5',
 };
 
 // ============================================================================
@@ -372,6 +384,7 @@ function renderTopLeftHud(
   nowSec: number
 ): void {
   const palette = getBiomePalette(run.sectorIndex);
+  const diff = getSectorDifficulty(run.sectorIndex);
   const x = 16;
   const y = 14;
   const panelW = 296;
@@ -570,19 +583,32 @@ function renderTopLeftHud(
     mpY + mpH / 2 + 0.5
   );
 
-  // Row 4: Biome / Sector / Node Kind Pill
+  // Row 4: Biome + Difficulty Badge Pill & Node Kind Pill
   const tagY = y + 92;
   const nodeMeta = NODE_SHORT_LABEL[level.nodeKind];
-  ctx.font = `800 11px ${FONT_SANS}`;
-  ctx.fillStyle = palette.planetRim;
-  ctx.textAlign = 'left';
+  ctx.font = `800 10.5px ${FONT_SANS}`;
   ctx.textBaseline = 'middle';
-  const sectorLabel = run.inVoidAbyss
-    ? `S4 · ${palette.name}`
-    : `S${run.sectorIndex + 1} · ${palette.name}`;
-  ctx.fillText(sectorLabel, x + 14, tagY + 8);
 
   const nodeTagW = ctx.measureText(nodeMeta.label).width + 16;
+  const diffColor = DIFFICULTY_TIER_COLOR[diff.level] ?? palette.planetRim;
+  const biomeDiffLabel = `${palette.name} · ${diff.label}`;
+  const maxBiomePillW = panelW - nodeTagW - 30;
+  const biomePillW = Math.min(maxBiomePillW, ctx.measureText(biomeDiffLabel).width + 16);
+
+  drawPill(
+    ctx,
+    x + 12,
+    tagY,
+    biomePillW,
+    17,
+    'rgba(255, 255, 255, 0.08)',
+    diffColor,
+    1.1
+  );
+  ctx.fillStyle = diffColor;
+  ctx.textAlign = 'center';
+  ctx.fillText(biomeDiffLabel, x + 12 + biomePillW / 2, tagY + 9, biomePillW - 10);
+
   drawPill(
     ctx,
     x + panelW - nodeTagW - 12,
@@ -842,6 +868,7 @@ function renderTopCenterHud(
   // Stage Banner (fade smoothly)
   if (level.stageBannerTimer > 0) {
     const palette = getBiomePalette(run.sectorIndex);
+    const diff = getSectorDifficulty(run.sectorIndex);
     const alpha = clamp(level.stageBannerTimer / 0.55, 0, 1);
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -867,7 +894,7 @@ function renderTopCenterHud(
 
     ctx.font = `700 11px ${FONT_SANS}`;
     ctx.fillStyle = palette.planetRim;
-    ctx.fillText(palette.subtitle, cx, y + 36);
+    ctx.fillText(`${palette.subtitle} · 难度 ${diff.label}`, cx, y + 36);
     ctx.restore();
     y += bannerH + 8;
   }
