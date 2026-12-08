@@ -23,6 +23,7 @@ import type {
   Enemy,
   LevelState,
   LockTarget,
+  OrbitSatellite,
   PlayerState,
   Projectile,
   RunState,
@@ -59,6 +60,10 @@ export {
   triggerChronoFold,
   triggerTacticalSkill,
 };
+
+const ENEMY_DANGER_RED = '#ff2442';
+const ENEMY_HAZARD_ORANGE = '#ff5722';
+const satFireCooldowns = new WeakMap<OrbitSatellite, number>();
 
 function closestPointOnSegment(
   px: number,
@@ -98,11 +103,11 @@ function detonateMortar(
     maxRadius: blastRadius,
     timer: 0.28,
     duration: 0.28,
-    color: '#ff9f43',
+    color: ENEMY_HAZARD_ORANGE,
     kind: 'mortar_blast',
   });
   sfx.mortarPop();
-  spawnParticles(level, x, y, 12, '#ff9f43', 45, 165, 3, 6, 'circle');
+  spawnParticles(level, x, y, 12, ENEMY_HAZARD_ORANGE, 45, 165, 3, 6, 'circle');
   if (!player.eaten && Math.hypot(player.x - x, player.y - y) <= blastRadius) {
     damagePlayer(level, player, run, x, y, damage, onAegisPop, onShieldBreak);
   }
@@ -111,7 +116,7 @@ function detonateMortar(
 function detonateFirework(level: LevelState, proj: Projectile): void {
   const subCount = proj.subCount ?? 6;
   const subDmg = Math.max(8, Math.round(proj.damage * 0.45));
-  const colors = ['#ff6b81', '#ffd166', '#5cf2ff', '#ff9ff3', '#38ef7d'];
+  const colors = ['#48f5ff', '#5cf2ff', '#00f5d4', '#74b9ff', '#81ecec', '#a8f9ff'];
   sfx.mortarPop();
   spawnParticles(level, proj.x, proj.y, 14, proj.color, 55, 190, 3, 6, 'diamond');
   for (let i = 0; i < subCount; i++) {
@@ -265,9 +270,8 @@ export function findLockTarget(
   player: PlayerState,
   run: RunState
 ): LockTarget | null {
-  const active = getActiveWeapon(run);
-  const weaponRange = getWeaponDef(active.weaponId).range;
-  const maxRange = clamp(weaponRange + 55, 385, 620) + run.mods.lockRangeBonus;
+  const activeDef = getWeaponDef(getActiveWeapon(run).weaponId);
+  const maxRange = Math.max(390, activeDef.range) + run.mods.lockRangeBonus;
 
   let best: LockTarget | null = null;
   let bestScore = Infinity;
@@ -508,7 +512,7 @@ function updateEnemyAI(
             maxLife: 2.2,
             gravityFactor: 0,
             homing: 0,
-            color: '#ff4757',
+            color: ENEMY_DANGER_RED,
             parryable: true,
           });
           sfx.shoot('pulse');
@@ -535,7 +539,7 @@ function updateEnemyAI(
           maxRadius: 210,
           timer: 0.4,
           duration: 0.4,
-          color: pushSign > 0 ? '#74f2ff' : '#c77dff',
+          color: pushSign > 0 ? ENEMY_HAZARD_ORANGE : ENEMY_DANGER_RED,
           kind: 'nova',
         });
         if (!player.grounded && distPlayer < 240) {
@@ -611,7 +615,7 @@ function updateEnemyAI(
               maxLife: 3.8,
               gravityFactor: 0,
               homing: 1.5,
-              color: '#ff4d6d',
+              color: ENEMY_HAZARD_ORANGE,
               parryable: true,
             });
           }
@@ -629,7 +633,7 @@ function updateEnemyAI(
               maxLife: 2.8,
               gravityFactor: 0,
               homing: 0,
-              color: '#ff9f43',
+              color: ENEMY_HAZARD_ORANGE,
               parryable: true,
             });
           }
@@ -696,12 +700,12 @@ function updateEnemyAI(
             maxLife: 2.8,
             gravityFactor: 0,
             homing: 0,
-            color: '#ff9f43',
+            color: ENEMY_HAZARD_ORANGE,
             parryable: true,
           });
         }
         sfx.enemySpread();
-        spawnParticles(level, sx, sy, 7, '#ff9f43', 35, 110, 2, 5);
+        spawnParticles(level, sx, sy, 7, ENEMY_HAZARD_ORANGE, 35, 110, 2, 5);
       }
     } else {
       e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
@@ -737,7 +741,7 @@ function updateEnemyAI(
             maxLife: 2.7,
             gravityFactor: 0,
             homing: 0,
-            color: '#74f2ff',
+            color: ENEMY_DANGER_RED,
             parryable: true,
             chill: true,
           });
@@ -776,10 +780,10 @@ function updateEnemyAI(
           maxLife: 3.6,
           gravityFactor: 0,
           homing: 1.55,
-          color: '#ff4d6d',
+          color: ENEMY_HAZARD_ORANGE,
           parryable: true,
         });
-        spawnParticles(level, sx, sy, 6, '#ffbe76', 35, 100, 2, 4);
+        spawnParticles(level, sx, sy, 6, ENEMY_HAZARD_ORANGE, 35, 100, 2, 4);
       }
     } else {
       e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
@@ -834,7 +838,7 @@ function updateEnemyAI(
             maxTimer: 0.95,
             damage: diff.mediumDmg,
             hitCooldown: 0,
-            color: '#ff4d6d',
+            color: ENEMY_DANGER_RED,
             dead: false,
           });
         }
@@ -875,10 +879,10 @@ function updateEnemyAI(
           maxLife: 2.6,
           gravityFactor: 0.72,
           homing: 0,
-          color: '#ffbe76',
+          color: ENEMY_HAZARD_ORANGE,
           parryable: true,
         });
-        spawnParticles(level, sx, sy, 6, '#ffbe76', 35, 110, 2, 5);
+        spawnParticles(level, sx, sy, 6, ENEMY_HAZARD_ORANGE, 35, 110, 2, 5);
       }
     } else {
       e.fireTimer = Math.max(e.fireTimer, telegraphWindow);
@@ -937,7 +941,7 @@ function updateEnemyAI(
             maxLife: 2.5,
             gravityFactor: 0,
             homing: 0,
-            color: '#c77dff',
+            color: ENEMY_HAZARD_ORANGE,
             parryable: true,
           });
         }
@@ -977,7 +981,7 @@ function updateEnemyAI(
             maxLife: 2.5,
             gravityFactor: 0,
             homing: 0,
-            color: '#ff3ea5',
+            color: ENEMY_HAZARD_ORANGE,
             parryable: true,
           });
         }
@@ -1014,12 +1018,12 @@ function updateEnemyAI(
             maxLife: 2.6,
             gravityFactor: 0.65,
             homing: 0,
-            color: '#38ef7d',
+            color: ENEMY_HAZARD_ORANGE,
             parryable: true,
           });
         }
         sfx.enemySpread();
-        spawnParticles(level, sx, sy, 10, '#38ef7d', 45, 145, 3, 6);
+        spawnParticles(level, sx, sy, 10, ENEMY_HAZARD_ORANGE, 45, 145, 3, 6);
       }
     }
   } else if (e.kind === 'elite_frost_tower') {
@@ -1061,7 +1065,7 @@ function updateEnemyAI(
             maxTimer: 1.0,
             damage: diff.heavyDmg,
             hitCooldown: 0,
-            color: '#74f2ff',
+            color: ENEMY_DANGER_RED,
             dead: false,
           });
         }
@@ -1087,7 +1091,7 @@ function updateEnemyAI(
         if (e.fireTimer <= 0) {
           e.fireTimer = e.fireInterval;
           e.chargeProgress = 0;
-          spawnSurfaceWaves(level, e.planetId, e.angle, diff.heavyDmg, 1.45, '#74f2ff', false, 2.3);
+          spawnSurfaceWaves(level, e.planetId, e.angle, diff.heavyDmg, 1.45, ENEMY_DANGER_RED, false, 2.3);
           e.aiState = 'dash';
           e.aiTimer = 0.7;
           sfx.shoot('heavy');
@@ -1144,7 +1148,7 @@ function updateEnemyAI(
                 y1: e.y,
                 x2: twin.x,
                 y2: twin.y,
-                color: '#ff3ea5',
+                color: ENEMY_DANGER_RED,
                 width: 8,
                 kind: 'oracle',
               });
@@ -1172,12 +1176,12 @@ function updateEnemyAI(
                 y1: e.y,
                 x2: hitA.point.x,
                 y2: hitA.point.y,
-                color: '#ff3ea5',
+                color: ENEMY_DANGER_RED,
                 width: 8,
                 kind: 'oracle',
               });
               if (Math.random() < dt * 14) {
-                spawnParticles(level, hitA.point.x, hitA.point.y, 1, '#ff3ea5', 30, 100, 2, 4, 'diamond');
+                spawnParticles(level, hitA.point.x, hitA.point.y, 1, ENEMY_DANGER_RED, 30, 100, 2, 4, 'diamond');
               }
               if (
                 !player.eaten &&
@@ -1204,12 +1208,12 @@ function updateEnemyAI(
                   y1: twin.y,
                   x2: hitB.point.x,
                   y2: hitB.point.y,
-                  color: '#ff3ea5',
+                  color: ENEMY_DANGER_RED,
                   width: 8,
                   kind: 'oracle',
                 });
                 if (Math.random() < dt * 14) {
-                  spawnParticles(level, hitB.point.x, hitB.point.y, 1, '#ff3ea5', 30, 100, 2, 4, 'diamond');
+                  spawnParticles(level, hitB.point.x, hitB.point.y, 1, ENEMY_DANGER_RED, 30, 100, 2, 4, 'diamond');
                 }
                 if (
                   !player.eaten &&
@@ -1251,7 +1255,7 @@ function updateEnemyAI(
           maxLife: 2.8,
           gravityFactor: 0,
           homing: 0,
-          color: '#ff3ea5',
+          color: ENEMY_HAZARD_ORANGE,
           parryable: true,
         });
         sfx.enemySpread();
@@ -1333,7 +1337,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           maxLife: 3.6,
           gravityFactor: 0,
           homing: 0,
-          color: '#ff6b81',
+          color: ENEMY_DANGER_RED,
           parryable: true,
         });
       }
@@ -1363,7 +1367,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           maxLife: 3.2,
           gravityFactor: 0,
           homing: 0,
-          color: '#ff9f43',
+          color: ENEMY_HAZARD_ORANGE,
           parryable: true,
         });
       }
@@ -1372,14 +1376,14 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     } else {
       // Twin Telegraphed V-Beams
       for (const offset of [-0.36, 0.36]) {
-        spawnBossBeam(aimToPlayer + offset, 0, 620, 16, 1.0, '#ff4d6d');
+        spawnBossBeam(aimToPlayer + offset, 0, 620, 16, 1.0, ENEMY_DANGER_RED);
       }
       m.bossFireTimer = isP2 ? 2.2 : 2.85;
     }
   } else if (bossId === 'frost_whale') {
     if (pattern === 0) {
       // Expanding planet surface ice waves on nearby planets + central planet
-      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, diff.heavyDmg, 1.8, '#74f2ff', false, 2.4);
+      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, diff.heavyDmg, 1.8, ENEMY_DANGER_RED, false, 2.4);
       for (const p of level.planets) {
         if (p.id !== monsterPlanet.id && isPlanetSolid(p)) {
           if (isP2) p.frozenOverlayTimer = 4.5;
@@ -1389,7 +1393,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
             Math.atan2(player.y - p.y, player.x - p.x) + Math.PI,
             diff.heavyDmg,
             1.2,
-            '#74f2ff',
+            ENEMY_DANGER_RED,
             false,
             2.0
           );
@@ -1407,7 +1411,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           620,
           15,
           1.05,
-          '#74f2ff'
+          ENEMY_DANGER_RED
         );
       }
       m.bossFireTimer = isP2 ? 2.5 : 3.0;
@@ -1429,7 +1433,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           maxLife: 3.3,
           gravityFactor: 0,
           homing: 0.75,
-          color: '#74f2ff',
+          color: ENEMY_DANGER_RED,
           parryable: true,
           chill: true,
         });
@@ -1455,7 +1459,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           maxLife: 3.8,
           gravityFactor: 0,
           homing: 1.45,
-          color: '#ff6348',
+          color: ENEMY_HAZARD_ORANGE,
           parryable: true,
         });
       }
@@ -1481,18 +1485,18 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           maxLife: 3.0,
           gravityFactor: 0.45,
           homing: 0,
-          color: '#ffd166',
+          color: ENEMY_HAZARD_ORANGE,
           parryable: true,
         });
       }
-      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, diff.heavyDmg, 1.8, '#ff9f43', false, 2.7);
+      spawnSurfaceWaves(level, monsterPlanet.id, m.angle, diff.heavyDmg, 1.8, ENEMY_DANGER_RED, false, 2.7);
       sfx.shoot('heavy');
       m.bossFireTimer = isP2 ? 1.85 : 2.35;
     } else {
       // Heavy Forge Laser(s) — P2 fires twin sweeping beams!
       const offsets = isP2 ? [-0.4, 0.4] : [0];
       for (const offset of offsets) {
-        spawnBossBeam(aimToPlayer + offset, isP2 ? 0.55 : 0, 660, 22, 1.05, '#ff9f43');
+        spawnBossBeam(aimToPlayer + offset, isP2 ? 0.55 : 0, 660, 22, 1.05, ENEMY_DANGER_RED);
       }
       m.bossFireTimer = isP2 ? 2.3 : 2.8;
     }
@@ -1531,7 +1535,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           680,
           15,
           1.05,
-          '#ff3ea5'
+          ENEMY_DANGER_RED
         );
       }
       m.bossFireTimer = isP2 ? 2.15 : 2.75;
@@ -1552,7 +1556,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           maxLife: 3.6,
           gravityFactor: 0,
           homing: i % 3 === 0 ? 1.35 : 0,
-          color: i % 3 === 0 ? '#c77dff' : '#ff3ea5',
+          color: i % 3 === 0 ? ENEMY_HAZARD_ORANGE : ENEMY_DANGER_RED,
           parryable: true,
         });
       }
@@ -2051,7 +2055,79 @@ export function updateCombatAndWorld(
     if (popped) {
       sat.dead = true;
       level.orbitSatellites.splice(i, 1);
+      continue;
     }
+
+    // Periodic auto-zap bolt (~0.85s) at any enemy/boss target within 560px!
+    let zapCd = satFireCooldowns.get(sat);
+    if (zapCd === undefined) {
+      zapCd = 0.25 + (sat.id % 5) * 0.1;
+    } else {
+      zapCd -= dt;
+    }
+    if (zapCd <= 0) {
+      let bestX: number | null = null;
+      let bestY: number | null = null;
+      let bestD = 560;
+      for (const e of level.enemies) {
+        if (e.dead || e.aiState === 'phased') continue;
+        const d = Math.hypot(e.x - sat.x, e.y - sat.y);
+        if (d < bestD) {
+          bestD = d;
+          bestX = e.x;
+          bestY = e.y;
+        }
+      }
+      if (level.monster.isBoss && !level.monster.vulnerable) {
+        for (const c of level.monster.cores) {
+          if (c.dead) continue;
+          const d = Math.hypot(c.x - sat.x, c.y - sat.y);
+          if (d < bestD) {
+            bestD = d;
+            bestX = c.x;
+            bestY = c.y;
+          }
+        }
+        if (level.monster.bossHp > 0) {
+          const d = Math.hypot(level.monster.x - sat.x, level.monster.y - sat.y);
+          if (d < bestD) {
+            bestD = d;
+            bestX = level.monster.x;
+            bestY = level.monster.y;
+          }
+        }
+      }
+      if (bestX !== null && bestY !== null) {
+        const aim = normalize(bestX - sat.x, bestY - sat.y);
+        level.projectiles.push({
+          id: nextCombatId(),
+          fromPlayer: true,
+          kind: 'bolt',
+          x: sat.x + aim.x * 10,
+          y: sat.y + aim.y * 10,
+          vx: aim.x * 640,
+          vy: aim.y * 640,
+          radius: 4.5,
+          damage: Math.max(4, Math.round(sat.damage * 0.55)),
+          life: 1.25,
+          maxLife: 1.25,
+          gravityFactor: 0.08,
+          homing: 5.0 + run.mods.homingBonus * 2.0,
+          pierce: 0,
+          hitIds: new Set<number>(),
+          spin: 0,
+          color: '#48f5ff',
+          trail: [],
+          parryable: false,
+          dead: false,
+        });
+        spawnParticles(level, sat.x, sat.y, 4, '#48f5ff', 30, 95, 2, 4, 'diamond');
+        zapCd = 0.85;
+      } else {
+        zapCd = 0.15;
+      }
+    }
+    satFireCooldowns.set(sat, zapCd);
   }
 
   // ===== 9. UPDATE BLACK HOLES =====
@@ -2066,8 +2142,9 @@ export function updateCombatAndWorld(
     bh.timer -= bhDt;
     bh.x += bh.vx * bhDt;
     bh.y += bh.vy * bhDt;
-    bh.vx *= Math.pow(0.28, bhDt);
-    bh.vy *= Math.pow(0.28, bhDt);
+    const bhDrag = bh.fromPlayer ? Math.pow(0.52, bhDt) : Math.pow(0.28, bhDt);
+    bh.vx *= bhDrag;
+    bh.vy *= bhDrag;
 
     if (bh.fromPlayer) {
       // Pull enemies & absorb parryable enemy projectiles!
@@ -2077,8 +2154,8 @@ export function updateCombatAndWorld(
         if (d <= bh.pullRadius) {
           if (e.planetId === -1) {
             const pull = normalize(bh.x - e.x, bh.y - e.y);
-            e.vx += pull.x * 260 * dt;
-            e.vy += pull.y * 260 * dt;
+            e.vx += pull.x * 320 * dt;
+            e.vy += pull.y * 320 * dt;
           } else {
             const host = findPlanetById(level, e.planetId);
             if (host) {
@@ -2086,17 +2163,37 @@ export function updateCombatAndWorld(
               let diff = (targetA - e.angle) % (Math.PI * 2);
               if (diff > Math.PI) diff -= Math.PI * 2;
               if (diff < -Math.PI) diff += Math.PI * 2;
-              e.angle += clamp(diff, -2.5 * dt, 2.5 * dt);
+              e.angle += clamp(diff, -3.0 * dt, 3.0 * dt);
             }
           }
-          // Gentle crush tick
-          if (Math.random() < dt * 4.2) {
-            applyDamageToEnemy(level, player, run, e.id, Math.max(4, Math.round(bh.damage * 0.14)), {
+          // Stronger singularity crush tick (~damage * 0.42+/s)!
+          if (Math.random() < dt * 3.5) {
+            applyDamageToEnemy(level, player, run, e.id, Math.max(6, Math.round(bh.damage * 0.16)), {
               ignoreShield: true,
               sourceX: bh.x,
               sourceY: bh.y,
             });
           }
+        }
+      }
+      // Also crush Boss cores & Boss body inside singularity pull radius!
+      if (level.monster.isBoss && !level.monster.vulnerable) {
+        for (const c of level.monster.cores) {
+          if (c.dead) continue;
+          if (Math.hypot(c.x - bh.x, c.y - bh.y) <= bh.pullRadius && Math.random() < dt * 3.5) {
+            applyDamageToCore(level, player, run, c.id, Math.max(6, Math.round(bh.damage * 0.16)), {
+              ignoreShield: true,
+            });
+          }
+        }
+        if (
+          level.monster.bossHp > 0 &&
+          Math.hypot(level.monster.x - bh.x, level.monster.y - bh.y) <= bh.pullRadius + level.monster.radius * 0.5 &&
+          Math.random() < dt * 3.5
+        ) {
+          applyDamageToBossBody(level, player, run, Math.max(6, Math.round(bh.damage * 0.16)), {
+            ignoreShield: true,
+          });
         }
       }
       for (const p of level.projectiles) {
@@ -2105,11 +2202,11 @@ export function updateCombatAndWorld(
         if (d <= bh.pullRadius) {
           if (d <= bh.radius + p.radius + 6) {
             p.dead = true;
-            spawnParticles(level, p.x, p.y, 5, '#c77dff', 30, 100, 2, 4, 'diamond');
+            spawnParticles(level, p.x, p.y, 5, '#48f5ff', 30, 100, 2, 4, 'diamond');
           } else {
             const pull = normalize(bh.x - p.x, bh.y - p.y);
-            p.vx += pull.x * 580 * dt;
-            p.vy += pull.y * 580 * dt;
+            p.vx += pull.x * 640 * dt;
+            p.vy += pull.y * 640 * dt;
           }
         }
       }
@@ -2118,7 +2215,22 @@ export function updateCombatAndWorld(
         level.blackHoles.splice(i, 1);
       }
     } else {
-      // Enemy Void Black Hole (Boss 4): gently pulls airborne player & pops!
+      // Enemy Void Black Hole (Boss 4): danger-red warning sparks, pulls airborne player & pops!
+      if (Math.random() < bhDt * 12) {
+        const a = Math.random() * Math.PI * 2;
+        spawnParticles(
+          level,
+          bh.x + Math.cos(a) * bh.radius,
+          bh.y + Math.sin(a) * bh.radius,
+          1,
+          ENEMY_DANGER_RED,
+          25,
+          85,
+          2,
+          4,
+          'diamond'
+        );
+      }
       if (!player.eaten && !player.grounded) {
         const d = Math.hypot(player.x - bh.x, player.y - bh.y);
         if (d < bh.pullRadius && d > 18) {
@@ -2202,14 +2314,15 @@ export function updateCombatAndWorld(
         p.orbitingPlanetId = null;
       }
     } else {
-      // Planetary gravity bending
+      // Planetary gravity bending (decoupled from heavy player gravity so gravity weapons curve gracefully!)
       if (p.gravityFactor > 0) {
         const gPlanet = selectGravityPlanet(level, p.x, p.y, null);
         if (gPlanet) {
           const s = samplePlanetSurface(gPlanet, p.x, p.y);
           if (s.distance < gPlanet.gravityRadius * 0.95) {
-            p.vx -= s.normal.x * gPlanet.gravityStrength * p.gravityFactor * pDt;
-            p.vy -= s.normal.y * gPlanet.gravityStrength * p.gravityFactor * pDt;
+            const projGravity = gPlanet.kind === 'singularity' ? 1050 : 720;
+            p.vx -= s.normal.x * projGravity * p.gravityFactor * pDt;
+            p.vy -= s.normal.y * projGravity * p.gravityFactor * pDt;
           }
         }
       }
@@ -2218,9 +2331,42 @@ export function updateCombatAndWorld(
       if (p.homing > 0) {
         let tx: number | null = null;
         let ty: number | null = null;
-        if (p.fromPlayer && level.lockTarget) {
-          tx = level.lockTarget.x;
-          ty = level.lockTarget.y;
+        if (p.fromPlayer) {
+          if (level.lockTarget) {
+            tx = level.lockTarget.x;
+            ty = level.lockTarget.y;
+          } else {
+            // Fallback nearest live target within 580px so satellite bolts & gravity weapons always home!
+            let bestD = 580;
+            for (const e of level.enemies) {
+              if (e.dead || e.aiState === 'phased' || p.hitIds.has(e.id)) continue;
+              const d = Math.hypot(e.x - p.x, e.y - p.y);
+              if (d < bestD) {
+                bestD = d;
+                tx = e.x;
+                ty = e.y;
+              }
+            }
+            if (level.monster.isBoss && !level.monster.vulnerable) {
+              for (const c of level.monster.cores) {
+                if (c.dead || p.hitIds.has(c.id)) continue;
+                const d = Math.hypot(c.x - p.x, c.y - p.y);
+                if (d < bestD) {
+                  bestD = d;
+                  tx = c.x;
+                  ty = c.y;
+                }
+              }
+              if (level.monster.bossHp > 0 && !p.hitIds.has(-1)) {
+                const d = Math.hypot(level.monster.x - p.x, level.monster.y - p.y);
+                if (d < bestD) {
+                  bestD = d;
+                  tx = level.monster.x;
+                  ty = level.monster.y;
+                }
+              }
+            }
+          }
         } else if (!p.fromPlayer && (p.kind === 'missile' || p.kind === 'frost_shard') && !player.eaten) {
           tx = player.x;
           ty = player.y;
@@ -2247,14 +2393,29 @@ export function updateCombatAndWorld(
         if (!isPlanetSolid(pl)) continue;
         const s = samplePlanetSurface(pl, p.x, p.y);
         if (s.distance < p.radius * 0.7) {
-          if (p.kind === 'glaive' || p.kind === 'rivet' || p.kind === 'flame') {
+          if (p.kind === 'glaive' || p.kind === 'rivet' || p.kind === 'staff_orb' || p.kind === 'flame') {
             // Skim smoothly along planet surfaces!
             p.x = s.closest.x + s.normal.x * (p.radius + 2);
             p.y = s.closest.y + s.normal.y * (p.radius + 2);
+            const origSpd = Math.hypot(p.vx, p.vy);
             const vDotN = p.vx * s.normal.x + p.vy * s.normal.y;
             if (vDotN < 0) {
-              p.vx -= s.normal.x * vDotN * 1.25;
-              p.vy -= s.normal.y * vDotN * 1.25;
+              p.vx -= s.normal.x * vDotN * 1.1;
+              p.vy -= s.normal.y * vDotN * 1.1;
+            }
+            if (p.kind === 'glaive' || p.kind === 'rivet' || p.kind === 'staff_orb') {
+              // Preserve full tangential speed so gravity projectiles glide swiftly around planets!
+              const tanDot = p.vx * s.tangentCW.x + p.vy * s.tangentCW.y;
+              if (Math.abs(tanDot) < origSpd * 0.25 && origSpd > 1e-3) {
+                const tanSign = tanDot >= 0 ? 1 : -1;
+                p.vx += s.tangentCW.x * tanSign * origSpd * 0.6;
+                p.vy += s.tangentCW.y * tanSign * origSpd * 0.6;
+              }
+              const newSpd = Math.hypot(p.vx, p.vy);
+              if (newSpd > 1e-3 && origSpd > 1e-3) {
+                p.vx = (p.vx / newSpd) * origSpd;
+                p.vy = (p.vy / newSpd) * origSpd;
+              }
             }
           } else if (p.kind === 'katana_wave' || p.kind === 'meteor') {
             // Katana wave & Sky meteor pass over planets cleanly unless meteor hits target
