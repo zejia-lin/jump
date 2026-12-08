@@ -34,6 +34,10 @@ const PHASE_SOLID_DUR = 3.2;
 const PHASE_FADE_DUR = 0.9;
 const PHASE_GHOST_DUR = 2.1;
 
+// Tracks the exit portal each player just emerged from so they cannot oscillate back
+// until they have physically moved well away from that exit portal.
+const lastExitPortalByPlayer = new WeakMap<PlayerState, number>();
+
 export function spawnParticles(
   level: LevelState,
   x: number,
@@ -345,13 +349,10 @@ export function damagePlayer(
   onAegisPop?: () => void,
   onShieldBreak?: () => void
 ): boolean {
-  if (player.eaten || amount <= 0) return false;
-  player.invulnTimer = 0;
+  if (player.eaten || player.invulnTimer > 0 || amount <= 0) return false;
 
-  // Reset shield regeneration delay (Volt faster, Frost Mint -35%)
-  const baseDelay = run.characterId === 'volt' ? 2.2 : 3.5;
-  const mintMult = level.seasonings.includes('frost_mint') ? 0.65 : 1;
-  run.shieldRegenDelay = baseDelay * mintMult;
+  // Reset shield regeneration delay (Volt faster)
+  run.shieldRegenDelay = run.characterId === 'volt' ? 2.2 : 3.5;
   run.shieldRegenAccum = 0;
 
   let remaining = amount;
@@ -367,6 +368,7 @@ export function damagePlayer(
       onAegisPop?.();
     }
     if (remaining <= 0) {
+      player.invulnTimer = 0.25;
       sfx.shieldBlock();
       addScreenShake(level, 5, 0.14);
       spawnParticles(level, player.x, player.y, 14, '#a29bfe', 70, 220, 4, 7, 'diamond');
@@ -403,6 +405,7 @@ export function damagePlayer(
     }
 
     if (remaining <= 0) {
+      player.invulnTimer = 0.25;
       const away = normalize(player.x - sourceX, player.y - sourceY);
       player.grounded = false;
       player.planetId = null;
@@ -414,6 +417,7 @@ export function damagePlayer(
 
   // 3. Remaining damage deducts from HP
   run.hp = Math.max(0, run.hp - remaining);
+  player.invulnTimer = 0.25;
   sfx.hurt();
   addScreenShake(level, 9, 0.25);
   level.hitstopTimer = 0.05;
@@ -575,15 +579,13 @@ export function updatePlayerPhysics(
     }
   }
 
-  // Movement & jump stats with Seasoning / Passive / Status modifiers
-  const hasVoltPop = level.seasonings.includes('volt_pop');
+  // Movement & jump stats with Passive / Status modifiers
   const speedMult =
     run.mods.moveSpeedMult *
-    (hasVoltPop ? 1.1 : 1) *
     (player.pulseBoostTimer > 0 ? 1.15 : 1) *
     (player.chillTimer > 0 ? 0.75 : 1);
   // Chill never weakens or locks jump!
-  const jumpMult = run.mods.jumpMult * (hasVoltPop ? 1.12 : 1);
+  const jumpMult = run.mods.jumpMult;
 
   const maxSpeed = char.moveSpeed * speedMult;
   const jumpForce = char.jumpForce * jumpMult;
@@ -942,9 +944,24 @@ export function updatePlayerPhysics(
     }
   }
 
+  // Clear exit-portal re-entry lock only after player moves well clear of that portal
+  const blockedExitId = lastExitPortalByPlayer.get(player);
+  if (blockedExitId !== undefined) {
+    const blockedPortal = level.portals.find((p) => p.id === blockedExitId);
+    if (
+      !blockedPortal ||
+      Math.hypot(player.x - blockedPortal.x, player.y - blockedPortal.y) >=
+        blockedPortal.radius + player.radius + 22
+    ) {
+      lastExitPortalByPlayer.delete(player);
+    }
+  }
+
   // Wormhole portal teleportation
   if (!player.eaten && player.portalCooldown <= 0) {
+    const lockedPortalId = lastExitPortalByPlayer.get(player);
     for (const portal of level.portals) {
+      if (portal.id === lockedPortalId) continue;
       if (Math.hypot(player.x - portal.x, player.y - portal.y) < portal.radius + player.radius) {
         const other = level.portals.find(
           (p) => p.pairId === portal.pairId && p.id !== portal.id
@@ -952,8 +969,10 @@ export function updatePlayerPhysics(
         if (other) {
           const otherHost = findPlanetById(level, other.planetId);
           const otherPt = otherHost
-            ? pointOnPlanetAtAngle(otherHost, other.angle, other.altitude)
-            : { x: other.x, y: other.y, nx: 0, ny: -1 };
+            ? pointOnPlanetAtAngle(otherHost, other.angle + 0.42, other.altitude + 14)
+            : { x: other.x + 36, y: other.y - 14, nx: 0, ny: -1 };
+          const tanCwX = -otherPt.ny;
+          const tanCwY = otherPt.nx;
 
           spawnParticles(level, portal.x, portal.y, 16, portal.color, 65, 220, 3, 7, 'diamond');
 
@@ -961,9 +980,10 @@ export function updatePlayerPhysics(
           player.y = otherPt.y;
           player.nx = otherPt.nx;
           player.ny = otherPt.ny;
-          player.vx = otherPt.nx * 240;
-          player.vy = otherPt.ny * 240;
-          player.portalCooldown = 0.7;
+          player.vx = otherPt.nx * 190 + tanCwX * 120;
+          player.vy = otherPt.ny * 190 + tanCwY * 120;
+          player.portalCooldown = 1.6;
+          lastExitPortalByPlayer.set(player, other.id);
           player.grounded = false;
           player.planetId = null;
           player.gravityPlanetId = otherHost ? otherHost.id : null;

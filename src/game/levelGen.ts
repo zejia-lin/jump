@@ -1,4 +1,4 @@
-import { getBiomeId, getSectorDifficulty, SEASONING_LIST } from './data/biomes';
+import { getBiomeId, getSectorDifficulty } from './data/biomes';
 import { rollWeaponInstance } from './data/weapons';
 import {
   angleDiff,
@@ -22,7 +22,6 @@ import type {
   Planet,
   PlanetKind,
   RunState,
-  SeasoningKind,
   SpikeHazard,
   WeaponInstance,
   WormholePortal,
@@ -69,8 +68,6 @@ export function generateLevel(
   const droppedWeapons: DroppedWeapon[] = [];
   const safeZones = new Map<number, SafeZones>();
 
-  const hpCutMult = run.nextStageEnemyHpCut ? 0.75 : 1;
-
   const markSafe = (planetId: number, angle: number): void => {
     let z = safeZones.get(planetId);
     if (!z) {
@@ -89,13 +86,9 @@ export function generateLevel(
     return true;
   };
 
-  const pickSeasoning = (): SeasoningKind =>
-    SEASONING_LIST[Math.floor(rng() * SEASONING_LIST.length)];
-
   const rollStageWeapon = (bonusRarity = 0): WeaponInstance => {
     const ownedIds = run.weapons.map((w) => w.weaponId);
-    const totalRarityBoost = run.nextStageBonusRarity + bonusRarity;
-    return rollWeaponInstance(run.nextWeaponUid++, clampedSector, totalRarityBoost, ownedIds, rng);
+    return rollWeaponInstance(run.nextWeaponUid++, clampedSector, bonusRarity, ownedIds, rng);
   };
 
   const spawnDroppedWeapon = (p: Planet, ang: number, bonusRarity = 0): void => {
@@ -129,10 +122,12 @@ export function generateLevel(
     x: number,
     y: number,
     outerR: number,
-    minClearance = 66
+    minClearance = 96,
+    ignorePlanetId: number | null = null
   ): boolean => {
     for (const p of planets) {
       if (p.orbitParentId !== null) continue; // accounted for via parent's sweptRadiusForPlanet
+      if (ignorePlanetId !== null && p.id === ignorePlanetId) continue;
       const d = Math.hypot(x - p.baseX, y - p.baseY);
       const minD = outerR + sweptRadiusForPlanet(p) + minClearance;
       if (d < minD) return true;
@@ -144,7 +139,7 @@ export function generateLevel(
     host: Planet,
     orbitRadius: number,
     moonRadius: number,
-    minClearance = 24
+    minClearance = 36
   ): boolean => {
     if (orbitRadius < planetOuterRadius(host) + moonRadius + 24) return false;
     const moonSweptR = orbitRadius + moonRadius;
@@ -485,8 +480,7 @@ export function generateLevel(
     return moon;
   };
 
-  const scaleHp = (base: number, isCrystal = false): number =>
-    Math.max(1, Math.round(base * (isCrystal ? 1 : hpCutMult)));
+  const scaleHp = (base: number): number => Math.max(1, Math.round(base));
 
   const isHoverEnemyKind = (kind: EnemyKind): boolean =>
     kind === 'sniper_bee' ||
@@ -710,7 +704,7 @@ export function generateLevel(
     }
 
     const pt = pointOnPlanetAtAngle(p, ang, altitude);
-    const hp = scaleHp(baseHp, kind === 'crystal');
+    const hp = scaleHp(baseHp);
 
     return {
       id: nextId++,
@@ -934,29 +928,9 @@ export function generateLevel(
       }
     }
 
-    // Add 1 seasoning and 2 MP orbs (value 8) across outer ring planets (0 ambient diamonds on Boss!)
+    // Add 2 MP orbs (value 8) across outer ring planets (0 ambient diamonds on Boss!)
     for (let i = 1; i < ringPlanets.length; i++) {
       const p = ringPlanets[i];
-      if (i === 1) {
-        const ptS = pointOnPlanetAtAngle(p, 0.7, 24);
-        pickups.push({
-          id: nextId++,
-          kind: 'seasoning',
-          seasoningKind: pickSeasoning(),
-          x: ptS.x,
-          y: ptS.y,
-          planetId: p.id,
-          angle: 0.7,
-          altitude: 24,
-          vx: 0,
-          vy: 0,
-          freeFlying: false,
-          collected: false,
-          bobPhase: rng() * Math.PI * 2,
-          value: 1,
-        });
-      }
-
       if (i === 1 || i === 3) {
         const ptB = pointOnPlanetAtAngle(p, -2.1, 24);
         pickups.push({
@@ -1023,7 +997,6 @@ export function generateLevel(
       bossTideSign: 1,
       vulnerable: false,
       fed: false,
-      feedReaction: 'none',
     };
   } else {
     // ===== LARGE BIOME-AUTHENTIC STAR-CLUSTER WITH WIDE-ORBIT HUBS =====
@@ -1031,8 +1004,8 @@ export function generateLevel(
       nodeKind === 'treasure'
         ? 6
         : nodeKind === 'elite'
-          ? 10 + Math.min(2, clampedSector)
-          : 9 + Math.min(2, clampedSector);
+          ? 9 + Math.min(2, clampedSector)
+          : 8 + Math.min(2, clampedSector);
 
     const startPlanet = makePlanet(0, 0, 'start', true, 1);
     startPlanet.radius = 56;
@@ -1041,7 +1014,7 @@ export function generateLevel(
 
     const mainChain: Planet[] = [startPlanet];
     const wideHubIndices = new Set<number>(
-      nodeKind === 'treasure' ? [3] : mainCount >= 12 ? [3, 8] : [3, 7]
+      nodeKind === 'treasure' ? [3] : mainCount >= 10 ? [3, 7] : [3, 6]
     );
     const orbitingMoons: Planet[] = [];
 
@@ -1116,23 +1089,22 @@ export function generateLevel(
 
       let placed: Planet | null = null;
       for (let attempt = 0; attempt < 36; attempt++) {
-        const turn = (rng() - 0.5) * 1.05;
+        const turn = (rng() - 0.5) * 1.25;
         const candAngle = Math.max(
-          baseHeading - 1.12,
-          Math.min(baseHeading + 1.12, heading + turn)
+          baseHeading - 1.05,
+          Math.min(baseHeading + 1.05, heading + turn)
         );
         const candidate = makePlanet(0, 0, kind, isLast || isWideHub, isLast ? 1.1 : 1);
         if (isWideHub) candidate.radius = hubR;
 
         const candOuterR = isWideHub ? hubSweptR : planetOuterRadius(candidate);
         const surfaceGap =
-          isWideHub || prevIsWideHub ? 56 + rng() * 18 : 68 + rng() * 34;
-        const minClear = isWideHub || prevIsWideHub ? 48 : 54;
+          isWideHub || prevIsWideHub ? 68 + rng() * 18 : 76 + rng() * 28;
         const dist = prevSweptR + candOuterR + surfaceGap;
         const cx = prev.baseX + Math.cos(candAngle) * dist;
         const cy = prev.baseY + Math.sin(candAngle) * dist;
 
-        if (!overlapsExisting(cx, cy, candOuterR, minClear)) {
+        if (!overlapsExisting(cx, cy, candOuterR, 96, prev.id)) {
           candidate.x = cx;
           candidate.y = cy;
           candidate.baseX = cx;
@@ -1140,7 +1112,7 @@ export function generateLevel(
           candidate.prevX = cx;
           candidate.prevY = cy;
           placed = candidate;
-          heading = candAngle * 0.65 + baseHeading * 0.35;
+          heading = candAngle * 0.55 + baseHeading * 0.45;
           break;
         }
       }
@@ -1150,7 +1122,7 @@ export function generateLevel(
         const candidate = makePlanet(0, 0, kind, true, isLast ? 1.1 : 1);
         if (isWideHub) candidate.radius = hubR;
         const candOuterR = isWideHub ? hubSweptR : planetOuterRadius(candidate);
-        const surfaceGap = isWideHub || prevIsWideHub ? 62 : 84;
+        const surfaceGap = isWideHub || prevIsWideHub ? 78 : 92;
         const dist = prevSweptR + candOuterR + surfaceGap;
         let chosenAngle = baseHeading;
         for (let step = 0; step < 36; step++) {
@@ -1158,7 +1130,7 @@ export function generateLevel(
           const a = baseHeading + offset;
           const cx = prev.baseX + Math.cos(a) * dist;
           const cy = prev.baseY + Math.sin(a) * dist;
-          if (!overlapsExisting(cx, cy, candOuterR, 48)) {
+          if (!overlapsExisting(cx, cy, candOuterR, 82, prev.id)) {
             chosenAngle = a;
             break;
           }
@@ -1177,7 +1149,7 @@ export function generateLevel(
       mainChain.push(placed);
 
       // Immediately attach 2 opposite grand wide-orbit moons to Wide-Orbit Hub so all later planets respect its swept orbit!
-      if (isWideHub && canPlaceOrbitingMoon(placed, orbitR, moonR, 40)) {
+      if (isWideHub && canPlaceOrbitingMoon(placed, orbitR, moonR, 36)) {
         const speed = (rng() < 0.5 ? 1 : -1) * (0.42 + rng() * 0.14);
         const startAngle = rng() * Math.PI * 2;
         const moonA = makeOrbitingMoon(placed, orbitR, moonR, speed, startAngle, 'orbiting');
@@ -1199,13 +1171,11 @@ export function generateLevel(
       markSafe(placed.id, dirToPrev - placed.rotation);
     }
 
-    // Add 3-5 Risk/Reward Branch Planets spread across non-hub middle planets
+    // Add 2-3 Risk/Reward Branch Planets spread across non-hub middle planets
     const targetBranches =
       nodeKind === 'treasure'
-        ? 3
-        : nodeKind === 'elite'
-          ? 4 + (rng() < 0.5 ? 1 : 0)
-          : 3 + (rng() < 0.5 ? 1 : 0);
+        ? 2
+        : 2 + (rng() < 0.5 ? 1 : 0);
 
     const eligibleBranchHosts = mainChain
       .slice(1, mainChain.length - 1)
@@ -1267,10 +1237,10 @@ export function generateLevel(
           }
           const bp = makePlanet(0, 0, bKind, false, 0.88);
           bp.isBranch = true;
-          const dist = planetOuterRadius(host) + planetOuterRadius(bp) + (68 + rng() * 32);
+          const dist = planetOuterRadius(host) + planetOuterRadius(bp) + (76 + rng() * 28);
           const bx = host.baseX + Math.cos(sideAngle) * dist;
           const by = host.baseY + Math.sin(sideAngle) * dist;
-          if (!overlapsExisting(bx, by, planetOuterRadius(bp), 52)) {
+          if (!overlapsExisting(bx, by, planetOuterRadius(bp), 92, host.id)) {
             bp.x = bx;
             bp.y = by;
             bp.baseX = bx;
@@ -1323,7 +1293,6 @@ export function generateLevel(
       bossTideSign: 1,
       vulnerable: true,
       fed: false,
-      feedReaction: 'none',
     };
 
     // ===== PAIRED WORMHOLE PORTALS (1-2 linked pairs) =====
@@ -1562,14 +1531,7 @@ export function generateLevel(
       return null;
     };
 
-    // ===== POPULATE PICKUPS, SEASONINGS, SPARSE SPIKES & HIGH-DENSITY BIOME ENEMIES =====
-    let seasoningCursor = Math.floor(rng() * SEASONING_LIST.length);
-    const nextDistinctSeasoning = (): SeasoningKind => {
-      const s = SEASONING_LIST[seasoningCursor % SEASONING_LIST.length];
-      seasoningCursor += 1;
-      return s;
-    };
-
+    // ===== POPULATE PICKUPS, SPARSE SPIKES & HIGH-DENSITY BIOME ENEMIES =====
     for (let i = 1; i < planets.length; i++) {
       const p = planets[i];
       if (p.kind === 'start') continue;
@@ -1598,28 +1560,6 @@ export function generateLevel(
           planetId: p.id,
           angle: ang,
           altitude: 24,
-          vx: 0,
-          vy: 0,
-          freeFlying: false,
-          collected: false,
-          bobPhase: rng() * Math.PI * 2,
-          value: 1,
-        });
-      }
-
-      // 4 distinct Seasonings on branch planets, orbiting moons & select main planets
-      if (p.isBranch || isMoon || (!isEnd && rng() < 0.34)) {
-        const fang = rng() * Math.PI * 2;
-        const pt = pointOnPlanetAtAngle(p, fang, 27);
-        pickups.push({
-          id: nextId++,
-          kind: 'seasoning',
-          seasoningKind: nextDistinctSeasoning(),
-          x: pt.x,
-          y: pt.y,
-          planetId: p.id,
-          angle: fang,
-          altitude: 27,
           vx: 0,
           vy: 0,
           freeFlying: false,
@@ -1875,7 +1815,6 @@ export function generateLevel(
     boundsMaxY: maxY,
     chronoTimer: 0,
     timeElapsed: 0,
-    seasonings: [...run.carriedSeasonings],
     diamondsCollected: 0,
     killsInStage: 0,
     stageCompleteTimer: 0,
