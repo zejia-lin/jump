@@ -1,12 +1,14 @@
 import { sfx } from '../audio';
 import { getSectorDifficulty } from '../data/biomes';
 import {
+  ALL_STAR_CORE_MOD_IDS,
   getEffectiveMpCost,
   getWeaponCritChance,
   getWeaponDamage,
   getWeaponDef,
   RARITY_META,
   rollWeaponInstance,
+  STAR_CORE_MODS,
 } from '../data/weapons';
 import {
   angleDiff,
@@ -98,10 +100,12 @@ export function rollDamage(
   run: RunState,
   bonusCritChance = 0,
   forceCrit = false,
-  inst?: WeaponInstance
+  inst?: WeaponInstance,
+  player?: PlayerState
 ): { amount: number; crit: boolean } {
   const weaponCrit = getWeaponCritChance(inst ?? getActiveWeapon(run), run);
-  const crit = forceCrit || Math.random() < clamp(weaponCrit + bonusCritChance, 0, 0.95);
+  const airCritBonus = run.mods.airOverdrive && player && !player.grounded ? 0.2 : 0;
+  const crit = forceCrit || Math.random() < clamp(weaponCrit + bonusCritChance + airCritBonus, 0, 0.95);
   const amount = Math.round(base * run.mods.damageMult * (crit ? 1.75 : 1));
   return { amount: Math.max(1, amount), crit };
 }
@@ -238,13 +242,87 @@ export function spawnSurfaceWaves(
   }
 }
 
-export function checkBossVulnerable(level: LevelState): void {
+function pickRandomUnownedMod(run: RunState, targetWeapon: WeaponInstance): StarCoreModId | null {
+  const allOwned = new Set<StarCoreModId>();
+  for (const w of run.weapons) {
+    for (const m of w.mods) allOwned.add(m);
+  }
+  let pool = ALL_STAR_CORE_MOD_IDS.filter((id) => !allOwned.has(id));
+  if (pool.length === 0) {
+    pool = ALL_STAR_CORE_MOD_IDS.filter((id) => !targetWeapon.mods.includes(id));
+  }
+  if (pool.length === 0) return null;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function awardRareStarCoreMod(
+  level: LevelState,
+  run: RunState,
+  fxX: number,
+  fxY: number,
+  source: 'elite' | 'boss'
+): void {
+  const active = run.weapons.length > 0 ? getActiveWeapon(run) : null;
+  let targetWeapon: WeaponInstance | null = null;
+  if (source === 'elite') {
+    if (active && active.mods.length < 2) {
+      targetWeapon = active;
+    }
+  } else {
+    if (active && active.mods.length < 2) {
+      targetWeapon = active;
+    } else {
+      targetWeapon = run.weapons.find((w) => w.mods.length < 2) ?? null;
+    }
+  }
+
+  if (targetWeapon) {
+    const modId = pickRandomUnownedMod(run, targetWeapon);
+    if (modId) {
+      targetWeapon.mods.push(modId);
+      const modDef = STAR_CORE_MODS[modId];
+      sfx.weaponPickup();
+      if (source === 'boss') {
+        spawnParticles(level, fxX, fxY, 24, '#ffd166', 70, 260, 4, 8, 'diamond');
+        spawnParticles(level, fxX, fxY, 14, modDef.color, 50, 200, 3, 7, 'diamond');
+        addFloatingText(level, fxX, fxY - 82, `Boss 掉落星核: ${modDef.name}!`, '#ffd166', 1.45);
+      } else {
+        spawnParticles(level, fxX, fxY, 18, modDef.color, 55, 210, 3, 7, 'diamond');
+        addFloatingText(level, fxX, fxY - 62, `稀有星核: ${modDef.name}!`, modDef.color, 1.3);
+      }
+      return;
+    }
+  }
+
+  // Fallback when weapon mod slots are already full: award bonus diamonds!
+  const bonusCoins = source === 'boss' ? 4 : 3;
+  run.diamonds += bonusCoins;
+  level.diamondsCollected += bonusCoins;
+  sfx.weaponPickup();
+  spawnParticles(level, fxX, fxY, 16, '#ffd166', 55, 200, 3, 7, 'diamond');
+  addFloatingText(
+    level,
+    fxX,
+    fxY - (source === 'boss' ? 82 : 62),
+    source === 'boss' ? `Boss 稀有星核! +${bonusCoins}💎` : `稀有星核! +${bonusCoins}💎`,
+    '#ffd166',
+    1.3
+  );
+}
+
+export function checkBossVulnerable(
+  level: LevelState,
+  _player?: PlayerState,
+  run?: RunState
+): void {
   const m = level.monster;
   if (!m.isBoss || m.vulnerable || m.fed) return;
   if (m.bossHp <= 0 && m.cores.every((c) => c.dead)) {
     m.bossHp = 0;
     m.vulnerable = true;
     m.bossTelegraph = 0;
+    m.bossTideSign = 0;
+    m.bossSubAngle = 0;
     addScreenShake(level, 13, 0.38);
     sfx.enemyDie();
     spawnParticles(level, m.x, m.y, 28, '#ffd166', 80, 290, 4, 9, 'diamond');
@@ -262,6 +340,10 @@ export function checkBossVulnerable(level: LevelState): void {
     for (const bh of level.blackHoles) {
       if (!bh.fromPlayer) bh.dead = true;
     }
+    // 65% chance on Boss defeat to award & socket 1 random Star Core Mod!
+    if (run && Math.random() < 0.65) {
+      awardRareStarCoreMod(level, run, m.x, m.y, 'boss');
+    }
   }
 }
 
@@ -271,10 +353,11 @@ export function registerKill(
   run: RunState,
   x: number,
   y: number,
-  rewardDiamonds: number,
+  _rewardDiamonds: number,
   tier: EnemyTier = 'normal',
   kind?: EnemyKind,
-  isBossCore = false
+  isBossCore = false,
+  planetId?: number
 ): void {
   level.killsInStage += 1;
   run.totalKills += 1;
@@ -283,10 +366,10 @@ export function registerKill(
   if (isBossCore) {
     totalDiamonds = 1;
   } else if (tier === 'elite') {
-    totalDiamonds = clamp(rewardDiamonds, 3, 4);
-  } else if (kind === 'crystal') {
     totalDiamonds = 2;
-  } else if (Math.random() < 0.28) {
+  } else if (kind === 'crystal') {
+    totalDiamonds = 1;
+  } else if (Math.random() < 0.12) {
     totalDiamonds = 1;
   }
 
@@ -311,21 +394,25 @@ export function registerKill(
     });
   }
 
-  // Tighter MP orb economy: normal 38% x1 (8 MP); elite x2 (10 MP); boss core x1 (10 MP)
+  // Generous combat MP orb economy + anti-panic low-MP safety net (< 35% MP)
+  const lowMpSafetyNet = run.mp / Math.max(1, run.maxMp) < 0.35;
   let mpDropCount = 0;
-  let mpOrbValue = 8;
+  let mpOrbValue = 10;
   if (isBossCore) {
-    mpDropCount = 1;
-    mpOrbValue = 10;
+    mpDropCount = 2;
+    mpOrbValue = 12;
   } else if (tier === 'elite') {
+    mpDropCount = lowMpSafetyNet ? 4 : 3;
+    mpOrbValue = 12;
+  } else if (kind === 'crystal') {
     mpDropCount = 2;
     mpOrbValue = 10;
-  } else if (kind === 'crystal') {
-    mpDropCount = 1;
-    mpOrbValue = 8;
-  } else if (Math.random() < 0.38) {
-    mpDropCount = 1;
-    mpOrbValue = 8;
+  } else {
+    const normalMpChance = lowMpSafetyNet ? 0.76 : 0.46;
+    if (Math.random() < normalMpChance) {
+      mpDropCount = 1;
+      mpOrbValue = 10;
+    }
   }
   for (let i = 0; i < mpDropCount; i++) {
     const a = Math.random() * Math.PI * 2;
@@ -371,10 +458,10 @@ export function registerKill(
     }
   }
 
-  // Elite special loot: rare weapon drop (26%)
+  // Elite special loot: rare weapon drop (10%) & Elite POI clear bonus
   if (tier === 'elite') {
     const nearest = selectGravityPlanet(level, x, y, null);
-    if (nearest && Math.random() < 0.26) {
+    if (nearest && Math.random() < 0.1) {
       const localAngle = Math.atan2(y - nearest.y, x - nearest.x) - nearest.rotation;
       const pt = pointOnPlanetAtAngle(nearest, localAngle, 18);
       const exclude = run.weapons.map((w) => w.weaponId);
@@ -397,6 +484,67 @@ export function registerKill(
         bobPhase: 0,
       });
       addFloatingText(level, pt.x, pt.y - 30, '精英掉落武器!', RARITY_META[weapon.rarity].color, 1.15);
+    }
+
+    // Check unused elite POI on the same planet; clear it if no other alive elites remain there
+    if (planetId !== undefined && planetId >= 0) {
+      const elitePoi = level.pois.find(
+        (poi) => poi.kind === 'elite' && !poi.used && poi.planetId === planetId
+      );
+      if (elitePoi) {
+        const hasOtherAliveElite = level.enemies.some(
+          (other) => !other.dead && other.tier === 'elite' && other.planetId === planetId
+        );
+        if (!hasOtherAliveElite) {
+          elitePoi.used = true;
+          for (let i = 0; i < 2; i++) {
+            const a = Math.random() * Math.PI * 2;
+            const spd = 75 + Math.random() * 85;
+            level.pickups.push({
+              id: nextCombatId(),
+              kind: 'diamond',
+              x,
+              y,
+              planetId: -1,
+              angle: 0,
+              altitude: 0,
+              vx: Math.cos(a) * spd,
+              vy: Math.sin(a) * spd,
+              freeFlying: true,
+              collected: false,
+              bobPhase: Math.random() * Math.PI * 2,
+              value: 1,
+            });
+          }
+          if (run.hp < run.maxHp) {
+            const a = Math.random() * Math.PI * 2;
+            const spd = 55 + Math.random() * 65;
+            level.pickups.push({
+              id: nextCombatId(),
+              kind: 'heart',
+              x,
+              y,
+              planetId: -1,
+              angle: 0,
+              altitude: 0,
+              vx: Math.cos(a) * spd,
+              vy: Math.sin(a) * spd,
+              freeFlying: true,
+              collected: false,
+              bobPhase: Math.random() * Math.PI * 2,
+              value: 1,
+            });
+          }
+          sfx.orbitFlow();
+          spawnParticles(level, elitePoi.x, elitePoi.y, 20, '#ffd166', 65, 220, 3, 7, 'diamond');
+          addFloatingText(level, x, y - 42, '精英据点肃清!', '#ffd166', 1.25);
+
+          // 40% chance to award & socket 1 random unowned Star Core Mod onto active weapon!
+          if (Math.random() < 0.4) {
+            awardRareStarCoreMod(level, run, x, y, 'elite');
+          }
+        }
+      }
     }
   }
 
@@ -488,7 +636,14 @@ export function applyDamageToEnemy(
     effectiveBase *= 1.35;
   }
 
-  const { amount, crit } = rollDamage(effectiveBase, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false, activeInst);
+  const { amount, crit } = rollDamage(
+    effectiveBase,
+    run,
+    opts.bonusCrit ?? 0,
+    opts.forceCrit ?? false,
+    activeInst,
+    player
+  );
 
   let remaining = amount;
   if (e.shieldHp > 0 && !opts.ignoreShield) {
@@ -660,7 +815,7 @@ export function applyDamageToEnemy(
       }
     }
 
-    registerKill(level, player, run, e.x, e.y, e.rewardDiamonds, e.tier, e.kind);
+    registerKill(level, player, run, e.x, e.y, e.rewardDiamonds, e.tier, e.kind, false, e.planetId);
   }
 
   return true;
@@ -678,7 +833,14 @@ export function applyDamageToCore(
   if (!core) return;
 
   const activeInst = getActiveWeapon(run);
-  const { amount, crit } = rollDamage(baseDmg, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false, activeInst);
+  const { amount, crit } = rollDamage(
+    baseDmg,
+    run,
+    opts.bonusCrit ?? 0,
+    opts.forceCrit ?? false,
+    activeInst,
+    player
+  );
   core.hp -= amount;
   core.hitFlash = 0.15;
   // Spillover damage also chips Boss HP!
@@ -717,43 +879,57 @@ export function applyDamageToCore(
       checkBossPhaseTransition(level);
     }
 
-    checkBossVulnerable(level);
+    checkBossVulnerable(level, player, run);
   }
 }
 
 function checkBossPhaseTransition(level: LevelState): void {
   const m = level.monster;
   if (!m.isBoss || m.bossPhase !== 1) return;
-  if (m.bossHp <= m.bossMaxHp * 0.5) {
+  if (m.bossHp <= m.bossMaxHp * 0.55) {
     m.bossPhase = 2;
-    m.bossFireTimer = Math.min(m.bossFireTimer, 0.9);
-    addScreenShake(level, 11, 0.35);
+    m.bossFireTimer = Math.min(m.bossFireTimer, 0.85);
+    addScreenShake(level, 12, 0.36);
     sfx.skill('supernova');
-    spawnParticles(level, m.x, m.y, 28, '#ff4d6d', 90, 280, 4, 9, 'diamond');
-    addFloatingText(level, m.x, m.y - 52, '狂暴阶段 II!', '#ff4d6d', 1.4);
+    spawnParticles(level, m.x, m.y, 30, '#ff4d6d', 90, 290, 4, 9, 'diamond');
 
-    // Forge Tyrant P2 reverses rotating planet spin speeds!
-    if (m.bossId === 'forge_tyrant') {
-      for (const p of level.planets) {
-        if (p.spinSpeed !== 0) {
-          p.spinSpeed = -p.spinSpeed * 1.45;
-        }
-      }
-    }
-    // Frost Whale P2 chills outer planets!
-    if (m.bossId === 'frost_whale') {
+    if (m.bossId === 'glutton_prime') {
+      m.bossTideSign = 1;
+      addFloatingText(level, m.x, m.y - 52, '暴食潮汐 · 阶段 II!', '#c77dff', 1.4);
+    } else if (m.bossId === 'frost_whale') {
       for (const p of level.planets) {
         if (p.id !== m.planetId) {
           p.frozenOverlayTimer = 6.0;
         }
       }
+      addFloatingText(level, m.x, m.y - 52, '极寒暴走 · 阶段 II!', '#74f2ff', 1.4);
+    } else if (m.bossId === 'forge_tyrant') {
+      for (const p of level.planets) {
+        if (p.spinSpeed !== 0) {
+          p.spinSpeed = -p.spinSpeed * 1.45;
+        }
+      }
+      addFloatingText(level, m.x, m.y - 52, '熔核过载 · 阶段 II!', '#ff9f43', 1.4);
+    } else if (m.bossId === 'twin_seraphs') {
+      spawnParticles(level, m.x, m.y, 18, '#ff9f43', 70, 240, 3, 7, 'diamond');
+      spawnParticles(level, m.x, m.y, 18, '#c77dff', 70, 240, 3, 7, 'diamond');
+      addFloatingText(level, m.x, m.y - 52, '双星共鸣 · 阶段 II!', '#ffd166', 1.4);
+    } else if (m.bossId === 'prism_weaver') {
+      spawnParticles(level, m.x, m.y, 24, '#c77dff', 80, 270, 3, 8, 'diamond');
+      addFloatingText(level, m.x, m.y - 52, '棱镜超维 · 阶段 II!', '#c77dff', 1.4);
+    } else if (m.bossId === 'void_god') {
+      m.bossTideSign = 1;
+      m.bossSubAngle = 0;
+      addFloatingText(level, m.x, m.y - 52, '引力潮汐 · 阶段 II!', '#ff4d6d', 1.4);
+    } else {
+      addFloatingText(level, m.x, m.y - 52, '狂暴阶段 II!', '#ff4d6d', 1.4);
     }
   }
 }
 
 export function applyDamageToBossBody(
   level: LevelState,
-  _player: PlayerState,
+  player: PlayerState,
   run: RunState,
   baseDmg: number,
   opts: DamageOpts = {}
@@ -765,7 +941,14 @@ export function applyDamageToBossBody(
   const aliveCores = m.cores.some((c) => !c.dead);
   const mult = aliveCores ? 0.78 : 1.0;
   const activeInst = getActiveWeapon(run);
-  const { amount, crit } = rollDamage(baseDmg * mult, run, opts.bonusCrit ?? 0, opts.forceCrit ?? false, activeInst);
+  const { amount, crit } = rollDamage(
+    baseDmg * mult,
+    run,
+    opts.bonusCrit ?? 0,
+    opts.forceCrit ?? false,
+    activeInst,
+    player
+  );
 
   m.bossHp = Math.max(0, m.bossHp - amount);
   sfx.hit(crit);
@@ -784,7 +967,7 @@ export function applyDamageToBossBody(
   }
 
   checkBossPhaseTransition(level);
-  checkBossVulnerable(level);
+  checkBossVulnerable(level, player, run);
 }
 
 export function applyDamageToTarget(
@@ -828,6 +1011,77 @@ export function grantParryManaIfEquipped(
   spawnParticles(level, player.x, player.y, 6, '#54a0ff', 35, 110, 2, 4, 'diamond');
 }
 
+function findNearestReflectTarget(
+  level: LevelState,
+  x: number,
+  y: number
+): { x: number; y: number } | null {
+  let bestX: number | null = null;
+  let bestY: number | null = null;
+  let bestD = 720;
+  for (const e of level.enemies) {
+    if (e.dead || e.aiState === 'phased') continue;
+    const d = Math.hypot(e.x - x, e.y - y);
+    if (d < bestD) {
+      bestD = d;
+      bestX = e.x;
+      bestY = e.y;
+    }
+  }
+  if (level.monster.isBoss && !level.monster.vulnerable) {
+    for (const c of level.monster.cores) {
+      if (c.dead) continue;
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d < bestD) {
+        bestD = d;
+        bestX = c.x;
+        bestY = c.y;
+      }
+    }
+    if (level.monster.bossHp > 0) {
+      const d = Math.hypot(level.monster.x - x, level.monster.y - y);
+      if (d < bestD) {
+        bestD = d;
+        bestX = level.monster.x;
+        bestY = level.monster.y;
+      }
+    }
+  }
+  return bestX !== null && bestY !== null ? { x: bestX, y: bestY } : null;
+}
+
+export function reflectEnemyProjectile(
+  level: LevelState,
+  p: Projectile,
+  run: RunState,
+  baseDamage = 24,
+  speedMult = 1.45,
+  life = 1.6
+): void {
+  const origSpd = Math.max(180, Math.hypot(p.vx, p.vy));
+  const newSpd = origSpd * speedMult;
+  const target = findNearestReflectTarget(level, p.x, p.y);
+  if (target) {
+    const dir = normalize(target.x - p.x, target.y - p.y);
+    p.vx = dir.x * newSpd;
+    p.vy = dir.y * newSpd;
+  } else {
+    p.vx = -p.vx * speedMult;
+    p.vy = -p.vy * speedMult;
+  }
+  p.fromPlayer = true;
+  p.parryable = false;
+  p.pattern = undefined;
+  p.damage = Math.max(1, Math.round(baseDamage));
+  p.life = life;
+  p.maxLife = life;
+  p.color = '#00f5d4';
+  p.homing = Math.max(p.homing, 2.2 + run.mods.homingBonus * 2);
+  p.hitIds.clear();
+  p.trail.length = 0;
+  spawnParticles(level, p.x, p.y, 10, '#00f5d4', 60, 180, 3, 6, 'diamond');
+}
+
 export function destroyEnemyProjectilesInRadius(
   level: LevelState,
   player: PlayerState,
@@ -836,16 +1090,35 @@ export function destroyEnemyProjectilesInRadius(
   y: number,
   radius: number,
   color: string,
-  grantParryMana = false
+  grantParryMana = false,
+  allowReflect = false
 ): number {
   let cleared = 0;
+  let reflected = 0;
   for (const p of level.projectiles) {
     if (p.dead || p.fromPlayer || !p.parryable) continue;
     if (Math.hypot(p.x - x, p.y - y) <= radius + p.radius) {
-      p.dead = true;
       cleared += 1;
-      spawnParticles(level, p.x, p.y, 6, color, 40, 150, 2, 5, 'diamond');
+      if (allowReflect && run.mods.parryReflect) {
+        reflectEnemyProjectile(level, p, run, 24, 1.45, 1.6);
+        reflected += 1;
+      } else {
+        p.dead = true;
+        spawnParticles(level, p.x, p.y, 6, color, 40, 150, 2, 5, 'diamond');
+      }
     }
+  }
+  if (reflected > 0) {
+    const mpGain = reflected * 4;
+    run.mp = Math.min(run.maxMp, run.mp + mpGain);
+    addFloatingText(
+      level,
+      x,
+      y - 24,
+      reflected > 1 ? `+${mpGain}蓝 反弹` : '+4蓝 反弹',
+      '#00f5d4',
+      0.92
+    );
   }
   if (grantParryMana && cleared > 0) {
     grantParryManaIfEquipped(level, player, run, cleared);
@@ -947,7 +1220,8 @@ export function triggerRadialBlast(
   kind: SlashEffect['kind'],
   stunDur = 0,
   vulnDur = 0,
-  ignoreShield = true
+  ignoreShield = true,
+  allowReflect = false
 ): void {
   level.slashes.push({
     x,
@@ -998,7 +1272,17 @@ export function triggerRadialBlast(
     }
   }
 
-  destroyEnemyProjectilesInRadius(level, player, run, x, y, radius, color, kind === 'slash' || kind === 'jump_pulse');
+  destroyEnemyProjectilesInRadius(
+    level,
+    player,
+    run,
+    x,
+    y,
+    radius,
+    color,
+    kind === 'slash' || kind === 'jump_pulse',
+    allowReflect
+  );
 }
 
 export function detonateBlackHole(
@@ -1043,8 +1327,11 @@ function getEffectiveFireRateMult(
 ): number {
   let mult = run.mods.fireRateMult;
   if (level.chronoTimer > 0) mult *= 1.35;
-  if (player.pulseBoostTimer > 0) mult *= 1.2;
+  if (run.characterId === 'pulse' && player.pulseBoostTimer > 0) mult *= 1.2;
   if (run.characterId === 'stareye' && (!player.grounded || player.stareyeBoostTimer > 0)) {
+    mult *= 1.25;
+  }
+  if (run.mods.airOverdrive && !player.grounded) {
     mult *= 1.25;
   }
   const lwStacks = countMod(inst, 'lightweight');
@@ -1328,22 +1615,16 @@ function performMeleeArc(
 
   // Cleave or reflect parryable enemy projectiles!
   let parried = 0;
+  const doReflect = !!opts.reflect || run.mods.parryReflect;
   for (const p of level.projectiles) {
     if (p.dead || p.fromPlayer || !p.parryable) continue;
     if (inArc(p.x, p.y, p.radius + 8)) {
       parried += 1;
-      if (opts.reflect) {
-        p.fromPlayer = true;
-        p.parryable = false;
-        p.vx = -p.vx * 1.5;
-        p.vy = -p.vy * 1.5;
-        p.damage = Math.max(damage, 24);
-        p.life = 2.0;
-        p.maxLife = 2.0;
-        p.color = '#00f5d4';
-        p.homing = 2.2 + run.mods.homingBonus * 2;
-        p.hitIds = new Set<number>();
-        spawnParticles(level, p.x, p.y, 10, '#00f5d4', 60, 180, 3, 6, 'diamond');
+      if (doReflect) {
+        const reflectDmg = opts.reflect ? Math.max(damage, 24) : 24;
+        const speedMult = opts.reflect ? 1.5 : 1.45;
+        const reflectLife = opts.reflect ? 2.0 : 1.6;
+        reflectEnemyProjectile(level, p, run, reflectDmg, speedMult, reflectLife);
       } else {
         p.dead = true;
         spawnParticles(level, p.x, p.y, 8, color, 50, 170, 2, 5, 'diamond');
@@ -1354,7 +1635,18 @@ function performMeleeArc(
   if (parried > 0) {
     sfx.parry();
     grantParryManaIfEquipped(level, player, run, parried);
-    if (opts.reflect) {
+    if (run.mods.parryReflect) {
+      const mpGain = parried * 4;
+      run.mp = Math.min(run.maxMp, run.mp + mpGain);
+      addFloatingText(
+        level,
+        originX,
+        originY - 26,
+        parried > 1 ? `+${mpGain}蓝 反弹` : '+4蓝 反弹',
+        '#00f5d4',
+        1.0
+      );
+    } else if (opts.reflect) {
       addFloatingText(level, originX, originY - 26, parried > 1 ? `反弹 x${parried}!` : '反弹!', '#00f5d4', 1.05);
     }
     if (opts.allowAirBounce && !player.grounded) {
@@ -1779,8 +2071,31 @@ function makePlayerProj(
   const hasBurnMod = hasMod(inst, 'ember_burn');
   const modPierce = countMod(inst, 'pierce_prism');
 
+  let gravityFactor = base.gravityFactor;
+  let damage = base.damage;
+  if (run.mods.gravityCurve) {
+    if (
+      base.kind === 'pulse' ||
+      base.kind === 'bolt' ||
+      base.kind === 'arrow' ||
+      base.kind === 'scatter' ||
+      base.kind === 'rocket' ||
+      base.kind === 'firework' ||
+      base.kind === 'flame'
+    ) {
+      gravityFactor = Math.max(base.gravityFactor * 1.65, 1.35);
+    } else if (base.gravityFactor > 0) {
+      gravityFactor = Math.max(base.gravityFactor * 1.65, 0.72);
+    } else {
+      gravityFactor = 0.55;
+    }
+    damage = Math.round(base.damage * 1.12);
+  }
+
   const proj: Projectile = {
     ...base,
+    damage,
+    gravityFactor,
     id: nextCombatId(),
     fromPlayer: true,
     pierce: base.pierce + run.mods.pierceBonus + modPierce,
@@ -1843,6 +2158,8 @@ export function fireWeapon(
     : getAimDir(player, target);
   const baseAngle = Math.atan2(dir.y, dir.x);
   const mpCost = getEffectiveMpCost(inst);
+  const continuousTickCost = mpCost > 0 ? Math.max(0.9, mpCost * def.fireInterval * 3.2) : 0;
+  const quickSwapReady = run.mods.quickSwap && player.quickSwapTimer > 0;
   const extra = run.mods.extraProjectiles;
 
   // Continuous movement/heat/visual updates while holding fire
@@ -1856,7 +2173,7 @@ export function fireWeapon(
   }
 
   if (inst.weaponId === 'cyclone_ring') {
-    if (mpCost === 0 || run.mp >= mpCost * def.fireInterval) {
+    if (quickSwapReady || continuousTickCost === 0 || run.mp >= continuousTickCost) {
       player.cycloneActive = true;
       if (!player.grounded) {
         applyGentleAirGlide(level, player, dt, 0.22);
@@ -1868,7 +2185,11 @@ export function fireWeapon(
     player.cycloneActive = false;
   }
 
-  if (inst.weaponId === 'core_flamethrower' && !player.grounded && (mpCost === 0 || run.mp >= 0.2)) {
+  if (
+    inst.weaponId === 'core_flamethrower' &&
+    !player.grounded &&
+    (quickSwapReady || continuousTickCost === 0 || run.mp >= continuousTickCost)
+  ) {
     const airThrust = 540 * 0.82;
     player.vx -= dir.x * airThrust * dt;
     player.vy -= dir.y * airThrust * dt;
@@ -1883,7 +2204,7 @@ export function fireWeapon(
   }
 
   // Plasma beam & Magnet chain continuous tether beams
-  if (inst.weaponId === 'plasma_beam' && (mpCost === 0 || run.mp >= mpCost * def.fireInterval)) {
+  if (inst.weaponId === 'plasma_beam' && (quickSwapReady || continuousTickCost === 0 || run.mp >= continuousTickCost)) {
     const rawEndX = target ? target.x : smartBarrel ? smartBarrel.x : player.x + dir.x * 240;
     const rawEndY = target ? target.y : smartBarrel ? smartBarrel.y : player.y + dir.y * 240;
     const rawDist = Math.hypot(rawEndX - player.x, rawEndY - player.y);
@@ -1907,7 +2228,7 @@ export function fireWeapon(
     });
   }
 
-  if (inst.weaponId === 'magnet_chain' && (mpCost === 0 || run.mp >= mpCost * def.fireInterval)) {
+  if (inst.weaponId === 'magnet_chain' && (quickSwapReady || continuousTickCost === 0 || run.mp >= continuousTickCost)) {
     const magnetMaxRange = def.range + run.mods.lockRangeBonus;
     const lockedInRange = target && target.dist <= magnetMaxRange ? target : null;
     const endX = lockedInRange ? lockedInRange.x : smartBarrel ? smartBarrel.x : player.x + dir.x * 320;
@@ -1936,7 +2257,7 @@ export function fireWeapon(
   // Orbital railgun charging (ground 0.45s, airborne 0.20s — no instant zero-charge spam!)
   if (inst.weaponId === 'orbital_railgun') {
     if (player.fireCooldown > 0) return;
-    if (mpCost > 0 && run.mp < mpCost) {
+    if (!quickSwapReady && mpCost > 0 && run.mp < mpCost) {
       spendMp(level, player, run, mpCost);
       performEmergencySwipe(level, player, run, inst);
       return;
@@ -1953,11 +2274,15 @@ export function fireWeapon(
     if (player.fireCooldown > 0) return;
   }
 
-  // Compute MP cost for this trigger
-  const shotMpCost = def.continuous ? mpCost * def.fireInterval : mpCost;
+  // Compute MP cost for this trigger (quickSwap grants 0 MP cost!)
+  const quickSwapTriggered = quickSwapReady;
+  const shotMpCost = quickSwapTriggered ? 0 : def.continuous ? continuousTickCost : mpCost;
   if (!spendMp(level, player, run, shotMpCost)) {
     performEmergencySwipe(level, player, run, inst);
     return;
+  }
+  if (quickSwapTriggered) {
+    player.quickSwapTimer = 0;
   }
 
   // Consume new-planet first-hit & planet_overload mod!
@@ -1970,11 +2295,38 @@ export function fireWeapon(
   let forceCrit = false;
   let bonusCrit = 0;
 
+  // Orbit Flow (星跃节奏): first hit after landing on a new planet deals +25% bonus damage across all weapons!
+  if (firstHit) {
+    baseDmg = Math.round(baseDmg * 1.25);
+    if (!hasMod(inst, 'planet_overload')) {
+      spawnParticles(level, player.x, player.y, 7, '#5cf2ff', 40, 130, 2, 5, 'diamond');
+      addFloatingText(level, player.x, player.y - 28, '星跃首击 +25%', '#5cf2ff', 0.95);
+    }
+  }
+
   if (firstHit && hasMod(inst, 'planet_overload')) {
     baseDmg = Math.round(baseDmg * 1.8);
     forceCrit = true;
     addFloatingText(level, player.x, player.y - 32, '跨星超载!', '#ffd166', 1.15);
     spawnParticles(level, player.x, player.y, 10, '#ffd166', 50, 170, 3, 6, 'diamond');
+  }
+
+  // Talent: quickSwap (快切连击: 0 MP & +40% damage on next attack after swapping!)
+  if (quickSwapTriggered) {
+    baseDmg = Math.round(baseDmg * 1.4);
+    spawnParticles(level, player.x, player.y, 10, '#ff6b81', 50, 175, 3, 6, 'diamond');
+    addFloatingText(level, player.x, player.y - 36, '快切连击!', '#ff6b81', 1.1);
+  }
+
+  // Talent: slingshotAce (引力弹弓手: airborne first shot after slingshot becomes empowered Star-Piercer!)
+  const slingshotEmpowered = run.mods.slingshotAce && player.slingshotShotReady && !player.grounded;
+  if (slingshotEmpowered) {
+    player.slingshotShotReady = false;
+    const isBeamMeleeArc = def.melee || def.category === 'laser' || inst.weaponId === 'magnet_chain';
+    baseDmg = Math.round(baseDmg * (isBeamMeleeArc ? 1.45 : 1.5));
+    addScreenShake(level, 4, 0.1);
+    spawnParticles(level, player.x, player.y, 14, '#5cf2ff', 65, 220, 3, 7, 'diamond');
+    addFloatingText(level, player.x, player.y - 40, '弹弓穿星!', '#5cf2ff', 1.2);
   }
 
   // Volt passive: shield regen empowers next attack!
@@ -2000,6 +2352,7 @@ export function fireWeapon(
   // Split Chamber relic bonus on melee (+15% per stack)
   const meleeDmgMult = def.melee ? 1 + extra * 0.15 : 1;
   const meleeRangeMult = 1 + countMod(inst, 'pierce_prism') * 0.3;
+  const projStartIdx = level.projectiles.length;
 
   // Dispatch all 24 weapons!
   switch (inst.weaponId) {
@@ -2776,6 +3129,18 @@ export function fireWeapon(
         dead: false,
       });
       break;
+    }
+  }
+
+  // Talent: slingshotAce (+1 pierce, cyan tint & bright trail burst on all spawned projectiles!)
+  if (slingshotEmpowered) {
+    for (let i = projStartIdx; i < level.projectiles.length; i++) {
+      const p = level.projectiles[i];
+      if (!p.fromPlayer) continue;
+      p.pierce += 1;
+      p.color = '#5cf2ff';
+      p.radius += 1.5;
+      p.trail.unshift({ x: player.x, y: player.y });
     }
   }
 

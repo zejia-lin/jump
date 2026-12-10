@@ -10,7 +10,7 @@ import {
   pointOnPlanetAtAngle,
   samplePlanetSurface,
 } from './math';
-import type { DroppedWeapon, LevelState, Planet, PlayerState, RunState } from './types';
+import type { DroppedWeapon, LevelState, Planet, PlayerState, RunState, StagePoi } from './types';
 
 export interface MovementInput {
   moveDir: number; // -1 CCW, 0 none, +1 CW
@@ -24,6 +24,7 @@ export interface PhysicsHooks {
   onShieldBreak?: () => void;
   onJump?: () => void;
   onLandNewPlanet?: (planet: Planet, peakAltitude: number) => void;
+  onMeteorSlam?: (peakAltitude: number) => void;
 }
 
 const MOLTEN_COOL_DUR = 3.2;
@@ -32,6 +33,11 @@ const MOLTEN_HOT_DUR = 1.8;
 
 const PHASE_SOLID_DUR = 3.2;
 const PHASE_FADE_DUR = 0.9;
+
+const springTargetByPlayer = new WeakMap<
+  PlayerState,
+  { tx: number; ty: number; speed: number }
+>();
 const PHASE_GHOST_DUR = 2.1;
 
 // Tracks the exit portal each player just emerged from so they cannot oscillate back
@@ -130,6 +136,12 @@ export function createInitialPlayer(level: LevelState, run: RunState): PlayerSta
     stayOnPlanetTimer: 0,
     pulseBoostTimer: 0,
     stareyeBoostTimer: 0,
+    slingshotTimer: 0,
+    slingshotShotReady: false,
+    springFlightTimer: 0,
+    quickSwapTimer: 0,
+    skillVaultTimer: 0,
+    grazeCooldown: 0,
     shotsFiredCount: 0,
     mpSpentAccum: 0,
     voltChargeBonus: false,
@@ -290,6 +302,33 @@ export function updatePlanets(
         p.x = p.baseX + Math.sin(t) * p.moveAmpX;
         p.y = p.baseY + Math.cos(t * 0.85) * p.moveAmpY;
       }
+    }
+  }
+
+  // Pass 3: Keep stage POIs synced to their host planets
+  for (const poi of level.pois) {
+    const host = findPlanetById(level, poi.planetId);
+    if (host) {
+      const pt = pointOnPlanetAtAngle(host, poi.angle, 24);
+      poi.x = pt.x;
+      poi.y = pt.y;
+      poi.nx = pt.nx;
+      poi.ny = pt.ny;
+    }
+  }
+
+  // Pass 4: Keep directional SpringPads synced to their host planets & decay compression animation
+  for (const spring of level.springs) {
+    const host = findPlanetById(level, spring.planetId);
+    if (host) {
+      const pt = pointOnPlanetAtAngle(host, spring.angle, 6);
+      spring.x = pt.x;
+      spring.y = pt.y;
+      spring.nx = pt.nx;
+      spring.ny = pt.ny;
+    }
+    if (spring.compressAnim > 0) {
+      spring.compressAnim = Math.max(0, spring.compressAnim - dt * 3.2);
     }
   }
 }
@@ -470,6 +509,28 @@ export function updatePlayerPhysics(
   }
   level.nearbyWeapon = closestDrop;
 
+  // Sync stage POIs to their host planets and track closest interactive POI within 68px
+  let closestPoi: StagePoi | null = null;
+  let closestPoiDist = 68;
+  for (const poi of level.pois) {
+    const host = findPlanetById(level, poi.planetId);
+    if (host) {
+      const pt = pointOnPlanetAtAngle(host, poi.angle, 24);
+      poi.x = pt.x;
+      poi.y = pt.y;
+      poi.nx = pt.nx;
+      poi.ny = pt.ny;
+    }
+    if (!player.eaten && (poi.kind === 'shop' || (poi.kind === 'sacrifice' && !poi.used))) {
+      const d = Math.hypot(player.x - poi.x, player.y - poi.y);
+      if (d < closestPoiDist) {
+        closestPoiDist = d;
+        closestPoi = poi;
+      }
+    }
+  }
+  level.nearbyPoi = closestPoi;
+
   // Sync wormhole portals & alive explosive barrels to their host planets
   for (const portal of level.portals) {
     const host = findPlanetById(level, portal.planetId);
@@ -504,10 +565,16 @@ export function updatePlayerPhysics(
     return;
   }
 
+  // Track pre-step grounded & velocity state so SpringPads ONLY trigger when jumped onto from air!
+  const wasGroundedAtStepStart = player.grounded;
+  const preStepVx = player.vx;
+  const preStepVy = player.vy;
+
   // Cooldowns & status timers
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   player.hazardTickTimer = Math.max(0, player.hazardTickTimer - dt);
   player.portalCooldown = Math.max(0, player.portalCooldown - dt);
+  player.springFlightTimer = Math.max(0, player.springFlightTimer - dt);
   if (player.tacticalCooldown > 0) player.tacticalCooldown = Math.max(0, player.tacticalCooldown - dt);
   if (player.fireCooldown > 0) player.fireCooldown = Math.max(0, player.fireCooldown - dt);
   if (player.landedNewPlanetTimer > 0) {
@@ -519,7 +586,18 @@ export function updatePlayerPhysics(
   if (player.stareyeBoostTimer > 0) {
     player.stareyeBoostTimer = Math.max(0, player.stareyeBoostTimer - dt);
   }
-  if (player.chillTimer > 0) {
+  if (player.quickSwapTimer > 0) {
+    player.quickSwapTimer = Math.max(0, player.quickSwapTimer - dt);
+  }
+  if (player.skillVaultTimer > 0) {
+    player.skillVaultTimer = Math.max(0, player.skillVaultTimer - dt);
+  }
+  if (player.grazeCooldown > 0) {
+    player.grazeCooldown = Math.max(0, player.grazeCooldown - dt);
+  }
+  if (run.mods.allTerrain) {
+    player.chillTimer = 0;
+  } else if (player.chillTimer > 0) {
     player.chillTimer = Math.max(0, player.chillTimer - dt);
   }
 
@@ -639,7 +717,8 @@ export function updatePlayerPhysics(
     player.ny = sample.normal.y;
 
     const currentTanSpeed = dot(player.vx, player.vy, sample.tangentCW.x, sample.tangentCW.y);
-    const isIce = activeGround.kind === 'ice' || activeGround.frozenOverlayTimer > 0;
+    const isIce =
+      !run.mods.allTerrain && (activeGround.kind === 'ice' || activeGround.frozenOverlayTimer > 0);
     const isConveyor = activeGround.kind === 'conveyor';
     const conveyorDir = isConveyor ? (activeGround.conveyorDir ?? 1) : 0;
     const conveyorPush = conveyorDir * 135;
@@ -707,15 +786,86 @@ export function updatePlayerPhysics(
     player.vx = nextSample.tangentCW.x * targetTan;
     player.vy = nextSample.tangentCW.y * targetTan;
 
-    // Jump from ground — controlled tangential carryover & capped rotating-planet fling
+    // Jump from ground — true gravitational slingshot off rotating/conveyor/bounce planets!
     if (player.jumpBufferTimer > 0) {
       const surfaceR =
         activeGround.shape === 'circle'
           ? activeGround.radius
           : Math.hypot(nextSample.closest.x - activeGround.x, nextSample.closest.y - activeGround.y);
-      const spinFling = clamp(activeGround.spinSpeed * surfaceR, -165, 165);
-      const maxAirTan = isConveyor ? maxSpeed * 1.35 : maxSpeed * 1.12;
-      const launchTan = clamp(targetTan * 0.76 + spinFling, -maxAirTan, maxAirTan);
+      const isRotating = Math.abs(activeGround.spinSpeed) > 0.05;
+      const isBounce = activeGround.kind === 'bounce';
+      const spinVel = activeGround.spinSpeed * surfaceR;
+
+      let launchTan: number;
+      let radialForce = jumpForce;
+      let triggeredSlingshot = false;
+
+      if (isRotating) {
+        const withSpinBonus = targetTan * spinVel > 0 ? Math.sign(spinVel) * 78 : 0;
+        const maxSlingshotTan = maxSpeed * 1.9;
+        launchTan = clamp(
+          targetTan * 0.92 + spinVel * 1.45 + withSpinBonus,
+          -maxSlingshotTan,
+          maxSlingshotTan
+        );
+        radialForce = jumpForce * 1.16;
+        triggeredSlingshot = true;
+      } else if (isConveyor) {
+        const conveyorVel = conveyorDir * 150;
+        const maxConveyorTan = maxSpeed * 1.75;
+        launchTan = clamp(
+          targetTan * 0.9 + conveyorVel * 0.88,
+          -maxConveyorTan,
+          maxConveyorTan
+        );
+        radialForce = jumpForce * 1.08;
+        if (Math.abs(launchTan) > maxSpeed * 1.16) {
+          triggeredSlingshot = true;
+        }
+      } else if (isBounce) {
+        const maxBounceTan = maxSpeed * 1.55;
+        launchTan = clamp(targetTan * 0.92, -maxBounceTan, maxBounceTan);
+        radialForce = jumpForce * 1.24;
+        triggeredSlingshot = true;
+      } else {
+        const maxAirTan = maxSpeed * 1.15;
+        launchTan = clamp(targetTan * 0.8, -maxAirTan, maxAirTan);
+      }
+
+      if (triggeredSlingshot) {
+        player.slingshotTimer = run.mods.slingshotAce ? 1.55 : 0.95;
+        if (run.mods.slingshotAce) {
+          player.slingshotShotReady = true;
+        }
+        if (Math.abs(launchTan) > maxSpeed * 1.22) {
+          spawnParticles(
+            level,
+            player.x,
+            player.y,
+            12,
+            '#5cf2ff',
+            70,
+            220,
+            3,
+            6.5,
+            'diamond'
+          );
+          spawnParticles(
+            level,
+            player.x,
+            player.y,
+            8,
+            '#ffd166',
+            60,
+            190,
+            2.5,
+            5.5,
+            'diamond'
+          );
+          addFloatingText(level, player.x, player.y - 24, '引力弹弓!', '#ffd166', 1.12);
+        }
+      }
+
       const launchVx = nextSample.tangentCW.x * launchTan + carryOrbVx;
       const launchVy = nextSample.tangentCW.y * launchTan + carryOrbVy;
       performJump(
@@ -725,7 +875,7 @@ export function updatePlayerPhysics(
         nextSample.normal.y,
         launchVx,
         launchVy,
-        jumpForce,
+        radialForce,
         false,
         hooks
       );
@@ -738,6 +888,25 @@ export function updatePlayerPhysics(
     if (player.coyoteTimer > 0) {
       player.coyoteTimer = Math.max(0, player.coyoteTimer - dt);
     }
+    if (player.slingshotTimer > 0) {
+      player.slingshotTimer = Math.max(0, player.slingshotTimer - dt);
+      if (Math.random() < dt * 26) {
+        spawnParticles(
+          level,
+          player.x,
+          player.y,
+          1,
+          Math.random() < 0.6 ? '#5cf2ff' : '#ffd166',
+          15,
+          60,
+          2.5,
+          5,
+          'diamond'
+        );
+      }
+    }
+    const isSlingshot = player.slingshotTimer > 0;
+    const isSpringFlight = player.springFlightTimer > 0;
 
     if (gravPlanet) {
       const gSample = samplePlanetSurface(gravPlanet, player.x, player.y);
@@ -752,13 +921,50 @@ export function updatePlayerPhysics(
       player.nx = nSmooth.x;
       player.ny = nSmooth.y;
 
-      // Crisp, weighty gravity with fall-acceleration (Singularity exerts 1.45x gravity)
+      // Crisp, weighty gravity near surface; graceful zero-G taper in deep space between planets
       const singMult = gravPlanet.kind === 'singularity' ? 1.45 : 1;
-      const distFactor = gSample.distance < gravPlanet.gravityRadius ? 1.0 : 0.85;
+      const deepSpaceStart = gravPlanet.gravityRadius * 0.85;
+      const distFactor =
+        gSample.distance > deepSpaceStart
+          ? lerp(
+              1.0,
+              0.52,
+              clamp(
+                (gSample.distance - deepSpaceStart) / Math.max(80, gravPlanet.gravityRadius * 0.45),
+                0,
+                1
+              )
+            )
+          : 1.0;
       const vRadNow = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
       const fallGravityMult = vRadNow < 0 ? 1.24 : 1.0;
-      const baseGravity = Math.max(1150, gravPlanet.gravityStrength);
+      const baseGravity = Math.max(850, gravPlanet.gravityStrength);
       let gForce = baseGravity * singMult * distFactor * fallGravityMult;
+
+      // Zero-G smooth spring-pad return flight: 0.12x planetary gravity!
+      if (isSpringFlight) {
+        gForce *= 0.12;
+      }
+
+      // Low-Grav Glide talent: holding jump while falling gently slows descent
+      const isLowGravGliding = run.mods.lowGravGlide && input.jumpHeld && vRadNow < -20;
+      if (isLowGravGliding) {
+        gForce *= 0.44;
+        if (Math.random() < dt * 18) {
+          spawnParticles(
+            level,
+            player.x - gSample.normal.x * player.radius,
+            player.y - gSample.normal.y * player.radius,
+            1,
+            '#a8f9ff',
+            18,
+            55,
+            2.2,
+            4.5,
+            'diamond'
+          );
+        }
+      }
 
       // Cyclone Ring hover glide & Stardust Gatling airborne glide
       if (player.cycloneActive) {
@@ -776,30 +982,79 @@ export function updatePlayerPhysics(
       player.vx -= gSample.normal.x * gForce * dt;
       player.vy -= gSample.normal.y * gForce * dt;
 
-      // Crisp, responsive air steering along planet tangent with gentle drag & speed cap
-      const maxAirTanSpeed = maxSpeed * 1.12;
-      const radVelAfterG = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
+      // Crisp, responsive air steering along planet tangent — preserve slingshot & spring-flight super-speed!
+      const maxAirTanSpeed = maxSpeed * (isSlingshot ? 1.92 : 1.15);
+      let radVelAfterG = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
+      if (isLowGravGliding && radVelAfterG < -175) {
+        radVelAfterG =
+          vRadNow >= -175 ? -175 : Math.min(-175, lerp(radVelAfterG, -175, Math.min(1, dt * 14)));
+      }
       let tanVel = dot(player.vx, player.vy, gSample.tangentCW.x, gSample.tangentCW.y);
-      if (input.moveDir !== 0) {
-        const airAccel = 860;
-        const desired = input.moveDir * maxSpeed * 1.06;
-        if (input.moveDir * tanVel < 0) {
-          tanVel *= Math.pow(0.68, dt);
+      if (isSpringFlight) {
+        // Zero-G guided flight: do NOT clamp tangential speed down!
+        if (input.moveDir !== 0) {
+          tanVel += input.moveDir * 240 * dt;
         }
-        if ((input.moveDir > 0 && tanVel < desired) || (input.moveDir < 0 && tanVel > desired)) {
-          tanVel += input.moveDir * airAccel * dt;
-          if (input.moveDir > 0 && tanVel > desired) tanVel = desired;
-          if (input.moveDir < 0 && tanVel < desired) tanVel = desired;
+        if (Math.random() < dt * 28) {
+          spawnParticles(
+            level,
+            player.x,
+            player.y,
+            1,
+            Math.random() < 0.5 ? '#38ef7d' : '#00f5d4',
+            15,
+            55,
+            2.4,
+            5,
+            'diamond'
+          );
         }
       } else {
-        tanVel *= Math.pow(0.68, dt);
+        const airDragBase = isSlingshot ? 0.88 : 0.68;
+        if (input.moveDir !== 0) {
+          const airAccel = 860;
+          const desired = input.moveDir * maxSpeed * 1.06;
+          if (input.moveDir * tanVel < 0) {
+            tanVel *= Math.pow(0.68, dt);
+          }
+          if ((input.moveDir > 0 && tanVel < desired) || (input.moveDir < 0 && tanVel > desired)) {
+            tanVel += input.moveDir * airAccel * dt;
+            if (input.moveDir > 0 && tanVel > desired) tanVel = desired;
+            if (input.moveDir < 0 && tanVel < desired) tanVel = desired;
+          } else if (isSlingshot) {
+            // Gently decay excess slingshot momentum instead of snapping down
+            tanVel *= Math.pow(0.92, dt);
+          }
+        } else {
+          tanVel *= Math.pow(airDragBase, dt);
+        }
+        tanVel = clamp(tanVel, -maxAirTanSpeed, maxAirTanSpeed);
       }
-      tanVel = clamp(tanVel, -maxAirTanSpeed, maxAirTanSpeed);
       player.vx = gSample.normal.x * radVelAfterG + gSample.tangentCW.x * tanVel;
       player.vy = gSample.normal.y * radVelAfterG + gSample.tangentCW.y * tanVel;
 
+      // Gentle long-range guidance during spring return flight so 1,000px+ shots land squarely on hub!
+      if (isSpringFlight) {
+        const spTarget = springTargetByPlayer.get(player);
+        if (spTarget) {
+          const dxT = spTarget.tx - player.x;
+          const dyT = spTarget.ty - player.y;
+          const distT = Math.hypot(dxT, dyT);
+          if (distT < 115) {
+            player.springFlightTimer = 0;
+            springTargetByPlayer.delete(player);
+          } else if (distT > 1) {
+            const desiredVx = (dxT / distT) * spTarget.speed;
+            const desiredVy = (dyT / distT) * spTarget.speed;
+            const steerT = Math.min(1, dt * 4.8);
+            player.vx = lerp(player.vx, desiredVx, steerT);
+            player.vy = lerp(player.vy, desiredVy, steerT);
+          }
+        }
+      }
+
       // Variable jump height on early release — tight, crisp short hops
-      if (input.jumpJustReleased) {
+      if (input.jumpJustReleased && !isSpringFlight) {
         const vRad = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
         if (vRad > 90) {
           player.vx -= gSample.normal.x * vRad * 0.52;
@@ -810,6 +1065,7 @@ export function updatePlayerPhysics(
       // Coyote jump OR air jump
       if (player.jumpBufferTimer > 0) {
         if (player.coyoteTimer > 0) {
+          player.springFlightTimer = 0;
           const tanV = dot(player.vx, player.vy, gSample.tangentCW.x, gSample.tangentCW.y);
           const launchTan = clamp(tanV * 0.76, -maxAirTanSpeed, maxAirTanSpeed);
           performJump(
@@ -825,6 +1081,7 @@ export function updatePlayerPhysics(
           );
         } else if (player.airJumpsLeft > 0) {
           player.airJumpsLeft -= 1;
+          player.springFlightTimer = 0;
           const tanV = dot(player.vx, player.vy, gSample.tangentCW.x, gSample.tangentCW.y);
           const boostTan = clamp(
             input.moveDir !== 0 ? input.moveDir * maxSpeed * 0.84 : tanV * 0.76,
@@ -846,10 +1103,16 @@ export function updatePlayerPhysics(
       }
     }
 
-    // Clamp airborne terminal speed cleanly at 580 (allowing brief bounce-planet upward launch impulse)
+    // Clamp airborne terminal speed (allowing high-speed spring-flight, slingshot & bounce/skillVault launches)
     const spd = Math.hypot(player.vx, player.vy);
     const upwardRad = gravPlanet ? dot(player.vx, player.vy, player.nx, player.ny) : 0;
-    const maxTermSpeed = upwardRad > 580 ? Math.min(jumpForce * 1.28, 700) : 580;
+    const maxTermSpeed = isSpringFlight
+      ? 1280
+      : isSlingshot
+        ? Math.max(920, maxSpeed * 2.6 + jumpForce * 0.5)
+        : upwardRad > 520
+          ? Math.max(760, Math.min(jumpForce * 1.48, 860))
+          : 600;
     if (spd > maxTermSpeed) {
       player.vx = (player.vx / spd) * maxTermSpeed;
       player.vy = (player.vy / spd) * maxTermSpeed;
@@ -874,6 +1137,10 @@ export function updatePlayerPhysics(
         player.gravityPlanetId = p.id;
 
         if (vRad <= 40) {
+          // Cancel spring flight cleanly on landing
+          player.springFlightTimer = 0;
+          springTargetByPlayer.delete(player);
+
           // Orbit Flow: landed on a different planet!
           const peakAlt = player.peakAltitude;
           if (p.id !== player.lastLandedPlanetId) {
@@ -892,15 +1159,19 @@ export function updatePlayerPhysics(
                 player.vy - pOrbVy,
                 sample.tangentCW.x,
                 sample.tangentCW.y
-              ) * 0.78,
-              -maxSpeed * 1.12,
-              maxSpeed * 1.12
+              ) * 0.88,
+              -maxSpeed * 1.65,
+              maxSpeed * 1.65
             );
             player.vx = sample.tangentCW.x * tanV + pOrbVx + sample.normal.x * (jumpForce * 1.26);
             player.vy = sample.tangentCW.y * tanV + pOrbVy + sample.normal.y * (jumpForce * 1.26);
             player.grounded = false;
             player.planetId = null;
             player.airJumpsLeft = run.mods.extraJumps;
+            player.slingshotTimer = run.mods.slingshotAce ? 1.45 : 0.85;
+            if (run.mods.slingshotAce) {
+              player.slingshotShotReady = true;
+            }
             player.squashX = 0.65;
             player.squashY = 1.45;
             sfx.bounce();
@@ -918,6 +1189,8 @@ export function updatePlayerPhysics(
             player.planetId = p.id;
             player.stayOnPlanetTimer = 0;
             player.airJumpsLeft = run.mods.extraJumps;
+            player.slingshotTimer = 0;
+            player.slingshotShotReady = false;
             player.squashX = 1.3;
             player.squashY = 0.72;
             sfx.land();
@@ -932,9 +1205,62 @@ export function updatePlayerPhysics(
               2,
               5
             );
+            if (run.mods.meteorSlam && peakAlt >= 85) {
+              hooks?.onMeteorSlam?.(peakAlt);
+            }
           }
           break;
         }
+      }
+    }
+  }
+
+  // Trigger Remote Return SpringPads ONLY when jumping onto them from the air (NEVER by walking past!)
+  if (!player.eaten && !wasGroundedAtStepStart && player.springFlightTimer <= 0.15) {
+    for (const spring of level.springs) {
+      if (spring.compressAnim > 0.55) continue;
+      const dist = Math.hypot(player.x - spring.x, player.y - spring.y);
+      if (dist < player.radius + 22) {
+        // Must be descending/landing onto the pad (not jumping straight upward beside it)
+        const checkVx = player.grounded ? preStepVx : player.vx;
+        const checkVy = player.grounded ? preStepVy : player.vy;
+        const vAlongNormal = dot(checkVx, checkVy, spring.nx, spring.ny);
+        if (vAlongNormal > 55) continue;
+
+        player.x = spring.x + spring.nx * 14;
+        player.y = spring.y + spring.ny * 14;
+        player.nx = spring.nx;
+        player.ny = spring.ny;
+        player.vx = spring.launchDirX * spring.launchSpeed;
+        player.vy = spring.launchDirY * spring.launchSpeed;
+        player.grounded = false;
+        player.planetId = null;
+        player.airJumpsLeft = run.mods.extraJumps;
+        player.coyoteTimer = 0;
+        player.stayOnPlanetTimer = 0;
+        const travelDist = Math.hypot(spring.targetX - spring.x, spring.targetY - spring.y);
+        player.springFlightTimer = clamp(
+          (travelDist / Math.max(300, spring.launchSpeed)) * 0.92,
+          0.36,
+          1.35
+        );
+        springTargetByPlayer.set(player, {
+          tx: spring.targetX,
+          ty: spring.targetY,
+          speed: spring.launchSpeed,
+        });
+        player.slingshotTimer = Math.max(player.slingshotTimer, 1.0);
+        if (run.mods.slingshotAce) {
+          player.slingshotShotReady = true;
+        }
+        player.squashX = 0.62;
+        player.squashY = 1.48;
+        spring.compressAnim = 1.0;
+        sfx.bounce();
+        spawnParticles(level, spring.x, spring.y, 14, spring.color, 75, 240, 3, 6.5, 'diamond');
+        spawnParticles(level, spring.x, spring.y, 8, '#ffffff', 50, 170, 2, 4.5, 'circle');
+        addFloatingText(level, spring.x, spring.y - 24, '返航弹射!', spring.color, 1.15);
+        break;
       }
     }
   }
@@ -981,6 +1307,7 @@ export function updatePlayerPhysics(
           lastExitPortalByPlayer.set(player, other.id);
           player.grounded = false;
           player.planetId = null;
+          player.springFlightTimer = 0;
           player.gravityPlanetId = otherHost ? otherHost.id : null;
           player.airJumpsLeft = run.mods.extraJumps;
           player.squashX = 0.7;
@@ -1033,6 +1360,9 @@ export function updatePlayerPhysics(
     player.gravityPlanetId = safePlanet.id;
     player.stayOnPlanetTimer = 0;
     player.peakAltitude = 0;
+    player.slingshotTimer = 0;
+    player.slingshotShotReady = false;
+    player.springFlightTimer = 0;
     addFloatingText(level, player.x, player.y - 24, '引力拉回!', '#ffd166', 1.0);
   }
 
@@ -1050,14 +1380,32 @@ function performJump(
   isAirJump: boolean,
   hooks?: PhysicsHooks
 ): void {
+  let effectiveJumpForce = jumpForce;
+  if (player.skillVaultTimer > 0) {
+    effectiveJumpForce *= 1.25;
+    player.skillVaultTimer = 0;
+    spawnParticles(
+      level,
+      player.x - nx * player.radius,
+      player.y - ny * player.radius,
+      14,
+      '#ffd166',
+      65,
+      200,
+      3,
+      6,
+      'diamond'
+    );
+    addFloatingText(level, player.x, player.y - 22, '战技弹射!', '#ffd166', 1.05);
+  }
   player.grounded = false;
   player.planetId = null;
   player.coyoteTimer = 0;
   player.jumpBufferTimer = 0;
   player.stayOnPlanetTimer = 0;
   player.justJumped = true;
-  player.vx = baseVx + nx * jumpForce;
-  player.vy = baseVy + ny * jumpForce;
+  player.vx = baseVx + nx * effectiveJumpForce;
+  player.vy = baseVy + ny * effectiveJumpForce;
   player.squashX = 0.72;
   player.squashY = 1.36;
   sfx.jump(isAirJump);

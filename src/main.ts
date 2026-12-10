@@ -10,5 +10,12 @@ if (!canvas) {
 
 const engine = new GameEngine(canvas);
 const touchControls = new TouchControls(engine);
-new DevCheatPanel(engine, touchControls);
+engine.setLayoutEditorHandler((onClose) => touchControls.openLayoutEditor(onClose));
+engine.setWeaponSlotSwapHandlers(
+  () => touchControls.isWeaponSlotsSwapped(),
+  () => touchControls.toggleWeaponSlotsSwapped()
+);
+const devPanel = new DevCheatPanel(engine, touchControls);
+engine.setDevPanelHandler(() => devPanel.toggle());
+engine.setTouchModeChecker(() => touchControls.isTouchModeActive());
 engine.start();

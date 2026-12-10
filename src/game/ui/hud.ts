@@ -1,25 +1,16 @@
-import { getBiomePalette, getSectorDifficulty } from '../data/biomes';
+import { getBiomePalette } from '../data/biomes';
 import { getCharacter } from '../data/characters';
-import { getRelicById } from '../data/relics';
-import {
-  getEffectiveMpCost,
-  getWeaponCritChance,
-  getWeaponDamage,
-  getWeaponDef,
-  getWeaponFireRate,
-  RARITY_META,
-  STAR_CORE_MODS,
-} from '../data/weapons';
+import { getWeaponDef, RARITY_META } from '../data/weapons';
+import { formatStageCode } from '../mapGen';
 import { clamp } from '../math';
 import type {
   LevelState,
-  MapNodeKind,
   Planet,
   PlayerState,
   RunState,
   WeaponCategory,
-  WeaponInstance,
 } from '../types';
+import type { ClickRect } from '../ui';
 
 export const FONT_SANS =
   '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif';
@@ -32,21 +23,6 @@ export const CATEGORY_LABEL: Record<WeaponCategory, string> = {
   blast: '爆破',
   laser: '激光',
   gravity: '引力',
-};
-
-const NODE_SHORT_LABEL: Record<MapNodeKind, { label: string; color: string }> = {
-  normal: { label: '普通星系', color: '#5cf2ff' },
-  elite: { label: '高危精英', color: '#ff5e7e' },
-  treasure: { label: '补给星群', color: '#ffd166' },
-  shop: { label: '星际商店', color: '#55efc4' },
-  boss: { label: '星域巨兽', color: '#ff9ff3' },
-};
-
-const DIFFICULTY_TIER_COLOR: Record<number, string> = {
-  1: '#55efc4',
-  2: '#74f2ff',
-  3: '#ff9f43',
-  4: '#ff3ea5',
 };
 
 // ============================================================================
@@ -213,7 +189,7 @@ export function drawHeart(
     ctx.fillStyle = '#ff4d6d';
     ctx.fill();
     ctx.strokeStyle = '#ffd1dc';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
@@ -224,7 +200,7 @@ export function drawHeart(
     ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
   }
   ctx.restore();
@@ -253,49 +229,79 @@ export function drawShieldIcon(
     ctx.fillStyle = color;
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
   } else {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(116, 242, 255, 0.38)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
   }
   ctx.restore();
 }
 
+export function drawGoldCoinIcon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Gleaming golden radial fill
+  const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.12, 0, 0, r);
+  grad.addColorStop(0, '#fff4b8');
+  grad.addColorStop(0.4, '#ffd166');
+  grad.addColorStop(0.8, '#f59e0b');
+  grad.addColorStop(1, '#b45309');
+
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Bold dark-bronze rim
+  ctx.strokeStyle = '#4a2500';
+  ctx.lineWidth = Math.max(1.2, r * 0.22);
+  ctx.stroke();
+
+  // Embossed inner coin ring
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(146, 64, 14, 0.75)';
+  ctx.lineWidth = Math.max(0.85, r * 0.12);
+  ctx.stroke();
+
+  // Crisp center vertical coin bar
+  const barW = Math.max(1.6, r * 0.28);
+  const barH = r * 0.84;
+  roundRectPath(ctx, -barW * 0.5, -barH * 0.5, barW, barH, barW * 0.45);
+  ctx.fillStyle = '#fff8d6';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(146, 64, 14, 0.7)';
+  ctx.lineWidth = Math.max(0.6, r * 0.08);
+  ctx.stroke();
+
+  // Bright white top-left specular glint
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.34, -r * 0.36, r * 0.22, r * 0.12, -0.65, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// Legacy export kept for menu/shop screens — renders the gleaming gold coin instead of a cyan diamond
 export function drawDiamondIcon(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   size: number,
-  color = '#5cf2ff'
+  _color = '#ffd166'
 ): void {
-  ctx.save();
-  ctx.translate(cx, cy);
-  const r = size * 0.55;
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 1.15);
-  ctx.lineTo(r * 0.88, 0);
-  ctx.lineTo(0, r * 1.15);
-  ctx.lineTo(-r * 0.88, 0);
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 1.1;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 0.85);
-  ctx.lineTo(r * 0.42, 0);
-  ctx.lineTo(0, 0);
-  ctx.lineTo(-r * 0.42, 0);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
-  ctx.fill();
-  ctx.restore();
+  drawGoldCoinIcon(ctx, cx, cy, Math.max(4, size * 0.52));
 }
 
 export function drawStarIcon(
@@ -354,300 +360,286 @@ export function drawKeycap(
   return w;
 }
 
+function drawDropletIcon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const s = size * 0.5;
+  ctx.beginPath();
+  ctx.moveTo(0, -s * 1.12);
+  ctx.bezierCurveTo(s * 0.92, -s * 0.1, s * 0.96, s * 0.96, 0, s * 1.02);
+  ctx.bezierCurveTo(-s * 0.96, s * 0.96, -s * 0.92, -s * 0.1, 0, -s * 1.12);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = '#d8f6ff';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(-s * 0.24, s * 0.22, s * 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.fill();
+  ctx.restore();
+}
+
 // ============================================================================
-// HUD Internal Sections
+// HUD Internal Sections (Mobile-First & Web-Unified Simplified Layout)
 // ============================================================================
 
 function renderTopLeftHud(
   ctx: CanvasRenderingContext2D,
+  width: number,
   level: LevelState,
   player: PlayerState,
   run: RunState,
   nowSec: number
 ): void {
+  const isNarrow = width < 760;
   const palette = getBiomePalette(run.sectorIndex);
-  const diff = getSectorDifficulty(run.sectorIndex);
-  const x = 16;
-  const y = 14;
-  const panelW = 296;
+  const x = isNarrow ? 10 : 14;
+  const y = 12;
+  const panelW = isNarrow ? 156 : 184;
+  const panelH = isNarrow ? 80 : 84;
+  const pad = 8;
+  const innerW = panelW - pad * 2;
+  const mpFlashing = level.mpFlashTimer > 0;
 
-  const ownedRelics = Object.entries(run.relicCounts).filter(([, c]) => c > 0);
-  const panelH = 114;
-
-  // Main Vitals Panel (HP / Shield / MP / Diamonds / Biome)
+  // Compact translucent dark glass card
   drawPanel(
     ctx,
     x,
     y,
     panelW,
     panelH,
-    14,
-    'rgba(16, 10, 30, 0.84)',
-    level.mpFlashTimer > 0 ? '#ff4757' : 'rgba(255, 255, 255, 0.22)',
-    level.mpFlashTimer > 0 ? 2.5 : 1.6,
-    true
+    11,
+    'rgba(14, 9, 28, 0.78)',
+    mpFlashing ? '#ff4757' : 'rgba(255, 255, 255, 0.22)',
+    mpFlashing ? 2.2 : 1.4,
+    false
   );
 
-  // Row 1: HP Hearts + Diamonds + Biome Pill
-  const heartCount = Math.min(run.maxHp, 8);
-  const heartSpacing = run.maxHp > 6 ? 19 : 22;
-  for (let i = 0; i < heartCount; i++) {
-    const filled = i < run.hp;
-    const pulse =
-      run.hp === 1 && filled ? 1 + 0.14 * Math.sin(nowSec * 10) : 1;
-    drawHeart(ctx, x + 22 + i * heartSpacing, y + 22, 16 * pulse, filled);
-  }
-  if (run.maxHp > 8) {
-    ctx.font = `800 12px ${FONT_SANS}`;
-    ctx.fillStyle = '#ff9eb5';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${run.hp}/${run.maxHp}`, x + 20 + heartCount * heartSpacing, y + 22);
-  }
+  // Row 1: Stage Code Pill (left) + Gold Coin & Count (right)
+  const isTutorial = Boolean(level.isTutorial);
+  const isBoss = !isTutorial && (level.monster.isBoss || level.nodeKind === 'boss');
+  const stageCode = formatStageCode(level.sectorIndex, level.stageIndex);
+  const stageLabel = isTutorial ? '引导' : isBoss ? `${stageCode} BOSS` : stageCode;
+  ctx.font = `900 ${isNarrow ? 10 : 11}px ${isTutorial ? FONT_SANS : FONT_DISPLAY}`;
+  const stagePillW = Math.min(
+    innerW * 0.56,
+    Math.max(38, ctx.measureText(stageLabel).width + 14)
+  );
+  const row1Y = y + 6;
+  const row1H = 17;
 
-  // Diamonds pill on top-right of panel
-  const diaText = `${run.diamonds}`;
-  ctx.font = `900 14px ${FONT_DISPLAY}`;
-  const diaW = Math.max(58, ctx.measureText(diaText).width + 32);
   drawPill(
     ctx,
-    x + panelW - diaW - 10,
-    y + 10,
-    diaW,
-    24,
-    'rgba(92, 242, 255, 0.14)',
-    'rgba(92, 242, 255, 0.5)',
-    1.2
+    x + pad,
+    row1Y,
+    stagePillW,
+    row1H,
+    isTutorial
+      ? 'rgba(116, 242, 255, 0.18)'
+      : isBoss
+        ? 'rgba(255, 112, 200, 0.2)'
+        : 'rgba(255, 255, 255, 0.1)',
+    isTutorial ? '#74f2ff' : isBoss ? '#ff9ff3' : palette.planetRim,
+    1.1
   );
-  drawDiamondIcon(ctx, x + panelW - diaW + 4, y + 22, 12, palette.diamondColor);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = isTutorial ? '#e6fbff' : isBoss ? '#ffe6fb' : '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(stageLabel, x + pad + stagePillW * 0.5, row1Y + row1H * 0.5 + 0.5);
+
+  // Gold Coin + Count right-aligned
+  const goldText = `${run.diamonds}`;
+  ctx.font = `900 ${isNarrow ? 12 : 13}px ${FONT_DISPLAY}`;
+  const goldTextW = ctx.measureText(goldText).width;
+  const coinR = isNarrow ? 5.6 : 6.2;
+  const goldRightX = x + panelW - pad - 1;
+  drawGoldCoinIcon(ctx, goldRightX - goldTextW - coinR - 4, row1Y + row1H * 0.5, coinR);
+  ctx.fillStyle = '#fff4c2';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillText(diaText, x + panelW - 19, y + 22.5);
+  ctx.fillText(goldText, goldRightX, row1Y + row1H * 0.5 + 0.5);
 
-  // Row 2: Shield Segments + Regen Bar + Blue Shield badge
-  const shY = y + 48;
-  const maxSegs = Math.max(1, run.maxShield);
-  const segAreaW = run.mods.blueShield ? 168 : 224;
-  const segGap = 4;
-  const segW = Math.min(26, (segAreaW - (maxSegs - 1) * segGap) / maxSegs);
+  // Row 2: Compact HP bar & Shield bar side-by-side
+  const row2Y = y + (isNarrow ? 27 : 28);
+  const barH = 14;
+  const colGap = 5;
+  const halfW = (innerW - colGap) * 0.5;
 
-  drawShieldIcon(ctx, x + 20, shY, 13, '#74f2ff', run.shield > 0);
-  const segStartX = x + 34;
-  for (let i = 0; i < maxSegs; i++) {
-    const sx = segStartX + i * (segW + segGap);
-    const filled = i < run.shield;
-    roundRectPath(ctx, sx, shY - 6, segW, 11, 3);
-    ctx.fillStyle = filled ? '#48dbfb' : 'rgba(255, 255, 255, 0.1)';
-    ctx.fill();
-    ctx.strokeStyle = filled ? '#d8fbff' : 'rgba(116, 242, 255, 0.3)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-  }
-
-  // Bonus Aegis temp shield pips (Volt active skill)
-  if (player.aegisShieldHp > 0) {
-    const aegisX = segStartX + maxSegs * (segW + segGap) + 3;
-    drawPill(
-      ctx,
-      aegisX,
-      shY - 7,
-      42,
-      14,
-      'rgba(162, 155, 254, 0.35)',
-      '#a29bfe',
-      1.2
-    );
-    ctx.font = `800 10px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`+${player.aegisShieldHp}`, aegisX + 21, shY + 0.5);
-  }
-
-  // Shield numeric readout or Blue Shield badge
-  if (run.mods.blueShield) {
-    const bx = x + panelW - 76;
-    drawPill(ctx, bx, shY - 9, 66, 18, 'rgba(72, 219, 251, 0.24)', '#48dbfb', 1.3);
-    ctx.font = `800 10px ${FONT_SANS}`;
-    ctx.fillStyle = '#d8fbff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🛡️ 蓝盾', bx + 33, shY + 0.5);
-  } else {
-    ctx.font = `800 11px ${FONT_SANS}`;
-    ctx.fillStyle = '#9ceeff';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${run.shield}/${run.maxShield}`, x + panelW - 12, shY + 0.5);
-  }
-
-  // Shield regen progress micro-bar right below shield segments
-  const regenBarX = segStartX;
-  const regenBarY = shY + 8;
-  const regenBarW = Math.min(segAreaW, maxSegs * (segW + segGap) - segGap);
-  roundRectPath(ctx, regenBarX, regenBarY, Math.max(40, regenBarW), 3.5, 2);
+  // HP Bar (left half)
+  const hpRatio = clamp(run.hp / Math.max(1, run.maxHp), 0, 1);
+  const lowHpPulse = run.hp === 1 ? 0.5 + 0.5 * Math.sin(nowSec * 12) : 0;
+  roundRectPath(ctx, x + pad, row2Y, halfW, barH, 7);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
   ctx.fill();
 
-  if (run.shield < run.maxShield) {
-    const baseDelay = run.characterId === 'volt' ? 2.2 : 3.5;
-    let fillFrac = 0;
-    let barColor = '#74f2ff';
-    if (run.shieldRegenDelay > 0) {
-      fillFrac = clamp(1 - run.shieldRegenDelay / baseDelay, 0, 1);
-      barColor = 'rgba(116, 242, 255, 0.45)';
-    } else {
-      fillFrac = clamp(run.shieldRegenAccum, 0, 1);
-      barColor = '#00f5d4';
-    }
-    if (fillFrac > 0.01) {
-      roundRectPath(
-        ctx,
-        regenBarX,
-        regenBarY,
-        Math.max(4, Math.max(40, regenBarW) * fillFrac),
-        3.5,
-        2
-      );
-      ctx.fillStyle = barColor;
-      ctx.fill();
-    }
-  } else {
-    roundRectPath(ctx, regenBarX, regenBarY, Math.max(40, regenBarW), 3.5, 2);
-    ctx.fillStyle = 'rgba(72, 219, 251, 0.45)';
-    ctx.fill();
+  if (hpRatio > 0.005) {
+    ctx.save();
+    roundRectPath(ctx, x + pad, row2Y, halfW, barH, 7);
+    ctx.clip();
+    const hpGrad = ctx.createLinearGradient(x + pad, row2Y, x + pad + halfW, row2Y);
+    hpGrad.addColorStop(0, '#e63956');
+    hpGrad.addColorStop(1, '#ff6b81');
+    ctx.fillStyle = hpGrad;
+    ctx.fillRect(x + pad, row2Y, Math.max(4, halfW * hpRatio), barH);
+    ctx.restore();
+  }
+  roundRectPath(ctx, x + pad, row2Y, halfW, barH, 7);
+  ctx.strokeStyle =
+    run.hp === 1
+      ? `rgba(255, 90, 118, ${0.6 + 0.4 * lowHpPulse})`
+      : 'rgba(255, 118, 146, 0.48)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  drawHeart(ctx, x + pad + 8.5, row2Y + barH * 0.5, 9.2 * (1 + 0.12 * lowHpPulse), run.hp > 0);
+  ctx.font = `800 ${isNarrow ? 9.5 : 10}px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${run.hp}/${run.maxHp}`, x + pad + halfW - 5, row2Y + barH * 0.5 + 0.5);
+
+  // Shield Bar (right half)
+  const shX = x + pad + halfW + colGap;
+  const shRatio = clamp(run.shield / Math.max(1, run.maxShield), 0, 1);
+  const hasAegis = player.aegisShieldHp > 0;
+  roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.fill();
+
+  if (shRatio > 0.005) {
+    ctx.save();
+    roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+    ctx.clip();
+    const shGrad = ctx.createLinearGradient(shX, row2Y, shX + halfW, row2Y);
+    shGrad.addColorStop(0, '#0ea5e9');
+    shGrad.addColorStop(1, '#74f2ff');
+    ctx.fillStyle = shGrad;
+    ctx.fillRect(shX, row2Y, Math.max(4, halfW * shRatio), barH);
+    ctx.restore();
+  } else if (run.shield < run.maxShield && run.shieldRegenDelay <= 0 && run.shieldRegenAccum > 0.02) {
+    // Subtle regen progress shimmer along bottom edge when recharging from 0
+    ctx.save();
+    roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(0, 245, 212, 0.34)';
+    ctx.fillRect(shX, row2Y + barH - 3, halfW * clamp(run.shieldRegenAccum, 0, 1), 3);
+    ctx.restore();
   }
 
-  // Row 3: MP Energy Bar (flashes vivid red when level.mpFlashTimer > 0)
-  const mpY = y + 70;
-  const mpX = x + 12;
-  const mpW = panelW - 24;
-  const mpH = 16;
-  const mpRatio = clamp(run.mp / Math.max(1, run.maxMp), 0, 1);
-  const mpFlashing = level.mpFlashTimer > 0;
+  roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+  ctx.strokeStyle = hasAegis ? '#c77dff' : 'rgba(116, 242, 255, 0.5)';
+  ctx.lineWidth = hasAegis ? 1.4 : 1;
+  ctx.stroke();
 
-  roundRectPath(ctx, mpX, mpY, mpW, mpH, 8);
+  drawShieldIcon(
+    ctx,
+    shX + 8.5,
+    row2Y + barH * 0.5,
+    9.2,
+    hasAegis ? '#c77dff' : '#74f2ff',
+    run.shield > 0 || hasAegis
+  );
+  ctx.font = `800 ${isNarrow ? 9.5 : 10}px ${FONT_DISPLAY}`;
+  ctx.fillStyle = hasAegis ? '#f3e5ff' : '#ffffff';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const shLabel = hasAegis
+    ? `${run.shield}+${player.aegisShieldHp}`
+    : `${run.shield}/${run.maxShield}`;
+  ctx.fillText(shLabel, shX + halfW - 5, row2Y + barH * 0.5 + 0.5);
+
+  // Row 3: Compact MP Bar (smooth fill down to 0, flashes red when mpFlashTimer > 0)
+  const row3Y = row2Y + barH + 5;
+  const mpH = 14;
+  const mpRatio = clamp(run.mp / Math.max(1, run.maxMp), 0, 1);
+
+  roundRectPath(ctx, x + pad, row3Y, innerW, mpH, 7);
   ctx.fillStyle = mpFlashing
-    ? `rgba(255, 71, 87, ${0.35 + 0.25 * Math.sin(nowSec * 36)})`
+    ? `rgba(255, 71, 87, ${0.34 + 0.24 * Math.sin(nowSec * 34)})`
     : 'rgba(255, 255, 255, 0.1)';
   ctx.fill();
 
-  if (mpRatio > 0.005) {
-    const grad = ctx.createLinearGradient(mpX, mpY, mpX + mpW, mpY);
+  if (mpRatio >= 0.005) {
+    const rawFillW = innerW * mpRatio;
+    const fillW = mpRatio > 0.01 ? Math.max(3, rawFillW) : rawFillW;
+    ctx.save();
+    roundRectPath(ctx, x + pad, row3Y, innerW, mpH, 7);
+    ctx.clip();
+    const mpGrad = ctx.createLinearGradient(x + pad, row3Y, x + pad + innerW, row3Y);
     if (mpFlashing) {
-      grad.addColorStop(0, '#ff4757');
-      grad.addColorStop(1, '#ff6b81');
+      mpGrad.addColorStop(0, '#ff4757');
+      mpGrad.addColorStop(1, '#ff6b81');
     } else {
-      grad.addColorStop(0, '#3b82f6');
-      grad.addColorStop(1, '#5cf2ff');
+      mpGrad.addColorStop(0, '#3b82f6');
+      mpGrad.addColorStop(1, '#5cf2ff');
     }
-    roundRectPath(ctx, mpX, mpY, Math.max(10, mpW * mpRatio), mpH, 8);
-    ctx.fillStyle = grad;
-    ctx.fill();
+    ctx.fillStyle = mpGrad;
+    ctx.fillRect(x + pad, row3Y, fillW, mpH);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.fillRect(x + pad, row3Y + 1, fillW, 2.5);
+    ctx.restore();
   }
 
-  roundRectPath(ctx, mpX, mpY, mpW, mpH, 8);
-  ctx.strokeStyle = mpFlashing ? '#ff4757' : 'rgba(120, 210, 255, 0.5)';
-  ctx.lineWidth = mpFlashing ? 1.8 : 1.1;
+  roundRectPath(ctx, x + pad, row3Y, innerW, mpH, 7);
+  ctx.strokeStyle = mpFlashing ? '#ff4757' : 'rgba(116, 210, 255, 0.5)';
+  ctx.lineWidth = mpFlashing ? 1.5 : 1;
   ctx.stroke();
 
-  ctx.font = `800 11px ${FONT_SANS}`;
+  drawDropletIcon(
+    ctx,
+    x + pad + 8.5,
+    row3Y + mpH * 0.5,
+    9,
+    mpFlashing ? '#ff6b81' : '#5cf2ff'
+  );
+  ctx.font = `800 ${isNarrow ? 9.5 : 10}px ${FONT_DISPLAY}`;
   ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(mpFlashing ? '💧 蓝量不足!' : '💧 MP', mpX + 8, mpY + mpH / 2 + 0.5);
   ctx.textAlign = 'right';
-  ctx.fillText(
-    `${Math.floor(run.mp)} / ${run.maxMp}`,
-    mpX + mpW - 8,
-    mpY + mpH / 2 + 0.5
-  );
-
-  // Row 4: Biome + Difficulty Badge Pill & Node Kind Pill
-  const tagY = y + 92;
-  const nodeMeta = NODE_SHORT_LABEL[level.nodeKind];
-  ctx.font = `800 10.5px ${FONT_SANS}`;
   ctx.textBaseline = 'middle';
-
-  const nodeTagW = ctx.measureText(nodeMeta.label).width + 16;
-  const diffColor = DIFFICULTY_TIER_COLOR[diff.level] ?? palette.planetRim;
-  const biomeDiffLabel = `${palette.name} · ${diff.label}`;
-  const maxBiomePillW = panelW - nodeTagW - 30;
-  const biomePillW = Math.min(maxBiomePillW, ctx.measureText(biomeDiffLabel).width + 16);
-
-  drawPill(
-    ctx,
-    x + 12,
-    tagY,
-    biomePillW,
-    17,
-    'rgba(255, 255, 255, 0.08)',
-    diffColor,
-    1.1
+  ctx.fillText(
+    `${Math.floor(run.mp)}/${run.maxMp}`,
+    x + pad + innerW - 6,
+    row3Y + mpH * 0.5 + 0.5
   );
-  ctx.fillStyle = diffColor;
-  ctx.textAlign = 'center';
-  ctx.fillText(biomeDiffLabel, x + 12 + biomePillW / 2, tagY + 9, biomePillW - 10);
 
-  drawPill(
-    ctx,
-    x + panelW - nodeTagW - 12,
-    tagY,
-    nodeTagW,
-    17,
-    'rgba(255, 255, 255, 0.1)',
-    nodeMeta.color,
-    1.1
-  );
-  ctx.fillStyle = nodeMeta.color;
-  ctx.textAlign = 'center';
-  ctx.fillText(nodeMeta.label, x + panelW - nodeTagW / 2 - 12, tagY + 9);
+  // Row 4: Tiny 1-line active weapon indicator (dot + short name only)
+  const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+  if (activeWeapon) {
+    const def = getWeaponDef(activeWeapon.weaponId);
+    const rarity = RARITY_META[activeWeapon.rarity];
+    const row4Y = row3Y + mpH + (isNarrow ? 8.5 : 9.5);
 
-  // Relic Icon Strip
-  const nextY = y + panelH + 8;
-  if (ownedRelics.length > 0) {
-    const iconSize = 24;
-    const gap = 5;
-    const maxPerRow = 10;
-    const shown = ownedRelics.slice(0, maxPerRow);
-    for (let i = 0; i < shown.length; i++) {
-      const [id, count] = shown[i];
-      const relic = getRelicById(id);
-      if (!relic) continue;
-      const rx = x + i * (iconSize + gap);
-      drawPanel(
-        ctx,
-        rx,
-        nextY,
-        iconSize,
-        iconSize,
-        7,
-        'rgba(16, 10, 30, 0.82)',
-        relic.color,
-        1.4,
-        false
-      );
-      ctx.font = `700 13px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(relic.icon, rx + iconSize / 2, nextY + iconSize / 2 + 0.5);
+    ctx.beginPath();
+    ctx.arc(x + pad + 5, row4Y, 3.3, 0, Math.PI * 2);
+    ctx.fillStyle = rarity.color;
+    ctx.fill();
 
-      if (count > 1) {
-        ctx.font = `900 9px ${FONT_DISPLAY}`;
-        ctx.fillStyle = '#ffd166';
-        ctx.textAlign = 'right';
-        ctx.fillText(`×${count}`, rx + iconSize - 2, nextY + iconSize - 4);
+    ctx.font = `800 ${isNarrow ? 10 : 10.5}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(245, 240, 255, 0.9)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const slotsW = run.weapons.length > 1 ? 20 : 0;
+    ctx.fillText(def.name, x + pad + 12, row4Y + 0.5, innerW - 14 - slotsW);
+
+    // Subtle 2-dot weapon slot indicator when carrying 2 weapons
+    if (run.weapons.length > 1) {
+      for (let i = 0; i < 2; i++) {
+        const dx = x + panelW - pad - 12 + i * 8;
+        const active = i === run.activeWeaponIdx;
+        ctx.beginPath();
+        ctx.arc(dx, row4Y, active ? 2.6 : 1.9, 0, Math.PI * 2);
+        ctx.fillStyle = active ? rarity.color : 'rgba(255, 255, 255, 0.28)';
+        ctx.fill();
       }
-    }
-    if (ownedRelics.length > maxPerRow) {
-      const extraX = x + maxPerRow * (iconSize + gap);
-      ctx.font = `800 11px ${FONT_SANS}`;
-      ctx.fillStyle = '#dfe6e9';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`+${ownedRelics.length - maxPerRow}`, extraX + 2, nextY + iconSize / 2);
     }
   }
 }
@@ -659,15 +651,24 @@ function renderTopCenterHud(
   run: RunState,
   nowSec: number
 ): void {
-  const cx = width / 2;
-  let y = 14;
+  const isNarrow = width < 760;
+  const cx = width * 0.5;
+  const leftOccupied = (isNarrow ? 10 : 14) + (isNarrow ? 156 : 184);
+  const rightOccupied = (isNarrow ? 10 : 14) + (isNarrow ? 118 : 144);
+  const availCenterW = width - leftOccupied - rightOccupied - 16;
 
-  // Boss HP + Phase Bar
-  if (level.monster.isBoss) {
+  // If viewport is ultra-narrow, drop center elements cleanly below the top-left HUD
+  let y = availCenterW < 176 ? 102 : 12;
+
+  // 1. Slim Boss HP Bar — ONLY on Boss stages while Boss is alive/unfed
+  if (level.monster.isBoss && !level.monster.fed) {
     const m = level.monster;
-    const barW = clamp(width * 0.42, 340, 520);
-    const barH = m.vulnerable && !m.fed ? 76 : 54;
-    const bx = cx - barW / 2;
+    const barW =
+      availCenterW >= 176
+        ? clamp(availCenterW, 176, 360)
+        : clamp(width - 24, 200, 320);
+    const barH = m.vulnerable ? 54 : 38;
+    const bx = cx - barW * 0.5;
     const pulse = 0.5 + 0.5 * Math.sin(nowSec * 9);
 
     drawPanel(
@@ -676,58 +677,47 @@ function renderTopCenterHud(
       y,
       barW,
       barH,
-      14,
-      'rgba(18, 8, 30, 0.88)',
-      m.vulnerable && !m.fed
-        ? '#ffd166'
-        : m.bossPhase === 2
-          ? '#ff4757'
-          : '#ff9ff3',
-      m.vulnerable && !m.fed ? 2.6 : 1.8,
-      true
+      11,
+      'rgba(18, 8, 30, 0.84)',
+      m.vulnerable ? '#ffd166' : m.bossPhase === 2 ? '#ff4757' : '#ff9ff3',
+      m.vulnerable ? 2.2 : 1.5,
+      false
     );
 
-    // Boss Name & Phase Badge
-    const phaseText = m.bossPhase === 2 ? 'P2 · 狂暴' : 'P1';
+    // Compact header line: Phase badge + Boss Name + Core/HP
+    const phaseText = m.bossPhase === 2 ? 'P2' : 'P1';
     const phaseColor = m.bossPhase === 2 ? '#ff4757' : '#ff9ff3';
-    drawPill(ctx, bx + 12, y + 8, m.bossPhase === 2 ? 68 : 38, 19, 'rgba(255, 255, 255, 0.1)', phaseColor, 1.3);
-    ctx.font = `900 11px ${FONT_DISPLAY}`;
+    drawPill(ctx, bx + 8, y + 6, 28, 15, 'rgba(255, 255, 255, 0.1)', phaseColor, 1);
+    ctx.font = `900 9.5px ${FONT_DISPLAY}`;
     ctx.fillStyle = phaseColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(phaseText, bx + 12 + (m.bossPhase === 2 ? 34 : 19), y + 18);
+    ctx.fillText(phaseText, bx + 22, y + 14);
 
-    ctx.font = `900 14px ${FONT_SANS}`;
+    ctx.font = `900 ${isNarrow ? 11.5 : 12.5}px ${FONT_SANS}`;
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
-    ctx.fillText(m.bossName || '星域巨兽', cx, y + 18);
+    ctx.fillText(m.bossName || '星域巨兽', cx, y + 14, barW - 116);
 
-    // Cores status on right
     const aliveCores = m.cores.filter((c) => !c.dead).length;
+    ctx.font = `800 10px ${FONT_DISPLAY}`;
+    ctx.textAlign = 'right';
     if (m.cores.length > 0 && !m.vulnerable) {
-      ctx.font = `800 11px ${FONT_SANS}`;
       ctx.fillStyle = '#ffd166';
-      ctx.textAlign = 'right';
-      ctx.fillText(`核心 ${aliveCores}/${m.cores.length}`, bx + barW - 14, y + 18);
+      ctx.fillText(`${aliveCores}/${m.cores.length}`, bx + barW - 10, y + 14);
     } else if (!m.vulnerable) {
-      ctx.font = `800 11px ${FONT_DISPLAY}`;
       ctx.fillStyle = '#ffd1dc';
-      ctx.textAlign = 'right';
-      ctx.fillText(
-        `${Math.max(0, Math.ceil(m.bossHp))} / ${Math.ceil(m.bossMaxHp)}`,
-        bx + barW - 14,
-        y + 18
-      );
+      ctx.fillText(`${Math.max(0, Math.ceil(m.bossHp))}`, bx + barW - 10, y + 14);
     }
 
-    // HP Bar Fill
-    const hpX = bx + 14;
-    const hpY = y + 32;
-    const hpW = barW - 28;
-    const hpH = 13;
+    // Slim HP Fill Bar
+    const hpX = bx + 10;
+    const hpY = y + 25;
+    const hpW = barW - 20;
+    const hpH = 8;
     const hpRatio = clamp(m.bossHp / Math.max(1, m.bossMaxHp), 0, 1);
 
-    roundRectPath(ctx, hpX, hpY, hpW, hpH, 6.5);
+    roundRectPath(ctx, hpX, hpY, hpW, hpH, 4);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.fill();
 
@@ -740,155 +730,128 @@ function renderTopCenterHud(
         grad.addColorStop(0, '#ff5e7e');
         grad.addColorStop(1, '#c77dff');
       }
-      roundRectPath(ctx, hpX, hpY, Math.max(8, hpW * hpRatio), hpH, 6.5);
+      ctx.save();
+      roundRectPath(ctx, hpX, hpY, hpW, hpH, 4);
+      ctx.clip();
       ctx.fillStyle = grad;
-      ctx.fill();
+      ctx.fillRect(hpX, hpY, Math.max(4, hpW * hpRatio), hpH);
+      ctx.restore();
     }
 
     // 50% Phase 2 threshold tick
     ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.fillRect(hpX + hpW * 0.5 - 1, hpY - 1, 2, hpH + 2);
+    ctx.fillRect(hpX + hpW * 0.5 - 0.8, hpY - 1, 1.6, hpH + 2);
 
-    // Vulnerable execution prompt
-    if (m.vulnerable && !m.fed) {
-      const glowAlpha = 0.22 + 0.2 * pulse;
+    // Compact vulnerable execution prompt
+    if (m.vulnerable) {
       drawPill(
         ctx,
-        bx + 18,
-        y + 50,
-        barW - 36,
-        20,
-        `rgba(255, 209, 102, ${glowAlpha})`,
+        bx + 12,
+        y + 36,
+        barW - 24,
+        14,
+        `rgba(255, 209, 102, ${0.2 + 0.18 * pulse})`,
         '#ffd166',
-        1.5
+        1.1
       );
-      ctx.font = `900 12px ${FONT_DISPLAY}`;
+      ctx.font = `900 9.5px ${FONT_SANS}`;
       ctx.fillStyle = '#fff9d6';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('★ FEED ME! 跳进嘴里处决! ★', cx, y + 60.5);
+      ctx.fillText('★ 靠近按 [E] 吞噬终结 ★', cx, y + 43.5, barW - 32);
     }
 
     y += barH + 8;
   }
 
-  // Stage Banner (fade smoothly)
+  // 2. Brief fade-out Stage Entry Banner (~2s on stage entry)
   if (level.stageBannerTimer > 0) {
     const palette = getBiomePalette(run.sectorIndex);
-    const diff = getSectorDifficulty(run.sectorIndex);
     const alpha = clamp(level.stageBannerTimer / 0.55, 0, 1);
+    const bannerW =
+      availCenterW >= 196
+        ? clamp(availCenterW, 196, 286)
+        : clamp(width - 28, 190, 270);
+    const bannerH = 40;
+
     ctx.save();
     ctx.globalAlpha = alpha;
-    const bannerW = 340;
-    const bannerH = 48;
     drawPanel(
       ctx,
-      cx - bannerW / 2,
+      cx - bannerW * 0.5,
       y,
       bannerW,
       bannerH,
-      14,
-      'rgba(16, 10, 28, 0.88)',
+      11,
+      'rgba(16, 10, 28, 0.86)',
       palette.planetRim,
-      2,
+      1.6,
       true
     );
-    ctx.font = `900 16px ${FONT_SANS}`;
+    ctx.font = `900 ${isNarrow ? 13 : 14.5}px ${FONT_SANS}`;
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(level.stageTitle, cx, y + 18);
+    ctx.fillText(level.stageTitle, cx, y + 15, bannerW - 18);
 
-    ctx.font = `700 11px ${FONT_SANS}`;
+    ctx.font = `700 10px ${FONT_SANS}`;
     ctx.fillStyle = palette.planetRim;
-    ctx.fillText(`${palette.subtitle} · 难度 ${diff.label}`, cx, y + 36);
+    ctx.fillText(palette.name, cx, y + 30, bannerW - 18);
     ctx.restore();
-    y += bannerH + 8;
-  }
-
-  // Chrono Slow Active Bar
-  if (level.chronoTimer > 0) {
-    const cw = 210;
-    const ch = 22;
-    drawPill(ctx, cx - cw / 2, y, cw, ch, 'rgba(24, 16, 42, 0.82)', '#ffd166', 1.4);
-    const fillW = clamp(level.chronoTimer / 3.6, 0, 1) * (cw - 12);
-    roundRectPath(ctx, cx - cw / 2 + 6, y + 4, Math.max(8, fillW), ch - 8, 7);
-    ctx.fillStyle = 'rgba(255, 209, 102, 0.35)';
-    ctx.fill();
-    ctx.font = `800 11px ${FONT_SANS}`;
-    ctx.fillStyle = '#fff4cc';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`⏳ 时空缓滞 ${level.chronoTimer.toFixed(1)}s`, cx, y + ch / 2 + 0.5);
   }
 }
 
-function renderTopRightHud(
+function renderPauseButton(
   ctx: CanvasRenderingContext2D,
   width: number,
-  muted: boolean
-): void {
-  const rightX = width - 16;
-  const y = 14;
+  clickRects?: ClickRect[]
+): { bottomY: number; margin: number } {
+  const isNarrow = width < 760;
+  const margin = isNarrow ? 10 : 14;
+  const btnSize = isNarrow ? 38 : 40;
+  const btnX = width - margin - btnSize;
+  const btnY = 12;
 
-  // Pause [Esc] pill
-  const pauseW = 92;
-  drawPill(
-    ctx,
-    rightX - pauseW,
-    y,
-    pauseW,
-    28,
-    'rgba(16, 10, 30, 0.82)',
-    'rgba(255, 255, 255, 0.26)',
-    1.4
-  );
-  ctx.font = `800 12px ${FONT_SANS}`;
-  ctx.fillStyle = '#f5effa';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('⏸ 暂停 [Esc]', rightX - pauseW / 2, y + 14.5);
-
-  // Audio [M] pill
-  const audioW = 92;
-  const audioX = rightX - pauseW - audioW - 8;
-  drawPill(
-    ctx,
-    audioX,
-    y,
-    audioW,
-    28,
-    muted ? 'rgba(255, 71, 87, 0.24)' : 'rgba(16, 10, 30, 0.82)',
-    muted ? '#ff6b81' : 'rgba(255, 255, 255, 0.26)',
-    1.4
-  );
-  ctx.fillStyle = muted ? '#ffb8c2' : '#f5effa';
-  ctx.fillText(muted ? '🔇 静音 [M]' : '🔊 音效 [M]', audioX + audioW / 2, y + 14.5);
-
-  // Compact Dual-Input Hint Pill below
-  const hint1 = 'A/D 移动 · Space 跳跃';
-  const hint2 = '左键/J 攻击 · 右键/K 技能 · Shift/Q 切武';
-  const hintW = 232;
-  const hintH = 38;
+  // Sleek translucent rounded-square button (NO text!)
   drawPanel(
     ctx,
-    rightX - hintW,
-    y + 34,
-    hintW,
-    hintH,
+    btnX,
+    btnY,
+    btnSize,
+    btnSize,
     10,
-    'rgba(14, 8, 26, 0.72)',
-    'rgba(255, 255, 255, 0.14)',
-    1,
+    'rgba(14, 9, 28, 0.8)',
+    'rgba(255, 255, 255, 0.3)',
+    1.5,
     false
   );
-  ctx.font = `700 10.5px ${FONT_SANS}`;
-  ctx.fillStyle = 'rgba(245, 239, 250, 0.84)';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(hint1, rightX - 10, y + 46);
-  ctx.fillStyle = 'rgba(170, 232, 255, 0.88)';
-  ctx.fillText(hint2, rightX - 10, y + 61);
+
+  // Crisp vector ⏸ icon
+  const barW = 4.2;
+  const barH = 14;
+  const gap = 5.2;
+  const cx = btnX + btnSize * 0.5;
+  const cy = btnY + btnSize * 0.5;
+
+  ctx.save();
+  ctx.fillStyle = '#f5effa';
+  roundRectPath(ctx, cx - gap * 0.5 - barW, cy - barH * 0.5, barW, barH, 2);
+  ctx.fill();
+  roundRectPath(ctx, cx + gap * 0.5, cy - barH * 0.5, barW, barH, 2);
+  ctx.fill();
+  ctx.restore();
+
+  if (clickRects) {
+    clickRects.push({
+      id: 'hud:pause',
+      x: btnX,
+      y: btnY,
+      w: btnSize,
+      h: btnSize,
+    });
+  }
+
+  return { bottomY: btnY + btnSize, margin };
 }
 
 function drawMinimapPlanetShape(
@@ -908,13 +871,13 @@ function drawMinimapPlanetShape(
     ctx.setLineDash(dash);
   }
   if (p.shape === 'rounded_box') {
-    const hw = Math.max(2.6, p.halfW * scale);
-    const hh = Math.max(2.6, p.halfH * scale);
-    const cr = Math.min(hw, hh, Math.max(1.2, p.cornerR * scale));
+    const hw = Math.max(2.2, p.halfW * scale);
+    const hh = Math.max(2.2, p.halfH * scale);
+    const cr = Math.min(hw, hh, Math.max(1, p.cornerR * scale));
     ctx.rotate(p.rotation);
     roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, cr);
   } else {
-    const r = Math.max(2.6, p.radius * scale);
+    const r = Math.max(2.2, p.radius * scale);
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
   }
@@ -933,92 +896,43 @@ function drawMinimapPlanetShape(
 function renderStarClusterMinimap(
   ctx: CanvasRenderingContext2D,
   width: number,
+  topY: number,
+  margin: number,
   level: LevelState,
   player: PlayerState,
   run: RunState,
   nowSec: number
 ): void {
-  const mapW = 156;
-  const mapH = 106;
-  const mapX = width - 16 - mapW;
-  const mapY = 94; // 8px neatly below top-right controls hint pill (y=48..86)
-  const palette = getBiomePalette(run.sectorIndex);
+  const isNarrow = width < 760;
+  const mapW = isNarrow ? 118 : 144;
+  const mapH = isNarrow ? 94 : 112;
+  const mapX = width - margin - mapW;
+  const mapY = topY;
 
-  // Outer bold geometric dark ink card
+  // Compact textless dark glass card (NO header text, NO legend text!)
   drawPanel(
     ctx,
     mapX,
     mapY,
     mapW,
     mapH,
-    12,
-    'rgba(14, 8, 28, 0.84)',
-    'rgba(245, 239, 250, 0.34)',
-    2,
-    true
+    10,
+    'rgba(14, 8, 28, 0.78)',
+    'rgba(245, 239, 250, 0.28)',
+    1.5,
+    false
   );
 
-  // Clip all radar layers cleanly inside the card
   ctx.save();
-  roundRectPath(ctx, mapX + 2, mapY + 2, mapW - 4, mapH - 4, 10);
+  roundRectPath(ctx, mapX + 2, mapY + 2, mapW - 4, mapH - 4, 8);
   ctx.clip();
-
-  // Subtle geometric radar backdrop (crosshair + faint concentric ring)
-  const frameCx = mapX + mapW * 0.5;
-  const frameCy = mapY + mapH * 0.5;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(mapX + 10, frameCy);
-  ctx.lineTo(mapX + mapW - 10, frameCy);
-  ctx.moveTo(frameCx, mapY + 10);
-  ctx.lineTo(frameCx, mapY + mapH - 10);
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(frameCx, frameCy, 34, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Crisp subtle biome-tinted corner brackets
-  ctx.save();
-  ctx.strokeStyle = palette.planetRim;
-  ctx.globalAlpha = 0.5;
-  ctx.lineWidth = 1.5;
-  const bLen = 7;
-  const bi = 5;
-  ctx.beginPath();
-  // Top-left
-  ctx.moveTo(mapX + bi, mapY + bi + bLen);
-  ctx.lineTo(mapX + bi, mapY + bi);
-  ctx.lineTo(mapX + bi + bLen, mapY + bi);
-  // Top-right
-  ctx.moveTo(mapX + mapW - bi - bLen, mapY + bi);
-  ctx.lineTo(mapX + mapW - bi, mapY + bi);
-  ctx.lineTo(mapX + mapW - bi, mapY + bi + bLen);
-  // Bottom-left
-  ctx.moveTo(mapX + bi, mapY + mapH - bi - bLen);
-  ctx.lineTo(mapX + bi, mapY + mapH - bi);
-  ctx.lineTo(mapX + bi + bLen, mapY + mapH - bi);
-  // Bottom-right
-  ctx.moveTo(mapX + mapW - bi - bLen, mapY + mapH - bi);
-  ctx.lineTo(mapX + mapW - bi, mapY + mapH - bi);
-  ctx.lineTo(mapX + mapW - bi, mapY + mapH - bi - bLen);
-  ctx.stroke();
-  ctx.restore();
-
-  // Subtle micro-label in top-left corner
-  ctx.font = `800 8.5px ${FONT_DISPLAY}`;
-  ctx.fillStyle = 'rgba(245, 239, 250, 0.44)';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText('星图 RADAR', mapX + 10, mapY + 6);
 
   if (level.planets.length === 0) {
     ctx.restore();
     return;
   }
 
-  // Build planet lookup & auto-fit bounding box across all planets, orbits, and outer radii
+  // Auto-fit bounding box across planets, monster goal, and shop/sacrifice POIs
   const planetById = new Map<number, Planet>();
   for (const p of level.planets) {
     planetById.set(p.id, p);
@@ -1055,79 +969,55 @@ function renderStarClusterMinimap(
     }
   }
 
+  if (level.pois) {
+    for (const poi of level.pois) {
+      if (poi.kind === 'shop' || (poi.kind === 'sacrifice' && !poi.used)) {
+        expandBounds(poi.x, poi.y, Math.max(24, poi.radius));
+      }
+    }
+  }
+
   expandBounds(level.monster.x, level.monster.y, level.monster.radius);
 
   const rawSpanX = Math.max(120, maxX - minX);
   const rawSpanY = Math.max(120, maxY - minY);
-  const worldPad = Math.max(60, Math.max(rawSpanX, rawSpanY) * 0.065);
+  const worldPad = Math.max(60, Math.max(rawSpanX, rawSpanY) * 0.08);
   minX -= worldPad;
   maxX += worldPad;
   minY -= worldPad;
   maxY += worldPad;
 
-  const padLeft = 11;
-  const padRight = 11;
-  const padTop = 16;
-  const padBottom = 10;
-  const availW = mapW - padLeft - padRight;
-  const availH = mapH - padTop - padBottom;
+  const pad = 9;
+  const availW = mapW - pad * 2;
+  const availH = mapH - pad * 2;
   const scale = Math.min(availW / (maxX - minX), availH / (maxY - minY));
 
   const worldCx = (minX + maxX) * 0.5;
   const worldCy = (minY + maxY) * 0.5;
-  const plotCx = mapX + padLeft + availW * 0.5;
-  const plotCy = mapY + padTop + availH * 0.5;
+  const plotCx = mapX + mapW * 0.5;
+  const plotCy = mapY + mapH * 0.5;
 
   const toX = (wx: number): number => plotCx + (wx - worldCx) * scale;
   const toY = (wy: number): number => plotCy + (wy - worldCy) * scale;
 
-  // 1. Subtle dashed orbit circles for orbiting moons
-  ctx.save();
-  ctx.setLineDash([2.5, 3]);
-  ctx.strokeStyle = 'rgba(140, 238, 255, 0.28)';
-  ctx.lineWidth = 1;
+  // 1. Faint planet silhouettes (circles / boxes)
   for (const p of level.planets) {
-    if (p.orbitParentId !== null && p.orbitRadius > 0) {
-      const parent = planetById.get(p.orbitParentId);
-      if (parent) {
-        ctx.beginPath();
-        ctx.arc(
-          toX(parent.x),
-          toY(parent.y),
-          Math.max(3, p.orbitRadius * scale),
-          0,
-          Math.PI * 2
-        );
-        ctx.stroke();
-      }
-    }
-  }
-  ctx.restore();
-
-  // 2. Planets (two-pass: muted solid planets first, then highlighted special planets on top)
-  const isSpecialPlanet = (p: Planet): boolean =>
-    p.kind === 'start' ||
-    p.kind === 'bounce' ||
-    p.kind === 'conveyor' ||
-    p.kind === 'orbiting' ||
-    p.orbitParentId !== null ||
-    p.kind === 'crumble' ||
-    p.kind === 'monster';
-
-  for (const p of level.planets) {
-    if (isSpecialPlanet(p)) continue;
     const px = toX(p.x);
     const py = toY(p.y);
-    if (p.kind === 'phase' && p.phaseState === 'ghost') {
+    const isGhost =
+      (p.kind === 'phase' && p.phaseState === 'ghost') ||
+      (p.kind === 'crumble' && p.crumbleState === 'collapsed');
+
+    if (isGhost) {
       drawMinimapPlanetShape(
         ctx,
         p,
         px,
         py,
         scale,
-        'rgba(148, 138, 182, 0.16)',
-        'rgba(205, 198, 232, 0.35)',
-        0.9,
+        'rgba(148, 138, 182, 0.12)',
+        'rgba(205, 198, 232, 0.25)',
+        0.8,
         [2, 2]
       );
     } else {
@@ -1137,931 +1027,139 @@ function renderStarClusterMinimap(
         px,
         py,
         scale,
-        'rgba(148, 138, 182, 0.72)',
-        'rgba(216, 210, 240, 0.38)',
-        0.9
+        'rgba(156, 146, 192, 0.42)',
+        'rgba(220, 214, 245, 0.26)',
+        0.85
       );
     }
   }
 
+  // 2. ONLY 3 POI markers by distinct color & icon (NO text!)
+  // 2A. Monster Goal (pulsing bright pink/gold 5-point star icon)
   for (const p of level.planets) {
-    if (!isSpecialPlanet(p)) continue;
-    const px = toX(p.x);
-    const py = toY(p.y);
+    if (p.kind !== 'monster') continue;
+    const mx = toX(p.x);
+    const my = toY(p.y);
+    const mPulse = 0.5 + 0.5 * Math.sin(nowSec * 6.5);
+    const isVuln = level.monster.vulnerable && !level.monster.fed;
+    const starColor = isVuln ? '#ffd166' : '#ff70c8';
 
-    if (p.kind === 'monster') {
-      const mPulse = 0.5 + 0.5 * Math.sin(nowSec * 6.5);
-      const isVuln = level.monster.vulnerable && !level.monster.fed;
-      const baseR = Math.max(3.6, p.radius * scale);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(mx, my, 5.4 + mPulse * 2.4, 0, Math.PI * 2);
+    ctx.strokeStyle = starColor;
+    ctx.globalAlpha = 0.35 + 0.55 * (1 - mPulse);
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    ctx.restore();
 
-      // Base monster planet silhouette
-      drawMinimapPlanetShape(
-        ctx,
-        p,
-        px,
-        py,
-        scale,
-        isVuln ? 'rgba(255, 209, 102, 0.34)' : 'rgba(255, 106, 178, 0.34)',
-        isVuln ? '#ffd166' : '#ff70c8',
-        1.2
-      );
-
-      // Pulsing pink/gold outer ring
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(px, py, baseR + 2.2 + mPulse * 2.8, 0, Math.PI * 2);
-      ctx.strokeStyle = isVuln ? '#ffd166' : '#ff70c8';
-      ctx.globalAlpha = 0.4 + 0.55 * (1 - mPulse);
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.restore();
-
-      // Crisp pulsing star marker
-      drawStarIcon(
-        ctx,
-        px,
-        py,
-        4.1 + mPulse * 0.85,
-        1.9 + mPulse * 0.3,
-        5,
-        isVuln ? '#ffd166' : '#ff85d0'
-      );
-    } else if (p.kind === 'start') {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(px, py, Math.max(4.4, p.radius * scale + 1.8), 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.fill();
-      ctx.restore();
-      drawMinimapPlanetShape(
-        ctx,
-        p,
-        px,
-        py,
-        scale,
-        '#f4f6ff',
-        'rgba(255, 255, 255, 0.92)',
-        1.1
-      );
-    } else if (p.kind === 'bounce') {
-      drawMinimapPlanetShape(ctx, p, px, py, scale, '#38ef7d', '#d3ffe4', 1.1);
-    } else if (p.kind === 'conveyor') {
-      drawMinimapPlanetShape(ctx, p, px, py, scale, '#1c2a4a', '#00f5d4', 1.2);
-    } else if (p.kind === 'crumble') {
-      if (p.crumbleState === 'collapsed') {
-        drawMinimapPlanetShape(
-          ctx,
-          p,
-          px,
-          py,
-          scale,
-          null,
-          '#ffb347',
-          1.2,
-          [2, 2]
-        );
-      } else {
-        drawMinimapPlanetShape(
-          ctx,
-          p,
-          px,
-          py,
-          scale,
-          p.crumbleState === 'shaking' ? '#ffd166' : '#f59e0b',
-          '#ffe6a7',
-          1
-        );
-      }
-    } else {
-      // Orbiting moon: bright cyan-white dot
-      drawMinimapPlanetShape(ctx, p, px, py, scale, '#b8f7ff', '#ffffff', 1.1);
-    }
+    drawStarIcon(
+      ctx,
+      mx,
+      my,
+      4.3 + mPulse * 0.75,
+      1.95 + mPulse * 0.25,
+      5,
+      starColor
+    );
   }
 
-  // 2.5 Faint Paired Wormhole Portals (cyan rings) on Star Radar
-  if (level.portals && level.portals.length > 0) {
-    ctx.save();
-    const pairMap = new Map<number, { x: number; y: number; color: string }[]>();
-    for (const portal of level.portals) {
-      const mx = toX(portal.x);
-      const my = toY(portal.y);
-      const list = pairMap.get(portal.pairId);
-      if (list) list.push({ x: mx, y: my, color: portal.color });
-      else pairMap.set(portal.pairId, [{ x: mx, y: my, color: portal.color }]);
-    }
-    ctx.setLineDash([2, 3]);
-    ctx.lineWidth = 0.85;
-    for (const [, pair] of pairMap) {
-      if (pair.length >= 2) {
-        ctx.strokeStyle = pair[0].color || '#00f5d4';
-        ctx.globalAlpha = 0.28;
+  // 2B. Shop & Sacrifice Altar POIs ONLY (NO elite POIs, NO springs, NO dropped weapons!)
+  if (level.pois && level.pois.length > 0) {
+    for (const poi of level.pois) {
+      const mx = toX(poi.x);
+      const my = toY(poi.y);
+      const pulse = 0.5 + 0.5 * Math.sin(nowSec * 6.5 + poi.id * 1.7);
+
+      if (poi.kind === 'shop') {
+        // Gleaming gold circular coin-dot with cyan ring (#ffd166 + #00f5d4)
+        ctx.save();
+        ctx.translate(mx, my);
+
         ctx.beginPath();
-        ctx.moveTo(pair[0].x, pair[0].y);
-        ctx.lineTo(pair[1].x, pair[1].y);
+        ctx.arc(0, 0, 5.2 + pulse * 1.6, 0, Math.PI * 2);
+        ctx.strokeStyle = '#00f5d4';
+        ctx.globalAlpha = 0.3 + 0.38 * (1 - pulse);
+        ctx.lineWidth = 1.1;
         ctx.stroke();
+
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd166';
+        ctx.fill();
+        ctx.strokeStyle = '#00f5d4';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(-0.9, -0.9, 1, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff9db';
+        ctx.fill();
+        ctx.restore();
+      } else if (poi.kind === 'sacrifice' && !poi.used) {
+        // Pulsing crimson-violet diamond icon (#e056fd + #ff4757)
+        ctx.save();
+        ctx.translate(mx, my);
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.8 + pulse * 2.1, 0, Math.PI * 2);
+        ctx.strokeStyle = '#e056fd';
+        ctx.globalAlpha = 0.35 + 0.5 * (1 - pulse);
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -4.3);
+        ctx.lineTo(3.7, 0);
+        ctx.lineTo(0, 4.3);
+        ctx.lineTo(-3.7, 0);
+        ctx.closePath();
+        ctx.fillStyle = '#ff4757';
+        ctx.fill();
+        ctx.strokeStyle = '#e056fd';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.restore();
       }
     }
-    ctx.setLineDash([]);
-    for (const portal of level.portals) {
-      const mx = toX(portal.x);
-      const my = toY(portal.y);
-      ctx.beginPath();
-      ctx.arc(mx, my, 2.7, 0, Math.PI * 2);
-      ctx.strokeStyle = portal.color || '#00f5d4';
-      ctx.globalAlpha = 0.72;
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
-  // 3. Uncollected droppedWeapons: tiny golden sparkle dots
-  for (const dw of level.droppedWeapons) {
-    const wx = toX(dw.x);
-    const wy = toY(dw.y);
-    const twinkle = 0.78 + 0.32 * Math.sin(nowSec * 7.5 + dw.id * 1.7);
-    const outer = 3.1 * twinkle;
-    const inner = 0.95 * twinkle;
-
-    ctx.save();
-    ctx.translate(wx, wy);
-    ctx.beginPath();
-    ctx.arc(0, 0, outer * 0.95, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 209, 102, 0.28)';
-    ctx.fill();
-
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const r = i % 2 === 0 ? outer : inner;
-      const a = (i * Math.PI) / 4;
-      const sx = Math.cos(a) * r;
-      const sy = Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(sx, sy);
-      else ctx.lineTo(sx, sy);
-    }
-    ctx.closePath();
-    ctx.fillStyle = '#ffd166';
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(0, 0, 0.95, 0, Math.PI * 2);
-    ctx.fillStyle = '#fffdf0';
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 4. Alive elite enemies: tiny pulsing orange-red warning dots
-  for (const e of level.enemies) {
-    if (e.dead || e.tier !== 'elite') continue;
-    const ex = toX(e.x);
-    const ey = toY(e.y);
-    const ePulse = 0.5 + 0.5 * Math.sin(nowSec * 9.5 + e.id * 1.3);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(ex, ey, 3.2 + ePulse * 2.4, 0, Math.PI * 2);
-    ctx.strokeStyle = '#ff5733';
-    ctx.globalAlpha = 0.35 + 0.55 * (1 - ePulse);
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    ctx.globalAlpha = 1;
-    ctx.beginPath();
-    ctx.arc(ex, ey, 2.1 + ePulse * 0.35, 0, Math.PI * 2);
-    ctx.fillStyle = '#ff5733';
-    ctx.fill();
-    ctx.strokeStyle = '#ffd6c4';
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // 5. Player position: bright pulsing white/accent dot with tiny facing/up indicator
-  const px = clamp(toX(player.x), mapX + 7, mapX + mapW - 7);
-  const py = clamp(toY(player.y), mapY + 7, mapY + mapH - 7);
+  // 3. Player dot: crisp white dot with accent ring
+  const px = clamp(toX(player.x), mapX + 6, mapX + mapW - 6);
+  const py = clamp(toY(player.y), mapY + 6, mapY + mapH - 6);
   const char = getCharacter(run.characterId);
-  const pPulse = 0.5 + 0.5 * Math.sin(nowSec * 8.2);
-
-  const nLen = Math.hypot(player.nx, player.ny);
-  const ux = nLen > 0.01 ? player.nx / nLen : 0;
-  const uy = nLen > 0.01 ? player.ny / nLen : -1;
-  const facingDir = player.facing >= 0 ? 1 : -1;
-  const indicatorAngle = Math.atan2(uy, ux) + facingDir * 0.28;
+  const pPulse = 0.5 + 0.5 * Math.sin(nowSec * 8);
 
   ctx.save();
   ctx.translate(px, py);
 
-  // Pulsing outer accent ring
   ctx.beginPath();
-  ctx.arc(0, 0, 4.4 + pPulse * 2.3, 0, Math.PI * 2);
+  ctx.arc(0, 0, 4.2 + pPulse * 1.9, 0, Math.PI * 2);
   ctx.strokeStyle = char.accentColor;
-  ctx.globalAlpha = 0.45 + 0.5 * (1 - pPulse);
-  ctx.lineWidth = 1.4;
+  ctx.globalAlpha = 0.42 + 0.48 * (1 - pPulse);
+  ctx.lineWidth = 1.3;
   ctx.stroke();
+
   ctx.globalAlpha = 1;
-
-  // Tiny directional facing/up chevron
-  ctx.save();
-  ctx.rotate(indicatorAngle);
   ctx.beginPath();
-  ctx.moveTo(6.4, 0);
-  ctx.lineTo(2.4, -2.1);
-  ctx.lineTo(2.4, 2.1);
-  ctx.closePath();
-  ctx.fillStyle = char.accentColor;
-  ctx.fill();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 0.7;
-  ctx.stroke();
-  ctx.restore();
-
-  // High-contrast ink halo + bright white core with accent rim
-  ctx.beginPath();
-  ctx.arc(0, 0, 3.3, 0, Math.PI * 2);
+  ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
   ctx.fillStyle = '#120d1d';
   ctx.fill();
 
   ctx.beginPath();
-  ctx.arc(0, 0, 2.4 + pPulse * 0.25, 0, Math.PI * 2);
+  ctx.arc(0, 0, 2.35, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
   ctx.strokeStyle = char.accentColor;
-  ctx.lineWidth = 1.1;
+  ctx.lineWidth = 1.15;
   ctx.stroke();
 
   ctx.restore();
 
   // Restore outer card clip
   ctx.restore();
-}
-
-function drawWeaponSlotCard(
-  ctx: CanvasRenderingContext2D,
-  inst: WeaponInstance | undefined,
-  run: RunState,
-  slotIndex: number,
-  isActive: boolean,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): void {
-  if (!inst) {
-    // Empty weapon slot
-    ctx.save();
-    roundRectPath(ctx, x, y, w, h, 12);
-    ctx.fillStyle = 'rgba(16, 10, 30, 0.56)';
-    ctx.fill();
-    ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.restore();
-
-    drawKeycap(ctx, `${slotIndex + 1}`, x + 8, y + 8, 19);
-    ctx.font = `700 12px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('空武器槽', x + w / 2, y + h / 2 - 4);
-    ctx.font = `600 10px ${FONT_SANS}`;
-    ctx.fillText('拾取地面武器自动装备', x + w / 2, y + h / 2 + 14);
-    return;
-  }
-
-  const def = getWeaponDef(inst.weaponId);
-  const rarity = RARITY_META[inst.rarity];
-  const dmg = getWeaponDamage(inst);
-  const rate = getWeaponFireRate(inst, run);
-  const critPct = Math.round(getWeaponCritChance(inst, run) * 100);
-  const mpCost = getEffectiveMpCost(inst);
-
-  drawPanel(
-    ctx,
-    x,
-    y,
-    w,
-    h,
-    12,
-    isActive ? 'rgba(22, 14, 42, 0.94)' : 'rgba(16, 10, 28, 0.72)',
-    isActive ? rarity.color : 'rgba(255, 255, 255, 0.2)',
-    isActive ? 2.4 : 1.3,
-    isActive
-  );
-
-  // Subtle top rarity strip on active weapon
-  if (isActive) {
-    ctx.save();
-    roundRectPath(ctx, x + 2, y + 2, w - 4, 4, 2);
-    ctx.fillStyle = rarity.color;
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Row 1: Slot badge + Weapon Name + MP Cost badge
-  const kw = drawKeycap(
-    ctx,
-    `${slotIndex + 1}`,
-    x + 8,
-    y + 9,
-    18,
-    isActive ? rarity.color : undefined
-  );
-
-  const mpText =
-    mpCost === 0 ? '0 蓝' : def.continuous ? `${mpCost}蓝/s` : `${mpCost} 蓝`;
-  ctx.font = `800 10.5px ${FONT_SANS}`;
-  const mpBadgeW = Math.max(40, ctx.measureText(mpText).width + 12);
-  drawPill(
-    ctx,
-    x + w - mpBadgeW - 8,
-    y + 9,
-    mpBadgeW,
-    18,
-    mpCost === 0 ? 'rgba(46, 213, 115, 0.18)' : 'rgba(84, 160, 255, 0.22)',
-    mpCost === 0 ? '#2ed573' : '#54a0ff',
-    1.1
-  );
-  ctx.fillStyle = mpCost === 0 ? '#7bed9f' : '#9ceeff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(mpText, x + w - mpBadgeW / 2 - 8, y + 18.5);
-
-  ctx.font = `900 12.5px ${FONT_SANS}`;
-  ctx.fillStyle = isActive ? '#ffffff' : 'rgba(255, 255, 255, 0.74)';
-  ctx.textAlign = 'left';
-  ctx.fillText(def.name, x + 12 + kw, y + 18.5, w - kw - mpBadgeW - 26);
-
-  // Row 2: 3 Core Stats Strip (攻 / 速 / 暴)
-  const statRowY = y + 31;
-  roundRectPath(ctx, x + 8, statRowY, w - 16, 17, 5);
-  ctx.fillStyle = isActive ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.04)';
-  ctx.fill();
-
-  const statsText = `攻 ${dmg} · 速 ${rate.toFixed(1)}/s · 暴 ${critPct}%`;
-  ctx.font = `800 10.5px ${FONT_SANS}`;
-  ctx.fillStyle = isActive ? '#f7f9ff' : 'rgba(235, 240, 255, 0.62)';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(statsText, x + w / 2, statRowY + 9, w - 22);
-
-  // Row 3: Rarity + Category + Star Core Mods (max 2)
-  const row3Y = y + 52;
-  ctx.font = `800 10px ${FONT_SANS}`;
-  ctx.fillStyle = rarity.color;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  const metaTxt = `${rarity.label}·${CATEGORY_LABEL[def.category]}`;
-  ctx.fillText(metaTxt, x + 10, row3Y + 7);
-
-  // Mod badges right-aligned on row 3
-  let modRightX = x + w - 8;
-  for (let mIdx = 1; mIdx >= 0; mIdx--) {
-    const modId = inst.mods[mIdx];
-    if (modId) {
-      const mod = STAR_CORE_MODS[modId];
-      const shortName = mod.name.slice(0, 2);
-      const label = `${mod.icon}${shortName}`;
-      ctx.font = `700 9.5px ${FONT_SANS}`;
-      const mw = Math.max(38, ctx.measureText(label).width + 10);
-      drawPill(
-        ctx,
-        modRightX - mw,
-        row3Y - 1,
-        mw,
-        15,
-        'rgba(255, 255, 255, 0.12)',
-        mod.color,
-        1.1
-      );
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, modRightX - mw / 2, row3Y + 7);
-      modRightX -= mw + 4;
-    } else {
-      const mw = 15;
-      drawPill(
-        ctx,
-        modRightX - mw,
-        row3Y - 1,
-        mw,
-        15,
-        'rgba(255, 255, 255, 0.04)',
-        'rgba(255, 255, 255, 0.2)',
-        1
-      );
-      ctx.font = `700 9px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
-      ctx.textAlign = 'center';
-      ctx.fillText('○', modRightX - mw / 2, row3Y + 7);
-      modRightX -= mw + 4;
-    }
-  }
-
-  // Row 4: Jump Synergy Short Cue
-  const synY = y + 73;
-  ctx.font = `700 9.5px ${FONT_SANS}`;
-  ctx.fillStyle = isActive ? '#ffeaa7' : 'rgba(255, 255, 255, 0.46)';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`跳联: ${def.jumpSynergy}`, x + 10, synY, w - 20);
-}
-
-function renderBottomActionBar(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  player: PlayerState,
-  run: RunState,
-  nowSec: number
-): number {
-  const char = getCharacter(run.characterId);
-  const slotW = width < 960 ? 204 : 236;
-  const slotH = 84;
-  const swapBadgeW = 62;
-  const skillW = width < 960 ? 156 : 180;
-  const gap = 10;
-
-  const totalW = slotW * 2 + swapBadgeW + skillW + gap * 3;
-  const startX = (width - totalW) / 2;
-  const barY = height - slotH - 12;
-
-  // Orbit Flow & Active Buff Indicator Pills floating right above action bar
-  const buffPills: { text: string; color: string; ratio?: number }[] = [];
-  if (player.landedNewPlanetTimer > 0) {
-    buffPills.push({
-      text: player.landedFirstHitReady ? '✦ 跨星充能 · 首击强化!' : '✦ 跨星充能!',
-      color: '#5cf2ff',
-      ratio: clamp(player.landedNewPlanetTimer / 1.6, 0, 1),
-    });
-  }
-  if (player.wingmanTimer > 0) {
-    buffPills.push({
-      text: `🛸 僚机齐射 ${player.wingmanTimer.toFixed(1)}s`,
-      color: '#00f5d4',
-      ratio: clamp(player.wingmanTimer / 4, 0, 1),
-    });
-  }
-  if (player.aegisTimer > 0 && player.aegisShieldHp > 0) {
-    buffPills.push({
-      text: `⚡ 过载护盾 ${player.aegisTimer.toFixed(1)}s`,
-      color: '#a29bfe',
-      ratio: clamp(player.aegisTimer / 5, 0, 1),
-    });
-  }
-  if (player.pulseBoostTimer > 0) {
-    buffPills.push({
-      text: `⚡ 脉冲加速`,
-      color: '#5cf2ff',
-    });
-  }
-  if (player.gatlingHeat > 0.15) {
-    buffPills.push({
-      text: `🔥 预热 ${Math.round(player.gatlingHeat * 100)}%`,
-      color: '#fdcb6e',
-      ratio: clamp(player.gatlingHeat, 0, 1),
-    });
-  }
-
-  let topBoundY = barY;
-  if (buffPills.length > 0) {
-    const pillH = 22;
-    const pillY = barY - pillH - 8;
-    topBoundY = pillY;
-    ctx.font = `800 11px ${FONT_SANS}`;
-    const widths = buffPills.map((b) => ctx.measureText(b.text).width + 24);
-    const sumW = widths.reduce((a, b) => a + b, 0) + (buffPills.length - 1) * 8;
-    let bx = (width - sumW) / 2;
-
-    for (let i = 0; i < buffPills.length; i++) {
-      const bp = buffPills[i];
-      const bw = widths[i];
-      drawPill(ctx, bx, pillY, bw, pillH, 'rgba(16, 10, 32, 0.88)', bp.color, 1.5);
-      if (bp.ratio !== undefined) {
-        roundRectPath(ctx, bx + 3, pillY + 3, Math.max(6, (bw - 6) * bp.ratio), pillH - 6, 8);
-        ctx.fillStyle = `${bp.color}33`;
-        ctx.fill();
-      }
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(bp.text, bx + bw / 2, pillY + pillH / 2 + 0.5);
-      bx += bw + 8;
-    }
-  }
-
-  // Weapon Slot [1]
-  drawWeaponSlotCard(
-    ctx,
-    run.weapons[0],
-    run,
-    0,
-    run.activeWeaponIdx === 0,
-    startX,
-    barY + (run.activeWeaponIdx === 0 ? -4 : 0),
-    slotW,
-    slotH
-  );
-
-  // Center Swap Badge [Shift / Q / 中键]
-  const swapX = startX + slotW + gap;
-  const swapY = barY + Math.floor((slotH - 46) / 2);
-  drawPanel(
-    ctx,
-    swapX,
-    swapY,
-    swapBadgeW,
-    46,
-    10,
-    'rgba(18, 12, 34, 0.84)',
-    run.weapons.length > 1 ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.14)',
-    1.2,
-    false
-  );
-  ctx.font = `900 14px ${FONT_SANS}`;
-  ctx.fillStyle = run.weapons.length > 1 ? '#ffd166' : 'rgba(255, 255, 255, 0.35)';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('⇄', swapX + swapBadgeW / 2, swapY + 13);
-  ctx.font = `800 9px ${FONT_SANS}`;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fillText('Shift/Q', swapX + swapBadgeW / 2, swapY + 28);
-  ctx.fillStyle = 'rgba(180, 220, 255, 0.72)';
-  ctx.fillText('中键', swapX + swapBadgeW / 2, swapY + 38);
-
-  // Weapon Slot [2]
-  const slot2X = swapX + swapBadgeW + gap;
-  drawWeaponSlotCard(
-    ctx,
-    run.weapons[1],
-    run,
-    1,
-    run.activeWeaponIdx === 1,
-    slot2X,
-    barY + (run.activeWeaponIdx === 1 ? -4 : 0),
-    slotW,
-    slotH
-  );
-
-  // Character Tactical Skill Slot ([右键 / K])
-  const skillX = slot2X + slotW + gap;
-  const ready = player.tacticalCooldown <= 0.01;
-  const cdFrac =
-    player.tacticalMaxCooldown > 0
-      ? clamp(player.tacticalCooldown / player.tacticalMaxCooldown, 0, 1)
-      : 0;
-  const readyPulse = ready ? 0.5 + 0.5 * Math.sin(nowSec * 6.5) : 0;
-
-  drawPanel(
-    ctx,
-    skillX,
-    barY,
-    skillW,
-    slotH,
-    12,
-    ready ? 'rgba(24, 14, 44, 0.94)' : 'rgba(16, 10, 28, 0.8)',
-    ready ? char.accentColor : 'rgba(255, 255, 255, 0.24)',
-    ready ? 2.2 + readyPulse * 0.8 : 1.4,
-    ready
-  );
-
-  // Cooldown fill overlay (bottom-up charge bar)
-  if (!ready) {
-    const chargeH = (slotH - 4) * (1 - cdFrac);
-    ctx.save();
-    roundRectPath(ctx, skillX + 2, barY + slotH - 2 - chargeH, skillW - 4, chargeH, 10);
-    ctx.fillStyle = `${char.accentColor}26`;
-    ctx.fill();
-    ctx.restore();
-  } else {
-    ctx.save();
-    roundRectPath(ctx, skillX + 2, barY + 2, skillW - 4, slotH - 4, 10);
-    ctx.fillStyle = `${char.accentColor}${Math.round((0.1 + readyPulse * 0.1) * 255)
-      .toString(16)
-      .padStart(2, '0')}`;
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Radial CD Ring on left of skill card
-  const ringCx = skillX + 28;
-  const ringCy = barY + slotH / 2;
-  const ringR = 19;
-  ctx.beginPath();
-  ctx.arc(ringCx, ringCy, ringR, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(10, 6, 20, 0.72)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(
-    ringCx,
-    ringCy,
-    ringR,
-    -Math.PI / 2,
-    -Math.PI / 2 + Math.PI * 2 * (1 - cdFrac)
-  );
-  ctx.strokeStyle = ready ? char.accentColor : '#ffd166';
-  ctx.lineWidth = 3.2;
-  ctx.stroke();
-
-  ctx.font = `900 ${ready ? 11 : 12}px ${FONT_DISPLAY}`;
-  ctx.fillStyle = ready ? char.accentColor : '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(
-    ready ? 'READY' : `${player.tacticalCooldown.toFixed(1)}`,
-    ringCx,
-    ringCy + 0.5
-  );
-
-  // Skill Name & Keybind
-  const textX = skillX + 56;
-  ctx.font = `900 13px ${FONT_SANS}`;
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(char.tacticalSkillName, textX, barY + 23, skillW - 64);
-
-  drawKeycap(
-    ctx,
-    '右键 / K',
-    textX,
-    barY + 37,
-    18,
-    ready ? char.accentColor : undefined
-  );
-
-  ctx.font = `700 10px ${FONT_SANS}`;
-  ctx.fillStyle = ready ? '#a8ffdb' : 'rgba(255, 255, 255, 0.55)';
-  ctx.textAlign = 'left';
-  ctx.fillText(ready ? '技能就绪!' : `CD ${char.tacticalSkillCooldown}s`, textX, barY + 67);
-
-  return topBoundY;
-}
-
-interface CompareDeltas {
-  dmg: number;
-  rate: number;
-  critPct: number;
-  mp: number;
-}
-
-function renderWeaponCompareCard(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  anchorBottomY: number,
-  curr: WeaponInstance | undefined,
-  ground: WeaponInstance,
-  run: RunState,
-  hasEmptySlot: boolean
-): void {
-  const cardW = Math.min(width - 40, 620);
-  const cardH = 216;
-  const x = (width - cardW) / 2;
-  const y = Math.max(88, anchorBottomY - cardH - 12);
-
-  const gDef = getWeaponDef(ground.weaponId);
-  const gRarity = RARITY_META[ground.rarity];
-  const gDmg = getWeaponDamage(ground);
-  const gRate = getWeaponFireRate(ground, run);
-  const gCritPct = Math.round(getWeaponCritChance(ground, run) * 100);
-  const gMp = getEffectiveMpCost(ground);
-
-  drawPanel(
-    ctx,
-    x,
-    y,
-    cardW,
-    cardH,
-    16,
-    'rgba(14, 9, 28, 0.94)',
-    gRarity.color,
-    2.2,
-    true
-  );
-
-  const colW = (cardW - 56) / 2;
-  const leftX = x + 14;
-  const rightX = x + cardW - colW - 14;
-
-  // Helper to render one weapon column with explicit 4-row stat table
-  const drawColumn = (
-    inst: WeaponInstance | undefined,
-    cx: number,
-    title: string,
-    deltas: CompareDeltas | null
-  ) => {
-    ctx.font = `800 10.5px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(title, cx, y + 10);
-
-    if (!inst) {
-      ctx.font = `700 12px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
-      ctx.fillText('无当前武器', cx, y + 36);
-      return;
-    }
-
-    const def = getWeaponDef(inst.weaponId);
-    const rar = RARITY_META[inst.rarity];
-    const dmg = getWeaponDamage(inst);
-    const rate = getWeaponFireRate(inst, run);
-    const critPct = Math.round(getWeaponCritChance(inst, run) * 100);
-    const mp = getEffectiveMpCost(inst);
-
-    // Category pill top-right
-    ctx.font = `800 10px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
-    ctx.textAlign = 'right';
-    ctx.fillText(CATEGORY_LABEL[def.category], cx + colW, y + 10);
-
-    // Weapon name & rarity pill
-    ctx.textAlign = 'left';
-    ctx.font = `900 14px ${FONT_SANS}`;
-    ctx.fillStyle = rar.color;
-    ctx.fillText(def.name, cx, y + 26, colW - 60);
-
-    drawPill(ctx, cx + colW - 54, y + 24, 54, 18, 'rgba(255, 255, 255, 0.1)', rar.color, 1.1);
-    ctx.font = `800 10px ${FONT_SANS}`;
-    ctx.fillStyle = rar.color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(rar.label, cx + colW - 27, y + 33.5);
-
-    // 4 Explicit Stat Rows Box (攻击力 / 攻速 / 暴击率 / 耗蓝)
-    const boxY = y + 48;
-    const boxH = 70;
-    roundRectPath(ctx, cx, boxY, colW, boxH, 8);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    const rows: {
-      label: string;
-      value: string;
-      valueColor: string;
-      deltaText: string;
-      deltaColor: string;
-    }[] = [
-      {
-        label: '攻击力',
-        value: `${dmg}`,
-        valueColor: '#ffffff',
-        deltaText:
-          deltas && deltas.dmg !== 0
-            ? deltas.dmg > 0
-              ? `▲+${deltas.dmg}`
-              : `▼${deltas.dmg}`
-            : '',
-        deltaColor: deltas && deltas.dmg > 0 ? '#2ed573' : '#ff6b81',
-      },
-      {
-        label: '攻速',
-        value: `${rate.toFixed(1)}/s`,
-        valueColor: '#e8f7ff',
-        deltaText:
-          deltas && Math.abs(deltas.rate) >= 0.05
-            ? deltas.rate > 0
-              ? `▲+${deltas.rate.toFixed(1)}`
-              : `▼${deltas.rate.toFixed(1)}`
-            : '',
-        deltaColor: deltas && deltas.rate > 0 ? '#2ed573' : '#ff6b81',
-      },
-      {
-        label: '暴击率',
-        value: `${critPct}%`,
-        valueColor: '#ffeaa7',
-        deltaText:
-          deltas && deltas.critPct !== 0
-            ? deltas.critPct > 0
-              ? `▲+${deltas.critPct}%`
-              : `▼${deltas.critPct}%`
-            : '',
-        deltaColor: deltas && deltas.critPct > 0 ? '#2ed573' : '#ff6b81',
-      },
-      {
-        label: '耗蓝',
-        value: mp === 0 ? '0 蓝' : def.continuous ? `${mp} 蓝/s` : `${mp} 蓝`,
-        valueColor: mp === 0 ? '#7bed9f' : '#74f2ff',
-        deltaText:
-          deltas && deltas.mp !== 0
-            ? deltas.mp < 0
-              ? `▼${deltas.mp}`
-              : `▲+${deltas.mp}`
-            : '',
-        // Lower MP is better -> green!
-        deltaColor: deltas && deltas.mp < 0 ? '#2ed573' : '#ff6b81',
-      },
-    ];
-
-    for (let r = 0; r < rows.length; r++) {
-      const row = rows[r];
-      const ry = boxY + 11 + r * 16;
-      ctx.font = `700 10.5px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(row.label, cx + 8, ry);
-
-      if (row.deltaText) {
-        ctx.font = `800 10.5px ${FONT_SANS}`;
-        ctx.fillStyle = row.deltaColor;
-        ctx.textAlign = 'right';
-        ctx.fillText(row.deltaText, cx + colW - 8, ry);
-
-        const dw = ctx.measureText(row.deltaText).width;
-        ctx.font = `800 11px ${FONT_DISPLAY}`;
-        ctx.fillStyle = row.valueColor;
-        ctx.fillText(row.value, cx + colW - 14 - dw, ry);
-      } else {
-        ctx.font = `800 11px ${FONT_DISPLAY}`;
-        ctx.fillStyle = row.valueColor;
-        ctx.textAlign = 'right';
-        ctx.fillText(row.value, cx + colW - 8, ry);
-      }
-    }
-
-    // Mods line
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `700 10.5px ${FONT_SANS}`;
-    if (inst.mods.length > 0) {
-      const modText = inst.mods
-        .map((m) => `${STAR_CORE_MODS[m].icon}${STAR_CORE_MODS[m].name}`)
-        .join('  ');
-      ctx.fillStyle = '#a8f9ff';
-      ctx.fillText(`芯片: ${modText}`, cx, y + 124, colW);
-    } else {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-      ctx.fillText('芯片: 空 (0/2)', cx, y + 124);
-    }
-
-    // Jump Synergy
-    ctx.font = `700 10.5px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffeaa7';
-    drawWrappedText(ctx, `跳联: ${def.jumpSynergy}`, cx, y + 142, colW, 14, 'left', 2);
-  };
-
-  const deltas: CompareDeltas | null = curr
-    ? {
-        dmg: gDmg - getWeaponDamage(curr),
-        rate: Number((gRate - getWeaponFireRate(curr, run)).toFixed(1)),
-        critPct: gCritPct - Math.round(getWeaponCritChance(curr, run) * 100),
-        mp: gMp - getEffectiveMpCost(curr),
-      }
-    : null;
-
-  drawColumn(curr, leftX, '当前手持武器', null);
-  drawColumn(
-    ground,
-    rightX,
-    `地面掉落 · ${gDef.melee ? '可劈弹幕' : '自动锁敌'}`,
-    deltas
-  );
-
-  // Center Divider & Arrow
-  const midX = x + cardW / 2;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(midX, y + 14);
-  ctx.lineTo(midX, y + 172);
-  ctx.stroke();
-
-  drawPill(ctx, midX - 13, y + 70, 26, 26, 'rgba(255, 209, 102, 0.18)', '#ffd166', 1.3);
-  ctx.font = `900 14px ${FONT_SANS}`;
-  ctx.fillStyle = '#ffd166';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(hasEmptySlot ? '+' : '⇄', midX, y + 83.5);
-
-  // Bottom Prompt Bar
-  const promptY = y + cardH - 34;
-  drawPill(
-    ctx,
-    x + 14,
-    promptY,
-    cardW - 28,
-    24,
-    'rgba(92, 242, 255, 0.16)',
-    '#5cf2ff',
-    1.4
-  );
-  ctx.font = `900 12px ${FONT_SANS}`;
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const promptTxt = hasEmptySlot
-    ? `[E / F] 拾取「${gDef.name}」装入空槽 (${gMp === 0 ? '0 蓝' : `${gMp} 蓝`})`
-    : `[E / F] 拾取「${gDef.name}」并与当前武器互换（旧武器留在星球表面）`;
-  ctx.fillText(promptTxt, midX, promptY + 12.5);
 }
 
 // ============================================================================
@@ -2075,28 +1173,27 @@ export function renderHud(
   level: LevelState,
   player: PlayerState,
   run: RunState,
-  muted: boolean
+  muted: boolean,
+  clickRects?: ClickRect[]
 ): void {
+  void height;
+  void muted;
   ctx.save();
   const nowSec = performance.now() / 1000;
 
-  renderTopLeftHud(ctx, level, player, run, nowSec);
+  renderTopLeftHud(ctx, width, level, player, run, nowSec);
   renderTopCenterHud(ctx, width, level, run, nowSec);
-  renderTopRightHud(ctx, width, muted);
-  renderStarClusterMinimap(ctx, width, level, player, run, nowSec);
-  const actionTopY = renderBottomActionBar(ctx, width, height, player, run, nowSec);
-
-  if (level.nearbyWeapon && !player.eaten) {
-    renderWeaponCompareCard(
-      ctx,
-      width,
-      actionTopY,
-      run.weapons[run.activeWeaponIdx],
-      level.nearbyWeapon.weapon,
-      run,
-      run.weapons.length < 2
-    );
-  }
+  const pauseLayout = renderPauseButton(ctx, width, clickRects);
+  renderStarClusterMinimap(
+    ctx,
+    width,
+    pauseLayout.bottomY + 8,
+    pauseLayout.margin,
+    level,
+    player,
+    run,
+    nowSec
+  );
 
   ctx.restore();
 }

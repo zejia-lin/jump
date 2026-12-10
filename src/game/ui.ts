@@ -1,4 +1,4 @@
-import type { RelicDef, ShopItem } from './types';
+import type { ClearRecord, RelicDef, SacrificeChoice, SaveSlotData, ShopItem } from './types';
 
 export interface ClickRect {
   id: string;
@@ -13,7 +13,10 @@ export interface UiState {
   hoveredId: string | null;
   clickRects: ClickRect[];
   rewardChoices: RelicDef[];
+  rewardTitle?: string;
+  rewardSubtitle?: string;
   shopItems: ShopItem[];
+  sacrificeChoices: SacrificeChoice[];
   lastStageSummary: {
     diamondsEarned: number;
     kills: number;
@@ -22,6 +25,17 @@ export interface UiState {
   bestSector: number;
   bestStages: number;
   trueVictory: boolean;
+  pauseConfirmAction: 'retry' | 'abandon' | null;
+  isTouchUi: boolean;
+  weaponSlotsSwapped: boolean;
+  saveSlots: (SaveSlotData | null)[];
+  activeSaveSlot: number;
+  deleteSlotConfirm: number | null;
+  saveToastText: string | null;
+  saveToastTimer: number;
+  clearHistory: ClearRecord[];
+  historyPage: number;
+  tutorialCompleted: boolean;
 }
 
 export { renderHud } from './ui/hud';

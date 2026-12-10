@@ -1,10 +1,13 @@
 import { sfx } from './audio';
 import {
+  confirmFeedMonster,
   findLockTarget,
   fireWeapon,
+  handleMeteorSlam,
   handlePlayerJump,
   handlePlayerLandNewPlanet,
   pickupOrSwapDroppedWeapon,
+  selectActiveWeapon,
   swapActiveWeapon,
   triggerAegisEmp,
   triggerChronoFold,
@@ -14,7 +17,7 @@ import {
 import { CHARACTERS, getCharacter } from './data/characters';
 import {
   createDefaultModifiers,
-  getRelicById,
+  RELICS,
   rollRelicChoices,
 } from './data/relics';
 import {
@@ -22,14 +25,22 @@ import {
   getWeaponDef,
   getWeaponSellPrice,
   RARITY_META,
+  RARITY_ORDER,
   rollWeaponInstance,
   STAR_CORE_MODS,
 } from './data/weapons';
-import { generateLevel } from './levelGen';
-import { generateSectorMap, getSelectableNodeIds } from './mapGen';
+import { generateLevel, generateTutorialLevel } from './levelGen';
+import {
+  formatStageCode,
+  getStageSeed,
+  isBossStage,
+  isTalentMilestoneStage,
+  STAGES_PER_SECTOR,
+} from './mapGen';
 import { clamp, lerp, pointOnPlanetAtAngle } from './math';
 import {
   addFloatingText,
+  addScreenShake,
   createInitialPlayer,
   findPlanetById,
   type MovementInput,
@@ -40,15 +51,30 @@ import {
   updatePlayerPhysics,
 } from './physics';
 import { type CameraState, renderWorld } from './renderer';
+import {
+  deleteSaveSlot,
+  getMostRecentSaveSlot,
+  isTutorialCompleted,
+  loadAllSaveSlots,
+  loadClearHistory,
+  markTutorialCompleted,
+  pickDefaultSlotForNewRun,
+  recordClearRun,
+  SAVE_SLOT_COUNT,
+  saveRunToSlot,
+} from './saveSystem';
 import type {
+  BossId,
   CharacterId,
   GameScreen,
   LevelState,
-  MapNode,
-  MapNodeKind,
   PlayerState,
   RunState,
+  SacrificeChoice,
+  SacrificeCostKind,
+  SacrificeRewardKind,
   ShopItem,
+  StagePoi,
   StarCoreModId,
   WeaponId,
   WeaponInstance,
@@ -94,17 +120,28 @@ export class GameEngine {
   private run: RunState | null = null;
   private level: LevelState | null = null;
   private player: PlayerState | null = null;
-  private activeMapNode: MapNode | null = null;
+  private activePoi: StagePoi | null = null;
+  private pendingAfterReward: 'NEXT_STAGE' | 'RESUME_PLAYING' = 'NEXT_STAGE';
   private lastStageAttempt: {
     sectorIndex: number;
-    nodeKind: MapNodeKind;
+    stageIndex: number;
     seed: number;
+    entryHp: number;
+    entryMp: number;
     entryDiamonds: number;
+    forcedBossId?: BossId;
   } | null = null;
   private runSeed = 1;
 
   private readonly camera: CameraState = { x: 0, y: 0, zoom: 1 };
   private readonly ui: UiState;
+  private hudClickRects: ClickRect[] = [];
+  private layoutEditorHandler: ((onClose: () => void) => void) | null = null;
+  private weaponSlotOrderGetter: (() => boolean) | null = null;
+  private weaponSlotSwapHandler: (() => boolean) | null = null;
+  private devPanelHandler: (() => void) | null = null;
+  private touchModeChecker: (() => boolean) | null = null;
+  private isLayoutEditorOpen = false;
 
   // Dual Input State (Mouse+Keyboard & Pure Keyboard)
   private readonly keys = new Set<string>();
@@ -119,12 +156,15 @@ export class GameEngine {
   private touchMoveDir: -1 | 0 | 1 = 0;
   private touchJumpHeld = false;
   private touchFireHeld = false;
+  private touchFireWeaponSlot: 0 | 1 | null = null;
+  private pendingSelectWeaponSlot: 0 | 1 | null = null;
   private touchControlsEnabled = false;
 
   // Developer Cheat Mode State
   private devGodMode = false;
   private devInfiniteMp = false;
   private devDropId = 900_000;
+  private devPoiCycleIndex = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -135,17 +175,32 @@ export class GameEngine {
     this.ctx = ctx;
 
     const record = this.loadBestRecord();
+    const saveSlots = loadAllSaveSlots();
     this.ui = {
       selectedIndex: 0,
       hoveredId: null,
       clickRects: [],
       rewardChoices: [],
+      rewardTitle: undefined,
+      rewardSubtitle: undefined,
       shopItems: [],
+      sacrificeChoices: [],
       lastStageSummary: null,
       muted: sfx.isMuted(),
       bestSector: record.bestSector,
       bestStages: record.bestStages,
       trueVictory: false,
+      pauseConfirmAction: null,
+      isTouchUi: false,
+      weaponSlotsSwapped: false,
+      saveSlots,
+      activeSaveSlot: pickDefaultSlotForNewRun(saveSlots),
+      deleteSlotConfirm: null,
+      saveToastText: null,
+      saveToastTimer: 0,
+      clearHistory: loadClearHistory(),
+      historyPage: 0,
+      tutorialCompleted: isTutorialCompleted(),
     };
 
     this.handleResize();
@@ -158,6 +213,24 @@ export class GameEngine {
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
     this.canvas.addEventListener('auxclick', this.handleAuxClick);
+  }
+
+  public setLayoutEditorHandler(handler: (onClose: () => void) => void): void {
+    this.layoutEditorHandler = handler;
+  }
+
+  public setWeaponSlotSwapHandlers(getter: () => boolean, toggle: () => boolean): void {
+    this.weaponSlotOrderGetter = getter;
+    this.weaponSlotSwapHandler = toggle;
+    this.ui.weaponSlotsSwapped = Boolean(getter());
+  }
+
+  public setDevPanelHandler(handler: () => void): void {
+    this.devPanelHandler = handler;
+  }
+
+  public setTouchModeChecker(checker: () => boolean): void {
+    this.touchModeChecker = checker;
   }
 
   public start(): void {
@@ -210,9 +283,9 @@ export class GameEngine {
     };
   }
 
-  private hitTestClickRect(x: number, y: number): ClickRect | null {
-    for (let i = this.ui.clickRects.length - 1; i >= 0; i--) {
-      const r = this.ui.clickRects[i];
+  private hitTestRectList(rects: ClickRect[], x: number, y: number): ClickRect | null {
+    for (let i = rects.length - 1; i >= 0; i--) {
+      const r = rects[i];
       if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
         return r;
       }
@@ -220,11 +293,21 @@ export class GameEngine {
     return null;
   }
 
+  private hitTestClickRect(x: number, y: number): ClickRect | null {
+    return this.hitTestRectList(this.ui.clickRects, x, y);
+  }
+
   private readonly handlePointerMove = (e: PointerEvent): void => {
+    if (this.isLayoutEditorOpen) {
+      return;
+    }
+
     if (this.screen === 'PLAYING') {
+      const pt = this.getCanvasPoint(e);
+      const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
+      this.canvas.style.cursor = hudHit ? 'pointer' : 'default';
       if (this.ui.hoveredId !== null) {
         this.ui.hoveredId = null;
-        this.canvas.style.cursor = 'default';
       }
       return;
     }
@@ -243,17 +326,93 @@ export class GameEngine {
     }
   };
 
+  private getTitleActionIds(): string[] {
+    const fromUi = this.ui.clickRects
+      .map((r) => r.id)
+      .filter((id) => id.startsWith('title:'));
+    if (fromUi.length > 0) return fromUi;
+    const hasSave = getMostRecentSaveSlot(this.ui.saveSlots) !== null;
+    return hasSave
+      ? ['title:continue', 'title:start', 'title:saves', 'title:tutorial', 'title:history']
+      : ['title:start', 'title:saves', 'title:tutorial', 'title:history'];
+  }
+
+  private getHistoryActionIds(): string[] {
+    const fromUi = this.ui.clickRects
+      .map((r) => r.id)
+      .filter((id) => id.startsWith('history:'));
+    if (fromUi.length > 0) return fromUi;
+    const maxPage = Math.max(0, Math.ceil(this.ui.clearHistory.length / 5) - 1);
+    return maxPage > 0 ? ['history:prev', 'history:next', 'history:back'] : ['history:back'];
+  }
+
+  private getPauseActionIds(): string[] {
+    const fromUi = this.ui.clickRects
+      .map((r) => r.id)
+      .filter(
+        (id) =>
+          id.startsWith('pause:') &&
+          !id.startsWith('pause:swap_weapon:') &&
+          id !== 'pause:confirm_retry' &&
+          id !== 'pause:confirm_abandon' &&
+          id !== 'pause:cancel_confirm'
+      );
+    if (fromUi.length > 0) return fromUi;
+    if (this.run?.isTutorial) {
+      return [
+        'pause:resume',
+        'pause:layout',
+        'pause:swap_weapon_pos',
+        'pause:mute',
+        'pause:dev',
+        'pause:retry',
+        'pause:abandon',
+      ];
+    }
+    return [
+      'pause:resume',
+      'pause:save',
+      'pause:layout',
+      'pause:swap_weapon_pos',
+      'pause:mute',
+      'pause:dev',
+      'pause:retry',
+      'pause:abandon',
+    ];
+  }
+
   private syncSelectionFromHover(id: string): void {
-    if (this.screen === 'CHAR_SELECT' && id.startsWith('char:')) {
+    if (this.screen === 'TITLE' && id.startsWith('title:')) {
+      const idx = this.getTitleActionIds().indexOf(id);
+      if (idx >= 0) {
+        this.ui.selectedIndex = idx;
+      }
+    } else if (this.screen === 'SAVES') {
+      if (id === 'saves:back') {
+        this.ui.selectedIndex = SAVE_SLOT_COUNT;
+      } else if (
+        id.startsWith('saves:load:') ||
+        id.startsWith('saves:new:') ||
+        id.startsWith('saves:delete:')
+      ) {
+        const idx = Number(id.slice(id.lastIndexOf(':') + 1));
+        if (Number.isInteger(idx) && idx >= 0 && idx < SAVE_SLOT_COUNT) {
+          this.ui.selectedIndex = idx;
+        }
+      }
+    } else if (this.screen === 'HISTORY' && id.startsWith('history:')) {
+      const idx = this.getHistoryActionIds().indexOf(id);
+      if (idx >= 0) {
+        this.ui.selectedIndex = idx;
+      }
+    } else if (this.screen === 'TUTORIAL_DONE') {
+      if (id === 'tutorial:start_run') this.ui.selectedIndex = 0;
+      else if (id === 'tutorial:title') this.ui.selectedIndex = 1;
+    } else if (this.screen === 'CHAR_SELECT' && id.startsWith('char:')) {
       const idx = Number(id.slice(5));
       if (Number.isInteger(idx) && idx >= 0 && idx < CHARACTERS.length) {
         this.ui.selectedIndex = idx;
       }
-    } else if (this.screen === 'MAP' && id.startsWith('map_node:') && this.run) {
-      const nodeId = id.slice(9);
-      const selectable = getSelectableNodeIds(this.run.sectorMap);
-      const idx = selectable.indexOf(nodeId);
-      if (idx >= 0) this.ui.selectedIndex = idx;
     } else if (this.screen === 'REWARD' && id.startsWith('reward:')) {
       const idx = Number(id.slice(7));
       if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.rewardChoices.length) {
@@ -272,13 +431,28 @@ export class GameEngine {
       } else if (id === 'shop_action:leave') {
         this.ui.selectedIndex = this.ui.shopItems.length + 2;
       }
+    } else if (this.screen === 'SACRIFICE') {
+      if (id.startsWith('sacrifice:')) {
+        const rest = id.slice(10);
+        if (rest === 'leave') {
+          this.ui.selectedIndex = this.ui.sacrificeChoices.length;
+        } else {
+          const idx = Number(rest);
+          if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.sacrificeChoices.length) {
+            this.ui.selectedIndex = idx;
+          }
+        }
+      }
     } else if (this.screen === 'SECTOR3_CHOICE') {
       if (id === 'sector3:victory') this.ui.selectedIndex = 0;
       else if (id === 'sector3:abyss') this.ui.selectedIndex = 1;
     } else if (this.screen === 'PAUSED') {
-      if (id === 'pause:resume') this.ui.selectedIndex = 0;
-      else if (id === 'pause:map') this.ui.selectedIndex = 1;
-      else if (id === 'pause:abandon') this.ui.selectedIndex = 2;
+      if (this.ui.pauseConfirmAction === null) {
+        const idx = this.getPauseActionIds().indexOf(id);
+        if (idx >= 0) {
+          this.ui.selectedIndex = idx;
+        }
+      }
     } else if (this.screen === 'VICTORY') {
       if (id === 'end:new_run') this.ui.selectedIndex = 0;
       else if (id === 'end:title') this.ui.selectedIndex = 1;
@@ -291,8 +465,24 @@ export class GameEngine {
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
     sfx.unlock();
+    if (this.isLayoutEditorOpen) {
+      return;
+    }
 
     if (this.screen === 'PLAYING') {
+      // Check clickable HUD buttons (e.g. top-right ⏸ pause) on BOTH touch and mouse!
+      const pt = this.getCanvasPoint(e);
+      const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
+      if (hudHit && hudHit.id === 'hud:pause') {
+        e.preventDefault();
+        this.mouseLeftDown = false;
+        this.clearTouchHeldInputs();
+        this.clearTransientInputs();
+        sfx.uiMove();
+        this.setScreen('PAUSED');
+        return;
+      }
+
       if (e.pointerType === 'touch' || this.touchControlsEnabled) {
         return;
       }
@@ -334,6 +524,8 @@ export class GameEngine {
     this.touchMoveDir = 0;
     this.touchJumpHeld = false;
     this.touchFireHeld = false;
+    this.touchFireWeaponSlot = null;
+    this.pendingSelectWeaponSlot = null;
   }
 
   private isJumpKey(code: string): boolean {
@@ -350,6 +542,7 @@ export class GameEngine {
     this.tacticalJustPressed = false;
     this.swapWeaponJustPressed = false;
     this.pickupJustPressed = false;
+    this.pendingSelectWeaponSlot = null;
   }
 
   private isTypingInFormControl(target?: EventTarget | null): boolean {
@@ -371,6 +564,11 @@ export class GameEngine {
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
     if (this.isTypingInFormControl(e.target)) {
+      return;
+    }
+
+    // Ignore canvas keys while the Honor-of-Kings touch layout editor is active
+    if (this.isLayoutEditorOpen) {
       return;
     }
 
@@ -418,9 +616,10 @@ export class GameEngine {
     // Menu & Shop keyboard controls
     if (e.repeat) return;
 
-    // Quick swap active weapon inside SHOP!
+    // Quick swap active weapon inside SHOP or PAUSED Backpack!
     if (
-      this.screen === 'SHOP' &&
+      (this.screen === 'SHOP' ||
+        (this.screen === 'PAUSED' && this.ui.pauseConfirmAction === null)) &&
       (e.code === 'ShiftLeft' ||
         e.code === 'ShiftRight' ||
         e.code === 'KeyQ' ||
@@ -457,7 +656,7 @@ export class GameEngine {
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent): void => {
-    if (this.isTypingInFormControl(e.target)) {
+    if (this.isTypingInFormControl(e.target) || this.isLayoutEditorOpen) {
       this.keys.delete(e.code);
       return;
     }
@@ -476,9 +675,105 @@ export class GameEngine {
 
     switch (this.screen) {
       case 'TITLE': {
-        if (id === 'title:start') {
+        if (id === 'title:continue') {
+          this.ui.saveSlots = loadAllSaveSlots();
+          const latest = getMostRecentSaveSlot(this.ui.saveSlots);
+          if (latest) {
+            sfx.uiConfirm();
+            this.loadFromSaveSlot(latest.slotIndex);
+          }
+        } else if (id === 'title:start') {
           sfx.uiConfirm();
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
           this.setScreen('CHAR_SELECT');
+        } else if (id === 'title:saves') {
+          sfx.uiConfirm();
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.ui.deleteSlotConfirm = null;
+          this.setScreen('SAVES');
+        } else if (id === 'title:tutorial') {
+          sfx.uiConfirm();
+          this.startTutorialRun();
+        } else if (id === 'title:history') {
+          sfx.uiConfirm();
+          this.ui.clearHistory = loadClearHistory();
+          this.ui.historyPage = 0;
+          this.setScreen('HISTORY');
+        }
+        break;
+      }
+
+      case 'SAVES': {
+        if (id === 'saves:cancel_delete') {
+          this.ui.deleteSlotConfirm = null;
+          sfx.uiMove();
+        } else if (id.startsWith('saves:confirm_delete:')) {
+          const idx = Number(id.slice('saves:confirm_delete:'.length));
+          if (Number.isInteger(idx) && idx >= 0 && idx < SAVE_SLOT_COUNT) {
+            deleteSaveSlot(idx);
+            this.ui.deleteSlotConfirm = null;
+            this.ui.saveSlots = loadAllSaveSlots();
+            this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
+            sfx.uiConfirm();
+          }
+        } else if (id === 'saves:back') {
+          this.ui.deleteSlotConfirm = null;
+          sfx.uiMove();
+          this.setScreen('TITLE');
+        } else if (id.startsWith('saves:delete:')) {
+          const idx = Number(id.slice('saves:delete:'.length));
+          if (Number.isInteger(idx) && idx >= 0 && idx < SAVE_SLOT_COUNT) {
+            this.ui.deleteSlotConfirm = idx;
+            sfx.uiMove();
+          }
+        } else if (id.startsWith('saves:load:')) {
+          const idx = Number(id.slice('saves:load:'.length));
+          if (Number.isInteger(idx) && idx >= 0 && idx < SAVE_SLOT_COUNT) {
+            this.ui.deleteSlotConfirm = null;
+            sfx.uiConfirm();
+            this.loadFromSaveSlot(idx);
+          }
+        } else if (id.startsWith('saves:new:')) {
+          const idx = Number(id.slice('saves:new:'.length));
+          if (Number.isInteger(idx) && idx >= 0 && idx < SAVE_SLOT_COUNT) {
+            this.ui.deleteSlotConfirm = null;
+            this.ui.activeSaveSlot = idx;
+            sfx.uiConfirm();
+            this.setScreen('CHAR_SELECT');
+          }
+        }
+        break;
+      }
+
+      case 'HISTORY': {
+        if (id === 'history:prev') {
+          if (this.ui.historyPage > 0) {
+            this.ui.historyPage = Math.max(0, this.ui.historyPage - 1);
+            sfx.uiMove();
+          }
+        } else if (id === 'history:next') {
+          const maxPage = Math.max(0, Math.ceil(this.ui.clearHistory.length / 5) - 1);
+          if (this.ui.historyPage < maxPage) {
+            this.ui.historyPage = Math.min(maxPage, this.ui.historyPage + 1);
+            sfx.uiMove();
+          }
+        } else if (id === 'history:back') {
+          sfx.uiMove();
+          this.setScreen('TITLE');
+        }
+        break;
+      }
+
+      case 'TUTORIAL_DONE': {
+        if (id === 'tutorial:start_run') {
+          sfx.uiConfirm();
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
+          this.setScreen('CHAR_SELECT');
+        } else if (id === 'tutorial:title') {
+          sfx.uiMove();
+          this.setScreen('TITLE');
         }
         break;
       }
@@ -503,30 +798,10 @@ export class GameEngine {
         break;
       }
 
-      case 'MAP': {
-        if (!this.run) return;
-        if (id === 'map:enter') {
-          this.confirmMenuSelection();
-        } else if (id.startsWith('map_node:')) {
-          const nodeId = id.slice(9);
-          const selectable = getSelectableNodeIds(this.run.sectorMap);
-          const idx = selectable.indexOf(nodeId);
-          if (idx >= 0) {
-            this.ui.selectedIndex = idx;
-            const node = this.run.sectorMap.nodes.find((n) => n.id === nodeId);
-            if (node) {
-              sfx.uiConfirm();
-              this.enterMapNode(node);
-            }
-          }
-        }
-        break;
-      }
-
       case 'REWARD': {
         if (id === 'reward:skip') {
           sfx.uiConfirm();
-          this.setScreen('MAP');
+          this.finishRewardScreen();
         } else if (id.startsWith('reward:')) {
           const idx = Number(id.slice(7));
           if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.rewardChoices.length) {
@@ -558,8 +833,21 @@ export class GameEngine {
         } else if (id === 'shop_action:reroll') {
           this.rerollShop();
         } else if (id === 'shop_action:leave') {
-          sfx.uiConfirm();
-          this.setScreen('MAP');
+          this.leaveShop();
+        }
+        break;
+      }
+
+      case 'SACRIFICE': {
+        if (!this.run) return;
+        if (id === 'sacrifice:leave') {
+          this.leaveSacrifice();
+        } else if (id.startsWith('sacrifice:')) {
+          const idx = Number(id.slice(10));
+          if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.sacrificeChoices.length) {
+            this.ui.selectedIndex = idx;
+            this.executeSacrificeChoice(idx);
+          }
         }
         break;
       }
@@ -576,15 +864,84 @@ export class GameEngine {
       }
 
       case 'PAUSED': {
-        if (id === 'pause:resume') {
-          this.ui.selectedIndex = 0;
-          this.confirmMenuSelection();
-        } else if (id === 'pause:map') {
-          this.ui.selectedIndex = 1;
-          this.confirmMenuSelection();
+        if (id === 'pause:confirm_retry') {
+          this.ui.pauseConfirmAction = null;
+          sfx.uiConfirm();
+          this.retryCurrentStage();
+        } else if (id === 'pause:confirm_abandon') {
+          this.ui.pauseConfirmAction = null;
+          sfx.hurt();
+          this.abandonActiveRun();
+        } else if (id === 'pause:cancel_confirm') {
+          sfx.uiMove();
+          this.ui.pauseConfirmAction = null;
+        } else if (this.ui.pauseConfirmAction !== null) {
+          // Ignore background clicks while two-step confirmation is active
+          break;
+        } else if (id === 'pause:resume') {
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          sfx.uiConfirm();
+          this.setScreen('PLAYING');
+        } else if (id === 'pause:save') {
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          if (this.run && !this.run.isTutorial) {
+            this.persistActiveRun(true);
+            sfx.uiConfirm();
+          }
+        } else if (id === 'pause:layout') {
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          sfx.uiConfirm();
+          if (this.layoutEditorHandler) {
+            this.isLayoutEditorOpen = true;
+            this.layoutEditorHandler(() => {
+              this.isLayoutEditorOpen = false;
+            });
+          }
+        } else if (id === 'pause:swap_weapon_pos') {
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          const swapped = this.weaponSlotSwapHandler
+            ? this.weaponSlotSwapHandler()
+            : !this.ui.weaponSlotsSwapped;
+          this.ui.weaponSlotsSwapped = swapped;
+          sfx.uiConfirm();
+          this.ui.saveToastText = swapped
+            ? '武器键位：副武在上 / 主武在下'
+            : '武器键位：主武在上 / 副武在下';
+          this.ui.saveToastTimer = 1.8;
+        } else if (id === 'pause:mute') {
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          this.ui.muted = sfx.toggleMute();
+        } else if (id === 'pause:dev') {
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          sfx.uiConfirm();
+          this.devPanelHandler?.();
+        } else if (id === 'pause:retry') {
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          sfx.uiMove();
+          this.ui.pauseConfirmAction = 'retry';
         } else if (id === 'pause:abandon') {
-          this.ui.selectedIndex = 2;
-          this.confirmMenuSelection();
+          const idx = this.getPauseActionIds().indexOf(id);
+          if (idx >= 0) this.ui.selectedIndex = idx;
+          sfx.uiMove();
+          this.ui.pauseConfirmAction = 'abandon';
+        } else if (id.startsWith('pause:swap_weapon:')) {
+          const slot = Number(id.slice('pause:swap_weapon:'.length));
+          if (
+            this.run &&
+            Number.isInteger(slot) &&
+            slot >= 0 &&
+            slot < this.run.weapons.length
+          ) {
+            this.run.activeWeaponIdx = slot;
+            sfx.weaponSwap();
+          }
         }
         break;
       }
@@ -622,19 +979,25 @@ export class GameEngine {
   private getMenuOptionCount(): number {
     switch (this.screen) {
       case 'TITLE':
-        return 1;
+        return this.getTitleActionIds().length;
+      case 'SAVES':
+        return this.ui.deleteSlotConfirm !== null ? 0 : SAVE_SLOT_COUNT + 1;
+      case 'HISTORY':
+        return this.getHistoryActionIds().length;
+      case 'TUTORIAL_DONE':
+        return 2;
       case 'CHAR_SELECT':
         return CHARACTERS.length;
-      case 'MAP':
-        return this.run ? getSelectableNodeIds(this.run.sectorMap).length : 0;
       case 'REWARD':
         return Math.max(1, this.ui.rewardChoices.length);
       case 'SHOP':
         return this.ui.shopItems.length + 3; // Sell, Reroll, Leave
+      case 'SACRIFICE':
+        return this.ui.sacrificeChoices.length + 1; // 1 Sacrifice contract + Leave
       case 'SECTOR3_CHOICE':
         return 2;
       case 'PAUSED':
-        return 3;
+        return this.ui.pauseConfirmAction !== null ? 0 : this.getPauseActionIds().length;
       case 'VICTORY':
         return 2;
       case 'GAME_OVER':
@@ -653,38 +1016,134 @@ export class GameEngine {
 
   private handleMenuBack(): void {
     if (this.screen === 'PAUSED') {
+      if (this.ui.pauseConfirmAction !== null) {
+        sfx.uiMove();
+        this.ui.pauseConfirmAction = null;
+        return;
+      }
       sfx.uiMove();
       this.setScreen('PLAYING');
+    } else if (this.screen === 'SAVES') {
+      if (this.ui.deleteSlotConfirm !== null) {
+        sfx.uiMove();
+        this.ui.deleteSlotConfirm = null;
+        return;
+      }
+      sfx.uiMove();
+      this.setScreen('TITLE');
+    } else if (this.screen === 'HISTORY' || this.screen === 'TUTORIAL_DONE') {
+      sfx.uiMove();
+      this.setScreen('TITLE');
     } else if (this.screen === 'CHAR_SELECT') {
       sfx.uiMove();
       this.setScreen('TITLE');
     } else if (this.screen === 'SHOP') {
-      sfx.uiConfirm();
-      this.setScreen('MAP');
+      this.leaveShop();
+    } else if (this.screen === 'SACRIFICE') {
+      this.leaveSacrifice();
     } else if (this.screen === 'VICTORY' || this.screen === 'GAME_OVER') {
       sfx.uiMove();
       this.resetRunToTitle();
     }
   }
 
+  private abandonActiveRun(): void {
+    if (this.run && !this.run.isTutorial && this.run.saveSlotIndex !== undefined) {
+      deleteSaveSlot(this.run.saveSlotIndex);
+      this.ui.saveSlots = loadAllSaveSlots();
+      this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
+    }
+    this.resetRunToTitle();
+  }
+
   private resetRunToTitle(): void {
     this.run = null;
     this.level = null;
     this.player = null;
-    this.activeMapNode = null;
+    this.activePoi = null;
+    this.pendingAfterReward = 'NEXT_STAGE';
     this.lastStageAttempt = null;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
+    this.ui.rewardTitle = undefined;
+    this.ui.rewardSubtitle = undefined;
     this.ui.shopItems = [];
+    this.ui.sacrificeChoices = [];
     this.ui.trueVictory = false;
+    this.ui.saveSlots = loadAllSaveSlots();
+    this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
+    this.ui.clearHistory = loadClearHistory();
     this.setScreen('TITLE');
+  }
+
+  private finishRewardScreen(): void {
+    this.ui.rewardChoices = [];
+    this.ui.rewardTitle = undefined;
+    this.ui.rewardSubtitle = undefined;
+    const nextAction = this.pendingAfterReward;
+    this.pendingAfterReward = 'NEXT_STAGE';
+    this.persistActiveRun(false);
+
+    if (nextAction === 'RESUME_PLAYING' && this.level && this.player) {
+      this.setScreen('PLAYING');
+    } else if (this.run) {
+      this.startStage(this.run.sectorIndex, this.run.stageIndex);
+    } else {
+      this.setScreen('TITLE');
+    }
   }
 
   private confirmMenuSelection(): void {
     switch (this.screen) {
       case 'TITLE': {
-        sfx.uiConfirm();
-        this.setScreen('CHAR_SELECT');
+        const ids = this.getTitleActionIds();
+        const targetId = ids[clamp(this.ui.selectedIndex, 0, Math.max(0, ids.length - 1))];
+        if (targetId) {
+          this.handleClickRect(targetId);
+        }
+        break;
+      }
+
+      case 'SAVES': {
+        if (this.ui.deleteSlotConfirm !== null) {
+          const idx = this.ui.deleteSlotConfirm;
+          deleteSaveSlot(idx);
+          this.ui.deleteSlotConfirm = null;
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
+          sfx.uiConfirm();
+        } else if (this.ui.selectedIndex >= SAVE_SLOT_COUNT) {
+          sfx.uiMove();
+          this.setScreen('TITLE');
+        } else {
+          const idx = clamp(this.ui.selectedIndex, 0, SAVE_SLOT_COUNT - 1);
+          const slot = this.ui.saveSlots[idx];
+          sfx.uiConfirm();
+          if (slot) {
+            this.loadFromSaveSlot(idx);
+          } else {
+            this.ui.activeSaveSlot = idx;
+            this.setScreen('CHAR_SELECT');
+          }
+        }
+        break;
+      }
+
+      case 'HISTORY': {
+        const ids = this.getHistoryActionIds();
+        const targetId = ids[clamp(this.ui.selectedIndex, 0, Math.max(0, ids.length - 1))];
+        if (targetId) {
+          this.handleClickRect(targetId);
+        }
+        break;
+      }
+
+      case 'TUTORIAL_DONE': {
+        if (this.ui.selectedIndex === 0) {
+          this.handleClickRect('tutorial:start_run');
+        } else {
+          this.handleClickRect('tutorial:title');
+        }
         break;
       }
 
@@ -695,33 +1154,41 @@ export class GameEngine {
         break;
       }
 
-      case 'MAP': {
-        if (!this.run) return;
-        const selectableIds = getSelectableNodeIds(this.run.sectorMap);
-        if (selectableIds.length === 0) return;
-        const idx = clamp(this.ui.selectedIndex, 0, selectableIds.length - 1);
-        const targetId = selectableIds[idx];
-        const node = this.run.sectorMap.nodes.find((n) => n.id === targetId);
-        if (!node) return;
-        sfx.uiConfirm();
-        this.enterMapNode(node);
-        break;
-      }
-
       case 'REWARD': {
         if (!this.run) return;
         if (this.ui.rewardChoices.length === 0) {
           sfx.uiConfirm();
-          this.setScreen('MAP');
+          this.finishRewardScreen();
           return;
         }
         const idx = clamp(this.ui.selectedIndex, 0, this.ui.rewardChoices.length - 1);
         const relic = this.ui.rewardChoices[idx];
         relic.apply(this.run);
         this.run.relicCounts[relic.id] = (this.run.relicCounts[relic.id] ?? 0) + 1;
-        this.ui.rewardChoices = [];
+        if (this.pendingAfterReward === 'RESUME_PLAYING' && this.level && this.player) {
+          spawnParticles(
+            this.level,
+            this.player.x,
+            this.player.y,
+            16,
+            relic.color,
+            50,
+            175,
+            3,
+            7,
+            'diamond'
+          );
+          addFloatingText(
+            this.level,
+            this.player.x,
+            this.player.y - 34,
+            `获得天赋：${relic.name}`,
+            relic.color,
+            1.18
+          );
+        }
         sfx.uiConfirm();
-        this.setScreen('MAP');
+        this.finishRewardScreen();
         break;
       }
 
@@ -735,8 +1202,17 @@ export class GameEngine {
         } else if (this.ui.selectedIndex === n + 1) {
           this.rerollShop();
         } else {
-          sfx.uiConfirm();
-          this.setScreen('MAP');
+          this.leaveShop();
+        }
+        break;
+      }
+
+      case 'SACRIFICE': {
+        if (!this.run) return;
+        if (this.ui.selectedIndex < this.ui.sacrificeChoices.length) {
+          this.executeSacrificeChoice(this.ui.selectedIndex);
+        } else {
+          this.leaveSacrifice();
         }
         break;
       }
@@ -748,37 +1224,56 @@ export class GameEngine {
           // Main Story Victory
           this.ui.trueVictory = false;
           this.saveBestRecord(this.run);
+          if (!this.run.isTutorial) {
+            recordClearRun(this.run, 'main');
+            this.ui.clearHistory = loadClearHistory();
+            if (this.run.saveSlotIndex !== undefined) {
+              deleteSaveSlot(this.run.saveSlotIndex);
+              this.ui.saveSlots = loadAllSaveSlots();
+              this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
+            }
+          }
           this.setScreen('VICTORY');
         } else {
-          // Enter Sector 4 Bonus Void Abyss!
-          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 3);
-          this.run.shield = this.run.maxShield;
-          this.run.mp = this.run.maxMp;
+          // Enter Sector 4 Bonus Void Abyss (4-1 .. 4-5)!
+          // Strictly preserve HP and MP; only refill Shield on stage transition
           this.run.sectorIndex = 3;
+          this.run.stageIndex = 0;
           this.run.inVoidAbyss = true;
-          this.run.sectorMap = generateSectorMap(3, this.runSeed);
+          this.run.shield = this.run.maxShield;
+          this.run.shieldRegenDelay = 0;
+          this.run.shieldRegenAccum = 0;
           this.saveBestRecord(this.run);
-          this.ui.rewardChoices = rollRelicChoices(this.run, 3, 0.95);
-          this.setScreen(this.ui.rewardChoices.length > 0 ? 'REWARD' : 'MAP');
+          this.persistActiveRun(false);
+          const choices = rollRelicChoices(this.run, 3);
+          if (choices.length > 0) {
+            this.ui.rewardChoices = choices;
+            this.ui.rewardTitle = '星穹赐福';
+            this.ui.rewardSubtitle = '虚空深渊在前方展开，选一项带走';
+            this.pendingAfterReward = 'NEXT_STAGE';
+            this.setScreen('REWARD');
+          } else {
+            this.startStage(3, 0);
+          }
         }
         break;
       }
 
       case 'PAUSED': {
-        if (this.ui.selectedIndex === 0) {
+        if (this.ui.pauseConfirmAction === 'retry') {
+          this.ui.pauseConfirmAction = null;
           sfx.uiConfirm();
-          this.setScreen('PLAYING');
-        } else if (this.ui.selectedIndex === 1) {
-          // Return to Star Map safely without skipping/soft-locking the current node
-          sfx.uiMove();
-          this.level = null;
-          this.player = null;
-          this.activeMapNode = null;
-          this.setScreen(this.run ? 'MAP' : 'TITLE');
-        } else {
-          // Abandon run
+          this.retryCurrentStage();
+        } else if (this.ui.pauseConfirmAction === 'abandon') {
+          this.ui.pauseConfirmAction = null;
           sfx.hurt();
-          this.resetRunToTitle();
+          this.abandonActiveRun();
+        } else {
+          const ids = this.getPauseActionIds();
+          const targetId = ids[clamp(this.ui.selectedIndex, 0, Math.max(0, ids.length - 1))];
+          if (targetId) {
+            this.handleClickRect(targetId);
+          }
         }
         break;
       }
@@ -791,12 +1286,18 @@ export class GameEngine {
           this.run = null;
           this.level = null;
           this.player = null;
-          this.activeMapNode = null;
+          this.activePoi = null;
+          this.pendingAfterReward = 'NEXT_STAGE';
           this.lastStageAttempt = null;
           this.ui.lastStageSummary = null;
           this.ui.rewardChoices = [];
+          this.ui.rewardTitle = undefined;
+          this.ui.rewardSubtitle = undefined;
           this.ui.shopItems = [];
+          this.ui.sacrificeChoices = [];
           this.ui.trueVictory = false;
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
           this.setScreen('CHAR_SELECT');
         }
         break;
@@ -812,12 +1313,18 @@ export class GameEngine {
           this.run = null;
           this.level = null;
           this.player = null;
-          this.activeMapNode = null;
+          this.activePoi = null;
+          this.pendingAfterReward = 'NEXT_STAGE';
           this.lastStageAttempt = null;
           this.ui.lastStageSummary = null;
           this.ui.rewardChoices = [];
+          this.ui.rewardTitle = undefined;
+          this.ui.rewardSubtitle = undefined;
           this.ui.shopItems = [];
+          this.ui.sacrificeChoices = [];
           this.ui.trueVictory = false;
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
           this.setScreen('CHAR_SELECT');
         }
         break;
@@ -832,6 +1339,8 @@ export class GameEngine {
     this.screen = screen;
     this.ui.selectedIndex = 0;
     this.ui.hoveredId = null;
+    this.ui.pauseConfirmAction = null;
+    this.ui.deleteSlotConfirm = null;
     this.canvas.style.cursor = 'default';
     this.clearTransientInputs();
     if (screen !== 'PLAYING') {
@@ -840,8 +1349,123 @@ export class GameEngine {
     }
   }
 
-  private startNewRun(characterId: RunState['characterId']): void {
+  private persistActiveRun(showToast = false): void {
+    if (!this.run || this.run.isTutorial) return;
+    const slot = clamp(
+      this.run.saveSlotIndex ?? this.ui.activeSaveSlot,
+      0,
+      SAVE_SLOT_COUNT - 1
+    );
+    this.run.saveSlotIndex = slot;
+    saveRunToSlot(slot, this.run, this.runSeed);
+    this.ui.saveSlots = loadAllSaveSlots();
+    if (showToast) {
+      this.ui.saveToastText = `已保存至存档槽 ${slot + 1}`;
+      this.ui.saveToastTimer = 2.4;
+    }
+  }
+
+  private startTutorialRun(): void {
+    const char = getCharacter('pulse');
+    const starterWeapon: WeaponInstance = {
+      uid: 1,
+      weaponId: 'pulse_blaster',
+      rarity: 'common',
+      mods: [],
+    };
+
+    const run: RunState = {
+      characterId: char.id,
+      sectorIndex: 0,
+      stageIndex: 0,
+      stagesPerSector: STAGES_PER_SECTOR,
+      mainSectors: 3,
+      inVoidAbyss: false,
+      hp: char.maxHp,
+      maxHp: char.maxHp,
+      shield: char.maxShield,
+      maxShield: char.maxShield,
+      shieldRegenDelay: 0,
+      shieldRegenAccum: 0,
+      mp: char.maxMp,
+      maxMp: char.maxMp,
+      diamonds: 6,
+      totalKills: 0,
+      vampireCounter: 0,
+      stagesCleared: 0,
+      weapons: [starterWeapon],
+      activeWeaponIdx: 0,
+      nextWeaponUid: 2,
+      relicCounts: {},
+      mods: createDefaultModifiers(),
+      shopRerollCost: 4,
+      isTutorial: true,
+      saveSlotIndex: undefined,
+      runElapsedSec: 0,
+    };
+
+    this.run = run;
+    this.activePoi = null;
+    this.pendingAfterReward = 'NEXT_STAGE';
+    this.lastStageAttempt = null;
+    this.ui.lastStageSummary = null;
+    this.ui.rewardChoices = [];
+    this.ui.rewardTitle = undefined;
+    this.ui.rewardSubtitle = undefined;
+    this.ui.shopItems = [];
+    this.ui.sacrificeChoices = [];
+    this.ui.trueVictory = false;
+    this.devPoiCycleIndex = 0;
+
+    const level = generateTutorialLevel(run);
+    const player = createInitialPlayer(level, run);
+    level.lockTarget = findLockTarget(level, player, run);
+
+    this.level = level;
+    this.player = player;
+    this.camera.x = player.x;
+    this.camera.y = player.y;
+    this.camera.zoom = this.computeTargetZoom(level, player);
+    this.setScreen('PLAYING');
+  }
+
+  private loadFromSaveSlot(slotIndex: number): void {
+    const safeIdx = clamp(Math.round(slotIndex), 0, SAVE_SLOT_COUNT - 1);
+    const slots = loadAllSaveSlots();
+    this.ui.saveSlots = slots;
+    const slot = slots[safeIdx];
+    if (!slot) {
+      this.ui.activeSaveSlot = safeIdx;
+      this.setScreen('CHAR_SELECT');
+      return;
+    }
+
+    const clonedRun = JSON.parse(JSON.stringify(slot.run)) as RunState;
+    clonedRun.saveSlotIndex = safeIdx;
+    clonedRun.isTutorial = false;
+    this.run = clonedRun;
+    this.runSeed = slot.runSeed;
+    this.ui.activeSaveSlot = safeIdx;
+    this.activePoi = null;
+    this.pendingAfterReward = 'NEXT_STAGE';
+    this.lastStageAttempt = null;
+    this.ui.lastStageSummary = null;
+    this.ui.rewardChoices = [];
+    this.ui.rewardTitle = undefined;
+    this.ui.rewardSubtitle = undefined;
+    this.ui.shopItems = [];
+    this.ui.sacrificeChoices = [];
+    this.ui.trueVictory = false;
+    this.startStage(this.run.sectorIndex, this.run.stageIndex);
+  }
+
+  private startNewRun(characterId: RunState['characterId'], slotIndex?: number): void {
     const char = CHARACTERS.find((c) => c.id === characterId) ?? CHARACTERS[0];
+    const slot =
+      slotIndex !== undefined
+        ? clamp(slotIndex, 0, SAVE_SLOT_COUNT - 1)
+        : clamp(this.ui.activeSaveSlot, 0, SAVE_SLOT_COUNT - 1);
+    this.ui.activeSaveSlot = slot;
     this.runSeed = Math.floor(Math.random() * 1_000_000_000) + 1;
 
     const starterWeapon: WeaponInstance = {
@@ -854,6 +1478,8 @@ export class GameEngine {
     this.run = {
       characterId: char.id,
       sectorIndex: 0,
+      stageIndex: 0,
+      stagesPerSector: STAGES_PER_SECTOR,
       mainSectors: 3,
       inVoidAbyss: false,
       hp: char.maxHp,
@@ -864,7 +1490,7 @@ export class GameEngine {
       shieldRegenAccum: 0,
       mp: char.maxMp,
       maxMp: char.maxMp,
-      diamonds: 8,
+      diamonds: 3,
       totalKills: 0,
       vampireCounter: 0,
       stagesCleared: 0,
@@ -873,49 +1499,64 @@ export class GameEngine {
       nextWeaponUid: 2,
       relicCounts: {},
       mods: createDefaultModifiers(),
-      sectorMap: generateSectorMap(0, this.runSeed),
-      shopRerollCost: 6,
+      shopRerollCost: 4,
+      isTutorial: false,
+      saveSlotIndex: slot,
+      runElapsedSec: 0,
     };
 
     this.level = null;
     this.player = null;
-    this.activeMapNode = null;
+    this.activePoi = null;
+    this.pendingAfterReward = 'NEXT_STAGE';
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
+    this.ui.rewardTitle = undefined;
+    this.ui.rewardSubtitle = undefined;
     this.ui.shopItems = [];
+    this.ui.sacrificeChoices = [];
     this.ui.trueVictory = false;
-    this.setScreen('MAP');
+    this.startStage(0, 0);
+    this.persistActiveRun(false);
   }
 
-  private enterMapNode(node: MapNode): void {
+  private startStage(
+    sectorIndex: number,
+    stageIndex: number,
+    customSeed?: number,
+    forcedBossId?: BossId
+  ): void {
     if (!this.run) return;
+    const run = this.run;
+    const s = clamp(Math.round(sectorIndex), 0, 3);
+    const st = clamp(Math.round(stageIndex), 0, STAGES_PER_SECTOR - 1);
+    run.sectorIndex = s;
+    run.stageIndex = st;
+    run.inVoidAbyss = s >= 3;
 
-    if (node.kind === 'shop') {
-      this.run.sectorMap.currentNodeId = node.id;
-      node.cleared = true;
-      this.activeMapNode = null;
-      this.run.shopRerollCost = 6 + this.run.sectorIndex * 2;
-      this.ui.shopItems = this.generateShopItems(this.run);
-      this.setScreen('SHOP');
-      return;
-    }
+    // Strictly preserve HP & MP across stages; only refill Shield on stage entry
+    run.hp = clamp(run.hp, 1, run.maxHp);
+    run.mp = clamp(run.mp, 0, run.maxMp);
+    run.shield = run.maxShield;
+    run.shieldRegenDelay = 0;
+    run.shieldRegenAccum = 0;
 
-    this.activeMapNode = node;
+    const seed = customSeed ?? getStageSeed(this.runSeed, s, st);
+    this.activePoi = null;
+    this.devPoiCycleIndex = 0;
     this.lastStageAttempt = {
-      sectorIndex: this.run.sectorIndex,
-      nodeKind: node.kind,
-      seed: node.seed,
-      entryDiamonds: this.run.diamonds,
+      sectorIndex: s,
+      stageIndex: st,
+      seed,
+      entryHp: run.hp,
+      entryMp: run.mp,
+      entryDiamonds: run.diamonds,
+      forcedBossId,
     };
-    const level = generateLevel(this.run.sectorIndex, node.kind, node.seed, this.run);
 
-    // Refill shield on stage entry
-    this.run.shield = this.run.maxShield;
-    this.run.shieldRegenDelay = 0;
-    this.run.shieldRegenAccum = 0;
-
-    const player = createInitialPlayer(level, this.run);
-    level.lockTarget = findLockTarget(level, player, this.run);
+    const level = generateLevel(s, st, seed, run, forcedBossId);
+    const player = createInitialPlayer(level, run);
+    level.lockTarget = findLockTarget(level, player, run);
 
     this.level = level;
     this.player = player;
@@ -926,6 +1567,13 @@ export class GameEngine {
   }
 
   private retryCurrentStage(): void {
+    if (this.run?.isTutorial) {
+      this.keys.clear();
+      this.mouseLeftDown = false;
+      this.clearTransientInputs();
+      this.startTutorialRun();
+      return;
+    }
     if (!this.run || !this.lastStageAttempt) {
       this.setScreen('CHAR_SELECT');
       return;
@@ -933,32 +1581,648 @@ export class GameEngine {
     const run = this.run;
     const attempt = this.lastStageAttempt;
 
-    // Restore full vitals & revert stage-entry gold to keep retries clean and fair
-    run.hp = run.maxHp;
+    // Fair retry baseline without infinite HP/MP/gold farming
+    run.hp = Math.min(run.maxHp, Math.max(Math.ceil(run.maxHp * 0.6), attempt.entryHp));
+    run.mp = Math.min(run.maxMp, Math.max(Math.round(run.maxMp * 0.45), attempt.entryMp));
     run.shield = run.maxShield;
-    run.mp = run.maxMp;
     run.shieldRegenDelay = 0;
     run.shieldRegenAccum = 0;
     run.diamonds = Math.min(run.diamonds, attempt.entryDiamonds);
 
-    const level = generateLevel(attempt.sectorIndex, attempt.nodeKind, attempt.seed, run);
-    const player = createInitialPlayer(level, run);
-    level.lockTarget = findLockTarget(level, player, run);
-
     this.keys.clear();
     this.mouseLeftDown = false;
     this.clearTransientInputs();
-    this.level = level;
-    this.player = player;
-    this.camera.x = player.x;
-    this.camera.y = player.y;
-    this.camera.zoom = this.computeTargetZoom(level, player);
-    this.setScreen('PLAYING');
+    this.startStage(attempt.sectorIndex, attempt.stageIndex, attempt.seed, attempt.forcedBossId);
   }
 
   // ==========================================================================
-  // Interstellar Shop Logic (Fixed-Rarity Weapons + Star Core Modding)
+  // In-Map Shop & Sacrifice Altar Logic
   // ==========================================================================
+
+  private openPoiShop(poi: StagePoi, run: RunState): void {
+    if (!poi.shopItems) {
+      poi.shopItems = this.generateShopItems(run);
+    }
+    if (typeof poi.shopRerollCost !== 'number') {
+      poi.shopRerollCost = 4 + run.sectorIndex * 2;
+    }
+    this.activePoi = poi;
+    this.ui.shopItems = poi.shopItems;
+    run.shopRerollCost = poi.shopRerollCost;
+    sfx.uiConfirm();
+    this.setScreen('SHOP');
+  }
+
+  private leaveShop(): void {
+    if (this.activePoi && this.activePoi.kind === 'shop' && this.run) {
+      this.activePoi.shopItems = this.ui.shopItems;
+      this.activePoi.shopRerollCost = this.run.shopRerollCost;
+    }
+    this.activePoi = null;
+    this.persistActiveRun(false);
+    sfx.uiConfirm();
+    if (this.level && this.player) {
+      this.setScreen('PLAYING');
+    } else if (this.run) {
+      this.startStage(this.run.sectorIndex, this.run.stageIndex);
+    } else {
+      this.setScreen('TITLE');
+    }
+  }
+
+  private openPoiSacrifice(poi: StagePoi, run: RunState): void {
+    if (!poi.sacrificeOffer) {
+      poi.sacrificeOffer = this.generateRandomSacrificeOffer(run);
+    }
+    const refreshed = this.refreshSacrificeOffer(poi.sacrificeOffer, run);
+    poi.sacrificeOffer = refreshed;
+    this.activePoi = poi;
+    this.ui.sacrificeChoices = [refreshed];
+    sfx.uiConfirm();
+    this.setScreen('SACRIFICE');
+  }
+
+  private leaveSacrifice(): void {
+    this.activePoi = null;
+    this.ui.sacrificeChoices = [];
+    sfx.uiMove();
+    if (this.level && this.player) {
+      this.setScreen('PLAYING');
+    } else if (this.run) {
+      this.startStage(this.run.sectorIndex, this.run.stageIndex);
+    } else {
+      this.setScreen('TITLE');
+    }
+  }
+
+  private getSacrificeComboMeta(
+    costKind: SacrificeCostKind,
+    rewardKind: SacrificeRewardKind
+  ): { title: string; icon: string; color: string } {
+    const table: Partial<
+      Record<`${SacrificeCostKind}__${SacrificeRewardKind}`, { title: string; icon: string; color: string }>
+    > = {
+      hp_2__star_core_mod: { title: '鲜血换核', icon: '🩸', color: '#ff4757' },
+      hp_2__talent_pick: { title: '血启星穹', icon: '✦', color: '#ff5e8e' },
+      hp_2__upgrade_weapon: { title: '饮血淬锋', icon: '⚔', color: '#ff4757' },
+      hp_2__forge_weapon: { title: '血熔铸兵', icon: '⚒', color: '#ff6b81' },
+      hp_2__boost_shield_2: { title: '血铸星壳', icon: '🛡', color: '#74f2ff' },
+      hp_2__boost_mp_45: { title: '燃血涌泉', icon: '💧', color: '#54a0ff' },
+      hp_2__gold_jackpot: { title: '血肉换金', icon: '🪙', color: '#ffd166' },
+
+      max_hp_1__star_core_mod: { title: '燃命铸核', icon: '❖', color: '#ff4757' },
+      max_hp_1__talent_pick: { title: '折寿启示', icon: '✦', color: '#c77dff' },
+      max_hp_1__upgrade_weapon: { title: '命魂升兵', icon: '⚔', color: '#ff9f43' },
+      max_hp_1__forge_weapon: { title: '骨血秘锻', icon: '⚒', color: '#ffd166' },
+      max_hp_1__boost_shield_2: { title: '舍身化盾', icon: '🛡', color: '#74f2ff' },
+      max_hp_1__boost_mp_45: { title: '命火燃泉', icon: '💧', color: '#54a0ff' },
+      max_hp_1__gold_jackpot: { title: '血契星矿', icon: '🪙', color: '#ffd166' },
+
+      max_shield_1__star_core_mod: { title: '碎盾凝核', icon: '❖', color: '#5cf2ff' },
+      max_shield_1__talent_pick: { title: '碎盾启示', icon: '✦', color: '#c77dff' },
+      max_shield_1__upgrade_weapon: { title: '破壳淬刃', icon: '⚔', color: '#ff9f43' },
+      max_shield_1__forge_weapon: { title: '折盾铸兵', icon: '⚒', color: '#ffd166' },
+      max_shield_1__boost_hp_2: { title: '蜕壳丰饶', icon: '♥', color: '#2ed573' },
+      max_shield_1__boost_mp_45: { title: '解盾蓄渊', icon: '💧', color: '#54a0ff' },
+      max_shield_1__gold_jackpot: { title: '碎壳淘金', icon: '🪙', color: '#ffd166' },
+
+      max_mp_25__star_core_mod: { title: '凝蓝炼核', icon: '❖', color: '#5cf2ff' },
+      max_mp_25__talent_pick: { title: '断泉悟道', icon: '✦', color: '#c77dff' },
+      max_mp_25__upgrade_weapon: { title: '聚能升阶', icon: '⚔', color: '#a29bfe' },
+      max_mp_25__forge_weapon: { title: '星能铸器', icon: '⚒', color: '#ffd166' },
+      max_mp_25__boost_shield_2: { title: '凝能成壳', icon: '🛡', color: '#74f2ff' },
+      max_mp_25__boost_hp_2: { title: '灵泉润血', icon: '♥', color: '#2ed573' },
+      max_mp_25__gold_jackpot: { title: '星能涌金', icon: '🪙', color: '#ffd166' },
+
+      gold_cost__star_core_mod: { title: '星金换核', icon: '❖', color: '#5cf2ff' },
+      gold_cost__talent_pick: { title: '重金启星', icon: '✦', color: '#c77dff' },
+      gold_cost__upgrade_weapon: { title: '千金淬锋', icon: '⚔', color: '#ffd166' },
+      gold_cost__forge_weapon: { title: '星金献锻', icon: '⚒', color: '#ffd166' },
+      gold_cost__boost_shield_2: { title: '金甲赐福', icon: '🛡', color: '#74f2ff' },
+      gold_cost__boost_hp_2: { title: '秘金续命', icon: '♥', color: '#2ed573' },
+      gold_cost__boost_mp_45: { title: '星金开泉', icon: '💧', color: '#54a0ff' },
+
+      sacrifice_weapon__star_core_mod: { title: '断刃凝核', icon: '❖', color: '#ff6b81' },
+      sacrifice_weapon__talent_pick: { title: '焚兵悟道', icon: '✦', color: '#c77dff' },
+      sacrifice_weapon__upgrade_weapon: { title: '融兵升阶', icon: '⚔', color: '#ff9f43' },
+      sacrifice_weapon__forge_weapon: { title: '断刃铸星', icon: '⚒', color: '#ffd166' },
+      sacrifice_weapon__boost_shield_2: { title: '熔刃为盾', icon: '🛡', color: '#74f2ff' },
+      sacrifice_weapon__boost_hp_2: { title: '焚锋献血', icon: '♥', color: '#2ed573' },
+      sacrifice_weapon__boost_mp_45: { title: '化兵入渊', icon: '💧', color: '#54a0ff' },
+      sacrifice_weapon__gold_jackpot: { title: '熔兵炼金', icon: '🪙', color: '#ffd166' },
+    };
+
+    return (
+      table[`${costKind}__${rewardKind}`] ?? {
+        title: '暗星等价契约',
+        icon: '✦',
+        color: '#c77dff',
+      }
+    );
+  }
+
+  private generateRandomSacrificeOffer(run: RunState): SacrificeChoice {
+    const costCandidates: SacrificeCostKind[] = ['hp_2', 'gold_cost'];
+    if (run.maxHp >= 3) costCandidates.push('max_hp_1');
+    if (run.maxShield >= 2) costCandidates.push('max_shield_1');
+    if (run.maxMp >= 55) costCandidates.push('max_mp_25');
+    if (run.weapons.length >= 2) costCandidates.push('sacrifice_weapon');
+
+    const costKind = costCandidates[Math.floor(Math.random() * costCandidates.length)];
+    const costAmount =
+      costKind === 'hp_2'
+        ? 2
+        : costKind === 'max_hp_1' || costKind === 'max_shield_1' || costKind === 'sacrifice_weapon'
+          ? 1
+          : costKind === 'max_mp_25'
+            ? 25
+            : 5 + Math.floor(Math.random() * 4); // 5~8 🪙
+
+    const unownedTalentCount = RELICS.filter((r) => (run.relicCounts[r.id] ?? 0) === 0).length;
+    const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+    const activeIsLegendary = activeWeapon?.rarity === 'legendary';
+
+    // Weighted reward candidates with smart anti-redundancy filtering
+    const rewardPool: { kind: SacrificeRewardKind; weight: number }[] = [
+      { kind: 'star_core_mod', weight: 2.0 },
+      { kind: 'upgrade_weapon', weight: 1.5 },
+      { kind: 'forge_weapon', weight: 1.5 },
+      { kind: 'boost_shield_2', weight: 1.1 },
+      { kind: 'boost_hp_2', weight: 1.1 },
+      { kind: 'boost_mp_45', weight: 1.1 },
+      { kind: 'gold_jackpot', weight: 1.0 },
+    ];
+    if (unownedTalentCount > 0) {
+      rewardPool.push({ kind: 'talent_pick', weight: 1.8 });
+    }
+
+    const filteredRewards = rewardPool.filter(({ kind }) => {
+      if ((costKind === 'hp_2' || costKind === 'max_hp_1') && kind === 'boost_hp_2') return false;
+      if (costKind === 'max_shield_1' && kind === 'boost_shield_2') return false;
+      if (costKind === 'max_mp_25' && kind === 'boost_mp_45') return false;
+      if (costKind === 'gold_cost' && kind === 'gold_jackpot') return false;
+      if (costKind === 'sacrifice_weapon' && kind === 'upgrade_weapon' && activeIsLegendary) {
+        return false;
+      }
+      return true;
+    });
+
+    const totalWeight = filteredRewards.reduce((sum, item) => sum + item.weight, 0);
+    let roll = Math.random() * totalWeight;
+    let rewardKind: SacrificeRewardKind = filteredRewards[0]?.kind ?? 'star_core_mod';
+    for (const entry of filteredRewards) {
+      roll -= entry.weight;
+      if (roll <= 0) {
+        rewardKind = entry.kind;
+        break;
+      }
+    }
+
+    const goldJackpotAmount = 10 + Math.floor(Math.random() * 5); // 10~14 🪙
+    const meta = this.getSacrificeComboMeta(costKind, rewardKind);
+
+    const costText =
+      costKind === 'hp_2'
+        ? '2 ♥ 生命'
+        : costKind === 'max_hp_1'
+          ? '永久 -1 ♥ 生命上限'
+          : costKind === 'max_shield_1'
+            ? '永久 -1 🛡 护盾上限'
+            : costKind === 'max_mp_25'
+              ? '永久 -25 💧 蓝量上限'
+              : costKind === 'gold_cost'
+                ? `${costAmount} 🪙 金币`
+                : '焚毁副手武器';
+
+    const rewardText =
+      rewardKind === 'star_core_mod'
+        ? '星核芯片 ×1'
+        : rewardKind === 'talent_pick'
+          ? '星穹赐福'
+          : rewardKind === 'upgrade_weapon'
+            ? '主武器升阶'
+            : rewardKind === 'forge_weapon'
+              ? '带核秘宝武器'
+              : rewardKind === 'boost_shield_2'
+                ? '护盾上限 +2 并回满'
+                : rewardKind === 'boost_hp_2'
+                  ? '生命上限 +2 并回 3 ♥'
+                  : rewardKind === 'boost_mp_45'
+                    ? '蓝量上限 +45 并满蓝'
+                    : `+${goldJackpotAmount} 🪙 金币`;
+
+    const baseOffer: SacrificeChoice = {
+      id: `sac_${costKind}__${rewardKind}__${goldJackpotAmount}`,
+      title: meta.title,
+      costKind,
+      costAmount,
+      costText,
+      rewardKind,
+      rewardText,
+      desc: '',
+      icon: meta.icon,
+      color: meta.color,
+      canAfford: true,
+    };
+
+    return this.refreshSacrificeOffer(baseOffer, run);
+  }
+
+  private refreshSacrificeOffer(offer: SacrificeChoice, run: RunState): SacrificeChoice {
+    const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+    const activeDef = activeWeapon ? getWeaponDef(activeWeapon.weaponId) : null;
+    const offIdx = run.weapons.length >= 2 ? (run.activeWeaponIdx === 0 ? 1 : 0) : -1;
+    const offWeapon = offIdx >= 0 ? run.weapons[offIdx] : null;
+    const offDef = offWeapon ? getWeaponDef(offWeapon.weaponId) : null;
+    const unownedTalentCount = RELICS.filter((r) => (run.relicCounts[r.id] ?? 0) === 0).length;
+
+    let canAfford = true;
+    let disabledReason: string | undefined;
+
+    switch (offer.costKind) {
+      case 'hp_2':
+        if (run.hp <= 2) {
+          canAfford = false;
+          disabledReason = '生命不足（需要超过 2 ♥）';
+        }
+        break;
+      case 'max_hp_1':
+        if (run.maxHp < 3) {
+          canAfford = false;
+          disabledReason = '生命上限不足';
+        }
+        break;
+      case 'max_shield_1':
+        if (run.maxShield < 2) {
+          canAfford = false;
+          disabledReason = '护盾上限不足';
+        }
+        break;
+      case 'max_mp_25':
+        if (run.maxMp < 55) {
+          canAfford = false;
+          disabledReason = '蓝量上限不足';
+        }
+        break;
+      case 'gold_cost':
+        if (run.diamonds < offer.costAmount) {
+          canAfford = false;
+          disabledReason = `金币不足（还差 ${offer.costAmount - run.diamonds} 🪙）`;
+        }
+        break;
+      case 'sacrifice_weapon':
+        if (run.weapons.length < 2) {
+          canAfford = false;
+          disabledReason = '需要持有两把武器';
+        }
+        break;
+    }
+
+    if (canAfford && offer.rewardKind === 'talent_pick' && unownedTalentCount === 0) {
+      canAfford = false;
+      disabledReason = '已集齐全部天赋';
+    }
+
+    const costClause =
+      offer.costKind === 'hp_2'
+        ? '献出 2 点生命'
+        : offer.costKind === 'max_hp_1'
+          ? '永久减少 1 点生命上限'
+          : offer.costKind === 'max_shield_1'
+            ? '永久减少 1 点护盾上限'
+            : offer.costKind === 'max_mp_25'
+              ? '永久减少 25 点蓝量上限'
+              : offer.costKind === 'gold_cost'
+                ? `献出 ${offer.costAmount} 枚金币`
+                : offDef
+                  ? `焚毁「${offDef.name}」`
+                  : '焚毁副手武器';
+
+    let rewardClause = '';
+    switch (offer.rewardKind) {
+      case 'star_core_mod':
+        rewardClause = activeDef
+          ? `为「${activeDef.name}」镶嵌一枚星核芯片`
+          : '随机镶嵌一枚星核芯片';
+        break;
+      case 'talent_pick':
+        rewardClause = '挑选一项星穹天赋';
+        break;
+      case 'upgrade_weapon':
+        if (activeWeapon && activeDef) {
+          const curIdx = RARITY_ORDER.indexOf(activeWeapon.rarity);
+          if (curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
+            const nextLabel = RARITY_META[RARITY_ORDER[curIdx + 1]].label;
+            rewardClause = `将「${activeDef.name}」升阶为${nextLabel}`;
+          } else {
+            rewardClause = `为「${activeDef.name}」额外镶嵌一枚星核芯片`;
+          }
+        } else {
+          rewardClause = '主武器品质提升一阶';
+        }
+        break;
+      case 'forge_weapon':
+        rewardClause = '锻造一把自带星核的高阶武器';
+        break;
+      case 'boost_shield_2':
+        rewardClause = '护盾上限 +2 并立即回满';
+        break;
+      case 'boost_hp_2':
+        rewardClause = '生命上限 +2 并回复 3 点生命';
+        break;
+      case 'boost_mp_45':
+        rewardClause = '蓝量上限 +45 并立即回满';
+        break;
+      case 'gold_jackpot':
+        rewardClause = `收获 ${offer.rewardText.replace(/[^0-9]/g, '')} 枚金币`;
+        break;
+    }
+
+    return {
+      ...offer,
+      costText:
+        offer.costKind === 'sacrifice_weapon' && offDef
+          ? `焚毁「${offDef.name}」`
+          : offer.costText,
+      desc: `${costClause}，换取${rewardClause}。`,
+      canAfford,
+      disabledReason,
+    };
+  }
+
+  private attachRandomStarCoreMod(run: RunState): { modId: StarCoreModId; weaponName: string } | null {
+    const active = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+    const ordered: WeaponInstance[] = [];
+    if (active) ordered.push(active);
+    for (const w of run.weapons) {
+      if (w !== active) ordered.push(w);
+    }
+
+    for (const w of ordered) {
+      if (w.mods.length < 2) {
+        const available = ALL_STAR_CORE_MOD_IDS.filter((m) => !w.mods.includes(m));
+        const pool = available.length > 0 ? available : ALL_STAR_CORE_MOD_IDS;
+        const pickedMod = pool[Math.floor(Math.random() * pool.length)];
+        w.mods.push(pickedMod);
+        return { modId: pickedMod, weaponName: getWeaponDef(w.weaponId).name };
+      }
+    }
+    return null;
+  }
+
+  private executeSacrificeChoice(index: number): void {
+    if (!this.run) return;
+    const run = this.run;
+    const rawChoice = this.ui.sacrificeChoices[index];
+    if (!rawChoice) {
+      sfx.hurt();
+      return;
+    }
+    const choice = this.refreshSacrificeOffer(rawChoice, run);
+    this.ui.sacrificeChoices[index] = choice;
+    if (!choice.canAfford) {
+      sfx.hurt();
+      return;
+    }
+
+    if (this.activePoi) {
+      this.activePoi.used = true;
+    }
+    const poi = this.activePoi;
+    const fxX = this.player?.x ?? poi?.x ?? 0;
+    const fxY = this.player?.y ?? poi?.y ?? 0;
+
+    // 1. Pay Sacrifice Cost
+    switch (choice.costKind) {
+      case 'hp_2':
+        run.hp = Math.max(1, run.hp - 2);
+        break;
+      case 'max_hp_1':
+        run.maxHp = Math.max(2, run.maxHp - 1);
+        run.hp = Math.min(run.hp, run.maxHp);
+        break;
+      case 'max_shield_1':
+        run.maxShield = Math.max(1, run.maxShield - 1);
+        run.shield = Math.min(run.shield, run.maxShield);
+        break;
+      case 'max_mp_25':
+        run.maxMp = Math.max(30, run.maxMp - 25);
+        run.mp = Math.min(run.mp, run.maxMp);
+        break;
+      case 'gold_cost':
+        run.diamonds = Math.max(0, run.diamonds - choice.costAmount);
+        break;
+      case 'sacrifice_weapon':
+        if (run.weapons.length >= 2) {
+          const offIdx = run.activeWeaponIdx === 0 ? 1 : 0;
+          run.weapons.splice(offIdx, 1);
+          run.activeWeaponIdx = 0;
+        }
+        break;
+    }
+
+    // 2. Grant Sacrifice Reward
+    if (choice.rewardKind === 'talent_pick') {
+      if (this.level) {
+        spawnParticles(this.level, fxX, fxY, 24, choice.color, 60, 210, 4, 8, 'diamond');
+        addScreenShake(this.level, 8, 0.22);
+        addFloatingText(this.level, fxX, fxY - 34, `${choice.title} · 星穹赐福`, choice.color, 1.18);
+      }
+      sfx.tactical();
+      this.activePoi = null;
+      this.ui.sacrificeChoices = [];
+      this.persistActiveRun(false);
+
+      const choices = rollRelicChoices(run, 3);
+      if (choices.length > 0) {
+        this.ui.rewardChoices = choices;
+        this.ui.rewardTitle = '星穹赐福';
+        this.ui.rewardSubtitle = '暗星祭坛的回响 · 选一项带走';
+        this.pendingAfterReward = 'RESUME_PLAYING';
+        this.setScreen('REWARD');
+      } else {
+        this.setScreen('PLAYING');
+      }
+      return;
+    }
+
+    let floatText = `${choice.title} 契约成立`;
+    let floatColor = choice.color;
+
+    switch (choice.rewardKind) {
+      case 'star_core_mod': {
+        const attached = this.attachRandomStarCoreMod(run);
+        if (attached) {
+          const mod = STAR_CORE_MODS[attached.modId];
+          floatText = `${choice.title}: +${mod.icon}${mod.name}`;
+          floatColor = mod.color;
+        } else {
+          // All held weapons already have 2/2 mods -> upgrade active weapon or boost vitals
+          const active = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+          const curIdx = active ? RARITY_ORDER.indexOf(active.rarity) : -1;
+          if (active && curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
+            active.rarity = RARITY_ORDER[curIdx + 1];
+            const rar = RARITY_META[active.rarity];
+            floatText = `${choice.title}: 升阶 ${rar.label}`;
+            floatColor = rar.color;
+          } else {
+            run.maxShield += 1;
+            run.shield = run.maxShield;
+            run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.5));
+            floatText = `${choice.title}: 护盾+1 & 回蓝`;
+            floatColor = '#74f2ff';
+          }
+        }
+        break;
+      }
+
+      case 'upgrade_weapon': {
+        const active = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+        if (active) {
+          const curIdx = RARITY_ORDER.indexOf(active.rarity);
+          if (curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
+            active.rarity = RARITY_ORDER[curIdx + 1];
+            const rar = RARITY_META[active.rarity];
+            floatText = `${choice.title}: 升阶至 ${rar.label}`;
+            floatColor = rar.color;
+          } else {
+            const attached = this.attachRandomStarCoreMod(run);
+            if (attached) {
+              const mod = STAR_CORE_MODS[attached.modId];
+              floatText = `获赠星核: ${mod.icon}${mod.name}`;
+              floatColor = mod.color;
+            } else {
+              run.maxShield += 1;
+              run.shield = run.maxShield;
+              run.mp = run.maxMp;
+              floatText = '祭坛赐福: 护盾上限+1 & 满蓝';
+              floatColor = '#ffd166';
+            }
+          }
+        }
+        break;
+      }
+
+      case 'forge_weapon': {
+        const ownedIds = run.weapons.map((w) => w.weaponId);
+        const forged = rollWeaponInstance(run.nextWeaponUid++, run.sectorIndex, 0.85, ownedIds);
+        const def = getWeaponDef(forged.weaponId);
+        const curIdx = RARITY_ORDER.indexOf(forged.rarity);
+        const maxIdx = RARITY_ORDER.indexOf(def.maxRarity);
+        if (curIdx < 2) {
+          const targetIdx = Math.min(maxIdx, Math.random() < 0.42 ? 3 : 2);
+          forged.rarity = RARITY_ORDER[Math.max(curIdx, targetIdx)];
+        }
+        if (forged.mods.length === 0) {
+          const pickedMod =
+            ALL_STAR_CORE_MOD_IDS[Math.floor(Math.random() * ALL_STAR_CORE_MOD_IDS.length)];
+          forged.mods.push(pickedMod);
+        }
+        const rar = RARITY_META[forged.rarity];
+        if (run.weapons.length < 2) {
+          run.weapons.push(forged);
+          run.activeWeaponIdx = run.weapons.length - 1;
+          floatText = `${choice.title}: ${def.name}(${rar.label})`;
+          floatColor = rar.color;
+        } else if (this.level && this.player) {
+          this.spawnDroppedWeaponInstanceAtPlayer(forged);
+          floatText = `${choice.title}: 秘宝已铸落脚下!`;
+          floatColor = rar.color;
+        } else {
+          run.weapons[run.activeWeaponIdx] = forged;
+          floatText = `${choice.title}: ${def.name}(${rar.label})`;
+          floatColor = rar.color;
+        }
+        sfx.weaponPickup();
+        break;
+      }
+
+      case 'boost_shield_2':
+        run.maxShield += 2;
+        run.shield = run.maxShield;
+        run.shieldRegenDelay = 0;
+        run.shieldRegenAccum = 0;
+        floatText = `${choice.title}: 护盾上限 +2 & 满盾!`;
+        floatColor = '#74f2ff';
+        break;
+
+      case 'boost_hp_2':
+        run.maxHp += 2;
+        run.hp = Math.min(run.maxHp, run.hp + 3);
+        floatText = `${choice.title}: 生命上限 +2 & 回 3 ♥!`;
+        floatColor = '#2ed573';
+        break;
+
+      case 'boost_mp_45':
+        run.maxMp += 45;
+        run.mp = run.maxMp;
+        floatText = `${choice.title}: 蓝量上限 +45 & 满蓝!`;
+        floatColor = '#54a0ff';
+        break;
+
+      case 'gold_jackpot': {
+        const match = choice.rewardText.match(/(\d+)/);
+        const amount = match ? Number(match[1]) : 12;
+        run.diamonds += amount;
+        floatText = `${choice.title}: +${amount} 🪙`;
+        floatColor = '#ffd166';
+        sfx.diamond();
+        break;
+      }
+    }
+
+    if (this.level) {
+      spawnParticles(this.level, fxX, fxY, 24, floatColor, 60, 220, 4, 8, 'diamond');
+      addScreenShake(this.level, 8, 0.22);
+      addFloatingText(this.level, fxX, fxY - 34, floatText, floatColor, 1.2);
+    }
+    sfx.tactical();
+    sfx.uiConfirm();
+    this.activePoi = null;
+    this.ui.sacrificeChoices = [];
+    this.persistActiveRun(false);
+    this.setScreen('PLAYING');
+  }
+
+  private spawnDroppedWeaponInstanceAtPlayer(inst: WeaponInstance): void {
+    if (!this.level || !this.player) return;
+    const host =
+      findPlanetById(this.level, this.player.planetId) ??
+      selectGravityPlanet(
+        this.level,
+        this.player.x,
+        this.player.y,
+        this.player.gravityPlanetId
+      ) ??
+      this.level.planets[0];
+    if (!host) return;
+
+    const offsetAngle =
+      clamp(26 / Math.max(40, host.radius), 0.12, 0.35) * (this.player.facing || 1);
+    const localAngle =
+      Math.atan2(this.player.y - host.y, this.player.x - host.x) -
+      host.rotation +
+      offsetAngle;
+    const pt = pointOnPlanetAtAngle(host, localAngle, 18);
+
+    this.level.droppedWeapons.push({
+      id: this.devDropId++,
+      weapon: inst,
+      planetId: host.id,
+      angle: localAngle,
+      altitude: 18,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      bobPhase: 0,
+    });
+
+    const def = getWeaponDef(inst.weaponId);
+    const color = RARITY_META[inst.rarity].color;
+    spawnParticles(this.level, pt.x, pt.y, 12, color, 35, 130, 3, 6, 'diamond');
+    addFloatingText(this.level, pt.x, pt.y - 26, `掉落: ${def.name}`, color, 1.05);
+  }
 
   private swapShopActiveWeapon(): void {
     if (!this.run || this.run.weapons.length <= 1) {
@@ -970,14 +2234,12 @@ export class GameEngine {
   }
 
   private generateShopItems(run: RunState): ShopItem[] {
-    const items: ShopItem[] = [];
     const ownedWeaponIds = run.weapons.map((w) => w.weaponId);
-
-    // 1. Weapons Shelf (2 weapons; Sector 1 guarantees an early 0-MP melee/crossbow choice)
     const pickedWeaponIds: WeaponId[] = [...ownedWeaponIds];
-    for (let i = 0; i < 2; i++) {
+
+    const makeWeaponShopItem = (highTier: boolean): ShopItem => {
       let inst: WeaponInstance;
-      if (i === 0 && run.sectorIndex === 0) {
+      if (!highTier && run.sectorIndex === 0 && Math.random() < 0.65) {
         const earlyZeroMp: WeaponId[] = ['phase_blade', 'quake_hammer', 'recoil_crossbow'].filter(
           (id) => !pickedWeaponIds.includes(id)
         );
@@ -998,19 +2260,20 @@ export class GameEngine {
           );
         }
       } else {
-        inst = rollWeaponInstance(
-          run.nextWeaponUid++,
-          run.sectorIndex,
-          0.25 + run.sectorIndex * 0.1,
-          pickedWeaponIds
-        );
+        const luck = highTier ? 0.45 + run.sectorIndex * 0.12 : 0.22 + run.sectorIndex * 0.08;
+        inst = rollWeaponInstance(run.nextWeaponUid++, run.sectorIndex, luck, pickedWeaponIds);
+        if (highTier && inst.rarity === 'common') {
+          const def = getWeaponDef(inst.weaponId);
+          const maxIdx = RARITY_ORDER.indexOf(def.maxRarity);
+          inst.rarity = RARITY_ORDER[Math.min(maxIdx, Math.random() < 0.45 ? 2 : 1)];
+        }
       }
 
       pickedWeaponIds.push(inst.weaponId);
       const def = getWeaponDef(inst.weaponId);
       const rar = RARITY_META[inst.rarity];
-      const price = rar.basePrice + inst.mods.length * 10 + run.sectorIndex * 3;
-      items.push({
+      const price = rar.basePrice + inst.mods.length * 5 + run.sectorIndex * 2;
+      return {
         id: `shop_w_${inst.uid}`,
         shelf: 'weapon',
         name: def.name,
@@ -1022,108 +2285,96 @@ export class GameEngine {
         tag: rar.label,
         sold: false,
         weapon: inst,
-      });
-    }
+      };
+    };
 
-    // 2. Star Core Mods Shelf (3 distinct mods)
-    const modPool = [...ALL_STAR_CORE_MOD_IDS];
-    for (let i = 0; i < 3 && modPool.length > 0; i++) {
-      const mIdx = Math.floor(Math.random() * modPool.length);
-      const modId = modPool.splice(mIdx, 1)[0];
-      const mod = STAR_CORE_MODS[modId];
-      items.push({
-        id: `shop_mod_${modId}_${i}`,
-        shelf: 'mod',
-        name: mod.name,
-        desc: mod.desc,
-        subText: '购买即镶嵌至当前操作武器',
-        price: mod.price + run.sectorIndex * 2,
-        color: mod.color,
-        icon: mod.icon,
-        tag: '星核芯片',
+    const mpRefillAmount = Math.round(run.maxMp * 0.65);
+
+    // Mixed cosmic merchant pool (NO Star Core Mods sold in shop!)
+    const pool: (() => ShopItem)[] = [
+      () => makeWeaponShopItem(false),
+      () => makeWeaponShopItem(true),
+      () => ({
+        id: 'shop_supply_heal',
+        shelf: 'supply',
+        name: '星蜜急救包',
+        desc: '回复 3 点生命，稳住状态继续前行。',
+        subText: `当前生命 ${run.hp}/${run.maxHp}`,
+        price: 5 + run.sectorIndex,
+        color: '#ff6b81',
+        icon: '♥',
+        tag: '生命回复',
         sold: false,
-        modId,
-      });
-    }
-
-    // 3. Survival Supplies Shelf (3 items: Heal + Shield/MP Upgrade + Rare/Epic Relic)
-    items.push({
-      id: 'shop_supply_heal',
-      shelf: 'supply',
-      name: '星蜜急救包',
-      desc: '回复 3 点生命值。',
-      subText: `当前生命 ${run.hp}/${run.maxHp}`,
-      price: 10 + run.sectorIndex * 2,
-      color: '#ff6b81',
-      icon: '♥',
-      tag: '回复',
-      sold: false,
-      supplyKind: 'heal',
-    });
-
-    if (Math.random() < 0.55) {
-      items.push({
+        supplyKind: 'heal',
+      }),
+      () => ({
+        id: 'shop_supply_mp_refill',
+        shelf: 'supply',
+        name: '星能充能剂',
+        desc: `回复 ${mpRefillAmount} 点蓝量，火力全开。`,
+        subText: `当前蓝量 ${Math.floor(run.mp)}/${run.maxMp}`,
+        price: 4 + run.sectorIndex,
+        color: '#5cf2ff',
+        icon: '⚡',
+        tag: '蓝量回复',
+        sold: false,
+        supplyKind: 'mp_refill',
+      }),
+      () => ({
         id: 'shop_supply_shield',
         shelf: 'supply',
         name: '星壳扩容核',
-        desc: '护盾上限 +2 并回满。',
+        desc: '护盾上限 +1，并立刻充满。',
         subText: `当前护盾上限 ${run.maxShield}`,
-        price: 18 + run.sectorIndex * 3,
+        price: 9 + run.sectorIndex * 2,
         color: '#74f2ff',
         icon: '🛡',
-        tag: '护盾',
+        tag: '护盾扩容',
         sold: false,
         supplyKind: 'max_shield',
-      });
-    } else {
-      items.push({
+      }),
+      () => ({
         id: 'shop_supply_mp',
         shelf: 'supply',
         name: '星能储液罐',
-        desc: '最大蓝量 +30，并立即回复 30 蓝量。',
+        desc: '蓝量上限 +30，同时回复 30 点蓝量。',
         subText: `当前蓝量上限 ${run.maxMp}`,
-        price: 14 + run.sectorIndex * 2,
+        price: 7 + run.sectorIndex,
         color: '#54a0ff',
         icon: '💧',
-        tag: '蓝量',
+        tag: '蓝量扩容',
         sold: false,
         supplyKind: 'max_mp',
-      });
+      }),
+      () => ({
+        id: 'shop_supply_max_hp',
+        shelf: 'supply',
+        name: '生命星果',
+        desc: '生命上限 +1，并回复 1 点生命。',
+        subText: `当前生命上限 ${run.maxHp}`,
+        price: 10 + run.sectorIndex * 2,
+        color: '#2ed573',
+        icon: '🍏',
+        tag: '生命扩容',
+        sold: false,
+        supplyKind: 'max_hp',
+      }),
+    ];
+
+    // Fisher-Yates shuffle
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
     }
 
-    const relicPick = rollRelicChoices(run, 1, 0.45 + run.sectorIndex * 0.2)[0];
-    if (relicPick) {
-      const baseP =
-        relicPick.rarity === 'epic' ? 24 : relicPick.rarity === 'rare' ? 20 : 16;
-      items.push({
-        id: `shop_supply_relic_${relicPick.id}`,
-        shelf: 'supply',
-        name: relicPick.name,
-        desc: relicPick.desc,
-        subText: `${relicPick.tag}遗物`,
-        price: baseP + run.sectorIndex * 2,
-        color: relicPick.color,
-        icon: relicPick.icon,
-        tag: relicPick.rarity === 'epic' ? '史诗遗物' : relicPick.rarity === 'rare' ? '稀有遗物' : '遗物',
-        sold: false,
-        supplyKind: 'relic',
-        relicId: relicPick.id,
-      });
-    } else {
-      items.push({
-        id: 'shop_supply_mp_fallback',
-        shelf: 'supply',
-        name: '星能储液罐',
-        desc: '最大蓝量 +30，并立即回复 30 蓝量。',
-        price: 14 + run.sectorIndex * 2,
-        color: '#54a0ff',
-        icon: '💧',
-        tag: '蓝量',
-        sold: false,
-        supplyKind: 'max_mp',
-      });
-    }
+    // Stock ONLY 3 or 4 random items per shop visit
+    const stockCount = 3 + (Math.random() < 0.55 ? 1 : 0);
+    const items = pool.slice(0, stockCount).map((build) => build());
 
+    // Keep weapons neatly grouped on the left, supplies on the right
+    items.sort((a, b) => (a.shelf === b.shelf ? 0 : a.shelf === 'weapon' ? -1 : 1));
     return items;
   }
 
@@ -1132,20 +2383,6 @@ export class GameEngine {
     const item = this.ui.shopItems[index];
     if (!item || item.sold || this.run.diamonds < item.price) {
       sfx.hurt();
-      return;
-    }
-
-    // Validate mod slot availability before charging
-    if (item.shelf === 'mod') {
-      const active = this.run.weapons[this.run.activeWeaponIdx];
-      if (!active || active.mods.length >= 2 || !item.modId) {
-        sfx.hurt();
-        return;
-      }
-      this.run.diamonds -= item.price;
-      item.sold = true;
-      active.mods.push(item.modId);
-      sfx.uiConfirm();
       return;
     }
 
@@ -1168,22 +2405,20 @@ export class GameEngine {
         case 'heal':
           this.run.hp = Math.min(this.run.maxHp, this.run.hp + 3);
           break;
+        case 'mp_refill':
+          this.run.mp = Math.min(this.run.maxMp, this.run.mp + Math.round(this.run.maxMp * 0.65));
+          break;
         case 'max_shield':
-          this.run.maxShield += 2;
+          this.run.maxShield += 1;
           this.run.shield = this.run.maxShield;
           break;
         case 'max_mp':
           this.run.maxMp += 30;
           this.run.mp = Math.min(this.run.maxMp, this.run.mp + 30);
           break;
-        case 'relic':
-          if (item.relicId) {
-            const relic = getRelicById(item.relicId);
-            if (relic) {
-              relic.apply(this.run);
-              this.run.relicCounts[relic.id] = (this.run.relicCounts[relic.id] ?? 0) + 1;
-            }
-          }
+        case 'max_hp':
+          this.run.maxHp += 1;
+          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 1);
           break;
       }
       sfx.uiConfirm();
@@ -1210,8 +2445,13 @@ export class GameEngine {
       return;
     }
     this.run.diamonds -= this.run.shopRerollCost;
-    this.run.shopRerollCost += 4;
-    this.ui.shopItems = this.generateShopItems(this.run);
+    this.run.shopRerollCost += 3;
+    const nextItems = this.generateShopItems(this.run);
+    this.ui.shopItems = nextItems;
+    if (this.activePoi && this.activePoi.kind === 'shop') {
+      this.activePoi.shopItems = nextItems;
+      this.activePoi.shopRerollCost = this.run.shopRerollCost;
+    }
     sfx.uiConfirm();
   }
 
@@ -1223,6 +2463,13 @@ export class GameEngine {
     const dt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsedTime += dt;
+
+    if (this.ui.saveToastTimer > 0) {
+      this.ui.saveToastTimer = Math.max(0, this.ui.saveToastTimer - dt);
+      if (this.ui.saveToastTimer === 0) {
+        this.ui.saveToastText = null;
+      }
+    }
 
     if (this.screen === 'PLAYING') {
       this.updatePlaying(dt);
@@ -1237,6 +2484,10 @@ export class GameEngine {
     const player = this.player;
     const run = this.run;
     if (!level || !player || !run) return;
+
+    if (!run.isTutorial) {
+      run.runElapsedSec = (run.runElapsedSec ?? 0) + dt;
+    }
 
     if (this.devGodMode) {
       run.hp = run.maxHp;
@@ -1288,17 +2539,31 @@ export class GameEngine {
     const wantTactical = this.tacticalJustPressed;
     const wantSwap = this.swapWeaponJustPressed;
     const wantPickup = this.pickupJustPressed;
+    const wantSelectWeaponSlot = this.pendingSelectWeaponSlot;
     this.clearTransientInputs();
 
     // 1. Update dynamic planets (rotating, orbiting moons, crumble, molten, phase)
     updatePlanets(level, player, dt, worldScale);
 
-    // 2. Dual-weapon swap & ground weapon pickup/swap
+    // 2. Dual-weapon swap & In-map POI interaction / ground weapon pickup
     if (wantSwap) {
       swapActiveWeapon(level, player, run);
     }
     if (wantPickup) {
-      pickupOrSwapDroppedWeapon(level, player, run);
+      if (level.nearbyMonsterFeed) {
+        confirmFeedMonster(level, player);
+      } else {
+        const poi = level.nearbyPoi;
+        if (poi && poi.kind === 'shop') {
+          this.openPoiShop(poi, run);
+          return;
+        }
+        if (poi && poi.kind === 'sacrifice' && !poi.used) {
+          this.openPoiSacrifice(poi, run);
+          return;
+        }
+        pickupOrSwapDroppedWeapon(level, player, run);
+      }
     }
 
     // 3. Character Active Tactical Skill (Mouse Right or K/X)
@@ -1313,6 +2578,7 @@ export class GameEngine {
       onJump: () => handlePlayerJump(level, player, run),
       onLandNewPlanet: (planet, peakAltitude) =>
         handlePlayerLandNewPlanet(level, player, run, planet, peakAltitude),
+      onMeteorSlam: (peakAltitude) => handleMeteorSlam(level, player, run, peakAltitude),
     };
     updatePlayerPhysics(level, player, run, moveInput, dt, hooks);
 
@@ -1320,6 +2586,23 @@ export class GameEngine {
     updateCombatAndWorld(level, player, run, dt, worldScale);
 
     // 6. Auto-Lock Weapon Fire (Mouse Left, J/Z, or Virtual Touch Fire — passed every frame)
+    let weaponChanged = false;
+    if (wantSelectWeaponSlot !== null) {
+      weaponChanged = selectActiveWeapon(level, player, run, wantSelectWeaponSlot) || weaponChanged;
+    }
+    if (
+      this.touchFireHeld &&
+      this.touchFireWeaponSlot !== null &&
+      this.touchFireWeaponSlot < run.weapons.length &&
+      run.activeWeaponIdx !== this.touchFireWeaponSlot
+    ) {
+      weaponChanged =
+        selectActiveWeapon(level, player, run, this.touchFireWeaponSlot) || weaponChanged;
+    }
+    if (weaponChanged) {
+      level.lockTarget = findLockTarget(level, player, run);
+    }
+
     const holdingFire =
       this.mouseLeftDown ||
       this.keys.has('KeyJ') ||
@@ -1335,6 +2618,18 @@ export class GameEngine {
     }
     if (this.devInfiniteMp) {
       run.mp = run.maxMp;
+    }
+
+    // Tutorial safety net: newcomers can never die during interactive tutorial
+    if (run.isTutorial && run.hp <= 1) {
+      const needsProtection = run.hp < 1 || run.shield < run.maxShield;
+      run.hp = 1;
+      if (needsProtection) {
+        run.shield = run.maxShield;
+        run.shieldRegenDelay = 0;
+        run.shieldRegenAccum = 0;
+        addFloatingText(level, player.x, player.y - 34, '护盾保护', '#74f2ff', 1.15);
+      }
     }
 
     // 7. Smooth camera tracking
@@ -1394,64 +2689,108 @@ export class GameEngine {
   }
 
   // ==========================================================================
-  // Stage Settlement & 3+1 Sector Progression
+  // Linear 5-Stage Settlement & 3+1 Sector Progression
   // ==========================================================================
 
   private completeStage(level: LevelState, run: RunState): void {
-    if (this.activeMapNode) {
-      run.sectorMap.currentNodeId = this.activeMapNode.id;
-      this.activeMapNode.cleared = true;
-      this.activeMapNode = null;
+    if (level.isTutorial || run.isTutorial) {
+      markTutorialCompleted();
+      this.ui.tutorialCompleted = true;
+      this.level = null;
+      this.player = null;
+      this.run = null;
+      this.activePoi = null;
+      this.lastStageAttempt = null;
+      this.ui.lastStageSummary = null;
+      this.setScreen('TUTORIAL_DONE');
+      return;
     }
 
-    const clearBonus =
-      level.nodeKind === 'boss' ? 7 : level.nodeKind === 'elite' ? 4 : 2;
+    const clearBonus = level.nodeKind === 'boss' ? 4 : 1;
     run.diamonds += clearBonus;
     run.stagesCleared += 1;
-    // Feeding refills Shield, heals +1 HP, and restores 50% MP
-    run.hp = Math.min(run.maxHp, run.hp + 1);
+
+    // Strictly preserve HP & MP across stages; only refill Shield on stage transition
     run.shield = run.maxShield;
-    run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.5));
+    run.shieldRegenDelay = 0;
+    run.shieldRegenAccum = 0;
 
     this.ui.lastStageSummary = {
       diamondsEarned: level.diamondsCollected + clearBonus,
       kills: level.killsInStage,
     };
 
-    this.saveBestRecord(run);
+    const clearedSector = level.sectorIndex;
+    const clearedStage = level.stageIndex;
+    const clearedCode = formatStageCode(clearedSector, clearedStage);
 
+    this.saveBestRecord(run);
     this.level = null;
     this.player = null;
+    this.activePoi = null;
 
-    if (level.nodeKind === 'boss') {
-      // Sector 2 Boss (3rd Sector: 「锻炉暴君」) -> Main Victory vs Void Abyss Choice!
+    if (level.nodeKind === 'boss' || isBossStage(clearedStage)) {
+      // Sector 2 Boss (3-5) -> Main Victory vs Void Abyss Choice!
       if (run.sectorIndex === 2) {
+        this.persistActiveRun(false);
         this.setScreen('SECTOR3_CHOICE');
         return;
       }
-      // Sector 3 Boss (4th Bonus Sector: 「噬星古神」) -> True Ending Victory!
+      // Sector 3 Boss (4-5: 「噬星古神」) -> True Ending Victory!
       if (run.sectorIndex >= 3) {
         this.ui.trueVictory = true;
+        recordClearRun(run, 'abyss');
+        this.ui.clearHistory = loadClearHistory();
+        if (run.saveSlotIndex !== undefined) {
+          deleteSaveSlot(run.saveSlotIndex);
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
+        }
         this.setScreen('VICTORY');
         return;
       }
 
-      // Sector 0 or 1 Boss -> Advance to next sector + reward
-      run.hp = Math.min(run.maxHp, run.hp + 3);
+      // Sector 0 or 1 Boss -> Strictly preserve HP & MP, refill shield only, advance to next sector stage 0 + Boss Talent milestone!
       run.shield = run.maxShield;
-      run.mp = run.maxMp;
+      run.shieldRegenDelay = 0;
+      run.shieldRegenAccum = 0;
       run.sectorIndex += 1;
-      run.sectorMap = generateSectorMap(run.sectorIndex, this.runSeed);
-      this.ui.rewardChoices = rollRelicChoices(run, 3, 0.55);
-      this.setScreen(this.ui.rewardChoices.length > 0 ? 'REWARD' : 'MAP');
+      run.stageIndex = 0;
+      this.saveBestRecord(run);
+      this.persistActiveRun(false);
+
+      const choices = rollRelicChoices(run, 3);
+      if (choices.length > 0) {
+        this.ui.rewardChoices = choices;
+        this.ui.rewardTitle = '星穹赐福';
+        this.ui.rewardSubtitle = `第 ${clearedCode} 关 Boss 已破 · 下一片星域在前方`;
+        this.pendingAfterReward = 'NEXT_STAGE';
+        this.setScreen('REWARD');
+      } else {
+        this.startStage(run.sectorIndex, 0);
+      }
       return;
     }
 
-    const rarityBoost =
-      (level.nodeKind === 'elite' ? 0.35 : 0) +
-      (level.nodeKind === 'treasure' ? 0.2 : 0);
-    this.ui.rewardChoices = rollRelicChoices(run, 3, rarityBoost);
-    this.setScreen(this.ui.rewardChoices.length > 0 ? 'REWARD' : 'MAP');
+    // Non-boss linear stage (X-1 .. X-4)
+    const wasMilestone = isTalentMilestoneStage(clearedStage);
+    run.stageIndex = Math.min(STAGES_PER_SECTOR - 1, clearedStage + 1);
+    this.persistActiveRun(false);
+
+    if (wasMilestone) {
+      const choices = rollRelicChoices(run, 3);
+      if (choices.length > 0) {
+        this.ui.rewardChoices = choices;
+        this.ui.rewardTitle = '星穹赐福';
+        this.ui.rewardSubtitle = '选一项带走';
+        this.pendingAfterReward = 'NEXT_STAGE';
+        this.setScreen('REWARD');
+        return;
+      }
+    }
+
+    // Seamlessly advance straight into the next linear stage!
+    this.startStage(run.sectorIndex, run.stageIndex);
   }
 
   private loadBestRecord(): BestRecord {
@@ -1471,6 +2810,7 @@ export class GameEngine {
   }
 
   private saveBestRecord(run: RunState): void {
+    if (run.isTutorial) return;
     const sectorReached = run.sectorIndex + 1;
     let changed = false;
     if (sectorReached > this.ui.bestSector) {
@@ -1495,16 +2835,22 @@ export class GameEngine {
   }
 
   private render(): void {
+    this.ui.isTouchUi = this.touchControlsEnabled || Boolean(this.touchModeChecker?.());
+    if (this.weaponSlotOrderGetter) {
+      this.ui.weaponSlotsSwapped = Boolean(this.weaponSlotOrderGetter());
+    }
+
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    if (
-      (this.screen === 'PLAYING' || this.screen === 'PAUSED') &&
-      this.level &&
-      this.player &&
-      this.run
-    ) {
+    const showWorldBehind =
+      this.screen === 'PLAYING' ||
+      this.screen === 'PAUSED' ||
+      this.screen === 'SHOP' ||
+      this.screen === 'SACRIFICE';
+
+    if (showWorldBehind && this.level && this.player && this.run) {
       renderWorld(
         ctx,
         this.width,
@@ -1512,29 +2858,37 @@ export class GameEngine {
         this.level,
         this.player,
         this.run,
-        this.camera
+        this.camera,
+        this.ui.isTouchUi
       );
-      renderHud(
-        ctx,
-        this.width,
-        this.height,
-        this.level,
-        this.player,
-        this.run,
-        this.ui.muted
-      );
-      if (this.screen === 'PAUSED') {
+      if (this.screen === 'PLAYING' || this.screen === 'PAUSED') {
+        this.hudClickRects.length = 0;
+        renderHud(
+          ctx,
+          this.width,
+          this.height,
+          this.level,
+          this.player,
+          this.run,
+          this.ui.muted,
+          this.hudClickRects
+        );
+      } else {
+        this.hudClickRects.length = 0;
+      }
+      if (this.screen !== 'PLAYING') {
         renderMenuScreen(
           ctx,
           this.width,
           this.height,
-          'PAUSED',
+          this.screen,
           this.run,
           this.ui,
           this.elapsedTime
         );
       }
     } else {
+      this.hudClickRects.length = 0;
       renderMenuScreen(
         ctx,
         this.width,
@@ -1692,48 +3046,13 @@ export class GameEngine {
     mods: StarCoreModId[]
   ): void {
     if (this.screen !== 'PLAYING' || !this.level || !this.player || !this.run) return;
-    const host =
-      findPlanetById(this.level, this.player.planetId) ??
-      selectGravityPlanet(
-        this.level,
-        this.player.x,
-        this.player.y,
-        this.player.gravityPlanetId
-      ) ??
-      this.level.planets[0];
-    if (!host) return;
-
-    const offsetAngle =
-      clamp(26 / Math.max(40, host.radius), 0.12, 0.35) * (this.player.facing || 1);
-    const localAngle =
-      Math.atan2(this.player.y - host.y, this.player.x - host.x) -
-      host.rotation +
-      offsetAngle;
-    const pt = pointOnPlanetAtAngle(host, localAngle, 18);
     const inst: WeaponInstance = {
       uid: this.run.nextWeaponUid++,
       weaponId,
       rarity,
       mods: mods.slice(0, 2),
     };
-
-    this.level.droppedWeapons.push({
-      id: this.devDropId++,
-      weapon: inst,
-      planetId: host.id,
-      angle: localAngle,
-      altitude: 18,
-      x: pt.x,
-      y: pt.y,
-      nx: pt.nx,
-      ny: pt.ny,
-      bobPhase: 0,
-    });
-
-    const def = getWeaponDef(weaponId);
-    const color = RARITY_META[rarity].color;
-    spawnParticles(this.level, pt.x, pt.y, 12, color, 35, 130, 3, 6, 'diamond');
-    addFloatingText(this.level, pt.x, pt.y - 26, `掉落: ${def.name}`, color, 1.05);
+    this.spawnDroppedWeaponInstanceAtPlayer(inst);
     sfx.weaponPickup();
   }
 
@@ -1761,50 +3080,22 @@ export class GameEngine {
     sfx.uiConfirm();
   }
 
-  public devJumpToStage(sectorIndex: number, nodeKind: MapNodeKind): void {
+  public devJumpToStage(
+    sectorIndex: number,
+    stageIndex: number,
+    forcedBossId?: BossId
+  ): void {
     const run = this.ensureDevRun();
     const clampedSector = clamp(Math.round(sectorIndex), 0, 3);
-    run.sectorIndex = clampedSector;
-    run.inVoidAbyss = clampedSector === 3;
-    run.sectorMap = generateSectorMap(clampedSector, Date.now() & 0x7fffffff);
-    this.activeMapNode = null;
+    const clampedStage = clamp(Math.round(stageIndex), 0, STAGES_PER_SECTOR - 1);
     this.keys.clear();
     this.mouseLeftDown = false;
     this.clearTransientInputs();
-
-    if (nodeKind === 'shop') {
-      this.level = null;
-      this.player = null;
-      run.shopRerollCost = 6 + run.sectorIndex * 2;
-      this.ui.shopItems = this.generateShopItems(run);
-      sfx.uiConfirm();
-      this.setScreen('SHOP');
-      return;
-    }
-
-    const seed = (Date.now() ^ (clampedSector * 997)) >>> 0;
-    this.lastStageAttempt = {
-      sectorIndex: run.sectorIndex,
-      nodeKind,
-      seed,
-      entryDiamonds: run.diamonds,
-    };
-    const level = generateLevel(run.sectorIndex, nodeKind, seed, run);
     run.hp = Math.max(1, run.hp);
-    run.shield = run.maxShield;
-    run.shieldRegenDelay = 0;
-    run.shieldRegenAccum = 0;
 
-    const player = createInitialPlayer(level, run);
-    level.lockTarget = findLockTarget(level, player, run);
-
-    this.level = level;
-    this.player = player;
-    this.camera.x = player.x;
-    this.camera.y = player.y;
-    this.camera.zoom = this.computeTargetZoom(level, player);
+    const seed = (Date.now() ^ (clampedSector * 997 + clampedStage * 313)) >>> 0;
+    this.startStage(clampedSector, clampedStage, seed, forcedBossId);
     sfx.uiConfirm();
-    this.setScreen('PLAYING');
   }
 
   public devClearEnemiesOrBreakBoss(): void {
@@ -1858,11 +3149,66 @@ export class GameEngine {
     sfx.uiConfirm();
   }
 
-  public devOpenReward(): void {
+  public devOpenRelicReward(): void {
     const run = this.ensureDevRun();
-    this.ui.rewardChoices = rollRelicChoices(run, 3, 0.3);
+    this.ui.rewardChoices = rollRelicChoices(run, 3);
+    this.ui.rewardTitle = '星穹赐福 [DEV]';
+    this.ui.rewardSubtitle = '选一项带走';
+    this.pendingAfterReward = this.level && this.player ? 'RESUME_PLAYING' : 'NEXT_STAGE';
     sfx.uiConfirm();
     this.setScreen('REWARD');
+  }
+
+  public devOpenReward(): void {
+    this.devOpenRelicReward();
+  }
+
+  public devTeleportToPoi(): string | null {
+    if (!this.level || !this.player || this.level.pois.length === 0) return null;
+    const total = this.level.pois.length;
+    const idx = this.devPoiCycleIndex % total;
+    this.devPoiCycleIndex += 1;
+    const poi = this.level.pois[idx];
+    if (!poi) return null;
+
+    const host = findPlanetById(this.level, poi.planetId);
+    if (!host) return null;
+
+    const pt = pointOnPlanetAtAngle(host, poi.angle, 14);
+    this.player.x = pt.x;
+    this.player.y = pt.y;
+    this.player.nx = pt.nx;
+    this.player.ny = pt.ny;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.grounded = true;
+    this.player.planetId = host.id;
+    this.player.gravityPlanetId = host.id;
+    this.player.lastSafePlanetId = host.id;
+    this.player.lastSafeAngle = poi.angle;
+    this.level.nearbyPoi = poi;
+    this.camera.x = pt.x;
+    this.camera.y = pt.y;
+
+    const kindTag =
+      poi.kind === 'shop'
+        ? '商店'
+        : poi.kind === 'sacrifice'
+          ? poi.used
+            ? '献祭坛(已献祭)'
+            : '献祭坛'
+          : poi.used
+            ? '精英据点(已清剿)'
+            : '精英据点';
+    const labelWithMeta =
+      total > 1 ? `${poi.label} [${kindTag} ${idx + 1}/${total}]` : `${poi.label} [${kindTag}]`;
+    const color =
+      poi.kind === 'shop' ? '#55efc4' : poi.kind === 'sacrifice' ? '#ff6b81' : '#ffd166';
+
+    spawnParticles(this.level, pt.x, pt.y, 14, color, 40, 140, 3, 6, 'diamond');
+    addFloatingText(this.level, pt.x, pt.y - 30, `传送至: ${poi.label}`, color, 1.1);
+    sfx.uiConfirm();
+    return labelWithMeta;
   }
 
   // ==========================================================================
@@ -1899,8 +3245,25 @@ export class GameEngine {
   public setTouchFire(down: boolean): void {
     if (down) {
       sfx.unlock();
+    } else {
+      this.touchFireWeaponSlot = null;
     }
     this.touchFireHeld = down;
+  }
+
+  public setTouchWeaponFire(slot: 0 | 1, down: boolean): void {
+    if (down) {
+      sfx.unlock();
+      if (!this.run || slot >= this.run.weapons.length) {
+        return;
+      }
+      this.touchFireWeaponSlot = slot;
+      this.touchFireHeld = true;
+      this.pendingSelectWeaponSlot = slot;
+    } else if (this.touchFireWeaponSlot === slot) {
+      this.touchFireHeld = false;
+      this.touchFireWeaponSlot = null;
+    }
   }
 
   public triggerTouchSkill(): void {
@@ -1934,22 +3297,78 @@ export class GameEngine {
 
   public getTouchHudState(): {
     screen: GameScreen;
+    visible: boolean;
     inPlaying: boolean;
     tacticalCd: number;
     tacticalMaxCd: number;
     hasTwoWeapons: boolean;
+    hasSecondWeapon: boolean;
     activeWeaponIdx: number;
+    activeWeaponId: WeaponId | null;
+    otherWeaponId: WeaponId | null;
+    otherWeaponRarity: WeaponRarity | null;
+    weapon0Id: WeaponId | null;
+    weapon0Rarity: WeaponRarity | null;
+    weapon1Id: WeaponId | null;
+    weapon1Rarity: WeaponRarity | null;
     hasNearbyWeapon: boolean;
+    hasNearbyInteractable: boolean;
+    interactLabel: string;
+    interactKind: 'feed' | 'shop' | 'sacrifice' | 'pickup';
     accentColor: string;
   } {
+    const poi = this.level?.nearbyPoi ?? null;
+    const hasInteractivePoi = Boolean(
+      poi && (poi.kind === 'shop' || (poi.kind === 'sacrifice' && !poi.used))
+    );
+    const hasMonsterFeed = Boolean(this.level?.nearbyMonsterFeed);
+    const hasNearby = Boolean(
+      this.level && (hasMonsterFeed || hasInteractivePoi || this.level.nearbyWeapon)
+    );
+    const interactLabel = hasMonsterFeed
+      ? '喂食'
+      : poi?.kind === 'shop'
+        ? '商店'
+        : poi?.kind === 'sacrifice' && !poi.used
+          ? '献祭'
+          : '拾取';
+    const hasSecondWeapon = Boolean(this.run && this.run.weapons.length >= 2);
+    const otherIdx =
+      this.run && this.run.weapons.length >= 2
+        ? (this.run.activeWeaponIdx + 1) % this.run.weapons.length
+        : -1;
+    const otherWeapon = otherIdx >= 0 && this.run ? this.run.weapons[otherIdx] : null;
+    const activeWeapon = this.run
+      ? (this.run.weapons[this.run.activeWeaponIdx] ?? this.run.weapons[0] ?? null)
+      : null;
+    const interactKind: 'feed' | 'shop' | 'sacrifice' | 'pickup' = this.level?.nearbyMonsterFeed
+      ? 'feed'
+      : this.level?.nearbyPoi?.kind === 'shop'
+        ? 'shop'
+        : this.level?.nearbyPoi?.kind === 'sacrifice' && !this.level.nearbyPoi.used
+          ? 'sacrifice'
+          : 'pickup';
+    const activePlay = this.screen === 'PLAYING' && !this.isLayoutEditorOpen;
     return {
       screen: this.screen,
-      inPlaying: this.screen === 'PLAYING',
+      visible: activePlay,
+      inPlaying: activePlay,
       tacticalCd: this.player?.tacticalCooldown ?? 0,
       tacticalMaxCd: this.player?.tacticalMaxCooldown ?? 1,
-      hasTwoWeapons: (this.run?.weapons.length ?? 0) > 1,
+      hasTwoWeapons: hasSecondWeapon,
+      hasSecondWeapon,
       activeWeaponIdx: this.run?.activeWeaponIdx ?? 0,
-      hasNearbyWeapon: Boolean(this.level?.nearbyWeapon),
+      activeWeaponId: activeWeapon?.weaponId ?? null,
+      otherWeaponId: otherWeapon?.weaponId ?? null,
+      otherWeaponRarity: otherWeapon?.rarity ?? null,
+      weapon0Id: this.run?.weapons[0]?.weaponId ?? null,
+      weapon0Rarity: this.run?.weapons[0]?.rarity ?? null,
+      weapon1Id: this.run?.weapons[1]?.weaponId ?? null,
+      weapon1Rarity: this.run?.weapons[1]?.rarity ?? null,
+      hasNearbyWeapon: hasNearby,
+      hasNearbyInteractable: hasNearby,
+      interactLabel,
+      interactKind,
       accentColor: this.run
         ? getCharacter(this.run.characterId).accentColor
         : '#5cf2ff',

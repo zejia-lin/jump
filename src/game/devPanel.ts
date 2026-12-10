@@ -9,11 +9,12 @@ import {
   WEAPONS,
 } from './data/weapons';
 import type { GameEngine } from './engine';
+import { formatStageCode } from './mapGen';
 import type { TouchControls } from './touchControls';
 import type {
+  BossId,
   CharacterId,
   GameScreen,
-  MapNodeKind,
   StarCoreModId,
   WeaponCategory,
   WeaponId,
@@ -30,22 +31,34 @@ const WEAPON_CATEGORY_LABELS: Record<WeaponCategory, string> = {
   gravity: '引力 / 轨道特殊',
 };
 
-const NODE_KIND_OPTIONS: ReadonlyArray<{ value: MapNodeKind; label: string }> = [
-  { value: 'normal', label: '普通星系' },
-  { value: 'elite', label: '高危精英' },
-  { value: 'treasure', label: '补给星群' },
-  { value: 'shop', label: '星际商店' },
-  { value: 'boss', label: '关底 Boss' },
+const STAGE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: '第 1 关 (X-1)' },
+  { value: 1, label: '第 2 关 (X-2)' },
+  { value: 2, label: '第 3 关 (X-3 · 天赋)' },
+  { value: 3, label: '第 4 关 (X-4)' },
+  { value: 4, label: '第 5 关 (X-5 · Boss)' },
+];
+
+const BOSS_OPTIONS: ReadonlyArray<{ id: BossId; label: string }> = [
+  { id: 'glutton_prime', label: '贪食原初巨兽 (glutton_prime)' },
+  { id: 'frost_whale', label: '冰冠巨鲸 (frost_whale)' },
+  { id: 'forge_tyrant', label: '锻炉暴君 (forge_tyrant)' },
+  { id: 'twin_seraphs', label: '双子星灵 (twin_seraphs)' },
+  { id: 'prism_weaver', label: '棱镜织网者 (prism_weaver)' },
+  { id: 'void_god', label: '噬星古神 (void_god)' },
 ];
 
 const SCREEN_LABELS: Record<GameScreen, string> = {
   TITLE: '标题',
   CHAR_SELECT: '选角',
-  MAP: '星图',
+  SAVES: '存档槽',
+  HISTORY: '通关记录',
+  TUTORIAL_DONE: '引导完成',
   PLAYING: '战斗中',
   PAUSED: '暂停',
-  REWARD: '遗物三选一',
+  REWARD: '天赋三选一',
   SHOP: '商店',
+  SACRIFICE: '献祭坛',
   SECTOR3_CHOICE: '星域3抉择',
   VICTORY: '通关',
   GAME_OVER: '阵亡',
@@ -83,7 +96,6 @@ function stopBubble(target: HTMLElement): void {
 export class DevCheatPanel {
   private readonly engine: GameEngine;
   private readonly touchControls: TouchControls | null;
-  private readonly toggleBtn: HTMLButtonElement;
   private readonly panel: HTMLDivElement;
 
   private isOpen = false;
@@ -115,25 +127,17 @@ export class DevCheatPanel {
   private readonly mod1Select: HTMLSelectElement;
   private readonly mod2Select: HTMLSelectElement;
 
-  // Section 3: Stage Jump
+  // Section 3: Stage Jump & 6-Boss Picker
   private readonly sectorSelect: HTMLSelectElement;
-  private readonly nodeKindSelect: HTMLSelectElement;
+  private readonly stageSelect: HTMLSelectElement;
+  private readonly bossSelect: HTMLSelectElement;
 
   constructor(engine: GameEngine, touchControls?: TouchControls) {
     this.engine = engine;
     this.touchControls = touchControls ?? null;
     const root = document.querySelector<HTMLElement>('#app') ?? document.body;
 
-    // 1. Floating Toggle Button (bottom-left)
-    this.toggleBtn = el('button', 'dev-toggle-btn', '[DEV 作弊]');
-    this.toggleBtn.type = 'button';
-    this.toggleBtn.title = '切换开发者作弊面板 (快捷键 ` 或 F2)';
-    stopBubble(this.toggleBtn);
-    this.toggleBtn.addEventListener('click', () => {
-      this.toggle();
-    });
-
-    // 2. Drawer Panel
+    // Drawer Panel (opened from Pause menu or desktop ` / F2 shortcut)
     this.panel = el('aside', 'dev-panel is-hidden');
     this.panel.setAttribute('aria-label', '开发者作弊面板');
     stopBubble(this.panel);
@@ -321,7 +325,7 @@ export class DevCheatPanel {
     );
 
     // === Section 3: 任意跳关 ===
-    const sec3 = this.createSection('任意跳关');
+    const sec3 = this.createSection('任意跳关 (1-1 ~ 4-5)');
 
     this.sectorSelect = el('select', 'dev-select');
     BIOME_PALETTES.forEach((b, idx) => {
@@ -331,42 +335,67 @@ export class DevCheatPanel {
       this.sectorSelect.appendChild(opt);
     });
 
-    this.nodeKindSelect = el('select', 'dev-select');
-    for (const nk of NODE_KIND_OPTIONS) {
+    this.stageSelect = el('select', 'dev-select');
+    for (const st of STAGE_OPTIONS) {
       const opt = el('option');
-      opt.value = nk.value;
-      opt.textContent = nk.label;
-      this.nodeKindSelect.appendChild(opt);
+      opt.value = String(st.value);
+      opt.textContent = st.label;
+      this.stageSelect.appendChild(opt);
     }
 
     const jumpBtn = this.createActionBtn('立即跳关', 'primary', () => {
       const sectorIndex = Number(this.sectorSelect.value) || 0;
-      const nodeKind = this.nodeKindSelect.value as MapNodeKind;
-      this.engine.devJumpToStage(sectorIndex, nodeKind);
+      const stageIndex = Number(this.stageSelect.value) || 0;
+      this.engine.devJumpToStage(sectorIndex, stageIndex);
       this.syncFromEngine(true);
       const b = BIOME_PALETTES[sectorIndex];
-      const kindLabel = NODE_KIND_OPTIONS.find((n) => n.value === nodeKind)?.label ?? nodeKind;
-      this.showToast(`已跳转：星域 ${sectorIndex + 1} · ${b ? b.name : ''} (${kindLabel})`);
+      this.showToast(
+        `已跳转：第 ${formatStageCode(sectorIndex, stageIndex)} 关 · ${b ? b.name : ''}`
+      );
     });
     jumpBtn.classList.add('dev-btn-full');
 
+    this.bossSelect = el('select', 'dev-select');
+    for (const boss of BOSS_OPTIONS) {
+      const opt = el('option');
+      opt.value = boss.id;
+      opt.textContent = boss.label;
+      this.bossSelect.appendChild(opt);
+    }
+
+    const fightBossBtn = this.createActionBtn('直战指定 Boss', 'danger', () => {
+      const sectorIndex = Number(this.sectorSelect.value) || 0;
+      const bossId = this.bossSelect.value as BossId;
+      this.stageSelect.value = '4';
+      this.engine.devJumpToStage(sectorIndex, 4, bossId);
+      this.syncFromEngine(true);
+      const b = BIOME_PALETTES[sectorIndex];
+      const bossMeta = BOSS_OPTIONS.find((item) => item.id === bossId);
+      this.showToast(
+        `直战指定 Boss：${bossMeta ? bossMeta.label : bossId}（${sectorIndex + 1}-5 ${b ? b.name : ''}）`
+      );
+    });
+    fightBossBtn.classList.add('dev-btn-full');
+
     const bossRow = el('div', 'dev-boss-row');
     for (let s = 0; s < 4; s++) {
-      const btn = this.createActionBtn(`S${s + 1} Boss`, 'danger', () => {
+      const btn = this.createActionBtn(`${s + 1}-5 Boss`, 'danger', () => {
         this.sectorSelect.value = String(s);
-        this.nodeKindSelect.value = 'boss';
-        this.engine.devJumpToStage(s, 'boss');
+        this.stageSelect.value = '4';
+        this.engine.devJumpToStage(s, 4);
         this.syncFromEngine(true);
         const b = BIOME_PALETTES[s];
-        this.showToast(`直达 S${s + 1} Boss · ${b ? b.name : ''}`);
+        this.showToast(`直达 ${s + 1}-5 Boss · ${b ? b.name : ''}`);
       });
       bossRow.appendChild(btn);
     }
 
     sec3.append(
       this.createFieldRow('目标星域', this.sectorSelect),
-      this.createFieldRow('关卡类型', this.nodeKindSelect),
+      this.createFieldRow('线性关卡', this.stageSelect),
       jumpBtn,
+      this.createFieldRow('指定 Boss', this.bossSelect),
+      fightBossBtn,
       bossRow
     );
 
@@ -383,19 +412,36 @@ export class DevCheatPanel {
       this.syncFromEngine(false);
       this.showToast('已清空场上敌人 / 击破 Boss 护盾');
     });
-    const rewardBtn = this.createActionBtn('打开三选一遗物', 'accent', () => {
-      this.engine.devOpenReward();
+    const rewardBtn = this.createActionBtn('打开天赋三选一', 'accent', () => {
+      this.engine.devOpenRelicReward();
       this.syncFromEngine(false);
-      this.showToast('已打开三选一遗物界面');
+      this.showToast('已打开天赋三选一');
     });
     debugBtnRow.append(clearBtn, rewardBtn);
-    sec4.appendChild(debugBtnRow);
+
+    const poiBtn = this.createActionBtn('传送到本关特殊点 (商店/献祭/精英)', 'secondary', () => {
+      const snap = this.engine.devGetSnapshot();
+      if (!snap.hasLevel) {
+        this.showToast('当前不在关卡内');
+        return;
+      }
+      const label = this.engine.devTeleportToPoi();
+      this.syncFromEngine(false);
+      if (label) {
+        this.showToast(`已传送至本关特殊点：${label}`);
+      } else {
+        this.showToast('本关未刷新商店、献祭坛或精英据点');
+      }
+    });
+    poiBtn.classList.add('dev-btn-full');
+
+    sec4.append(debugBtnRow, poiBtn);
 
     const body = el('div', 'dev-body');
     body.append(sec1, sec2, sec3, sec4);
 
     this.panel.append(header, this.statusSummary, body, this.toastLine);
-    root.append(this.toggleBtn, this.panel);
+    root.append(this.panel);
 
     window.addEventListener('keydown', this.handleGlobalKeyDown);
   }
@@ -407,18 +453,28 @@ export class DevCheatPanel {
       window.clearTimeout(this.toastTimerId);
       this.toastTimerId = null;
     }
-    this.toggleBtn.remove();
     this.panel.remove();
+  }
+
+  public open(): void {
+    this.setOpen(true);
+  }
+
+  public close(): void {
+    this.setOpen(false);
   }
 
   public toggle(): void {
     this.setOpen(!this.isOpen);
   }
 
+  public isPanelOpen(): boolean {
+    return this.isOpen;
+  }
+
   public setOpen(open: boolean): void {
     this.isOpen = open;
     this.panel.classList.toggle('is-hidden', !open);
-    this.toggleBtn.classList.toggle('is-active', open);
     if (open) {
       this.syncFromEngine(true);
       this.startSyncTimer();
@@ -539,7 +595,8 @@ export class DevCheatPanel {
     const weaponLabel = activeWeapon
       ? `${WEAPONS[activeWeapon.weaponId].name}(${RARITY_META[activeWeapon.rarity].label})`
       : '无武器';
-    this.statusSummary.textContent = `S${run.sectorIndex + 1} ${biome ? biome.name : ''} · 持械: ${weaponLabel} · 💎${run.diamonds}`;
+    const stageCode = formatStageCode(run.sectorIndex, run.stageIndex);
+    this.statusSummary.textContent = `${stageCode} ${biome ? biome.name : ''} · 持械: ${weaponLabel} · 🪙${run.diamonds}`;
 
     this.syncInputIfNotFocused(this.hpInput, run.hp, force);
     this.syncInputIfNotFocused(this.maxHpInput, run.maxHp, force);

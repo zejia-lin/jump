@@ -9,6 +9,9 @@ import type {
   Planet,
   PlayerState,
   SpikeHazard,
+  SpringPad,
+  StagePoi,
+  TutorialBeacon,
   WeaponCategory,
   WormholePortal,
 } from '../types';
@@ -1492,6 +1495,28 @@ export function renderPlanets(
     ctx.rotate(p.rotation);
     ctx.globalAlpha = phaseAlpha;
 
+    // Subtle atmospheric outer ring for large macro planets
+    const isMacroPlanet = minR >= 100;
+    if (isMacroPlanet) {
+      const atmoPulse = 0.5 + 0.5 * Math.sin(time * 2.2 + p.seed);
+      const atmoPad = clamp(minR * 0.085, 8, 18);
+      tracePlanetPath(ctx, p, atmoPad);
+      ctx.strokeStyle = rim;
+      ctx.globalAlpha = (0.14 + atmoPulse * 0.08) * phaseAlpha;
+      ctx.lineWidth = clamp(minR * 0.045, 4.5, 9);
+      ctx.stroke();
+
+      tracePlanetPath(ctx, p, atmoPad + 6);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.globalAlpha = 0.32 * phaseAlpha;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([12, 10]);
+      ctx.lineDashOffset = -time * 12;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = phaseAlpha;
+    }
+
     // Outer special effects behind planet body
     if (p.kind === 'bounce' && !isIceLook) {
       const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + p.seed);
@@ -1601,7 +1626,7 @@ export function renderPlanets(
     } else if (p.kind === 'rotating') {
       renderRotatingGearDetails(ctx, p, rim);
     } else {
-      // Classic TNTBF subtle flat craters
+      // Classic TNTBF subtle flat craters (richer scaled detail on macro planets)
       ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
       const dot1x = Math.cos(p.seed * 1.1) * minR * 0.34;
       const dot1y = Math.sin(p.seed * 1.1) * minR * 0.34;
@@ -1614,6 +1639,33 @@ export function renderPlanets(
       ctx.beginPath();
       ctx.arc(dot2x, dot2y, minR * 0.11, 0, TWO_PI);
       ctx.fill();
+
+      if (isMacroPlanet) {
+        // Subtle inner topographic ring + extra balanced craters scaled to macro radius
+        ctx.strokeStyle = rim;
+        ctx.globalAlpha = 0.14;
+        ctx.lineWidth = 2;
+        tracePlanetPath(ctx, p, -minR * 0.14);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.08;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([10, 12]);
+        tracePlanetPath(ctx, p, -minR * 0.32);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.038)';
+        for (let ci = 0; ci < 3; ci++) {
+          const ca = p.seed * 1.7 + ci * 2.15 + 0.8;
+          const cd = minR * (0.24 + (ci % 2) * 0.32);
+          const cr = minR * (0.065 + (ci === 1 ? 0.04 : 0));
+          ctx.beginPath();
+          ctx.arc(Math.cos(ca) * cd, Math.sin(ca) * cd, cr, 0, TWO_PI);
+          ctx.fill();
+        }
+      }
     }
     ctx.restore();
 
@@ -1882,11 +1934,931 @@ export function renderBarrels(
   }
 }
 
+// ============================================================================
+// 4.5 IN-MAP STAGE POIS (Shop Kiosk, Sacrifice Altar, Elite Stronghold)
+// ============================================================================
+
+function drawPoiPromptPill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  text: string,
+  borderColor: string,
+  textColor: string,
+  pulse: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.font = '800 11.5px "Inter", "PingFang SC", system-ui, sans-serif';
+  const tw = ctx.measureText(text).width;
+  const pw = tw + 18;
+  const ph = 22;
+
+  // Soft outer glow halo
+  traceRoundedRect(ctx, -pw * 0.5 - 2, -ph * 0.5 - 2, pw + 4, ph + 4, 13);
+  ctx.fillStyle = borderColor;
+  ctx.globalAlpha = 0.18 + pulse * 0.14;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Crisp dark pill with neon border
+  traceRoundedRect(ctx, -pw * 0.5, -ph * 0.5, pw, ph, 11);
+  ctx.fillStyle = 'rgba(14, 9, 26, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = textColor;
+  ctx.fillText(text, 0, 0.5);
+  ctx.restore();
+}
+
+function renderShopPoi(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nx: number,
+  ny: number,
+  poi: StagePoi,
+  isNearby: boolean,
+  time: number,
+  isTouchUi = false
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * 4.5 + poi.id);
+  const signBob = Math.sin(time * 3.6 + poi.id) * 2.5;
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(normalAngle(nx, ny));
+
+  // Soft warm cyan-gold lantern glow behind kiosk
+  const glowR = isNearby ? 44 : 36;
+  const lanternGlow = ctx.createRadialGradient(0, -18, 4, 0, -18, glowR);
+  lanternGlow.addColorStop(0, isNearby ? 'rgba(255, 209, 102, 0.34)' : 'rgba(0, 245, 212, 0.22)');
+  lanternGlow.addColorStop(0.55, 'rgba(0, 245, 212, 0.1)');
+  lanternGlow.addColorStop(1, 'rgba(0, 245, 212, 0)');
+  ctx.fillStyle = lanternGlow;
+  ctx.beginPath();
+  ctx.arc(0, -18, glowR, 0, TWO_PI);
+  ctx.fill();
+
+  // Ground base platform pad
+  traceRoundedRect(ctx, -20, -3.5, 40, 5.5, 2.5);
+  ctx.fillStyle = '#1b1433';
+  ctx.fill();
+  ctx.strokeStyle = '#00f5d4';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Main cosmic kiosk body
+  traceRoundedRect(ctx, -16, -27, 32, 24, 4);
+  ctx.fillStyle = '#140f29';
+  ctx.fill();
+  ctx.strokeStyle = isNearby ? '#ffd166' : '#00f5d4';
+  ctx.lineWidth = isNearby ? 2.2 : 1.7;
+  ctx.stroke();
+
+  // Glowing holographic counter display window
+  traceRoundedRect(ctx, -12, -23, 24, 13, 3);
+  ctx.fillStyle = 'rgba(0, 245, 212, 0.16)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0, 245, 212, 0.72)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // Tiny glowing merchandise icons inside display window
+  ctx.fillStyle = '#ffd166';
+  drawFourPointStar(ctx, -6.5, -16.5, 3.2, 1.3);
+  ctx.fill();
+  ctx.fillStyle = '#00f5d4';
+  drawRegularPolygon(ctx, 0, -16.5, 3, 4, 0);
+  ctx.fill();
+  ctx.fillStyle = '#ff6b81';
+  ctx.beginPath();
+  ctx.arc(6.5, -16.5, 2.4, 0, TWO_PI);
+  ctx.fill();
+
+  // Counter ledge trim
+  traceRoundedRect(ctx, -17.5, -10.5, 35, 3.6, 1.8);
+  ctx.fillStyle = '#ffd166';
+  ctx.fill();
+  ctx.strokeStyle = '#140f29';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // Holographic striped awning canopy
+  const awningY = -34;
+  ctx.beginPath();
+  ctx.moveTo(-17, -26);
+  ctx.lineTo(-21, awningY + 8);
+  ctx.lineTo(21, awningY + 8);
+  ctx.lineTo(17, -26);
+  ctx.closePath();
+  ctx.fillStyle = '#0f2738';
+  ctx.fill();
+
+  const stripes = 5;
+  const stripeW = 40 / stripes;
+  for (let i = 0; i < stripes; i++) {
+    const x0 = -20 + i * stripeW;
+    ctx.beginPath();
+    ctx.moveTo(x0 + 0.5, -26);
+    ctx.lineTo(x0, awningY + 8);
+    ctx.lineTo(x0 + stripeW, awningY + 8);
+    ctx.lineTo(x0 + stripeW - 0.5, -26);
+    ctx.closePath();
+    ctx.fillStyle = i % 2 === 0 ? '#00f5d4' : '#ffd166';
+    ctx.globalAlpha = 0.88;
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Awning crisp ink border
+  ctx.beginPath();
+  ctx.moveTo(-17, -26);
+  ctx.lineTo(-21, awningY + 8);
+  ctx.lineTo(21, awningY + 8);
+  ctx.lineTo(17, -26);
+  ctx.closePath();
+  ctx.strokeStyle = '#140f29';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Twin hanging mini neon lanterns under awning eaves
+  for (const side of [-1, 1]) {
+    const lx = side * 18;
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(lx, awningY + 8);
+    ctx.lineTo(lx, awningY + 12.5);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(lx, awningY + 14.5, 2.5 + pulse * 0.4, 0, TWO_PI);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(lx, awningY + 14.5, 1.1, 0, TWO_PI);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
+
+  // Floating holographic coin/wrench emblem above awning
+  const signY = -44 + signBob;
+  ctx.save();
+  ctx.translate(0, signY);
+
+  // Holo emitter beam cone from awning roof
+  ctx.beginPath();
+  ctx.moveTo(-5, 10 - signBob);
+  ctx.lineTo(-10, 4);
+  ctx.lineTo(10, 4);
+  ctx.lineTo(5, 10 - signBob);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(0, 245, 212, 0.16)';
+  ctx.fill();
+
+  // Holographic medallion ring
+  ctx.beginPath();
+  ctx.arc(0, 0, 9.5, 0, TWO_PI);
+  ctx.fillStyle = 'rgba(15, 10, 32, 0.82)';
+  ctx.fill();
+  ctx.strokeStyle = '#00f5d4';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Glowing golden coin-diamond core inside hologram
+  drawRegularPolygon(ctx, 0, 0, 5.2, 4, 0);
+  ctx.fillStyle = '#ffd166';
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Tiny orbiting spark dot on holo ring
+  const spA = time * 3.4;
+  ctx.beginPath();
+  ctx.arc(Math.cos(spA) * 9.5, Math.sin(spA) * 9.5, 1.7, 0, TWO_PI);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+
+  // Upright crisp single-line prompt pill when player is nearby
+  if (isNearby) {
+    const label = poi.label || '星际商店';
+    drawPoiPromptPill(
+      ctx,
+      sx + nx * 64,
+      sy + ny * 64,
+      isTouchUi ? label : `[E] ${label}`,
+      '#00f5d4',
+      '#ffd166',
+      pulse
+    );
+  }
+}
+
+function renderSacrificePoi(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nx: number,
+  ny: number,
+  poi: StagePoi,
+  isNearby: boolean,
+  time: number,
+  isTouchUi = false
+): void {
+  const active = !poi.used;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + poi.id);
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(normalAngle(nx, ny));
+
+  // Mysterious crimson-violet aura when active
+  if (active) {
+    const auraR = isNearby ? 46 : 38;
+    const aura = ctx.createRadialGradient(0, -24, 4, 0, -24, auraR);
+    aura.addColorStop(0, 'rgba(255, 71, 87, 0.34)');
+    aura.addColorStop(0.5, 'rgba(224, 86, 253, 0.16)');
+    aura.addColorStop(1, 'rgba(224, 86, 253, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, -24, auraR, 0, TWO_PI);
+    ctx.fill();
+  }
+
+  // Stepped obsidian altar plinth
+  traceRoundedRect(ctx, -19, -4.5, 38, 6.5, 2);
+  ctx.fillStyle = active ? '#1b0d29' : '#231e30';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#e056fd' : '#58506b';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  traceRoundedRect(ctx, -13, -9.5, 26, 5.5, 1.8);
+  ctx.fillStyle = active ? '#241038' : '#2a2438';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#ff4757' : '#58506b';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Tall faceted runic obelisk monolith
+  ctx.beginPath();
+  ctx.moveTo(-9, -9);
+  ctx.lineTo(-6.5, -35);
+  ctx.lineTo(-2.5, -42);
+  ctx.lineTo(-1.2, -31);
+  ctx.lineTo(1.2, -31);
+  ctx.lineTo(2.5, -42);
+  ctx.lineTo(6.5, -35);
+  ctx.lineTo(9, -9);
+  ctx.closePath();
+  ctx.fillStyle = active ? '#160922' : '#252033';
+  ctx.fill();
+  ctx.strokeStyle = active ? (isNearby ? '#ff6b81' : '#c77dff') : '#615875';
+  ctx.lineWidth = active && isNearby ? 2.1 : 1.6;
+  ctx.stroke();
+
+  // Glowing carved runic glyph down obelisk center
+  ctx.strokeStyle = active ? '#ff4757' : '#4a435c';
+  ctx.globalAlpha = active ? 0.72 + pulse * 0.28 : 0.45;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(0, -13);
+  ctx.lineTo(0, -28);
+  ctx.moveTo(-3.5, -22);
+  ctx.lineTo(0, -18.5);
+  ctx.lineTo(3.5, -22);
+  ctx.moveTo(-3, -15.5);
+  ctx.lineTo(3, -15.5);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  if (active) {
+    // Pulsing crimson-violet altar flame cradled between split monolith tips
+    const flameH = 12 + pulse * 3.5;
+    const flameY = -36;
+    ctx.beginPath();
+    ctx.moveTo(0, flameY - flameH);
+    ctx.bezierCurveTo(6.5, flameY - 4, 5.5, flameY + 4, 0, flameY + 5);
+    ctx.bezierCurveTo(-5.5, flameY + 4, -6.5, flameY - 4, 0, flameY - flameH);
+    ctx.closePath();
+    ctx.fillStyle = '#ff4757';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, flameY - flameH * 0.65);
+    ctx.bezierCurveTo(3.2, flameY - 2, 2.8, flameY + 2.5, 0, flameY + 3.2);
+    ctx.bezierCurveTo(-2.8, flameY + 2.5, -3.2, flameY - 2, 0, flameY - flameH * 0.65);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd1dc';
+    ctx.fill();
+
+    // 3 orbiting dark-violet & crimson rune diamonds around obelisk tip
+    for (let i = 0; i < 3; i++) {
+      const a = time * 2.4 + (i * TWO_PI) / 3;
+      const rx = Math.cos(a) * 14.5;
+      const ry = -37 + Math.sin(a) * 5.2;
+      ctx.save();
+      ctx.translate(rx, ry);
+      drawRegularPolygon(ctx, 0, 0, 3.1, 4, 0);
+      ctx.fillStyle = i === 0 ? '#ff4757' : '#e056fd';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else {
+    // Extinguished altar: subtle dormant ash crystal
+    drawRegularPolygon(ctx, 0, -35, 3, 4, 0);
+    ctx.fillStyle = 'rgba(130, 122, 152, 0.45)';
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // Upright crisp single-line prompt pill when player is nearby & altar is unused
+  if (isNearby && active) {
+    const label = poi.label || '星穹献祭坛';
+    drawPoiPromptPill(
+      ctx,
+      sx + nx * 64,
+      sy + ny * 64,
+      isTouchUi ? label : `[E] ${label}`,
+      '#e056fd',
+      '#ffb8c6',
+      pulse
+    );
+  }
+}
+
+function renderElitePoi(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nx: number,
+  ny: number,
+  poi: StagePoi,
+  time: number
+): void {
+  const active = !poi.used;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 6.5 + poi.id);
+  const wave = Math.sin(time * 5.6 + poi.id) * 2.6;
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(normalAngle(nx, ny));
+
+  if (active) {
+    // Menacing pulsing red/orange hazard sigil ring painted across the macro planet surface
+    const sigilGlow = ctx.createRadialGradient(0, -4, 4, 0, -4, 34);
+    sigilGlow.addColorStop(0, `rgba(255, 71, 87, ${0.28 + pulse * 0.16})`);
+    sigilGlow.addColorStop(0.65, 'rgba(255, 159, 67, 0.1)');
+    sigilGlow.addColorStop(1, 'rgba(255, 71, 87, 0)');
+    ctx.fillStyle = sigilGlow;
+    ctx.beginPath();
+    ctx.arc(0, -4, 34, 0, TWO_PI);
+    ctx.fill();
+
+    // Ground hazard sigil band + warning chevron notches
+    traceRoundedRect(ctx, -24, -3.5, 48, 5, 2.5);
+    ctx.fillStyle = '#240b16';
+    ctx.fill();
+    ctx.strokeStyle = '#ff5733';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ff9f43';
+    ctx.lineWidth = 1.5;
+    ctx.globalAlpha = 0.65 + pulse * 0.35;
+    ctx.beginPath();
+    ctx.arc(0, 2, 22 + pulse * 3, Math.PI * 1.12, Math.PI * 1.88);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Dark iron battle standard pole + cross-bar
+    ctx.strokeStyle = '#1b1024';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(0, -38);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ff9f43';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(0, -38);
+    ctx.moveTo(-7, -34);
+    ctx.lineTo(7, -34);
+    ctx.stroke();
+
+    // Waving tattered crimson-orange battle standard
+    ctx.beginPath();
+    ctx.moveTo(1, -35);
+    ctx.quadraticCurveTo(13, -34 + wave * 0.4, 24, -30 + wave);
+    ctx.lineTo(18, -24 + wave * 0.7);
+    ctx.lineTo(23, -18 + wave * 0.9);
+    ctx.quadraticCurveTo(12, -19 + wave * 0.4, 1, -20);
+    ctx.closePath();
+    ctx.fillStyle = '#ff4757';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Sharp geometric skull/hazard diamond sigil on banner
+    drawRegularPolygon(ctx, 10, -27 + wave * 0.35, 3.6, 4, 0);
+    ctx.fillStyle = '#1a0918';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Pulsing danger beacon spark on pole finial
+    ctx.beginPath();
+    ctx.arc(0, -40, 3.2 + pulse * 1.1, 0, TWO_PI);
+    ctx.fillStyle = '#ff5733';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -40, 1.4, 0, TWO_PI);
+    ctx.fillStyle = '#fff3b0';
+    ctx.fill();
+  } else {
+    // Conquered subtle gold seal on planet surface
+    traceRoundedRect(ctx, -18, -3, 36, 4.5, 2.2);
+    ctx.fillStyle = 'rgba(255, 209, 102, 0.2)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Shortened serene gold victory standard
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(0, -24);
+    ctx.stroke();
+
+    // Conquered radiant 4-point gold seal emblem
+    drawFourPointStar(ctx, 0, -27, 6.2, 2.4);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = '#fff9db';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+export function renderStagePois(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  planetMap: Map<number, Planet>,
+  isTouchUi = false
+): void {
+  if (!level.pois || level.pois.length === 0) return;
+  const time = level.timeElapsed;
+  const nearbyId = level.nearbyPoi?.id ?? -1;
+
+  for (const poi of level.pois) {
+    const host = planetMap.get(poi.planetId);
+    if (host && !isPlanetSolid(host)) continue;
+
+    // Anchor flush onto the host planet surface using exact surface sample
+    const pt = host
+      ? pointOnPlanetAtAngle(host, poi.angle, 0)
+      : { x: poi.x, y: poi.y, nx: poi.nx, ny: poi.ny };
+    const isNearby = poi.id === nearbyId;
+
+    if (poi.kind === 'shop') {
+      renderShopPoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, isNearby, time, isTouchUi);
+    } else if (poi.kind === 'sacrifice') {
+      renderSacrificePoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, isNearby, time, isTouchUi);
+    } else if (poi.kind === 'elite') {
+      renderElitePoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, time);
+    }
+  }
+}
+
+function renderSpringPad(
+  ctx: CanvasRenderingContext2D,
+  spring: SpringPad,
+  time: number
+): void {
+  const color = spring.color || '#38ef7d';
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + spring.id * 1.7);
+
+  // Normalize surface normal & launch direction with safe fallbacks
+  const nLen = Math.hypot(spring.nx, spring.ny);
+  const nx = nLen > 0.001 ? spring.nx / nLen : 0;
+  const ny = nLen > 0.001 ? spring.ny / nLen : -1;
+
+  const lLen = Math.hypot(spring.launchDirX, spring.launchDirY);
+  const ldx = lLen > 0.001 ? spring.launchDirX / lLen : nx;
+  const ldy = lLen > 0.001 ? spring.launchDirY / lLen : ny;
+
+  // 1. Dashed Arc / Sightline Preview (marching ants + 3 moving chevrons)
+  const startX = spring.x + ldx * 18;
+  const startY = spring.y + ldy * 18;
+  const hasTarget = Number.isFinite(spring.targetX) && Number.isFinite(spring.targetY);
+  const rawDx = hasTarget ? spring.targetX - startX : ldx * 220;
+  const rawDy = hasTarget ? spring.targetY - startY : ldy * 220;
+  const dist = Math.hypot(rawDx, rawDy);
+
+  if (dist > 20) {
+    const endX = hasTarget ? spring.targetX : startX + ldx * 220;
+    const endY = hasTarget ? spring.targetY : startY + ldy * 220;
+    const ctrlReach = clamp(dist * 0.52, 48, 240);
+    const ctrlX = startX + ldx * ctrlReach;
+    const ctrlY = startY + ldy * ctrlReach;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Subtle wide ambient neon glow under dashed sightline
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.11 + pulse * 0.04;
+    ctx.lineWidth = 6.2;
+    ctx.stroke();
+
+    // Animated marching-ants dashed trajectory curve
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.42 + pulse * 0.16;
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([8, 9]);
+    ctx.lineDashOffset = -time * 38;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 3 faint moving chevron arrows gliding along the Bézier trajectory
+    const chevCount = 3;
+    for (let i = 0; i < chevCount; i++) {
+      const t = (time * 0.52 + i / chevCount + spring.id * 0.13) % 1;
+      const inv = 1 - t;
+      const px = inv * inv * startX + 2 * inv * t * ctrlX + t * t * endX;
+      const py = inv * inv * startY + 2 * inv * t * ctrlY + t * t * endY;
+      // Exact derivative of quadratic Bézier for tangent alignment
+      const tx = 2 * inv * (ctrlX - startX) + 2 * t * (endX - ctrlX);
+      const ty = 2 * inv * (ctrlY - startY) + 2 * t * (endY - ctrlY);
+      const ang = Math.atan2(ty, tx);
+      const fade = Math.sin(t * Math.PI);
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(ang);
+
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = fade * 0.48;
+      ctx.lineWidth = 3.8;
+      ctx.beginPath();
+      ctx.moveTo(-4.5, -5.2);
+      ctx.lineTo(3.8, 0);
+      ctx.lineTo(-4.5, 5.2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = fade * 0.85;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(-4.5, -5.2);
+      ctx.lineTo(3.8, 0);
+      ctx.lineTo(-4.5, 5.2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Subtle destination landing ring at target end
+    if (hasTarget) {
+      ctx.beginPath();
+      ctx.arc(endX, endY, 7 + pulse * 2.5, 0, TWO_PI);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.24 + pulse * 0.14;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  // 2. Mechanical Cosmic Spring Pad anchored to planet surface
+  const ca = clamp(spring.compressAnim ?? 0, 0, 1);
+  // Dynamic spring coil extension: bounces tall when triggered, gently breathes when idle
+  const idleBreath = Math.sin(time * 4.4 + spring.id * 1.9) * 1.6;
+  const triggerBounce = ca > 0.001 ? Math.sin(ca * Math.PI * 2.5) * ca * 15 + ca * 9 : 0;
+  const springHeight = clamp(15 + idleBreath + triggerBounce, 8.5, 34);
+  const padStretchX = ca > 0.001 ? 1 + Math.sin(ca * Math.PI * 2) * ca * 0.14 : 1;
+
+  // 2a. Metallic base plate flush with planet surface along (nx, ny)
+  ctx.save();
+  ctx.translate(spring.x, spring.y);
+  ctx.rotate(normalAngle(nx, ny));
+
+  // Subtle ambient neon underglow on surface
+  const baseGlow = ctx.createRadialGradient(0, -4, 3, 0, -4, 24 + ca * 10);
+  baseGlow.addColorStop(0, `${color}55`);
+  baseGlow.addColorStop(1, `${color}00`);
+  ctx.fillStyle = baseGlow;
+  ctx.beginPath();
+  ctx.arc(0, -4, 24 + ca * 10, 0, TWO_PI);
+  ctx.fill();
+
+  // Metallic beveled base plate
+  ctx.beginPath();
+  ctx.moveTo(-17, 2.5);
+  ctx.lineTo(-14.5, -4.5);
+  ctx.lineTo(14.5, -4.5);
+  ctx.lineTo(17, 2.5);
+  ctx.closePath();
+  ctx.fillStyle = '#1b1630';
+  ctx.fill();
+  ctx.strokeStyle = '#7f8fa6';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Base plate neon accent strip + twin metallic rivets
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.72 + ca * 0.28;
+  ctx.fillRect(-9.5, -2.2, 19, 2.2);
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = '#dfe6e9';
+  ctx.beginPath();
+  ctx.arc(-12.5, -1, 1.4, 0, TWO_PI);
+  ctx.arc(12.5, -1, 1.4, 0, TWO_PI);
+  ctx.fill();
+  ctx.restore();
+
+  // 2b. Directional zig-zag neon coil spring + curved launch bumper along (ldx, ldy)
+  ctx.save();
+  ctx.translate(spring.x + nx * 3.5, spring.y + ny * 3.5);
+  ctx.rotate(normalAngle(ldx, ldy));
+
+  // Zig-zag neon coil spring connecting base pivot (0, 0) to bumper bottom (0, -springHeight)
+  const coils = 4;
+  const coilHalfW = 8.2;
+  const traceCoil = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let i = 0; i < coils; i++) {
+      const yMid = -((i + 0.5) / coils) * springHeight;
+      const yNext = -((i + 1) / coils) * springHeight;
+      const side = i % 2 === 0 ? 1 : -1;
+      ctx.lineTo(side * coilHalfW, yMid);
+      if (i === coils - 1) {
+        ctx.lineTo(0, yNext);
+      }
+    }
+  };
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Dark ink backing for strong figure-ground contrast
+  traceCoil();
+  ctx.strokeStyle = '#110a1f';
+  ctx.lineWidth = 5.4;
+  ctx.stroke();
+
+  // Neon spring coil body
+  traceCoil();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Crisp bright inner core highlight on coil
+  traceCoil();
+  ctx.strokeStyle = '#ffffff';
+  ctx.globalAlpha = 0.55 + ca * 0.35;
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Glowing curved launch bumper plate on top
+  ctx.save();
+  ctx.translate(0, -springHeight);
+  ctx.scale(padStretchX, 1);
+
+  // Soft bumper bloom
+  const capGlow = ctx.createRadialGradient(0, -3, 2, 0, -3, 21 + ca * 8);
+  capGlow.addColorStop(0, `${color}70`);
+  capGlow.addColorStop(1, `${color}00`);
+  ctx.fillStyle = capGlow;
+  ctx.beginPath();
+  ctx.arc(0, -3, 21 + ca * 8, 0, TWO_PI);
+  ctx.fill();
+
+  // Curved launch bumper pad silhouette
+  ctx.beginPath();
+  ctx.moveTo(-16.5, 1.5);
+  ctx.quadraticCurveTo(0, -10.5, 16.5, 1.5);
+  ctx.lineTo(14.5, 5);
+  ctx.quadraticCurveTo(0, -3.2, -14.5, 5);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = '#110a1f';
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+
+  // Bright top specular rim on bumper
+  ctx.beginPath();
+  ctx.moveTo(-13.5, 0);
+  ctx.quadraticCurveTo(0, -8.2, 13.5, 0);
+  ctx.strokeStyle = '#ffffff';
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 1.9;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Bright directional chevron icon above/on bumper pointing along launch direction (-Y)
+  const chevFloat = -9.5 - pulse * 2.2 - ca * 4.5;
+  ctx.strokeStyle = '#110a1f';
+  ctx.lineWidth = 4.0;
+  ctx.beginPath();
+  ctx.moveTo(-5.5, chevFloat + 4.5);
+  ctx.lineTo(0, chevFloat - 1.5);
+  ctx.lineTo(5.5, chevFloat + 4.5);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.1;
+  ctx.beginPath();
+  ctx.moveTo(-5.5, chevFloat + 4.5);
+  ctx.lineTo(0, chevFloat - 1.5);
+  ctx.lineTo(5.5, chevFloat + 4.5);
+  ctx.stroke();
+
+  ctx.restore();
+
+  ctx.restore();
+}
+
+export function renderSpringPads(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  planetMap?: Map<number, Planet>
+): void {
+  if (!level.springs || level.springs.length === 0) return;
+  const time = level.timeElapsed;
+
+  for (const spring of level.springs) {
+    if (planetMap) {
+      const host = planetMap.get(spring.planetId);
+      if (host && !isPlanetSolid(host)) continue;
+    }
+    renderSpringPad(ctx, spring, time);
+  }
+}
+
+export function renderTutorialBeacons(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  planetMap: Map<number, Planet>,
+  isTouchUi = false
+): void {
+  const beacons = level.tutorialBeacons;
+  if (!beacons || beacons.length === 0) return;
+
+  const time = level.timeElapsed;
+
+  for (const beacon of beacons) {
+    const host = planetMap.get(beacon.planetId);
+    if (!host || !isPlanetSolid(host)) continue;
+
+    // Keep signpost anchored stably at world-space beacon.angle even on rotating planets
+    const anchor = pointOnPlanetAtAngle(host, beacon.angle - host.rotation, beacon.altitude);
+    const bob = Math.sin(time * 2.5 + beacon.id * 1.4) * 2.4;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 3.8 + beacon.id * 1.1);
+    const px = anchor.x;
+    const py = anchor.y + bob;
+    const accent = beacon.color || '#74f2ff';
+    const subText = isTouchUi ? beacon.touchText : beacon.desktopText;
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const titleFont = '900 11.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
+    const subFont = '700 9.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
+
+    ctx.font = titleFont;
+    const titleW = ctx.measureText(beacon.title).width;
+    ctx.font = subFont;
+    const subW = ctx.measureText(subText).width;
+
+    const pillW = Math.max(titleW + 28, subW + 22, 114);
+    const pillH = 38;
+    const left = px - pillW * 0.5;
+    const top = py - pillH * 0.5;
+    const radius = 11;
+
+    // Subtle short stem tick + glowing anchor dot pointing toward host planet surface
+    const stemDirX = -anchor.nx;
+    const stemDirY = -anchor.ny;
+    const stemStartX = px + stemDirX * (pillH * 0.5 + 1);
+    const stemStartY = py + stemDirY * (pillH * 0.5 + 1);
+    const stemEndX = px + stemDirX * (pillH * 0.5 + 10);
+    const stemEndY = py + stemDirY * (pillH * 0.5 + 10);
+
+    ctx.beginPath();
+    ctx.moveTo(stemStartX, stemStartY);
+    ctx.lineTo(stemEndX, stemEndY);
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.45 + pulse * 0.2;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(stemEndX, stemEndY, 2.6, 0, TWO_PI);
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.78 + pulse * 0.22;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(stemEndX, stemEndY, 1.2, 0, TWO_PI);
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.9;
+    ctx.fill();
+
+    // Soft outer accent glow behind glass pill
+    ctx.save();
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 12 + pulse * 4;
+    ctx.globalAlpha = 0.26;
+    traceRoundedRect(ctx, left, top, pillW, pillH, radius);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.restore();
+
+    // Translucent warm cosmic glass body
+    ctx.globalAlpha = 1;
+    traceRoundedRect(ctx, left, top, pillW, pillH, radius);
+    ctx.fillStyle = 'rgba(20, 12, 36, 0.80)';
+    ctx.fill();
+
+    // Subtle warm top glass sheen highlight
+    ctx.save();
+    traceRoundedRect(ctx, left + 1, top + 1, pillW - 2, pillH * 0.48, radius - 1);
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.06)';
+    ctx.fill();
+    ctx.restore();
+
+    // Crisp dark ink outer contour (#140c24)
+    traceRoundedRect(ctx, left, top, pillW, pillH, radius);
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 3.0;
+    ctx.stroke();
+
+    // Soft glowing accent rim
+    traceRoundedRect(ctx, left + 0.6, top + 0.6, pillW - 1.2, pillH - 1.2, radius - 0.5);
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.78 + pulse * 0.16;
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Line 1: Bold signpost title
+    ctx.font = titleFont;
+    ctx.fillStyle = accent;
+    ctx.fillText(beacon.title, px, py - 7.5);
+
+    // Line 2: Crisp input-aware subtitle (never shows keyboard keys on touch UI)
+    ctx.font = subFont;
+    ctx.fillStyle = 'rgba(246, 242, 255, 0.92)';
+    ctx.fillText(subText, px, py + 8.5);
+
+    ctx.restore();
+  }
+}
+
 export function renderSpikes(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
   planetMap: Map<number, Planet>,
-  palette: BiomePalette
+  palette: BiomePalette,
+  isTouchUi = false
 ): void {
   for (const s of level.spikes) {
     if (s.dead) continue;
@@ -1897,6 +2869,15 @@ export function renderSpikes(
 
   // Explosive Plasma Barrels hugging planet surfaces
   renderBarrels(ctx, level, planetMap);
+
+  // Directional SpringPad Launchers + Trajectory Preview
+  renderSpringPads(ctx, level, planetMap);
+
+  // In-Map Stage POIs mounted onto their host planet surfaces
+  renderStagePois(ctx, level, planetMap, isTouchUi);
+
+  // Gentle World-Space Tutorial Signposts (only active in tutorial levels)
+  renderTutorialBeacons(ctx, level, planetMap, isTouchUi);
 }
 
 // ============================================================================
@@ -1913,39 +2894,87 @@ function renderPickup(
   ctx.translate(pk.x, pk.y);
 
   if (pk.kind === 'diamond') {
-    const spin = Math.sin(time * 3.8 + pk.bobPhase);
-    const scaleX = 0.65 + 0.35 * Math.abs(spin);
+    const cosSpin = Math.cos(time * 3.6 + pk.bobPhase);
+    const scaleX = 0.52 + 0.48 * Math.abs(cosSpin);
+    const coinR = 9.4;
 
+    // Warm golden ambient glow
     ctx.beginPath();
-    ctx.arc(0, 0, 12.5, 0, TWO_PI);
-    ctx.fillStyle = palette.diamondColor;
-    ctx.globalAlpha = 0.2;
+    ctx.arc(0, 0, 13.8, 0, TWO_PI);
+    ctx.fillStyle = '#ffd166';
+    ctx.globalAlpha = 0.24;
     ctx.fill();
     ctx.globalAlpha = 1;
 
     ctx.save();
     ctx.scale(scaleX, 1);
 
+    // Subtle 3D metallic rim extrusion on the turning edge
+    const edgeShift = (cosSpin >= 0 ? 1 : -1) * (1 - scaleX) * 3.4;
+    if (Math.abs(edgeShift) > 0.2) {
+      ctx.beginPath();
+      ctx.arc(edgeShift, 0, coinR, 0, TWO_PI);
+      ctx.fillStyle = '#92400e';
+      ctx.fill();
+      ctx.strokeStyle = '#4a2500';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    // Main metallic gold disc with warm radial gradient
+    const coinGrad = ctx.createRadialGradient(-2.8, -3.2, 1.2, 0, 0, coinR);
+    coinGrad.addColorStop(0, '#fff4b8');
+    coinGrad.addColorStop(0.38, '#ffd166');
+    coinGrad.addColorStop(0.76, '#f59e0b');
+    coinGrad.addColorStop(1, '#b45309');
+
     ctx.beginPath();
-    ctx.moveTo(0, -10.5);
-    ctx.lineTo(8.2, 0);
-    ctx.lineTo(0, 10.5);
-    ctx.lineTo(-8.2, 0);
-    ctx.closePath();
-    ctx.fillStyle = palette.diamondColor;
+    ctx.arc(0, 0, coinR, 0, TWO_PI);
+    ctx.fillStyle = coinGrad;
     ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#4a2500';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Facet specular highlight
+    // Embossed inner coin ring
     ctx.beginPath();
-    ctx.moveTo(0, -10);
-    ctx.lineTo(-4.8, 0);
-    ctx.lineTo(0, 2);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.arc(0, 0, coinR * 0.72, 0, TWO_PI);
+    ctx.strokeStyle = 'rgba(146, 64, 14, 0.75)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, coinR * 0.66, -Math.PI * 0.85, -Math.PI * 0.15);
+    ctx.strokeStyle = 'rgba(255, 248, 214, 0.72)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Crisp embossed center coin bar + subtle star glint
+    traceRoundedRect(ctx, -1.6, -4.3, 3.2, 8.6, 1.4);
+    ctx.fillStyle = '#92400e';
     ctx.fill();
+    traceRoundedRect(ctx, -1.9, -4.6, 3.2, 8.6, 1.4);
+    ctx.fillStyle = '#fff4b8';
+    ctx.fill();
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+
+    // Bright white top-left specular glint
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.92;
+    ctx.beginPath();
+    ctx.ellipse(-3.6, -3.8, 2.2, 1.2, -0.65, 0, TWO_PI);
+    ctx.fill();
+
+    // Periodic sparkle star glint across coin face
+    const glint = Math.max(0, Math.sin(time * 5.2 + pk.bobPhase * 1.7));
+    if (glint > 0.72) {
+      const gSize = ((glint - 0.72) / 0.28) * 3.8;
+      ctx.globalAlpha = 0.95;
+      drawFourPointStar(ctx, 3.4, -3.6, gSize, gSize * 0.32);
+      ctx.fill();
+    }
 
     ctx.restore();
   } else if (pk.kind === 'mp_orb') {
@@ -2228,7 +3257,8 @@ function renderDroppedWeapon(
   ctx: CanvasRenderingContext2D,
   dw: DroppedWeapon,
   isNearby: boolean,
-  time: number
+  time: number,
+  isTouchUi = false
 ): void {
   const def = WEAPONS[dw.weapon.weaponId];
   const rarity = RARITY_META[dw.weapon.rarity];
@@ -2303,35 +3333,26 @@ function renderDroppedWeapon(
   }
   ctx.restore();
 
-  // 3. Crisp floating name + rarity pill
-  const labelY = -36 + bob * 0.6;
-  const tagText = `[${rarity.label}] ${def.name}`;
-  ctx.font = '800 11.5px "Inter", "PingFang SC", system-ui, sans-serif';
-  const tw = ctx.measureText(tagText).width;
-  const pw = tw + 16;
-  const ph = 20;
-
-  traceRoundedRect(ctx, -pw * 0.5, labelY - ph * 0.5, pw, ph, 10);
-  ctx.fillStyle = isNearby ? 'rgba(18, 12, 30, 0.94)' : 'rgba(18, 12, 30, 0.8)';
-  ctx.fill();
-  ctx.strokeStyle = rarity.color;
-  ctx.lineWidth = isNearby ? 2 : 1.4;
-  ctx.stroke();
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = rarity.color;
-  ctx.fillText(tagText, 0, labelY + 0.5);
-
+  // 3. Minimal unobtrusive single-line pill ONLY when player is near this dropped weapon
   if (isNearby) {
-    const hintText = '按 E 拾取';
-    ctx.font = '900 10.5px "Inter", "PingFang SC", system-ui, sans-serif';
-    const hw = ctx.measureText(hintText).width + 14;
-    traceRoundedRect(ctx, -hw * 0.5, labelY - 26, hw, 17, 8.5);
-    ctx.fillStyle = '#ffd166';
+    const labelY = -36 + bob * 0.6;
+    const tagText = isTouchUi ? def.name : `[E] ${def.name}`;
+    ctx.font = '800 11.5px "Inter", "PingFang SC", system-ui, sans-serif';
+    const tw = ctx.measureText(tagText).width;
+    const pw = tw + 16;
+    const ph = 20;
+
+    traceRoundedRect(ctx, -pw * 0.5, labelY - ph * 0.5, pw, ph, 10);
+    ctx.fillStyle = 'rgba(16, 10, 28, 0.92)';
     ctx.fill();
-    ctx.fillStyle = '#1a1026';
-    ctx.fillText(hintText, 0, labelY - 17);
+    ctx.strokeStyle = rarity.color;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = rarity.color;
+    ctx.fillText(tagText, 0, labelY + 0.5);
   }
 
   ctx.restore();
@@ -2339,11 +3360,12 @@ function renderDroppedWeapon(
 
 export function renderDroppedWeapons(
   ctx: CanvasRenderingContext2D,
-  level: LevelState
+  level: LevelState,
+  isTouchUi = false
 ): void {
   const time = level.timeElapsed;
   const nearbyId = level.nearbyWeapon?.id ?? -1;
   for (const dw of level.droppedWeapons) {
-    renderDroppedWeapon(ctx, dw, dw.id === nearbyId, time);
+    renderDroppedWeapon(ctx, dw, dw.id === nearbyId, time, isTouchUi);
   }
 }

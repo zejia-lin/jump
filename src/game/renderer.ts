@@ -46,7 +46,8 @@ export function renderWorld(
   level: LevelState,
   player: PlayerState,
   run: RunState,
-  camera: CameraState
+  camera: CameraState,
+  isTouchUi = false
 ): void {
   if (width <= 0 || height <= 0) return;
 
@@ -79,18 +80,18 @@ export function renderWorld(
   renderGravityFieldsAndTracks(ctx, level, player, planetMap, palette);
   renderPlanets(ctx, level, palette);
   renderSurfaceWaves(ctx, level, planetMap);
-  renderSpikes(ctx, level, planetMap, palette);
+  renderSpikes(ctx, level, planetMap, palette, isTouchUi);
 
   // 3. Pickups & Dropped Weapons (rarity pillars + badges)
   renderPickups(ctx, level, palette);
-  renderDroppedWeapons(ctx, level);
+  renderDroppedWeapons(ctx, level, isTouchUi);
 
   // 4. Field Zones (Black Holes & Summon Fields)
   renderBlackHoles(ctx, level);
   renderSummons(ctx, level);
 
   // 5. Entities: Hungry Monster / 4 Bosses, Enemies (Normal & Elite), Orbit Satellites
-  renderMonsterAndBoss(ctx, level, player, planetMap, palette);
+  renderMonsterAndBoss(ctx, level, player, planetMap, palette, isTouchUi);
   renderEnemies(ctx, level, planetMap, palette);
   renderOrbitSatellites(ctx, level, planetMap);
 

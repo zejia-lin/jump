@@ -1,4 +1,4 @@
-import type { PlayerModifiers, RelicDef, RelicRarity, RunState } from '../types';
+import type { PlayerModifiers, RelicDef, RunState } from '../types';
 
 export function createDefaultModifiers(): PlayerModifiers {
   return {
@@ -20,254 +20,213 @@ export function createDefaultModifiers(): PlayerModifiers {
     lockRangeBonus: 0,
     mpRegenBonus: 0,
     shieldRegenSpeedMult: 1,
+
+    slingshotAce: false,
+    meteorSlam: false,
+    lowGravGlide: false,
+    planetHopper: false,
+    grazeCharge: false,
+    parryReflect: false,
+    shieldBurst: false,
+    allTerrain: false,
+    airOverdrive: false,
+    gravityCurve: false,
+    quickSwap: false,
+    focusedLock: false,
+    skillVault: false,
   };
 }
 
+/**
+ * 16 flat, equal-tier, non-stackable (unique per run) talents focused on
+ * planetary gravity, bouncing/slingshot mobility, bullet-hell dodging, and weapon synergy.
+ */
 export const RELICS: RelicDef[] = [
+  // ===== 引力与机动 (5) =====
   {
-    id: 'blue_shield',
-    name: '星盾缓冲（蓝盾）',
-    rarity: 'epic',
-    tag: '生存',
-    desc: '破盾那一击的溢出伤害不会扣减血量，并立即 +2 护盾上限。',
-    icon: '🛡️',
-    color: '#48dbfb',
-    maxStacks: 1,
+    id: 'slingshot_ace',
+    name: '引力弹弓手',
+    tag: '引力机动',
+    desc: '弹弓起跳滞空更久，滞空首击化为穿星强弹，伤害 +50%、穿透 +1。',
+    icon: '🪐',
+    color: '#5cf2ff',
     apply: (run) => {
-      run.mods.blueShield = true;
-      run.maxShield += 2;
-      run.shield = run.maxShield;
+      run.mods.slingshotAce = true;
+    },
+  },
+  {
+    id: 'meteor_slam',
+    name: '陨星震落',
+    tag: '引力机动',
+    desc: '高空落地激起环形冲击波，震碎弹幕并震飞近身敌人。',
+    icon: '☄️',
+    color: '#ff9f43',
+    apply: (run) => {
+      run.mods.meteorSlam = true;
     },
   },
   {
     id: 'double_jump',
     name: '羽翼星靴',
-    rarity: 'rare',
-    tag: '机动',
-    desc: '获得额外 1 次空中跳跃，跨星游击与躲激光容错大增。',
+    tag: '引力机动',
+    desc: '可以在空中多跳一次。',
     icon: '🪽',
-    color: '#5cf2ff',
-    maxStacks: 2,
+    color: '#74f2ff',
     apply: (run) => {
       run.mods.extraJumps += 1;
     },
   },
   {
-    id: 'split_chamber',
-    name: '分裂弹匣',
-    rarity: 'epic',
-    tag: '武器',
-    desc: '投射物武器每次额外 +1 发弹体（电弧 +1 连锁，近战 +15% 伤害）。',
+    id: 'low_grav_glide',
+    name: '低重滑翔',
+    tag: '引力机动',
+    desc: '下落时按住跳跃键轻盈滑翔，从容穿过弹幕。',
+    icon: '🪶',
+    color: '#a8f9ff',
+    apply: (run) => {
+      run.mods.lowGravGlide = true;
+    },
+  },
+  {
+    id: 'planet_hopper',
+    name: '跨星余韵',
+    tag: '引力机动',
+    desc: '落上新星球时回 5 蓝并短暂加速。',
     icon: '✦',
-    color: '#ff9f43',
-    maxStacks: 2,
+    color: '#38ef7d',
     apply: (run) => {
-      run.mods.extraProjectiles += 1;
+      run.mods.planetHopper = true;
     },
   },
+
+  // ===== 弹幕与生存 (5) =====
   {
-    id: 'gravity_homing',
-    name: '引力追踪核',
-    rarity: 'rare',
-    tag: '武器',
-    desc: '大幅增强子弹曲线追踪能力，全武器伤害 +15%。',
-    icon: '◎',
+    id: 'blue_shield',
+    name: '星盾缓冲',
+    tag: '弹幕生存',
+    desc: '破盾那一击的溢出伤害不会伤血，护盾上限 +1。',
+    icon: '🛡️',
     color: '#48dbfb',
-    maxStacks: 2,
     apply: (run) => {
-      run.mods.homingBonus += 1.0;
-      run.mods.damageMult += 0.15;
+      run.mods.blueShield = true;
+      run.maxShield += 1;
+      run.shield = run.maxShield;
     },
   },
   {
-    id: 'pierce_rounds',
-    name: '穿星弹头',
-    rarity: 'rare',
-    tag: '武器',
-    desc: '所有弹体穿透 +1 个目标。',
-    icon: '➤',
-    color: '#ff6b81',
-    maxStacks: 2,
-    apply: (run) => {
-      run.mods.pierceBonus += 1;
-    },
-  },
-  {
-    id: 'overclock_trigger',
-    name: '超频扳机',
-    rarity: 'common',
-    tag: '武器',
-    desc: '主副武器攻速与挥速 +22%。',
+    id: 'graze_charge',
+    name: '擦弹充能',
+    tag: '弹幕生存',
+    desc: '与敌弹擦肩而过时回 4 蓝，并缩短技能冷却。',
     icon: '⚡',
     color: '#ffeaa7',
-    maxStacks: 4,
     apply: (run) => {
-      run.mods.fireRateMult += 0.22;
+      run.mods.grazeCharge = true;
     },
   },
   {
-    id: 'heavy_caliber',
-    name: '高能压缩核',
-    rarity: 'common',
-    tag: '武器',
-    desc: '所有武器与技能伤害 +25%。',
-    icon: '◆',
-    color: '#ff7675',
-    maxStacks: 4,
+    id: 'parry_reflect',
+    name: '折光反击',
+    tag: '弹幕生存',
+    desc: '劈碎敌方子弹时将其反弹伤敌，同时回 4 蓝。',
+    icon: '⚔️',
+    color: '#00f5d4',
     apply: (run) => {
-      run.mods.damageMult += 0.25;
+      run.mods.parryReflect = true;
     },
   },
   {
-    id: 'cd_capacitor',
-    name: '冷却电容',
-    rarity: 'rare',
-    tag: '技能',
-    desc: '角色主动技能冷却时间缩短 20%。',
-    icon: '⏱',
-    color: '#a29bfe',
-    maxStacks: 3,
+    id: 'shield_burst',
+    name: '破盾震波',
+    tag: '弹幕生存',
+    desc: '护盾碎裂瞬间震开周围弹幕与近身敌人。',
+    icon: '💥',
+    color: '#74b9ff',
     apply: (run) => {
-      run.mods.cooldownMult *= 0.8;
+      run.mods.shieldBurst = true;
     },
   },
   {
-    id: 'kill_cycle',
-    name: '收割循环',
-    rarity: 'rare',
-    tag: '技能',
-    desc: '每击杀 1 名敌人，返还 0.9 秒主动技能冷却并回复 5 蓝量。',
-    icon: '↻',
-    color: '#55efc4',
-    maxStacks: 2,
+    id: 'all_terrain',
+    name: '全地形抓地',
+    tag: '弹幕生存',
+    desc: '碎裂星延迟崩塌，冰面不打滑且免疫寒霜减速。',
+    icon: '⛨',
+    color: '#ffbe76',
     apply: (run) => {
-      run.mods.killCdRefund += 0.9;
+      run.mods.allTerrain = true;
+      run.mods.crumbleDelayBonus += 1.2;
     },
   },
+
+  // ===== 武器×运动联动 (4) =====
   {
-    id: 'mana_well',
-    name: '星辉涌泉',
-    rarity: 'rare',
-    tag: '蓝量',
-    desc: '最大蓝量 +40，且每秒自动缓回 +3.5 蓝量。',
-    icon: '💧',
-    color: '#54a0ff',
-    maxStacks: 3,
-    apply: (run) => {
-      run.maxMp += 40;
-      run.mp = Math.min(run.maxMp, run.mp + 40);
-      run.mods.mpRegenBonus += 3.5;
-    },
-  },
-  {
-    id: 'shield_turbine',
-    name: '星壳电容',
-    rarity: 'common',
-    tag: '生存',
-    desc: '护盾上限 +2，护盾脱战回充速度 +35%。',
-    icon: '⬡',
-    color: '#74f2ff',
-    maxStacks: 3,
-    apply: (run) => {
-      run.maxShield += 2;
-      run.shield = run.maxShield;
-      run.mods.shieldRegenSpeedMult += 0.35;
-    },
-  },
-  {
-    id: 'crit_prism',
-    name: '暴击棱镜',
-    rarity: 'common',
-    tag: '武器',
-    desc: '暴击率 +20%（暴击造成 1.75 倍伤害）。',
+    id: 'air_overdrive',
+    name: '滞空过载',
+    tag: '运动联动',
+    desc: '滞空时攻速 +25%，暴击率 +20%。',
     icon: '◈',
     color: '#fdcb6e',
-    maxStacks: 3,
     apply: (run) => {
-      run.mods.critChance = Math.min(0.85, run.mods.critChance + 0.2);
+      run.mods.airOverdrive = true;
     },
   },
   {
-    id: 'vital_core',
-    name: '丰沛果肉',
-    rarity: 'common',
-    tag: '生存',
-    desc: '最大生命 +2，并立即回复 2 点生命。',
-    icon: '♥',
-    color: '#ff4d6d',
-    maxStacks: 4,
+    id: 'gravity_curve',
+    name: '引力弧线',
+    tag: '运动联动',
+    desc: '普通弹道也会顺着星球引力优雅绕背，伤害 +12%。',
+    icon: '◎',
+    color: '#c77dff',
     apply: (run) => {
-      run.maxHp += 2;
-      run.hp = Math.min(run.maxHp, run.hp + 2);
+      run.mods.gravityCurve = true;
+    },
+  },
+  {
+    id: 'quick_swap',
+    name: '快切连击',
+    tag: '运动联动',
+    desc: '切换武器后 2.2 秒内，下一击不耗蓝且伤害 +40%。',
+    icon: '⇄',
+    color: '#ff6b81',
+    apply: (run) => {
+      run.mods.quickSwap = true;
+    },
+  },
+  {
+    id: 'focused_lock',
+    name: '精准锁敌',
+    tag: '运动联动',
+    desc: '锁敌范围扩大，优先瞄准蓄力中的强敌。',
+    icon: '⌖',
+    color: '#81ecec',
+    apply: (run) => {
+      run.mods.focusedLock = true;
+      run.mods.lockRangeBonus += 80;
+    },
+  },
+
+  // ===== 技能与续航 (2) =====
+  {
+    id: 'skill_vault',
+    name: '战技弹射',
+    tag: '技能续航',
+    desc: '放技能立刻开始回盾，下一次跳跃更高。',
+    icon: '▲',
+    color: '#a29bfe',
+    apply: (run) => {
+      run.mods.skillVault = true;
     },
   },
   {
     id: 'vampire_spice',
     name: '嗜血味蕾',
-    rarity: 'epic',
-    tag: '生存',
-    desc: '每累计击杀 6 名敌人回复 1 点生命。',
+    tag: '技能续航',
+    desc: '每击败 8 名敌人回复 1 点生命。',
     icon: '🩸',
     color: '#e84393',
-    maxStacks: 1,
     apply: (run) => {
-      run.mods.vampireKills = 6;
-    },
-  },
-  {
-    id: 'crumble_stabilizer',
-    name: '碎星稳固器',
-    rarity: 'common',
-    tag: '探索',
-    desc: '碎裂星崩塌延迟 +0.9 秒，且移速 +10%。',
-    icon: '⛨',
-    color: '#ffbe76',
-    maxStacks: 2,
-    apply: (run) => {
-      run.mods.crumbleDelayBonus += 0.9;
-      run.mods.moveSpeedMult += 0.1;
-    },
-  },
-  {
-    id: 'diamond_magnet',
-    name: '贪婪引力场',
-    rarity: 'common',
-    tag: '收益',
-    desc: '大幅扩大金币与回蓝球吸附范围，并立即获赠 +6 枚金币。',
-    icon: '🧲',
-    color: '#00d2d3',
-    maxStacks: 2,
-    apply: (run) => {
-      run.mods.magnetRadius += 125;
-      run.diamonds += 6;
-    },
-  },
-  {
-    id: 'spring_tendons',
-    name: '弹跳肌腱',
-    rarity: 'common',
-    tag: '机动',
-    desc: '跳跃高度 +14%，移动速度 +12%。',
-    icon: '▲',
-    color: '#38ef7d',
-    maxStacks: 2,
-    apply: (run) => {
-      run.mods.jumpMult += 0.14;
-      run.mods.moveSpeedMult += 0.12;
-    },
-  },
-  {
-    id: 'deep_radar',
-    name: '深空雷达',
-    rarity: 'common',
-    tag: '武器',
-    desc: '自动锁敌范围 +120，暴击率 +10%。',
-    icon: '⌖',
-    color: '#81ecec',
-    maxStacks: 2,
-    apply: (run) => {
-      run.mods.lockRangeBonus += 120;
-      run.mods.critChance = Math.min(0.85, run.mods.critChance + 0.1);
+      run.mods.vampireKills = 8;
     },
   },
 ];
@@ -276,46 +235,16 @@ export function getRelicById(id: string): RelicDef | undefined {
   return RELICS.find((r) => r.id === id);
 }
 
-export function rollRelicChoices(
-  run: RunState,
-  count: number,
-  bonusRarityBoost = 0
-): RelicDef[] {
-  const eligible = RELICS.filter((r) => {
-    const owned = run.relicCounts[r.id] ?? 0;
-    return !r.maxStacks || owned < r.maxStacks;
-  });
-
+/**
+ * Uniform, flat selection from unowned talents only (no rarity tiers, never duplicates!).
+ */
+export function rollRelicChoices(run: RunState, count: number): RelicDef[] {
+  const eligible = RELICS.filter((r) => (run.relicCounts[r.id] ?? 0) === 0);
   const pool = [...eligible];
   const picks: RelicDef[] = [];
 
-  const sector = Math.max(0, Math.min(3, run.sectorIndex));
-  const rarityWeight = (rarity: RelicRarity): number => {
-    // Depth-gated relic rarity progression across Sectors 0 -> 3!
-    const depthTable: Record<RelicRarity, number>[] = [
-      { common: 0.72, rare: 0.25, epic: 0.03 },
-      { common: 0.48, rare: 0.4, epic: 0.12 },
-      { common: 0.32, rare: 0.45, epic: 0.23 },
-      { common: 0.2, rare: 0.44, epic: 0.36 },
-    ];
-    const base = depthTable[sector][rarity];
-    if (rarity === 'epic') return base + bonusRarityBoost * (0.08 + sector * 0.07);
-    if (rarity === 'rare') return base + bonusRarityBoost * 0.14;
-    return Math.max(0.08, base - bonusRarityBoost * 0.15);
-  };
-
   while (picks.length < count && pool.length > 0) {
-    let totalW = 0;
-    for (const r of pool) totalW += rarityWeight(r.rarity);
-    let roll = Math.random() * totalW;
-    let idx = 0;
-    for (let i = 0; i < pool.length; i++) {
-      roll -= rarityWeight(pool[i].rarity);
-      if (roll <= 0) {
-        idx = i;
-        break;
-      }
-    }
+    const idx = Math.floor(Math.random() * pool.length);
     picks.push(pool[idx]);
     pool.splice(idx, 1);
   }

@@ -1,4 +1,5 @@
 import { getCharacter } from '../data/characters';
+import { RARITY_META, getWeaponDef } from '../data/weapons';
 import { clamp, isPlanetSolid } from '../math';
 import type {
   BiomePalette,
@@ -9,7 +10,10 @@ import type {
   MonsterCore,
   Planet,
   PlayerState,
+  Projectile,
   RunState,
+  WeaponId,
+  WeaponRarity,
 } from '../types';
 import {
   TWO_PI,
@@ -469,6 +473,1563 @@ function renderPlayerShields(
   }
 }
 
+// ============================================================================
+// 1.5 HELD WEAPON ARTWORK (All 24 Iconic Cartoon Vector Silhouettes)
+// ============================================================================
+
+const heldWeaponAimCache = new WeakMap<PlayerState, { angle: number; time: number }>();
+
+function wrapAngleRad(a: number): number {
+  let r = a % TWO_PI;
+  if (r > Math.PI) r -= TWO_PI;
+  if (r < -Math.PI) r += TWO_PI;
+  return r;
+}
+
+function getWeaponMuzzleX(weaponId: WeaponId): number {
+  switch (weaponId) {
+    case 'pulse_blaster':
+      return 19;
+    case 'twin_pulse_rifle':
+      return 24;
+    case 'recoil_crossbow':
+      return 22;
+    case 'stardust_gatling':
+      return 26;
+    case 'gravity_starbow':
+      return 22;
+    case 'starburst_scatter':
+      return 20;
+    case 'firework_cannon':
+      return 22;
+    case 'core_flamethrower':
+      return 23;
+    case 'pulse_rocket':
+      return 26;
+    case 'arc_zapper':
+      return 21;
+    case 'prism_cannon':
+      return 23;
+    case 'plasma_beam':
+      return 28;
+    case 'orbital_railgun':
+      return 33;
+    case 'orbit_rivet':
+      return 21;
+    case 'stardust_staff':
+      return 24;
+    case 'satellite_gun':
+      return 21;
+    case 'magnet_chain':
+      return 21;
+    case 'micro_blackhole':
+      return 19;
+    default:
+      return 20;
+  }
+}
+
+function drawHeldWeaponRarityAura(
+  ctx: CanvasRenderingContext2D,
+  rarity: WeaponRarity,
+  rarityColor: string,
+  muzzleX: number,
+  time: number
+): void {
+  if (rarity !== 'rare' && rarity !== 'epic' && rarity !== 'legendary') return;
+
+  const isLeg = rarity === 'legendary';
+  const isEpic = rarity === 'epic';
+  const pulse = 0.5 + 0.5 * Math.sin(time * (isLeg ? 7.2 : 5.4));
+  const cx = muzzleX * 0.45;
+  const rx = Math.max(12, muzzleX * 0.58);
+  const ry = isLeg ? 9.5 : 8;
+
+  ctx.save();
+  // Soft rarity rim sheen behind weapon silhouette
+  ctx.beginPath();
+  ctx.ellipse(cx, 0, rx, ry, 0, 0, TWO_PI);
+  ctx.fillStyle = rarityColor;
+  ctx.globalAlpha = (isLeg ? 0.24 : isEpic ? 0.18 : 0.13) + pulse * 0.08;
+  ctx.fill();
+
+  // Crisp sweeping rarity glint star for Rare / Epic / Legendary
+  const glintPhase = (time * (isLeg ? 2.4 : 1.7)) % 1;
+  const gx = -2 + glintPhase * (muzzleX + 2);
+  const gy = Math.sin(glintPhase * TWO_PI) * (isLeg ? 5.2 : 3.8);
+  const glintAlpha = Math.sin(glintPhase * Math.PI);
+  if (glintAlpha > 0.15) {
+    ctx.globalAlpha = glintAlpha * (isLeg ? 0.95 : isEpic ? 0.8 : 0.62);
+    ctx.fillStyle = isLeg ? '#fff7d6' : '#ffffff';
+    const r = (isLeg ? 4.4 : isEpic ? 3.5 : 2.7) * (0.75 + pulse * 0.3);
+    drawFourPointStar(ctx, gx, gy, r, r * 0.34);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawHeldWeaponArt(
+  ctx: CanvasRenderingContext2D,
+  weaponId: WeaponId,
+  color: string,
+  rarity: WeaponRarity,
+  rarityColor: string,
+  player: PlayerState,
+  time: number,
+  recoilRaw: number
+): void {
+  const ink = '#140c24';
+  const bodyDark = '#22203b';
+  const metalMid = '#3d4568';
+  const highlight = '#ffffff';
+  const rimAccent =
+    rarity === 'legendary' || rarity === 'epic' ? rarityColor : color;
+
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  switch (weaponId) {
+    // ===== A. MELEE / PARRY (5) =====
+    case 'phase_blade': {
+      // Pommel + grip
+      traceRoundedRect(ctx, -5.5, -2.2, 8.5, 4.4, 1.8);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Glowing cyan energy blade
+      ctx.beginPath();
+      ctx.moveTo(4, -3.6);
+      ctx.lineTo(22.5, -3.2);
+      ctx.lineTo(27.5, -0.4);
+      ctx.lineTo(21, 3.0);
+      ctx.lineTo(4, 3.4);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Crisp inner plasma spine
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(6.5, -0.4);
+      ctx.lineTo(24.5, -0.4);
+      ctx.stroke();
+
+      // Angled diamond handguard
+      ctx.beginPath();
+      ctx.moveTo(2.5, -6.5);
+      ctx.lineTo(6.2, -3.5);
+      ctx.lineTo(6.2, 3.5);
+      ctx.lineTo(2.5, 6.5);
+      ctx.lineTo(0.8, 2.5);
+      ctx.lineTo(0.8, -2.5);
+      ctx.closePath();
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = rimAccent;
+      ctx.beginPath();
+      ctx.arc(3.5, 0, 1.5, 0, TWO_PI);
+      ctx.fill();
+      break;
+    }
+
+    case 'quake_hammer': {
+      // Sturdy industrial haft
+      traceRoundedRect(ctx, -7, -2.1, 23, 4.2, 1.6);
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Chunky chamfered industrial warhammer head
+      ctx.beginPath();
+      ctx.moveTo(14.5, -10.5);
+      ctx.lineTo(23.5, -10.5);
+      ctx.lineTo(26.5, -7.2);
+      ctx.lineTo(26.5, 7.2);
+      ctx.lineTo(23.5, 10.5);
+      ctx.lineTo(14.5, 10.5);
+      ctx.lineTo(12.2, 7.2);
+      ctx.lineTo(12.2, -7.2);
+      ctx.closePath();
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+
+      // Reinforced hazard trim bands
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(14.5, -9.2, 9, 2.2);
+      ctx.fillRect(14.5, 7.0, 9, 2.2);
+
+      // Glowing seismic core window
+      const pulse = 0.75 + 0.25 * Math.sin(time * 8);
+      traceRoundedRect(ctx, 15.6, -4.6, 7.6, 9.2, 2.4);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.fillStyle = highlight;
+      ctx.globalAlpha = pulse;
+      ctx.beginPath();
+      ctx.arc(19.4, 0, 2.2, 0, TWO_PI);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'cyclone_ring': {
+      // Floating spinning neon chakram ring held/orbiting hand
+      const spin = time * (player.cycloneActive ? 17 : 5.2) + recoilRaw * 2.4;
+      const hoverX = 11.5 + Math.sin(time * 5.5) * 1.1;
+      ctx.save();
+      ctx.translate(hoverX, 0);
+      ctx.rotate(spin);
+
+      // 4 swept outer chakram blade fins
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 2);
+        ctx.beginPath();
+        ctx.moveTo(6.5, -2.5);
+        ctx.quadraticCurveTo(12.5, -4.2, 13.4, 1.4);
+        ctx.quadraticCurveTo(9.5, 2.2, 6.2, 2.4);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Main neon ring rim
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.2, 0, TWO_PI);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 5.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.2, 0, TWO_PI);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.2, -0.7, 0.8);
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'recoil_shield_blade': {
+      // Compact energy buckler with front razor blade edge
+      ctx.beginPath();
+      ctx.moveTo(8, -11.5);
+      ctx.quadraticCurveTo(18.5, -5.5, 19.5, 0);
+      ctx.quadraticCurveTo(18.5, 5.5, 8, 11.5);
+      ctx.lineTo(11, 0);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Bright specular blade edge
+      ctx.beginPath();
+      ctx.moveTo(10.5, -9.2);
+      ctx.quadraticCurveTo(17.2, -4.2, 18.0, 0);
+      ctx.quadraticCurveTo(17.2, 4.2, 10.5, 9.2);
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Compact armored buckler body
+      ctx.beginPath();
+      ctx.moveTo(2, -9.5);
+      ctx.quadraticCurveTo(11.5, -8, 12.2, 0);
+      ctx.quadraticCurveTo(11.5, 8, 2, 9.5);
+      ctx.quadraticCurveTo(4.2, 0, 2, -9.5);
+      ctx.closePath();
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+
+      // Buckler energy chevron core
+      ctx.strokeStyle = rimAccent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(5.2, -4.4);
+      ctx.lineTo(9.2, 0);
+      ctx.lineTo(5.2, 4.4);
+      ctx.stroke();
+      break;
+    }
+
+    case 'star_katana': {
+      // Wrapped dark tsuka hilt
+      traceRoundedRect(ctx, -8.5, -1.9, 10.5, 3.8, 1.4);
+      ctx.fillStyle = '#1b112c';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Sleek curved glowing cyan-white starlight blade
+      ctx.beginPath();
+      ctx.moveTo(2.5, -2.0);
+      ctx.quadraticCurveTo(18, -3.5, 34, -6.2);
+      ctx.lineTo(31.5, -1.2);
+      ctx.quadraticCurveTo(17, 1.4, 2.5, 1.8);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Razor white starlight edge along top curve
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(4, -1.2);
+      ctx.quadraticCurveTo(18, -2.6, 32.2, -5.0);
+      ctx.stroke();
+
+      // Small golden circular tsuba guard
+      traceRoundedRect(ctx, 1.0, -5.0, 2.8, 10.0, 1.2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Subtle starlight glint near blade tip
+      ctx.fillStyle = highlight;
+      drawFourPointStar(ctx, 27.5, -4.4, 3.2, 1.0);
+      ctx.fill();
+      break;
+    }
+
+    // ===== B. RAPID / BOW (5) =====
+    case 'pulse_blaster': {
+      // Angled sci-fi pistol grip
+      ctx.beginPath();
+      ctx.moveTo(-2.5, 1.5);
+      ctx.lineTo(3.2, 1.5);
+      ctx.lineTo(1.2, 7.6);
+      ctx.lineTo(-4.0, 7.2);
+      ctx.closePath();
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Sleek rounded ray-pistol upper receiver
+      traceRoundedRect(ctx, -4.5, -4.8, 18.5, 7.4, 3.2);
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Tapered emitter muzzle + glowing cyan tip
+      traceRoundedRect(ctx, 13.2, -3.2, 5.2, 4.4, 1.6);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(18.6, -1.0, 2.7, 0, TWO_PI);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Glowing energy side strip
+      ctx.fillStyle = color;
+      traceRoundedRect(ctx, -1.5, -2.8, 11.5, 2.6, 1.2);
+      ctx.fill();
+      ctx.fillStyle = highlight;
+      ctx.beginPath();
+      ctx.arc(18.6, -1.0, 1.1, 0, TWO_PI);
+      ctx.fill();
+      break;
+    }
+
+    case 'twin_pulse_rifle': {
+      // Compact stock + grip
+      traceRoundedRect(ctx, -8.5, -3.2, 7.5, 5.8, 1.8);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(-1, 2);
+      ctx.lineTo(3, 2);
+      ctx.lineTo(1.5, 7.5);
+      ctx.lineTo(-2.5, 7.2);
+      ctx.closePath();
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Dual stacked barrels
+      traceRoundedRect(ctx, 11, -4.6, 13, 2.8, 1.2);
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      traceRoundedRect(ctx, 11, -0.8, 13, 2.8, 1.2);
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Twin cyan muzzle tips
+      ctx.fillStyle = color;
+      ctx.fillRect(21.5, -4.1, 2.5, 1.8);
+      ctx.fillRect(21.5, -0.3, 2.5, 1.8);
+
+      // Carbine receiver body
+      traceRoundedRect(ctx, -2.5, -5.0, 15.5, 8.0, 2.4);
+      ctx.fillStyle = '#242b4a';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Twin glowing cyan diagonal stripes
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(1.5, -3.2);
+      ctx.lineTo(4.8, 1.2);
+      ctx.moveTo(6.2, -3.2);
+      ctx.lineTo(9.5, 1.2);
+      ctx.stroke();
+      break;
+    }
+
+    case 'recoil_crossbow': {
+      // Swept-back winged energy bow limbs
+      ctx.beginPath();
+      ctx.moveTo(13, -1.5);
+      ctx.quadraticCurveTo(11, -8.5, 2.5, -11.2);
+      ctx.lineTo(4.2, -8.2);
+      ctx.quadraticCurveTo(9, -5.8, 10, -1.5);
+      ctx.closePath();
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(13, 1.5);
+      ctx.quadraticCurveTo(11, 8.5, 2.5, 11.2);
+      ctx.lineTo(4.2, 8.2);
+      ctx.quadraticCurveTo(9, 5.8, 10, 1.5);
+      ctx.closePath();
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Glowing energy bowstring
+      const pullX = 3.5 + recoilRaw * 3.5;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(3.5, -10.2);
+      ctx.lineTo(pullX, 0);
+      ctx.lineTo(3.5, 10.2);
+      ctx.stroke();
+
+      // Sleek crossbow rail stock
+      traceRoundedRect(ctx, -6.5, -2.5, 24, 5.0, 2.0);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Loaded glowing bolt resting along top rail
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(pullX, 0);
+      ctx.lineTo(20.5, 0);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(23.2, 0);
+      ctx.lineTo(18.5, -2.8);
+      ctx.lineTo(19.6, 0);
+      ctx.lineTo(18.5, 2.8);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      break;
+    }
+
+    case 'stardust_gatling': {
+      const heat = clamp(player.gatlingHeat ?? 0, 0, 1);
+      const barrelGlow =
+        heat > 0.65 ? '#ff6b81' : heat > 0.3 ? '#ffd166' : color;
+
+      // Top carry handle bar
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(-2.5, -4.5);
+      ctx.lineTo(-1, -8.2);
+      ctx.lineTo(6.5, -8.2);
+      ctx.lineTo(8, -4.5);
+      ctx.stroke();
+      ctx.strokeStyle = metalMid;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Rotary multi-barrel bundle (3 stacked barrels)
+      for (const by of [-4.0, -0.8, 2.4]) {
+        traceRoundedRect(ctx, 8.5, by, 17.5, 2.4, 0.9);
+        ctx.fillStyle = heat > 0.15 ? barrelGlow : '#636e8a';
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Rotating barrel clamp rings
+      for (const cx of [14.5, 21.5]) {
+        traceRoundedRect(ctx, cx, -5.0, 2.6, 10.6, 1.0);
+        ctx.fillStyle = bodyDark;
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Heat glow at muzzle when ramped up
+      if (heat > 0.08) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(25.5, 0.4, 4.5 + heat * 3.5, 0, TWO_PI);
+        ctx.fillStyle = barrelGlow;
+        ctx.globalAlpha = 0.25 + heat * 0.45;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Chunky rotary receiver + underslung ammo drum
+      ctx.beginPath();
+      ctx.arc(2.5, 4.5, 4.8, 0, TWO_PI);
+      ctx.fillStyle = '#2d3556';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      traceRoundedRect(ctx, -6.5, -5.2, 16.5, 9.6, 3.0);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+
+      // Heat indicator gauge bar on side
+      traceRoundedRect(ctx, -3.5, -2.5, 9.5, 3.2, 1.2);
+      ctx.fillStyle = '#0e091b';
+      ctx.fill();
+      traceRoundedRect(ctx, -3.2, -2.2, Math.max(2.5, 8.9 * (0.28 + heat * 0.72)), 2.6, 1.0);
+      ctx.fillStyle = barrelGlow;
+      ctx.fill();
+      break;
+    }
+
+    case 'gravity_starbow': {
+      // Glowing bowstring (pulls slightly with draw/recoil)
+      const stringPull = -1.5 + recoilRaw * 5.0;
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(2.5, -13.5);
+      ctx.lineTo(stringPull, 0);
+      ctx.lineTo(2.5, 13.5);
+      ctx.stroke();
+
+      // Graceful curved crescent energy bow limbs
+      ctx.beginPath();
+      ctx.moveTo(2.0, -14.5);
+      ctx.quadraticCurveTo(15.5, -7.5, 15.0, 0);
+      ctx.quadraticCurveTo(15.5, 7.5, 2.0, 14.5);
+      ctx.quadraticCurveTo(10.5, 6.2, 10.6, 0);
+      ctx.quadraticCurveTo(10.5, -6.2, 2.0, -14.5);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Inner dark cosmic trim grip
+      ctx.beginPath();
+      ctx.moveTo(11.6, -4.5);
+      ctx.lineTo(14.5, 0);
+      ctx.lineTo(11.6, 4.5);
+      ctx.closePath();
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Nocked glowing starlight arrow
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(stringPull, 0);
+      ctx.lineTo(21.5, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff9db';
+      drawFourPointStar(ctx, 21.8, 0, 4.5, 1.6);
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      break;
+    }
+
+    // ===== C. BLAST / SCATTER (4) =====
+    case 'starburst_scatter': {
+      // Stubby curved shotgun stock
+      ctx.beginPath();
+      ctx.moveTo(-8.5, -1.0);
+      ctx.lineTo(-1.5, -3.5);
+      ctx.lineTo(-1.5, 3.0);
+      ctx.lineTo(-7.2, 5.2);
+      ctx.closePath();
+      ctx.fillStyle = '#53354a';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Wide-bore flared starlight barrel
+      ctx.beginPath();
+      ctx.moveTo(9, -4.4);
+      ctx.lineTo(20.5, -5.6);
+      ctx.lineTo(20.5, 2.6);
+      ctx.lineTo(9, 1.8);
+      ctx.closePath();
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Glowing wide muzzle lip
+      ctx.fillStyle = color;
+      ctx.fillRect(17.5, -4.6, 2.6, 6.2);
+
+      // Ribbed pump forend underneath
+      traceRoundedRect(ctx, 5.5, 1.4, 9.0, 3.6, 1.4);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+
+      // Chunky shotgun receiver
+      traceRoundedRect(ctx, -2.5, -4.8, 13.0, 7.6, 2.2);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = highlight;
+      drawFourPointStar(ctx, 4.0, -1.0, 2.8, 1.0);
+      ctx.fill();
+      break;
+    }
+
+    case 'firework_cannon': {
+      // Festive handle grip
+      traceRoundedRect(ctx, -3.2, 1.8, 5.2, 5.8, 1.6);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Bulbous rounded mortar cannon barrel
+      ctx.beginPath();
+      ctx.moveTo(-4.5, -3.5);
+      ctx.quadraticCurveTo(6.5, -8.5, 19.5, -5.5);
+      ctx.lineTo(22.5, -7.2);
+      ctx.lineTo(22.5, 7.2);
+      ctx.lineTo(19.5, 5.5);
+      ctx.quadraticCurveTo(6.5, 8.5, -4.5, 3.5);
+      ctx.closePath();
+      ctx.fillStyle = '#251a48';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+
+      // Festive gold & cyan decorative bands
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(18.2, -5.8, 3.2, 11.6);
+      ctx.fillStyle = color;
+      ctx.fillRect(1.5, -5.6, 3.0, 11.2);
+
+      // Bright gold festive star emblem on belly
+      ctx.fillStyle = '#ffd166';
+      drawFourPointStar(ctx, 11.2, 0, 4.2, 1.7);
+      ctx.fill();
+      break;
+    }
+
+    case 'core_flamethrower': {
+      // Underslung pressurized fuel tank
+      traceRoundedRect(ctx, -2.0, 2.2, 12.2, 6.4, 3.0);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.fillRect(1.5, 3.8, 5.2, 3.0);
+
+      // Elongated nozzle pipe with heat shield
+      traceRoundedRect(ctx, 11.5, -2.5, 11.5, 4.2, 1.4);
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Main chassis body
+      traceRoundedRect(ctx, -6.5, -4.2, 19.5, 6.8, 2.4);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Glowing vent dots on nozzle
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(15.2, -0.4, 1.1, 0, TWO_PI);
+      ctx.arc(18.4, -0.4, 1.1, 0, TWO_PI);
+      ctx.fill();
+
+      // Live flickering pilot flame at tip
+      const flick = Math.sin(time * 26) * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(23.2, -0.5);
+      ctx.quadraticCurveTo(26.5, -4.2 + flick * 0.4, 29.8 + flick * 0.6, -0.5);
+      ctx.quadraticCurveTo(26.5, 3.2 - flick * 0.4, 23.2, -0.5);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(25.2, -0.5, 1.6, 0, TWO_PI);
+      ctx.fillStyle = '#fff9db';
+      ctx.fill();
+      break;
+    }
+
+    case 'pulse_rocket': {
+      // Side grip handle
+      traceRoundedRect(ctx, -1.5, 2.5, 4.6, 5.8, 1.5);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Flared rear exhaust bell
+      ctx.beginPath();
+      ctx.moveTo(-12.5, -4.8);
+      ctx.lineTo(-16.0, -6.8);
+      ctx.lineTo(-16.0, 4.8);
+      ctx.lineTo(-12.5, 2.8);
+      ctx.closePath();
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Protruding conical glowing rocket warhead peeking out front
+      ctx.beginPath();
+      ctx.moveTo(19.5, -4.2);
+      ctx.quadraticCurveTo(25.5, -3.2, 28.0, -1.0);
+      ctx.quadraticCurveTo(25.5, 1.2, 19.5, 2.2);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Shoulder-style heavy launch tube
+      traceRoundedRect(ctx, -13.0, -6.0, 33.5, 10.0, 2.8);
+      ctx.fillStyle = '#252b47';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+
+      // Glowing tactical bands
+      ctx.fillStyle = color;
+      ctx.fillRect(-6.0, -4.8, 3.2, 7.6);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(13.5, -4.8, 3.2, 7.6);
+
+      // Warhead glint
+      ctx.fillStyle = highlight;
+      ctx.beginPath();
+      ctx.arc(24.5, -1.6, 1.2, 0, TWO_PI);
+      ctx.fill();
+      break;
+    }
+
+    // ===== D. LASER / ARC / RAIL (4) =====
+    case 'arc_zapper': {
+      // Compact pistol grip
+      traceRoundedRect(ctx, -3.5, 2.0, 4.8, 5.6, 1.6);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Twin Tesla forward prongs
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(10, -2.5);
+      ctx.lineTo(15.5, -5.8);
+      ctx.lineTo(21.5, -5.2);
+      ctx.moveTo(10, 1.5);
+      ctx.lineTo(15.5, 4.8);
+      ctx.lineTo(21.5, 4.2);
+      ctx.stroke();
+
+      ctx.strokeStyle = metalMid;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Spherical Tesla prong tips
+      for (const py of [-5.2, 4.2]) {
+        ctx.beginPath();
+        ctx.arc(21.5, py, 2.4, 0, TWO_PI);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Tiny live crackling electric arc jumping between the prongs
+      const j1 = Math.sin(time * 38) * 2.4;
+      const j2 = Math.cos(time * 44) * 2.2;
+      ctx.strokeStyle = '#74f2ff';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(21.5, -3.4);
+      ctx.lineTo(20.0 + j1, -1.2);
+      ctx.lineTo(22.8 + j2, 1.0);
+      ctx.lineTo(21.5, 2.6);
+      ctx.stroke();
+
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Tesla coil gun body + transformer rings
+      traceRoundedRect(ctx, -5.5, -4.4, 16.5, 7.6, 2.5);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.fillRect(1.2, -3.2, 2.0, 5.2);
+      ctx.fillRect(5.2, -3.2, 2.0, 5.2);
+      break;
+    }
+
+    case 'prism_cannon': {
+      // Emitter cradle & grip
+      traceRoundedRect(ctx, -5.5, -3.2, 14.5, 6.4, 2.2);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Cradle clamp arms
+      ctx.strokeStyle = metalMid;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(7.5, -3.2);
+      ctx.lineTo(12, -7.2);
+      ctx.moveTo(7.5, 3.2);
+      ctx.lineTo(12, 7.2);
+      ctx.stroke();
+
+      // Faceted triangular crystal prism emitter
+      ctx.beginPath();
+      ctx.moveTo(23.5, 0);
+      ctx.lineTo(8.5, -7.8);
+      ctx.lineTo(6.5, 0);
+      ctx.lineTo(8.5, 7.8);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Upper bright white-cyan refractive facet
+      ctx.beginPath();
+      ctx.moveTo(22.0, 0);
+      ctx.lineTo(9.0, -6.5);
+      ctx.lineTo(7.6, 0);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.fill();
+
+      // Subtle prismatic accent facet below
+      ctx.beginPath();
+      ctx.moveTo(22.0, 0);
+      ctx.lineTo(7.6, 0);
+      ctx.lineTo(9.0, 6.5);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(199, 125, 255, 0.45)';
+      ctx.fill();
+
+      // Apex star glint
+      ctx.fillStyle = highlight;
+      drawFourPointStar(ctx, 23.2, 0, 3.0, 1.0);
+      ctx.fill();
+      break;
+    }
+
+    case 'plasma_beam': {
+      // Rear power pack
+      traceRoundedRect(ctx, -9.5, -4.4, 9.0, 8.2, 2.2);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Long twin projector rails framing glowing beam channel
+      const glowPulse = 0.72 + 0.28 * Math.sin(time * 12);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.65 * glowPulse;
+      ctx.fillRect(10.5, -2.0, 17.5, 3.2);
+      ctx.globalAlpha = 1;
+
+      traceRoundedRect(ctx, 10.0, -5.2, 18.5, 2.8, 1.1);
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      traceRoundedRect(ctx, 10.0, 1.6, 18.5, 2.8, 1.1);
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Glowing central plasma core chamber
+      traceRoundedRect(ctx, -1.2, -4.6, 12.2, 8.6, 2.8);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Bright white plasma core strip
+      traceRoundedRect(ctx, 1.2, -1.6, 7.6, 2.6, 1.2);
+      ctx.fillStyle = highlight;
+      ctx.fill();
+      break;
+    }
+
+    case 'orbital_railgun': {
+      const charge = clamp((player.railChargeTimer ?? 0) / 0.35, 0, 1);
+
+      // Futuristic bullpup rear frame + angular scope
+      traceRoundedRect(ctx, -11.0, -4.2, 16.5, 8.0, 2.4);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Top scope fin
+      ctx.beginPath();
+      ctx.moveTo(-4, -4.2);
+      ctx.lineTo(-1.5, -7.6);
+      ctx.lineTo(5.5, -7.6);
+      ctx.lineTo(7.5, -4.2);
+      ctx.closePath();
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+
+      // Luminous inner magnetic rail channel (intensifies with railChargeTimer!)
+      ctx.fillStyle = charge > 0.35 ? highlight : color;
+      ctx.globalAlpha = 0.55 + charge * 0.45;
+      ctx.fillRect(4.5, -1.7, 29.0, 2.8);
+      ctx.globalAlpha = 1;
+
+      // Sleek long upper & lower magnetic rails
+      traceRoundedRect(ctx, 4.5, -4.6, 29.0, 2.8, 1.1);
+      ctx.fillStyle = '#2d3556';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      traceRoundedRect(ctx, 4.5, 1.2, 29.0, 2.8, 1.1);
+      ctx.fillStyle = '#2d3556';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // 4 glowing capacitor chevron coils along barrel
+      ctx.fillStyle = charge > 0.2 ? '#ffffff' : color;
+      for (const cx of [9.5, 15.5, 21.5, 27.5]) {
+        ctx.fillRect(cx, -3.9, 2.2, 1.4);
+        ctx.fillRect(cx, 1.9, 2.2, 1.4);
+      }
+
+      // Charging star bloom at railgun muzzle when charging
+      if (charge > 0.04) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(34.2, -0.3, 4.2 + charge * 5.2, 0, TWO_PI);
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.32 + charge * 0.45;
+        ctx.fill();
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = highlight;
+        drawFourPointStar(ctx, 34.2, -0.3, 3.8 + charge * 4.5, 1.4 + charge * 1.1);
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+
+    // ===== E. GRAVITY / ORBIT SPECIAL (6) =====
+    case 'orbit_glaive': {
+      // Crescent 3-blade glowing boomerang glaive
+      const spin = time * 3.6 + recoilRaw * 5.5;
+      ctx.save();
+      ctx.translate(10.5, 0);
+      ctx.rotate(spin);
+
+      for (let i = 0; i < 3; i++) {
+        ctx.save();
+        ctx.rotate((i * TWO_PI) / 3);
+        ctx.beginPath();
+        ctx.moveTo(2.5, -2.0);
+        ctx.quadraticCurveTo(10.5, -7.2, 13.5, -0.8);
+        ctx.quadraticCurveTo(8.5, -1.2, 4.2, 2.2);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.9;
+        ctx.stroke();
+
+        // Crisp white blade ridge
+        ctx.strokeStyle = highlight;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(4.5, -2.0);
+        ctx.quadraticCurveTo(9.5, -4.8, 12.2, -1.0);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Central hub orb
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.8, 0, TWO_PI);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.6, 0, TWO_PI);
+      ctx.fillStyle = highlight;
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'orbit_rivet': {
+      // Angled rivet-strip magazine underneath
+      ctx.beginPath();
+      ctx.moveTo(1.5, 2.8);
+      ctx.lineTo(7.2, 2.8);
+      ctx.lineTo(9.5, 9.2);
+      ctx.lineTo(4.2, 9.2);
+      ctx.closePath();
+      ctx.fillStyle = '#57606f';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Horseshoe magnet tip at front
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 6.2;
+      ctx.beginPath();
+      ctx.moveTo(20.5, -4.6);
+      ctx.lineTo(13.5, -4.6);
+      ctx.arc(13.5, -0.5, 4.1, -Math.PI * 0.5, Math.PI * 0.5, true);
+      ctx.lineTo(20.5, 3.6);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ff6b81';
+      ctx.lineWidth = 3.0;
+      ctx.stroke();
+
+      // Glowing magnetic pole tips
+      ctx.fillStyle = '#dfe6e9';
+      ctx.fillRect(18.5, -6.0, 3.0, 2.8);
+      ctx.fillStyle = color;
+      ctx.fillRect(18.5, 2.2, 3.0, 2.8);
+
+      // Sturdy industrial nailgun body
+      traceRoundedRect(ctx, -5.5, -4.8, 17.5, 8.2, 2.2);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      traceRoundedRect(ctx, -2.5, -2.4, 9.5, 2.8, 1.0);
+      ctx.fill();
+      break;
+    }
+
+    case 'stardust_staff': {
+      // Cosmic wizard staff shaft
+      traceRoundedRect(ctx, -12.0, -1.8, 31.5, 3.6, 1.5);
+      ctx.fillStyle = '#342454';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Gold collar rings
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(14.5, -2.8, 2.8, 5.6);
+      ctx.fillRect(-10.5, -2.5, 2.4, 5.0);
+
+      // Crescent staff cradle prongs
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.arc(23.5, 0, 7.2, Math.PI * 0.55, Math.PI * 1.45);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+
+      // Floating glowing starlight crystal orb
+      const orbPulse = 1 + 0.12 * Math.sin(time * 6.5);
+      ctx.save();
+      ctx.translate(24.0, 0);
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.8 * orbPulse, 0, TWO_PI);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.28;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      drawRegularPolygon(ctx, 0, 0, 4.8, 4, 0);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+
+      ctx.fillStyle = highlight;
+      drawFourPointStar(ctx, 0, 0, 2.8, 1.0);
+      ctx.fill();
+
+      // Tiny orbiting starlight satellite dot
+      const satA = time * 4.8;
+      ctx.beginPath();
+      ctx.arc(Math.cos(satA) * 7.8, Math.sin(satA) * 5.2, 1.6, 0, TWO_PI);
+      ctx.fillStyle = '#fff9db';
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'satellite_gun': {
+      // Compact launcher grip & emitter chassis
+      traceRoundedRect(ctx, -5.5, -3.8, 15.5, 7.0, 2.4);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Curved forward satellite dish parabola
+      ctx.beginPath();
+      ctx.moveTo(15.5, -8.5);
+      ctx.quadraticCurveTo(8.5, 0, 15.5, 8.5);
+      ctx.quadraticCurveTo(11.8, 0, 15.5, -8.5);
+      ctx.closePath();
+      ctx.fillStyle = metalMid;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Bright cyan parabolic inner rim
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(14.8, -6.8);
+      ctx.quadraticCurveTo(10.8, 0, 14.8, 6.8);
+      ctx.stroke();
+
+      // Central feed-horn needle + tip
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(11.5, 0);
+      ctx.lineTo(20.5, 0);
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(21.0, 0, 2.1, 0, TWO_PI);
+      ctx.fillStyle = highlight;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Orbiting micro-ping around feed-horn tip
+      const pingA = time * 6.2;
+      const px = 21.0 + Math.cos(pingA) * 5.2;
+      const py = Math.sin(pingA) * 5.2;
+      ctx.beginPath();
+      ctx.arc(px, py, 1.7, 0, TWO_PI);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      break;
+    }
+
+    case 'magnet_chain': {
+      // Sturdy emitter chassis
+      traceRoundedRect(ctx, -5.5, -4.4, 15.0, 8.0, 2.4);
+      ctx.fillStyle = bodyDark;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // U-shaped curved magnetic claw jaws
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 5.4;
+      ctx.beginPath();
+      ctx.moveTo(9.0, -3.2);
+      ctx.quadraticCurveTo(17.5, -8.5, 22.0, -4.2);
+      ctx.moveTo(9.0, 2.4);
+      ctx.quadraticCurveTo(17.5, 7.7, 22.0, 3.4);
+      ctx.stroke();
+
+      ctx.strokeStyle = metalMid;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Glowing teal claw tips
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(21.8, -4.2, 2.0, 0, TWO_PI);
+      ctx.arc(21.8, 3.4, 2.0, 0, TWO_PI);
+      ctx.fill();
+
+      // Pulsing magnetic core orb suspended inside the U-claw
+      const corePulse = 1 + 0.16 * Math.sin(time * 9.5);
+      ctx.beginPath();
+      ctx.arc(15.2, -0.4, 4.2 * corePulse, 0, TWO_PI);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.32;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.beginPath();
+      ctx.arc(15.2, -0.4, 2.7 * corePulse, 0, TWO_PI);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      break;
+    }
+
+    case 'micro_blackhole': {
+      // Heavy containment launcher body
+      traceRoundedRect(ctx, -7.5, -5.0, 18.5, 9.6, 2.8);
+      ctx.fillStyle = '#1b1130';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+
+      // Twin curved containment ring arms cradling the singularity
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(10.0, -4.2);
+      ctx.quadraticCurveTo(17.5, -10.2, 24.0, -5.2);
+      ctx.moveTo(10.0, 3.8);
+      ctx.quadraticCurveTo(17.5, 9.8, 24.0, 4.8);
+      ctx.stroke();
+      ctx.strokeStyle = '#c77dff';
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Cradled dark singularity orb + spinning accretion ring
+      ctx.save();
+      ctx.translate(18.5, -0.2);
+
+      // Tilted glowing accretion ring
+      ctx.save();
+      ctx.rotate(time * 2.8);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 9.2, 3.8, -0.35, 0, TWO_PI);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+
+      // Pitch-black singularity event horizon
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2, 0, TWO_PI);
+      ctx.fillStyle = '#070312';
+      ctx.fill();
+      ctx.strokeStyle = '#c77dff';
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Tiny inner photon-ring arc
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.8, -0.8, 1.1);
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+  }
+}
+
+function renderHeldWeapon(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  blinkAlpha: number,
+  bodyAngle: number,
+  accentColor: string
+): void {
+  const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+  if (!activeWeapon) return;
+
+  const def = getWeaponDef(activeWeapon.weaponId);
+  if (!def) return;
+
+  const rarityMeta = RARITY_META[activeWeapon.rarity] ?? RARITY_META.common;
+  const time = level.timeElapsed;
+  const facingDir = player.facing >= 0 ? 1 : -1;
+
+  // 1. Compute target aim angle in player-local space
+  // (Local +X = tangentCW, local -Y = planetary outward normal UP)
+  let targetLocalAim = facingDir >= 0 ? -0.14 : -Math.PI + 0.14; // proud ~8 deg upward hero stance
+  const lock = level.lockTarget;
+  if (lock) {
+    const dx = lock.x - player.x;
+    const dy = lock.y - player.y;
+    const dist = Math.hypot(dx, dy);
+    const maxAimRange = Math.max(def.range + (run.mods?.lockRangeBonus ?? 0) + 140, 340);
+    if (dist > 4 && dist <= maxAimRange) {
+      const worldAim = Math.atan2(dy, dx);
+      targetLocalAim = wrapAngleRad(worldAim - bodyAngle);
+    }
+  }
+
+  // Smooth aim tracking per player (snaps cleanly on first render or large dt jumps)
+  let localAim = targetLocalAim;
+  const cached = heldWeaponAimCache.get(player);
+  if (cached) {
+    const dt = time - cached.time;
+    if (dt > 0 && dt < 0.22) {
+      const diff = wrapAngleRad(targetLocalAim - cached.angle);
+      localAim = wrapAngleRad(cached.angle + diff * (1 - Math.exp(-20 * dt)));
+    }
+  }
+  heldWeaponAimCache.set(player, { angle: localAim, time });
+
+  // Clean horizontal flip: never render guns/bows upside-down when aiming left!
+  const aimFlip = Math.cos(localAim) < 0 ? -1 : 1;
+
+  // 2. Tactile recoil kickback (ranged) or quick forward swing/lunge (melee)
+  const rateMult = Math.max(0.5, run.mods?.fireRateMult ?? 1);
+  const estInterval = Math.max(0.08, def.fireInterval / rateMult);
+  const cdFrac = clamp(player.fireCooldown / estInterval, 0, 1);
+  const recoilRaw = cdFrac > 0.32 ? (cdFrac - 0.32) / 0.68 : 0;
+  const recoilKick = recoilRaw * recoilRaw;
+
+  let kickX = 0;
+  let kickRot = 0;
+  if (def.melee) {
+    if (def.id === 'cyclone_ring') {
+      kickX = recoilKick * 2.5;
+    } else {
+      kickX = recoilKick * 5.8;
+      kickRot = recoilKick * 0.92;
+    }
+  } else {
+    const kickMag =
+      def.category === 'blast' || def.id === 'orbital_railgun'
+        ? 5.8
+        : def.continuous
+          ? 2.2
+          : 4.0;
+    kickX = -recoilKick * kickMag;
+    kickRot = -recoilKick * 0.14;
+  }
+
+  // Gentle idle breathing + run cycle bob
+  const breathBob = Math.sin(time * 4.4) * 0.85;
+  const runBob = player.grounded ? Math.abs(Math.sin(player.runCycle)) * 1.35 : Math.sin(time * 6.5) * 0.8;
+  const handX = aimFlip * 6.2 + Math.cos(localAim) * 4.4;
+  const handY = 0.8 + Math.sin(localAim) * 2.8 + breathBob - runBob * 0.65;
+
+  const muzzleX = getWeaponMuzzleX(def.id);
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(bodyAngle);
+  ctx.globalAlpha = blinkAlpha;
+
+  ctx.translate(handX, handY);
+  ctx.rotate(localAim);
+  ctx.scale(1, aimFlip);
+  ctx.translate(kickX, 0);
+  ctx.rotate(kickRot);
+
+  // Subtle rarity rim glint for Rare / Epic / Legendary gear
+  drawHeldWeaponRarityAura(ctx, activeWeapon.rarity, rarityMeta.color, muzzleX, time);
+
+  // Distinct cartoon vector weapon silhouette
+  drawHeldWeaponArt(
+    ctx,
+    def.id,
+    def.color,
+    activeWeapon.rarity,
+    rarityMeta.color,
+    player,
+    time,
+    recoilRaw
+  );
+
+  // Crisp cartoon gloved hand gripping the weapon (except floating cyclone_ring)
+  if (def.id !== 'cyclone_ring') {
+    ctx.beginPath();
+    ctx.arc(0.5, 1.2, 3.1, 0, TWO_PI);
+    ctx.fillStyle = '#140c24';
+    ctx.fill();
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  // Brief crisp muzzle flash star right as ranged weapons trigger
+  if (!def.melee && recoilRaw > 0.72) {
+    const flashFrac = (recoilRaw - 0.72) / 0.28;
+    ctx.save();
+    ctx.globalAlpha = flashFrac * 0.92;
+    ctx.fillStyle = '#ffffff';
+    drawFourPointStar(ctx, muzzleX + 2.5, -0.5, 4.5 + flashFrac * 3.2, 1.5 + flashFrac * 0.8);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderPlayer(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -534,6 +2095,81 @@ export function renderPlayer(
     ctx.restore();
   }
 
+  // 2.5 Gravitational Slingshot Wind-Cone / Motion Aura when player.slingshotTimer > 0!
+  if (player.slingshotTimer > 0) {
+    const frac = clamp(player.slingshotTimer / 1.4, 0, 1);
+    const spd = Math.hypot(player.vx, player.vy);
+    const moveAngle =
+      spd > 20 ? Math.atan2(player.vy, player.vx) : Math.atan2(player.ny, player.nx);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 24);
+    const coneStretch = clamp(spd / 320, 0.75, 1.35);
+
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    ctx.rotate(moveAngle);
+
+    // Translucent cyan slipstream cone fill
+    const coneGrad = ctx.createLinearGradient(22 * coneStretch, 0, -30 * coneStretch, 0);
+    coneGrad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+    coneGrad.addColorStop(0.45, 'rgba(0, 245, 212, 0.24)');
+    coneGrad.addColorStop(1, 'rgba(116, 242, 255, 0)');
+    ctx.fillStyle = coneGrad;
+    ctx.globalAlpha = 0.45 + frac * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(22 * coneStretch, 0);
+    ctx.quadraticCurveTo(6 * coneStretch, -21, -28 * coneStretch, -16);
+    ctx.lineTo(-14 * coneStretch, 0);
+    ctx.lineTo(-28 * coneStretch, 16);
+    ctx.quadraticCurveTo(6 * coneStretch, 21, 22 * coneStretch, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Outer cyan Mach bow-shock arc
+    ctx.strokeStyle = '#00f5d4';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-20 * coneStretch, -19);
+    ctx.quadraticCurveTo(10 * coneStretch, -17, 23 * coneStretch, 0);
+    ctx.quadraticCurveTo(10 * coneStretch, 17, -20 * coneStretch, 19);
+    ctx.stroke();
+
+    // Crisp bright white inner shock edge
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = (0.65 + pulse * 0.35) * (0.4 + frac * 0.6);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-8 * coneStretch, -13);
+    ctx.quadraticCurveTo(12 * coneStretch, -10, 21 * coneStretch, 0);
+    ctx.quadraticCurveTo(12 * coneStretch, 10, -8 * coneStretch, 13);
+    ctx.stroke();
+
+    // Trailing aerodynamic speed-streaks
+    ctx.strokeStyle = '#a8f9ff';
+    ctx.lineWidth = 1.4;
+    for (let i = -1; i <= 1; i++) {
+      const sy = i * 11;
+      const offset = ((time * 90 + (i + 2) * 11) % 18);
+      const x1 = -12 * coneStretch - offset;
+      const x2 = x1 - (12 + (i === 0 ? 6 : 0)) * coneStretch;
+      ctx.globalAlpha = (0.35 + frac * 0.45) * (1 - offset / 18);
+      ctx.beginPath();
+      ctx.moveTo(x1, sy);
+      ctx.lineTo(x2, sy);
+      ctx.stroke();
+    }
+
+    // Charged piercing shot glint at cone nose (slingshotAce talent!)
+    if (player.slingshotShotReady) {
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#fff3b0';
+      drawFourPointStar(ctx, 23 * coneStretch, 0, 6.2 + pulse * 1.5, 2.0);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   // 3. Cyclone Ring active spinning blades around player
   if (player.cycloneActive) {
     ctx.save();
@@ -568,10 +2204,11 @@ export function renderPlayer(
   // 5. Player Silhouette Body
   const blinkAlpha =
     player.invulnTimer > 0 && Math.floor(time * 24) % 2 === 0 ? 0.45 : 1;
+  const bodyAngle = normalAngle(player.nx, player.ny);
 
   ctx.save();
   ctx.translate(player.x, player.y);
-  ctx.rotate(normalAngle(player.nx, player.ny));
+  ctx.rotate(bodyAngle);
   ctx.globalAlpha = blinkAlpha;
 
   ctx.translate(0, player.radius);
@@ -590,8 +2227,241 @@ export function renderPlayer(
 
   ctx.restore();
 
+  // 5.5 Held Active Weapon rendered in the hero's hands
+  renderHeldWeapon(ctx, level, player, run, blinkAlpha, bodyAngle, char.accentColor);
+
   // 6. Energy Shield & Aegis Hex Barrier
   renderPlayerShields(ctx, player, run, time);
+
+  // 7. Crisp parametric math-function enemy projectile silhouettes & trails
+  renderMathPatternProjectileAccents(ctx, level);
+}
+
+function renderMathPatternProjectileAccent(
+  ctx: CanvasRenderingContext2D,
+  p: Projectile,
+  time: number
+): void {
+  const pat = p.pattern;
+  if (!pat) return;
+
+  const r = Math.max(5.5, p.radius);
+  const pt = p.patternTime ?? time;
+  const velAngle = Math.atan2(p.vy, p.vx);
+
+  // Accent palette paired with hostile crimson-orange core for ultra-crisp figure-ground readability
+  let accent = '#ffd166';
+  let secondary = '#fff7cc';
+  if (pat === 'sine') {
+    accent = '#ff9ff3';
+    secondary = '#ffe3fb';
+  } else if (pat === 'spiral') {
+    accent = '#c77dff';
+    secondary = '#f1d6ff';
+  } else if (pat === 'accel') {
+    accent = '#ffd166';
+    secondary = '#ffffff';
+  } else if (pat === 'curve') {
+    accent = '#74f2ff';
+    secondary = '#e0fcff';
+  } else if (pat === 'pulse') {
+    accent = '#ffbe76';
+    secondary = '#fff9db';
+  } else if (pat === 'flower') {
+    accent = '#ff6b9d';
+    secondary = '#ffe5f0';
+  }
+
+  // Subtle crisp mathematical spline thread along projectile trail
+  if (p.trail.length >= 2) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p.trail[0].x, p.trail[0].y);
+    for (let i = 1; i < p.trail.length; i++) {
+      ctx.lineTo(p.trail[i].x, p.trail[i].y);
+    }
+    ctx.lineTo(p.x, p.y);
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = Math.max(1.8, r * 0.42);
+    ctx.stroke();
+
+    ctx.strokeStyle = secondary;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Distinct geometric silhouette framing each parametric bullet pattern
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  if (pat === 'sine') {
+    // Sleek twin-wing diamond wave fins oriented along travel vector
+    ctx.rotate(velAngle);
+    const wingSpan = r + 5.8 + Math.sin(pt * 14 + p.id) * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(r + 5.2, 0);
+    ctx.lineTo(-1.5, -wingSpan);
+    ctx.lineTo(-r - 3.6, 0);
+    ctx.lineTo(-1.5, wingSpan);
+    ctx.closePath();
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.strokeStyle = '#12081a';
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Inner luminous wave crest chevron
+    ctx.strokeStyle = secondary;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-2, -wingSpan * 0.72);
+    ctx.lineTo(r + 3.0, 0);
+    ctx.lineTo(-2, wingSpan * 0.72);
+    ctx.stroke();
+  } else if (pat === 'spiral') {
+    // Spinning 3-blade galactic pinwheel vanes
+    ctx.rotate(pt * 8.5 + p.id);
+    const outer = r + 6.4;
+    for (let i = 0; i < 3; i++) {
+      const a = (i * TWO_PI) / 3;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.4, -2.2);
+      ctx.quadraticCurveTo(outer * 0.85, -5.8, outer, 1.5);
+      ctx.quadraticCurveTo(outer * 0.65, 2.5, r * 0.35, 2.4);
+      ctx.closePath();
+      ctx.fillStyle = accent;
+      ctx.fill();
+      ctx.strokeStyle = '#12081a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 3.2, 0, TWO_PI);
+    ctx.strokeStyle = secondary;
+    ctx.globalAlpha = 0.62;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (pat === 'accel') {
+    // High-speed swept delta spear-diamond with blazing afterburner tail
+    ctx.rotate(velAngle);
+    const tip = r + 9.2;
+    const tail = -(r + 6.8);
+    ctx.beginPath();
+    ctx.moveTo(tip, 0);
+    ctx.lineTo(-r * 0.25, -(r + 4.4));
+    ctx.lineTo(tail * 0.55, 0);
+    ctx.lineTo(-r * 0.25, r + 4.4);
+    ctx.closePath();
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.strokeStyle = '#12081a';
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Bright piercing nose edge + speed chevron
+    ctx.strokeStyle = secondary;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(tail, -r * 0.65);
+    ctx.lineTo(tail + 4.5, 0);
+    ctx.lineTo(tail, r * 0.65);
+    ctx.stroke();
+  } else if (pat === 'curve') {
+    // Sweeping luminous lunar crescent scythe hugging velocity heading
+    ctx.rotate(velAngle);
+    const cr = r + 5.6;
+    ctx.beginPath();
+    ctx.arc(1.5, 0, cr, -Math.PI * 0.62, Math.PI * 0.62);
+    ctx.quadraticCurveTo(cr * 0.35, 0, 1.5 + Math.cos(-Math.PI * 0.62) * cr, Math.sin(-Math.PI * 0.62) * cr);
+    ctx.closePath();
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.strokeStyle = '#12081a';
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(1.5, 0, cr - 1.5, -Math.PI * 0.48, Math.PI * 0.48);
+    ctx.strokeStyle = secondary;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else if (pat === 'pulse') {
+    // Harmonic rhythmic shockwave halo + 4 cardinal pulse ticks
+    const beat = 0.5 + 0.5 * Math.sin(pt * (p.patternFreq ?? 7.5) + (p.patternPhase ?? 0));
+    const haloR = r + 3.2 + beat * 4.8;
+
+    drawRegularPolygon(ctx, 0, 0, haloR, 8, pt * 2.2);
+    ctx.fillStyle = `${accent}30`;
+    ctx.fill();
+    ctx.strokeStyle = '#12081a';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    ctx.strokeStyle = beat > 0.6 ? secondary : accent;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else if (pat === 'flower') {
+    // Symmetrical 5-petal star-blossom crystal silhouette
+    ctx.rotate(pt * 3.4 + p.id);
+    const petals = 5;
+    const petalR = r + 6.5;
+    ctx.beginPath();
+    for (let i = 0; i < petals; i++) {
+      const a = (i * TWO_PI) / petals;
+      const aNext = ((i + 0.5) * TWO_PI) / petals;
+      const tipX = Math.cos(a) * petalR;
+      const tipY = Math.sin(a) * petalR;
+      const valleyX = Math.cos(aNext) * (r + 1.0);
+      const valleyY = Math.sin(aNext) * (r + 1.0);
+      const ctrl1X = Math.cos(a - 0.28) * (petalR * 0.85);
+      const ctrl1Y = Math.sin(a - 0.28) * (petalR * 0.85);
+      const ctrl2X = Math.cos(a + 0.28) * (petalR * 0.85);
+      const ctrl2Y = Math.sin(a + 0.28) * (petalR * 0.85);
+      if (i === 0) {
+        const prevValleyA = ((petals - 0.5) * TWO_PI) / petals;
+        ctx.moveTo(Math.cos(prevValleyA) * (r + 1.0), Math.sin(prevValleyA) * (r + 1.0));
+      }
+      ctx.quadraticCurveTo(ctrl1X, ctrl1Y, tipX, tipY);
+      ctx.quadraticCurveTo(ctrl2X, ctrl2Y, valleyX, valleyY);
+    }
+    ctx.closePath();
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.strokeStyle = '#12081a';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Crisp bright star-petal glint tips
+    ctx.fillStyle = secondary;
+    for (let i = 0; i < petals; i++) {
+      const a = (i * TWO_PI) / petals;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * (petalR - 2.2), Math.sin(a) * (petalR - 2.2), 1.35, 0, TWO_PI);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function renderMathPatternProjectileAccents(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState
+): void {
+  const time = level.timeElapsed;
+  for (const p of level.projectiles) {
+    if (p.dead || p.fromPlayer || !p.pattern) continue;
+    renderMathPatternProjectileAccent(ctx, p, time);
+  }
 }
 
 // ============================================================================
@@ -1790,6 +3660,10 @@ function getBossThemeColor(m: Monster, palette: BiomePalette): string {
       return '#74f2ff';
     case 'forge_tyrant':
       return '#ff9f43';
+    case 'twin_seraphs':
+      return '#ffd166';
+    case 'prism_weaver':
+      return '#00f5d4';
     case 'void_god':
       return '#ff3ea5';
     case 'glutton_prime':
@@ -1825,7 +3699,171 @@ function drawBossHeadgear(
     return;
   }
 
-  if (m.bossId === 'frost_whale') {
+  if (m.bossId === 'twin_seraphs') {
+    // TWIN SERAPHS (双子星灵): Central celestial astrolabe / eclipse core with golden-solar & azure-lunar split halo
+    const spin = time * (m.bossPhase === 2 ? 1.55 : 0.78);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 5.4);
+
+    ctx.save();
+    ctx.translate(0, -12);
+
+    // Split golden-solar (right) & azure-lunar (left) outer celestial halo ring
+    ctx.save();
+    ctx.rotate(spin * 0.45);
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.strokeStyle = '#ffd166';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.strokeStyle = '#74f2ff';
+    ctx.stroke();
+
+    // Solar rays on golden half
+    ctx.strokeStyle = '#ff9f43';
+    ctx.lineWidth = 1.9;
+    for (let i = -3; i <= 3; i++) {
+      const a = (i * Math.PI) / 8;
+      const r0 = 44;
+      const r1 = i % 2 === 0 ? 52 + pulse * 2.5 : 48.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+      ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.stroke();
+    }
+
+    // Lunar star motes on azure half
+    ctx.fillStyle = '#c77dff';
+    for (let i = -2; i <= 2; i++) {
+      const a = Math.PI + (i * Math.PI) / 6;
+      drawFourPointStar(ctx, Math.cos(a) * 47.5, Math.sin(a) * 47.5, 3.8, 1.4);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Twin tilted astrolabe gimbal ellipses
+    ctx.save();
+    ctx.rotate(0.55 + spin * 0.65);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 45, 16, 0, 0, TWO_PI);
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.58)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.rotate(-0.55 - spin * 0.65);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 45, 16, 0, 0, TWO_PI);
+    ctx.strokeStyle = 'rgba(116, 242, 255, 0.58)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+
+    // Sweeping twin seraph wing-crests flanking the crown
+    // Right solar wing
+    ctx.beginPath();
+    ctx.moveTo(18, -8);
+    ctx.quadraticCurveTo(38, -28, 44, -10);
+    ctx.quadraticCurveTo(34, -4, 24, 4);
+    ctx.closePath();
+    ctx.fillStyle = '#2b180d';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Left lunar wing
+    ctx.beginPath();
+    ctx.moveTo(-18, -8);
+    ctx.quadraticCurveTo(-38, -28, -44, -10);
+    ctx.quadraticCurveTo(-34, -4, -24, 4);
+    ctx.closePath();
+    ctx.fillStyle = '#121833';
+    ctx.fill();
+    ctx.strokeStyle = '#74f2ff';
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Floating central eclipse diadem above crown
+    ctx.beginPath();
+    ctx.arc(0, -32, 9.5, 0, TWO_PI);
+    ctx.fillStyle = '#10081c';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -32, 9.5, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -32, 9.5, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.strokeStyle = '#74f2ff';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    drawFourPointStar(ctx, 0, -32, 4.8 + pulse * 1.1, 1.6);
+    ctx.fill();
+
+    ctx.restore();
+  } else if (m.bossId === 'prism_weaver') {
+    // PRISM WEAVER (棱镜织网者): Rotating refractive halo + floating crystal crown spires
+    const subA = m.bossSubAngle ?? time * 1.5;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 6.4);
+
+    ctx.save();
+    ctx.translate(0, -8);
+
+    // Outer chromatic hexagonal prism frame
+    ctx.save();
+    ctx.rotate(subA * 0.5);
+    drawRegularPolygon(ctx, 0, 0, 42 + pulse * 2.5, 6, 0);
+    ctx.strokeStyle = '#00f5d4';
+    ctx.globalAlpha = 0.62;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Counter-rotating magenta inner triangle lattice
+    ctx.rotate(-subA * 1.1);
+    drawRegularPolygon(ctx, 0, 0, 36, 3, -Math.PI / 2);
+    ctx.strokeStyle = '#ff3ea5';
+    ctx.globalAlpha = 0.58;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    drawRegularPolygon(ctx, 0, 0, 36, 3, Math.PI / 2);
+    ctx.strokeStyle = '#ffd166';
+    ctx.globalAlpha = 0.52;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    // Crown crystal prism spire
+    ctx.beginPath();
+    ctx.moveTo(0, -49 - pulse * 2);
+    ctx.lineTo(10, -33);
+    ctx.lineTo(0, -27);
+    ctx.lineTo(-10, -33);
+    ctx.closePath();
+    ctx.fillStyle = '#00f5d4';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -49 - pulse * 2);
+    ctx.lineTo(10, -33);
+    ctx.lineTo(0, -27);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 62, 165, 0.55)';
+    ctx.fill();
+
+    ctx.restore();
+  } else if (m.bossId === 'frost_whale') {
     // Icy Whale Crest & Crystalline Dorsal Ice Spikes
     ctx.fillStyle = '#153a61';
     ctx.strokeStyle = '#a8f9ff';
@@ -2067,6 +4105,176 @@ function renderMonsterBody(
   // Distinct Boss headgear / horns / crown / fins / halo
   drawBossHeadgear(ctx, m, palette, accent, time);
 
+  // Special custom geometric crystal body for PRISM WEAVER (棱镜织网者)
+  if (m.isBoss && m.bossId === 'prism_weaver') {
+    const subA = m.bossSubAngle ?? time * 1.6;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 7.5);
+    const bodySpin = Math.sin(subA * 0.7) * 0.14;
+
+    ctx.save();
+    ctx.translate(0, -6);
+    ctx.rotate(bodySpin);
+
+    // Outer multi-faceted crystal octahedron silhouette
+    const topY = -30;
+    const botY = 26;
+    const midX = 29;
+    const upperX = 19;
+    const upperY = -13;
+    const lowerX = 19;
+    const lowerY = 11;
+
+    ctx.beginPath();
+    ctx.moveTo(0, topY);
+    ctx.lineTo(upperX, upperY);
+    ctx.lineTo(midX, 0);
+    ctx.lineTo(lowerX, lowerY);
+    ctx.lineTo(0, botY);
+    ctx.lineTo(-lowerX, lowerY);
+    ctx.lineTo(-midX, 0);
+    ctx.lineTo(-upperX, upperY);
+    ctx.closePath();
+    ctx.fillStyle = '#130b29';
+    ctx.fill();
+
+    // Refractive inner facets (cyan, magenta, gold) shifting subtly with subAngle
+    const shimmer = 0.45 + 0.28 * Math.sin(subA * 1.4);
+
+    // Top-left cyan facet
+    ctx.beginPath();
+    ctx.moveTo(0, topY);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(-midX, 0);
+    ctx.lineTo(-upperX, upperY);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(0, 245, 212, ${0.28 + shimmer * 0.25})`;
+    ctx.fill();
+
+    // Top-right magenta facet
+    ctx.beginPath();
+    ctx.moveTo(0, topY);
+    ctx.lineTo(upperX, upperY);
+    ctx.lineTo(midX, 0);
+    ctx.lineTo(0, 0);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255, 62, 165, ${0.26 + (1 - shimmer) * 0.26})`;
+    ctx.fill();
+
+    // Bottom-left gold-magenta facet
+    ctx.beginPath();
+    ctx.moveTo(0, botY);
+    ctx.lineTo(-lowerX, lowerY);
+    ctx.lineTo(-midX, 0);
+    ctx.lineTo(0, 0);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255, 209, 102, ${0.22 + (1 - shimmer) * 0.22})`;
+    ctx.fill();
+
+    // Bottom-right cyan-violet facet
+    ctx.beginPath();
+    ctx.moveTo(0, botY);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(midX, 0);
+    ctx.lineTo(lowerX, lowerY);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(116, 242, 255, ${0.24 + shimmer * 0.22})`;
+    ctx.fill();
+
+    // Internal octahedral wireframe crystal ridges
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(0, topY);
+    ctx.lineTo(0, botY);
+    ctx.moveTo(-midX, 0);
+    ctx.lineTo(midX, 0);
+    ctx.moveTo(-upperX, upperY);
+    ctx.lineTo(lowerX, lowerY);
+    ctx.moveTo(upperX, upperY);
+    ctx.lineTo(-lowerX, lowerY);
+    ctx.stroke();
+
+    // Bold prism outer rim
+    ctx.beginPath();
+    ctx.moveTo(0, topY);
+    ctx.lineTo(upperX, upperY);
+    ctx.lineTo(midX, 0);
+    ctx.lineTo(lowerX, lowerY);
+    ctx.lineTo(0, botY);
+    ctx.lineTo(-lowerX, lowerY);
+    ctx.lineTo(-midX, 0);
+    ctx.lineTo(-upperX, upperY);
+    ctx.closePath();
+    ctx.strokeStyle = m.vulnerable ? '#ffd166' : m.bossPhase === 2 ? '#ff3ea5' : '#00f5d4';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Glowing geometric eye at center
+    if (m.fed) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 2, 10, Math.PI + 0.3, -0.3);
+      ctx.stroke();
+    } else {
+      // Diamond eye socket
+      ctx.beginPath();
+      ctx.moveTo(0, -11);
+      ctx.lineTo(14.5, 0);
+      ctx.lineTo(0, 11);
+      ctx.lineTo(-14.5, 0);
+      ctx.closePath();
+      ctx.fillStyle = '#090414';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Tracking chromatic geometric iris
+      const ed = Math.hypot(localPx, localPy + 6) || 1;
+      const ix = (localPx / ed) * 3.8;
+      const iy = ((localPy + 6) / ed) * 2.6;
+
+      drawRegularPolygon(ctx, ix, iy, 6.2 + pulse * 0.9, 6, subA * 1.4);
+      ctx.fillStyle = m.bossPhase === 2 || bossTelegraph > 0.4 ? '#ff3ea5' : '#00f5d4';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Slit diamond pupil
+      ctx.beginPath();
+      ctx.moveTo(ix, iy - 4.2);
+      ctx.lineTo(ix + 2.2, iy);
+      ctx.lineTo(ix, iy + 4.2);
+      ctx.lineTo(ix - 2.2, iy);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      // Vulnerable golden prism execution aperture below center eye
+      if (m.vulnerable) {
+        const apOpen = clamp(m.mouthOpen, 0.35, 1);
+        ctx.beginPath();
+        ctx.moveTo(-11, 14);
+        ctx.lineTo(0, 14 + apOpen * 11);
+        ctx.lineTo(11, 14);
+        ctx.lineTo(0, 14 - apOpen * 4);
+        ctx.closePath();
+        ctx.fillStyle = '#ffd166';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
   // Iconic bold dark silhouetted Monster body
   ctx.beginPath();
   ctx.moveTo(-28, 18);
@@ -2076,6 +4284,27 @@ function renderMonsterBody(
   ctx.closePath();
   ctx.fillStyle = palette.monsterBody;
   ctx.fill();
+
+  // Subtle celestial dual-tone eclipse core emblem for Twin Seraphs
+  if (m.isBoss && m.bossId === 'twin_seraphs') {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(0, -30);
+    ctx.bezierCurveTo(23, -29, 30, -8, 27, 17);
+    ctx.lineTo(0, 19);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 209, 102, 0.12)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -30);
+    ctx.bezierCurveTo(-23, -29, -30, -8, -27, 17);
+    ctx.lineTo(0, 19);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(116, 242, 255, 0.12)';
+    ctx.fill();
+    ctx.restore();
+  }
 
   ctx.strokeStyle =
     m.isBoss && m.vulnerable
@@ -2095,6 +4324,54 @@ function renderMonsterBody(
   const mouthW = 16 + open * 8.5;
   const mouthH = 3.5 + open * 16;
   const mouthY = 4;
+
+  // GLUTTON PRIME gravitational inhale / repel vortex rings around mouth!
+  if (m.isBoss && m.bossId === 'glutton_prime' && !m.fed && m.bossTideSign !== 0) {
+    const isPull = m.bossTideSign > 0;
+    const vortexColor = isPull ? '#ff6b81' : '#ff9f43';
+    const ringCount = 3;
+
+    ctx.save();
+    ctx.translate(0, mouthY);
+    for (let i = 0; i < ringCount; i++) {
+      const phase = (time * (isPull ? 1.45 : 1.7) + i / ringCount) % 1;
+      const frac = isPull ? 1 - phase : phase;
+      const vr = 18 + frac * 54;
+      const alpha = Math.sin(phase * Math.PI) * 0.52;
+
+      ctx.save();
+      ctx.rotate(time * (isPull ? 2.8 : -2.4) + i * 1.1);
+      ctx.beginPath();
+      ctx.arc(0, 0, vr, 0, TWO_PI);
+      ctx.strokeStyle = i === 0 ? '#ffd166' : vortexColor;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = isPull ? 1.9 : 2.3;
+      ctx.setLineDash(isPull ? [10, 9] : [14, 7]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Subtle swirling gravitational streamlines curving into/out of mouth
+    ctx.globalAlpha = 0.34;
+    ctx.strokeStyle = isPull ? '#ffd166' : '#ff4757';
+    ctx.lineWidth = 1.5;
+    for (let arm = 0; arm < 4; arm++) {
+      const baseA = time * (isPull ? 3.2 : -2.6) + (arm * Math.PI) / 2;
+      ctx.beginPath();
+      for (let step = 0; step <= 8; step++) {
+        const t = step / 8;
+        const sr = 14 + t * 44;
+        const sa = baseA + (isPull ? -t * 1.15 : t * 0.95);
+        const vx = Math.cos(sa) * sr;
+        const vy = Math.sin(sa) * sr;
+        if (step === 0) ctx.moveTo(vx, vy);
+        else ctx.lineTo(vx, vy);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   ctx.save();
   ctx.beginPath();
@@ -2158,8 +4435,8 @@ function renderMonsterBody(
 
   // Expressive white eyes tracking (player.x, player.y)
   const eyePositions = [
-    { x: -10.5, y: -15.5, r: 7.4 },
-    { x: 10.5, y: -15.5, r: 7.4 },
+    { x: -10.5, y: -15.5, r: 7.4, seraphColor: '#74f2ff' },
+    { x: 10.5, y: -15.5, r: 7.4, seraphColor: '#ffd166' },
   ];
 
   for (const eye of eyePositions) {
@@ -2175,7 +4452,12 @@ function renderMonsterBody(
 
     ctx.beginPath();
     ctx.arc(eye.x, eye.y, eye.r, 0, TWO_PI);
-    ctx.fillStyle = m.isBoss && m.bossPhase === 2 ? '#ffe5ec' : '#ffffff';
+    ctx.fillStyle =
+      m.isBoss && m.bossId === 'twin_seraphs'
+        ? eye.seraphColor
+        : m.isBoss && m.bossPhase === 2
+          ? '#ffe5ec'
+          : '#ffffff';
     ctx.fill();
 
     const ex = localPx - eye.x;
@@ -2212,12 +4494,279 @@ function renderMonsterBody(
   ctx.restore();
 }
 
+function renderTwinSeraphSatellites(
+  ctx: CanvasRenderingContext2D,
+  m: Monster,
+  time: number
+): void {
+  const orbitDist = 125;
+  const subA = m.bossSubAngle ?? time * 1.45;
+  const flutter = Math.sin(time * 7.5) * 0.16;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 6.0);
+
+  const solarX = m.x + Math.cos(subA) * orbitDist;
+  const solarY = m.y + Math.sin(subA) * orbitDist;
+  const lunarX = m.x + Math.cos(subA + Math.PI) * orbitDist;
+  const lunarY = m.y + Math.sin(subA + Math.PI) * orbitDist;
+
+  ctx.save();
+
+  // 1. Delicate shimmering celestial resonance orbital ring + resonance arc between Solar & Lunar Seraphs
+  ctx.beginPath();
+  ctx.arc(m.x, m.y, orbitDist, subA, subA + Math.PI);
+  ctx.strokeStyle = 'rgba(255, 209, 102, 0.28)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([7, 8]);
+  ctx.lineDashOffset = -time * 28;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(m.x, m.y, orbitDist, subA + Math.PI, subA + TWO_PI);
+  ctx.strokeStyle = 'rgba(116, 242, 255, 0.28)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([7, 8]);
+  ctx.lineDashOffset = time * 28;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Shimmering harmonic resonance arc linking the twin satellites
+  const perpX = -Math.sin(subA);
+  const perpY = Math.cos(subA);
+  const arcGrad = ctx.createLinearGradient(solarX, solarY, lunarX, lunarY);
+  arcGrad.addColorStop(0, 'rgba(255, 209, 102, 0.72)');
+  arcGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.42)');
+  arcGrad.addColorStop(1, 'rgba(116, 242, 255, 0.72)');
+
+  const waveBow = Math.sin(time * 3.8) * 28;
+  ctx.beginPath();
+  ctx.moveTo(solarX, solarY);
+  ctx.quadraticCurveTo(m.x + perpX * waveBow, m.y + perpY * waveBow, lunarX, lunarY);
+  ctx.strokeStyle = arcGrad;
+  ctx.lineWidth = 2.0;
+  ctx.globalAlpha = 0.52 + pulse * 0.22;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(solarX, solarY);
+  ctx.quadraticCurveTo(m.x - perpX * waveBow, m.y - perpY * waveBow, lunarX, lunarY);
+  ctx.strokeStyle = arcGrad;
+  ctx.lineWidth = 1.3;
+  ctx.globalAlpha = 0.32 + pulse * 0.18;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Traveling starlight beads along resonance arc
+  for (let i = 0; i < 2; i++) {
+    const t = (time * 0.65 + i * 0.5) % 1;
+    const inv = 1 - t;
+    const cx = m.x + perpX * waveBow * (i === 0 ? 1 : -1);
+    const cy = m.y + perpY * waveBow * (i === 0 ? 1 : -1);
+    const bx = inv * inv * solarX + 2 * inv * t * cx + t * t * lunarX;
+    const by = inv * inv * solarY + 2 * inv * t * cy + t * t * lunarY;
+    ctx.beginPath();
+    ctx.arc(bx, by, 2.8, 0, TWO_PI);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
+
+  // 2. SOLAR SERAPH (blazing amber-gold winged diamond core)
+  ctx.save();
+  ctx.translate(solarX, solarY);
+  ctx.rotate(subA + Math.PI * 0.5);
+
+  const solarAura = ctx.createRadialGradient(0, 0, 4, 0, 0, 32 + pulse * 5);
+  solarAura.addColorStop(0, 'rgba(255, 209, 102, 0.52)');
+  solarAura.addColorStop(0.6, 'rgba(255, 159, 67, 0.18)');
+  solarAura.addColorStop(1, 'rgba(255, 159, 67, 0)');
+  ctx.fillStyle = solarAura;
+  ctx.beginPath();
+  ctx.arc(0, 0, 32 + pulse * 5, 0, TWO_PI);
+  ctx.fill();
+
+  // Sweeping amber-gold seraph wings
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(side, 1);
+    ctx.rotate(flutter);
+    ctx.beginPath();
+    ctx.moveTo(6, -2);
+    ctx.quadraticCurveTo(22, -16, 28, -4);
+    ctx.quadraticCurveTo(20, 4, 14, 2);
+    ctx.quadraticCurveTo(20, 10, 10, 12);
+    ctx.lineTo(5, 4);
+    ctx.closePath();
+    ctx.fillStyle = '#ff9f43';
+    ctx.fill();
+    ctx.strokeStyle = '#fff9db';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Solar diamond core
+  ctx.beginPath();
+  ctx.moveTo(0, -14);
+  ctx.lineTo(10, 0);
+  ctx.lineTo(0, 14);
+  ctx.lineTo(-10, 0);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd166';
+  ctx.fill();
+  ctx.strokeStyle = '#1b0d14';
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  drawFourPointStar(ctx, 0, 0, 6.2 + pulse * 1.1, 2.0);
+  ctx.fill();
+  ctx.restore();
+
+  // 3. LUNAR SERAPH (radiant cyan-violet crescent wing core)
+  ctx.save();
+  ctx.translate(lunarX, lunarY);
+  ctx.rotate(subA - Math.PI * 0.5);
+
+  const lunarAura = ctx.createRadialGradient(0, 0, 4, 0, 0, 32 + pulse * 5);
+  lunarAura.addColorStop(0, 'rgba(116, 242, 255, 0.52)');
+  lunarAura.addColorStop(0.6, 'rgba(199, 125, 255, 0.2)');
+  lunarAura.addColorStop(1, 'rgba(199, 125, 255, 0)');
+  ctx.fillStyle = lunarAura;
+  ctx.beginPath();
+  ctx.arc(0, 0, 32 + pulse * 5, 0, TWO_PI);
+  ctx.fill();
+
+  // Sweeping cyan-violet crescent wings
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(side, 1);
+    ctx.rotate(-flutter);
+    ctx.beginPath();
+    ctx.moveTo(6, -3);
+    ctx.quadraticCurveTo(23, -15, 27, -2);
+    ctx.quadraticCurveTo(19, 5, 13, 3);
+    ctx.quadraticCurveTo(18, 11, 9, 13);
+    ctx.lineTo(5, 4);
+    ctx.closePath();
+    ctx.fillStyle = '#c77dff';
+    ctx.fill();
+    ctx.strokeStyle = '#d8fbff';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Lunar crescent core
+  ctx.beginPath();
+  ctx.arc(0, 0, 12, -Math.PI * 0.72, Math.PI * 0.72);
+  ctx.quadraticCurveTo(2, 0, Math.cos(-Math.PI * 0.72) * 12, Math.sin(-Math.PI * 0.72) * 12);
+  ctx.closePath();
+  ctx.fillStyle = '#74f2ff';
+  ctx.fill();
+  ctx.strokeStyle = '#120822';
+  ctx.lineWidth = 1.9;
+  ctx.stroke();
+
+  // Inner luminous lunar star pearl
+  ctx.fillStyle = '#ffffff';
+  drawFourPointStar(ctx, -3, 0, 5.2 + pulse * 0.9, 1.7);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function renderPrismMirrorShards(
+  ctx: CanvasRenderingContext2D,
+  m: Monster,
+  time: number
+): void {
+  const subA = m.bossSubAngle ?? time * 1.6;
+  const shardCount = m.bossPhase === 2 ? 8 : 6;
+  const orbitR = 92;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 7);
+  const shardColors = ['#00f5d4', '#ff3ea5', '#ffd166'];
+
+  const positions: { x: number; y: number; angle: number; color: string }[] = [];
+  for (let i = 0; i < shardCount; i++) {
+    const a = subA + (i * TWO_PI) / shardCount;
+    const r = orbitR + Math.sin(time * 4 + i * 1.4) * 5;
+    positions.push({
+      x: m.x + Math.cos(a) * r,
+      y: m.y + Math.sin(a) * r,
+      angle: a,
+      color: shardColors[i % shardColors.length],
+    });
+  }
+
+  ctx.save();
+
+  // Delicate refractive prism gossamer web connecting neighboring mirror shards
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < positions.length; i++) {
+    const a = positions[i];
+    const b = positions[(i + 1) % positions.length];
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = a.color;
+    ctx.globalAlpha = 0.24 + pulse * 0.14;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // Orbiting triangular mirror shards
+  for (let i = 0; i < positions.length; i++) {
+    const sp = positions[i];
+    ctx.save();
+    ctx.translate(sp.x, sp.y);
+    ctx.rotate(sp.angle + Math.PI * 0.5 + Math.sin(time * 3.5 + i) * 0.35);
+
+    // Subtle chromatic shard glow
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, TWO_PI);
+    ctx.fillStyle = `${sp.color}28`;
+    ctx.fill();
+
+    // Crisp faceted mirror triangle
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(10, 8.5);
+    ctx.lineTo(-10, 8.5);
+    ctx.closePath();
+    ctx.fillStyle = '#150c2b';
+    ctx.fill();
+    ctx.strokeStyle = sp.color;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Reflective half-facet specular highlight
+    ctx.beginPath();
+    ctx.moveTo(0, -11.5);
+    ctx.lineTo(8.2, 7.2);
+    ctx.lineTo(0, 3.5);
+    ctx.closePath();
+    ctx.fillStyle = `${sp.color}aa`;
+    ctx.fill();
+
+    // Bright center prism glint
+    ctx.beginPath();
+    ctx.arc(0, 1.5, 2.2, 0, TWO_PI);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderMonsterAndBoss(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
   player: PlayerState,
   planetMap: Map<number, Planet>,
-  palette: BiomePalette
+  palette: BiomePalette,
+  isTouchUi = false
 ): void {
   const m = level.monster;
   const host = planetMap.get(m.planetId);
@@ -2256,6 +4805,15 @@ export function renderMonsterAndBoss(
   // Monster body
   renderMonsterBody(ctx, m, player, palette, time);
 
+  // Custom Boss orbiting constructs (Twin Seraphs satellites / Prism Weaver mirror shards)
+  if (m.isBoss && !m.fed) {
+    if (m.bossId === 'twin_seraphs') {
+      renderTwinSeraphSatellites(ctx, m, time);
+    } else if (m.bossId === 'prism_weaver') {
+      renderPrismMirrorShards(ctx, m, time);
+    }
+  }
+
   // Orbiting Boss Cores
   if (m.isBoss && !m.fed) {
     for (const c of m.cores) {
@@ -2264,8 +4822,65 @@ export function renderMonsterAndBoss(
     }
   }
 
-  // Pulsing golden "FEED ME! 跳进嘴里处决!" badge once Boss is vulnerable!
-  if (m.isBoss && m.vulnerable && !m.fed) {
+  // Confirm-to-feed glowing upright prompt pill when player is nearby the monster!
+  if (level.nearbyMonsterFeed && !m.fed) {
+    const bob = Math.sin(time * 6.5) * 4;
+    const callX = m.x + m.nx * (m.radius + 36 + bob);
+    const callY = m.y + m.ny * (m.radius + 36 + bob);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 9);
+    const scale = 1 + 0.045 * pulse;
+
+    ctx.save();
+    ctx.translate(callX, callY);
+    ctx.scale(scale, scale);
+
+    const text = m.isBoss
+      ? isTouchUi
+        ? '吞噬终结'
+        : '[E] 吞噬终结'
+      : isTouchUi
+        ? '喂食过关'
+        : '[E] 喂食过关';
+    ctx.font = '900 13.5px "PingFang SC", "Inter", system-ui, sans-serif';
+    const tw = ctx.measureText(text).width;
+    const bw = tw + 24;
+    const bh = 28;
+
+    // Soft warm golden outer glow
+    ctx.save();
+    ctx.shadowColor = 'rgba(255, 209, 102, 0.58)';
+    ctx.shadowBlur = 12 + pulse * 6;
+    traceRoundedRect(ctx, -bw * 0.5, -bh * 0.5, bw, bh, bh * 0.5);
+    ctx.fillStyle = 'rgba(20, 12, 30, 0.92)';
+    ctx.fill();
+    ctx.restore();
+
+    // Pulsing warm gold border
+    traceRoundedRect(ctx, -bw * 0.5, -bh * 0.5, bw, bh, bh * 0.5);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.2 + pulse * 0.7;
+    ctx.stroke();
+
+    // Crisp warm gold prompt text
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(text, 0, 0.5);
+
+    // Golden chevron pointing toward monster mouth
+    const toMonsterAngle = Math.atan2(m.y - callY, m.x - callX);
+    ctx.rotate(toMonsterAngle);
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(bh * 0.5 + 10, 0);
+    ctx.lineTo(bh * 0.5 + 3, -4.8);
+    ctx.lineTo(bh * 0.5 + 3, 4.8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  } else if (m.isBoss && m.vulnerable && !m.fed) {
+    // Distant pulsing golden execution callout once Boss is vulnerable
     const bob = Math.sin(time * 6.5) * 5;
     const callX = m.x + m.nx * (m.radius + 52 + bob);
     const callY = m.y + m.ny * (m.radius + 52 + bob);
@@ -2275,23 +4890,23 @@ export function renderMonsterAndBoss(
     ctx.translate(callX, callY);
     ctx.scale(pulse, pulse);
 
-    const text = 'FEED ME! 跳进嘴里处决!';
-    ctx.font = '900 14px "Inter", "PingFang SC", system-ui, sans-serif';
+    const text = '已虚弱 · 靠近吞噬';
+    ctx.font = '900 13.5px "PingFang SC", "Inter", system-ui, sans-serif';
     const tw = ctx.measureText(text).width;
     const bw = tw + 24;
-    const bh = 30;
+    const bh = 28;
 
-    traceRoundedRect(ctx, -bw * 0.5, -bh * 0.5, bw, bh, 15);
+    traceRoundedRect(ctx, -bw * 0.5, -bh * 0.5, bw, bh, 14);
     ctx.fillStyle = 'rgba(20, 12, 30, 0.92)';
     ctx.fill();
     ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(text, 0, 1);
+    ctx.fillText(text, 0, 0.5);
 
     // Golden chevron pointing toward monster mouth
     const toMonsterAngle = Math.atan2(m.y - callY, m.x - callX);

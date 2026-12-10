@@ -21,15 +21,19 @@ import {
   applyDamageToBossBody,
   applyDamageToCore,
   applyDamageToEnemy,
+  damageBarrel,
   destroyEnemyProjectilesInRadius,
   detonateBlackHole,
   fireWingmanMirroredShot,
   getActiveWeapon,
   hasMod,
   nextCombatId,
+  reflectEnemyProjectile,
   spawnSurfaceWaves,
   triggerRadialBlast,
 } from './weapons';
+
+const lastShieldBurstTimeByLevel = new WeakMap<LevelState, number>();
 
 function spawnSingularityDefenseOrb(level: LevelState, player: PlayerState): void {
   const existing = level.summons.filter((s) => !s.dead && s.kind === 'defense_orb');
@@ -83,7 +87,7 @@ export function triggerTacticalSkill(level: LevelState, player: PlayerState, run
     case 'gravity_nova': {
       sfx.skill('nova');
       addScreenShake(level, 8, 0.22);
-      triggerRadialBlast(level, player, run, player.x, player.y, 190, 42, '#5cf2ff', 'nova', 0.85, 0, true);
+      triggerRadialBlast(level, player, run, player.x, player.y, 190, 42, '#5cf2ff', 'nova', 0.85, 0, true, true);
       addFloatingText(level, player.x, player.y - 26, '重力震荡!', '#5cf2ff', 1.15);
       break;
     }
@@ -91,7 +95,7 @@ export function triggerTacticalSkill(level: LevelState, player: PlayerState, run
     case 'phantom_slash': {
       sfx.skill('slash');
       addScreenShake(level, 7, 0.2);
-      triggerRadialBlast(level, player, run, player.x, player.y, 168, 58, '#ff5e7e', 'slash', 0.35, 0, true);
+      triggerRadialBlast(level, player, run, player.x, player.y, 168, 58, '#ff5e7e', 'slash', 0.35, 0, true, true);
       addFloatingText(level, player.x, player.y - 26, '幻影环斩!', '#ff5e7e', 1.15);
       break;
     }
@@ -219,30 +223,106 @@ export function triggerTacticalSkill(level: LevelState, player: PlayerState, run
       break;
     }
   }
+
+  // Talent: skillVault (战技弹射: immediately start shield recharge + 2.5s next jump +25% height!)
+  if (run.mods.skillVault) {
+    run.shieldRegenDelay = 0;
+    player.skillVaultTimer = 2.5;
+    spawnParticles(level, player.x, player.y, 10, '#a29bfe', 40, 150, 2, 5, 'diamond');
+    addFloatingText(level, player.x, player.y - 44, '战技弹射!', '#a29bfe', 1.0);
+  }
 }
 
 export function triggerAegisEmp(level: LevelState, player: PlayerState, run: RunState): void {
   sfx.skill('nova');
   addScreenShake(level, 7.5, 0.22);
-  triggerRadialBlast(level, player, run, player.x, player.y, 185, 38, '#a29bfe', 'emp', 1.6, 0, true);
+  triggerRadialBlast(level, player, run, player.x, player.y, 185, 38, '#a29bfe', 'emp', 1.6, 0, true, true);
   addFloatingText(level, player.x, player.y - 28, 'EMP 震荡!', '#a29bfe', 1.15);
 }
 
-export function triggerChronoFold(level: LevelState, player: PlayerState, run: RunState): void {
-  if (run.characterId !== 'chrono') return;
-  sfx.skill('chrono');
-  level.chronoTimer = Math.max(level.chronoTimer, 1.2);
+export function triggerShieldBurst(level: LevelState, player: PlayerState, run: RunState): void {
+  if (!run.mods.shieldBurst) return;
+  const lastT = lastShieldBurstTimeByLevel.get(level) ?? -1;
+  if (Math.abs(level.timeElapsed - lastT) < 0.05) return;
+  lastShieldBurstTimeByLevel.set(level, level.timeElapsed);
+
+  const radius = 185;
+  const baseDmg = 18;
+  sfx.skill('nova');
+  addScreenShake(level, 7.5, 0.2);
   level.slashes.push({
     x: player.x,
     y: player.y,
     radius: 16,
-    maxRadius: 215,
+    maxRadius: radius,
     timer: 0.34,
     duration: 0.34,
-    color: '#ffd166',
-    kind: 'chrono',
+    color: '#74b9ff',
+    kind: 'emp',
   });
-  addFloatingText(level, player.x, player.y - 28, '时间褶皱!', '#ffd166', 1.15);
+  spawnParticles(level, player.x, player.y, 20, '#74b9ff', 65, 240, 3, 7, 'diamond');
+  addFloatingText(
+    level,
+    player.x,
+    player.y - (run.characterId === 'chrono' ? 46 : 30),
+    '破盾震波!',
+    '#74b9ff',
+    1.2
+  );
+
+  destroyEnemyProjectilesInRadius(level, player, run, player.x, player.y, radius, '#74b9ff', false, false);
+
+  for (const e of level.enemies) {
+    if (e.dead || e.aiState === 'phased') continue;
+    if (Math.hypot(e.x - player.x, e.y - player.y) <= radius + e.radius) {
+      applyDamageToEnemy(level, player, run, e.id, baseDmg, {
+        ignoreShield: true,
+        sourceX: player.x,
+        sourceY: player.y,
+        knockback: 230,
+      });
+    }
+  }
+  if (level.monster.isBoss && !level.monster.vulnerable) {
+    for (const c of level.monster.cores) {
+      if (c.dead) continue;
+      if (Math.hypot(c.x - player.x, c.y - player.y) <= radius + c.radius) {
+        applyDamageToCore(level, player, run, c.id, baseDmg, { ignoreShield: true });
+      }
+    }
+    if (
+      level.monster.bossHp > 0 &&
+      Math.hypot(level.monster.x - player.x, level.monster.y - player.y) <=
+        radius + level.monster.radius + 10
+    ) {
+      applyDamageToBossBody(level, player, run, baseDmg, { ignoreShield: true });
+    }
+  }
+  for (const b of level.barrels) {
+    if (b.dead) continue;
+    if (Math.hypot(b.x - player.x, b.y - player.y) <= radius + b.radius) {
+      damageBarrel(level, player, run, b.id, Math.round(baseDmg * run.mods.damageMult));
+    }
+  }
+}
+
+export function triggerChronoFold(level: LevelState, player: PlayerState, run: RunState): void {
+  if (run.characterId === 'chrono') {
+    sfx.skill('chrono');
+    level.chronoTimer = Math.max(level.chronoTimer, 1.2);
+    level.slashes.push({
+      x: player.x,
+      y: player.y,
+      radius: 16,
+      maxRadius: 215,
+      timer: 0.34,
+      duration: 0.34,
+      color: '#ffd166',
+      kind: 'chrono',
+    });
+    addFloatingText(level, player.x, player.y - 28, '时间褶皱!', '#ffd166', 1.15);
+  }
+  triggerShieldBurst(level, player, run);
 }
 
 /**
@@ -308,6 +388,7 @@ export function handlePlayerJump(level: LevelState, player: PlayerState, run: Ru
       player.y,
       96,
       '#00f5d4',
+      true,
       true
     );
     if (cleared > 0) {
@@ -333,13 +414,29 @@ export function handlePlayerLandNewPlanet(
 
   const active = getActiveWeapon(run);
 
-  // Pulse passive: +10 MP & 1.5s speed/fireRate boost on new planet landing!
+  // Pulse passive: +4 MP & 1.5s speed/fireRate boost on new planet landing!
   if (run.characterId === 'pulse') {
-    run.mp = Math.min(run.maxMp, run.mp + 10);
+    run.mp = Math.min(run.maxMp, run.mp + 4);
     player.pulseBoostTimer = 1.5;
     sfx.orbitFlow();
-    addFloatingText(level, player.x, player.y - 26, '跨星充能 +10MP', '#5cf2ff', 1.0);
+    addFloatingText(level, player.x, player.y - 26, '跨星充能 +4MP', '#5cf2ff', 1.0);
     spawnParticles(level, player.x, player.y, 8, '#5cf2ff', 40, 130, 2, 5, 'diamond');
+  }
+
+  // Talent: planetHopper (跨星余韵: +5 MP & 1.5s move speed boost on new planet landing!)
+  if (run.mods.planetHopper) {
+    run.mp = Math.min(run.maxMp, run.mp + 5);
+    player.pulseBoostTimer = Math.max(player.pulseBoostTimer, 1.5);
+    sfx.orbitFlow();
+    addFloatingText(
+      level,
+      player.x,
+      player.y - (run.characterId === 'pulse' ? 42 : 26),
+      '跨星余韵 +5蓝',
+      '#38ef7d',
+      0.98
+    );
+    spawnParticles(level, player.x, player.y, 8, '#38ef7d', 40, 130, 2, 5, 'diamond');
   }
 
   // Stareye passive: 2s fire rate boost after landing on a new planet!
@@ -452,10 +549,18 @@ export function updatePlayerSummons(
         const d = Math.hypot(p.x - s.x, p.y - s.y);
         if (d <= s.radius) {
           if (d <= 32) {
-            p.dead = true;
-            spawnParticles(level, p.x, p.y, 6, s.color, 35, 120, 2, 5, 'diamond');
+            if (run.mods.parryReflect) {
+              reflectEnemyProjectile(level, p, run, 24, 1.45, 1.6);
+              run.mp = Math.min(run.maxMp, run.mp + 4);
+              sfx.parry();
+              addFloatingText(level, s.x, s.y - 22, '+4蓝 反弹', '#00f5d4', 0.9);
+            } else {
+              p.dead = true;
+              spawnParticles(level, p.x, p.y, 6, s.color, 35, 120, 2, 5, 'diamond');
+            }
           } else {
             // Pull & curve bullets away from player into the beacon!
+            p.pattern = undefined;
             const pull = normalize(s.x - p.x, s.y - p.y);
             p.vx += pull.x * 520 * dt;
             p.vy += pull.y * 520 * dt;
@@ -637,6 +742,7 @@ export function updatePlayerSummons(
           'supernova',
           0.6,
           4.0,
+          true,
           true
         );
       }

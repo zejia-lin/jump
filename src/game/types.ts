@@ -6,11 +6,14 @@ export interface Vec2 {
 export type GameScreen =
   | 'TITLE'
   | 'CHAR_SELECT'
-  | 'MAP'
+  | 'SAVES'
+  | 'HISTORY'
+  | 'TUTORIAL_DONE'
   | 'PLAYING'
   | 'PAUSED'
   | 'REWARD'
   | 'SHOP'
+  | 'SACRIFICE'
   | 'SECTOR3_CHOICE'
   | 'VICTORY'
   | 'GAME_OVER';
@@ -237,6 +240,23 @@ export interface ExplosiveBarrel {
   dead: boolean;
 }
 
+export interface SpringPad {
+  id: number;
+  planetId: number;
+  angle: number;
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+  targetX: number;
+  targetY: number;
+  launchDirX: number;
+  launchDirY: number;
+  launchSpeed: number;
+  color: string;
+  compressAnim: number;
+}
+
 export interface SurfaceSample {
   distance: number;
   closest: Vec2;
@@ -288,7 +308,13 @@ export type EnemyKind =
   | 'elite_missile_carrier'
   | 'elite_twin_oracle';
 
-export type BossId = 'glutton_prime' | 'frost_whale' | 'forge_tyrant' | 'void_god';
+export type BossId =
+  | 'glutton_prime'
+  | 'frost_whale'
+  | 'forge_tyrant'
+  | 'twin_seraphs'
+  | 'prism_weaver'
+  | 'void_god';
 
 export interface Enemy {
   id: number;
@@ -362,7 +388,8 @@ export interface Monster {
   bossPhaseAngle: number;
   bossPatternIndex: number;
   bossTelegraph: number;
-  bossTideSign: number; // Sector 4 gravity tide wave
+  bossTideSign: number; // Sector 4 gravity tide wave / glutton pull-push sign
+  bossSubAngle?: number; // Twin Seraphs twin-core phase / Prism Weaver rotating lattice
   vulnerable: boolean;
   fed: boolean;
 }
@@ -481,6 +508,14 @@ export interface Projectile {
   splitStardust?: boolean; // StarCoreMod: split_stardust
   subCount?: number; // firework sub bombs
   blastRadius?: number;
+  // Parametric math-function bullet trajectories
+  pattern?: 'sine' | 'spiral' | 'accel' | 'curve' | 'pulse' | 'flower';
+  patternTime?: number;
+  patternAmp?: number;
+  patternFreq?: number;
+  patternPhase?: number;
+  baseAngle?: number;
+  baseSpeed?: number;
   dead: boolean;
 }
 
@@ -629,47 +664,94 @@ export interface PlayerModifiers {
   killCdRefund: number;
   crumbleDelayBonus: number;
   blueShield: boolean; // 星盾缓冲（破盾防溢出扣血）
-  vampireKills: number;
+  vampireKills: number; // 嗜血味蕾（每累计击杀 N 名敌人回 1 HP）
   lockRangeBonus: number;
   mpRegenBonus: number;
   shieldRegenSpeedMult: number;
-}
 
-export type RelicRarity = 'common' | 'rare' | 'epic';
+  // Flat, non-stackable gravity / bounce / barrage / weapon-synergy talents
+  slingshotAce: boolean; // 引力弹弓手：弹弓滞空更久 + 滞空首击发射高伤穿星弹
+  meteorSlam: boolean; // 陨星震落：高空落地震出清弹击退冲击波
+  lowGravGlide: boolean; // 低重滑翔：空中按住跳跃键缓降滑翔
+  planetHopper: boolean; // 跨星余韵：跳落新星球回 8 蓝 + 1.5s 移速提升
+  grazeCharge: boolean; // 擦弹充能：近距离擦弹回 4 蓝 + 缩减 0.45s 技能 CD
+  parryReflect: boolean; // 折光反击：劈碎敌弹将其反弹伤敌并回 4 蓝
+  shieldBurst: boolean; // 破盾震波：破盾瞬间震碎周围弹幕并击退敌人
+  allTerrain: boolean; // 全地形抓地：碎裂星+1.2s、冰星防滑且免寒霜减速
+  airOverdrive: boolean; // 滞空过载：滞空期间攻速 +25%、暴击率 +20%
+  gravityCurve: boolean; // 引力弧线：常规投射物受星球引力强烈弯曲 + 12% 伤害
+  quickSwap: boolean; // 快切连击：切武后 2.2s 内下一击 0 蓝且伤害 +40%
+  focusedLock: boolean; // 精准锁敌：固定锁敌范围 +80 且优先锁定蓄力怪/精英
+  skillVault: boolean; // 战技弹射：放技能立即启动护盾回充 + 2.5s 下次跳高 +25%
+}
 
 export interface RelicDef {
   id: string;
   name: string;
-  rarity: RelicRarity;
   tag: string;
   desc: string;
   icon: string;
   color: string;
-  maxStacks?: number;
   apply: (run: RunState) => void;
 }
 
-export type MapNodeKind = 'normal' | 'elite' | 'treasure' | 'shop' | 'boss';
+export type MapNodeKind = 'normal' | 'boss';
 
-export interface MapNode {
-  id: string;
-  layer: number;
-  lane: number;
-  kind: MapNodeKind;
-  nextIds: string[];
-  cleared: boolean;
-  seed: number;
+export type StagePoiKind = 'shop' | 'sacrifice' | 'elite';
+
+export interface StagePoi {
+  id: number;
+  kind: StagePoiKind;
+  planetId: number;
+  angle: number;
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+  radius: number;
+  used: boolean;
+  label: string;
+  shopItems?: ShopItem[];
+  shopRerollCost?: number;
+  sacrificeOffer?: SacrificeChoice;
 }
 
-export interface SectorMap {
-  sectorIndex: number; // 0..3 (3 = extra Void Abyss!)
-  nodes: MapNode[];
-  currentNodeId: string | null;
+export type SacrificeCostKind =
+  | 'hp_2'
+  | 'max_hp_1'
+  | 'max_shield_1'
+  | 'max_mp_25'
+  | 'gold_cost'
+  | 'sacrifice_weapon';
+
+export type SacrificeRewardKind =
+  | 'star_core_mod'
+  | 'talent_pick'
+  | 'upgrade_weapon'
+  | 'forge_weapon'
+  | 'boost_shield_2'
+  | 'boost_hp_2'
+  | 'boost_mp_45'
+  | 'gold_jackpot';
+
+export interface SacrificeChoice {
+  id: string;
+  title: string;
+  costKind: SacrificeCostKind;
+  costAmount: number;
+  costText: string;
+  rewardKind: SacrificeRewardKind;
+  rewardText: string;
+  desc: string;
+  icon: string;
+  color: string;
+  canAfford: boolean;
+  disabledReason?: string;
 }
 
 export interface ShopItem {
   id: string;
-  shelf: 'weapon' | 'mod' | 'supply';
+  shelf: 'weapon' | 'supply';
   name: string;
   desc: string;
   subText?: string;
@@ -679,9 +761,7 @@ export interface ShopItem {
   tag: string;
   sold: boolean;
   weapon?: WeaponInstance;
-  modId?: StarCoreModId;
-  supplyKind?: 'heal' | 'max_shield' | 'max_mp' | 'relic';
-  relicId?: string;
+  supplyKind?: 'heal' | 'mp_refill' | 'max_shield' | 'max_mp' | 'max_hp';
 }
 
 export interface PlayerState {
@@ -704,15 +784,21 @@ export interface PlayerState {
   airJumpsLeft: number;
   jumpHeld: boolean;
 
-  // Orbit Flow (星跃节奏) signals
+  // Orbit Flow (星跃节奏) & Slingshot / Talent signals
   justJumped: boolean;
   peakAltitude: number;
   landedNewPlanetTimer: number; // >0 after jumping to a new planet (1.6s window)
   landedFirstHitReady: boolean; // consumed on first attack after landing on a new planet
   lastLandedPlanetId: number | null;
   stayOnPlanetTimer: number; // for Singularity passive
-  pulseBoostTimer: number; // Pulse passive buff
+  pulseBoostTimer: number; // Pulse passive buff / planetHopper speed buff
   stareyeBoostTimer: number; // Stareye passive buff
+  slingshotTimer: number; // >0 after launching from rotating/conveyor/bounce planet
+  slingshotShotReady: boolean; // empowered first shot during slingshot (slingshotAce)
+  springFlightTimer: number; // >0 during guided directional spring-pad travel across long distances
+  quickSwapTimer: number; // >0 after swapping weapons (quickSwap talent)
+  skillVaultTimer: number; // >0 after casting skill (skillVault talent)
+  grazeCooldown: number; // prevents spam-triggering grazeCharge on same tick
   shotsFiredCount: number; // Stareye 4th shot tracker
   mpSpentAccum: number; // Flare 25-MP meteor tracker
   voltChargeBonus: boolean; // Volt shield regen bonus shot
@@ -742,14 +828,33 @@ export interface PlayerState {
   eaten: boolean;
 }
 
+export interface TutorialBeacon {
+  id: number;
+  planetId: number;
+  angle: number;
+  altitude: number;
+  title: string;
+  desktopText: string;
+  touchText: string;
+  color: string;
+}
+
 export interface LevelState {
   sectorIndex: number;
+  stageIndex: number; // 0..4 within current sector (4 = Boss)
   biomeId: BiomeId;
   nodeKind: MapNodeKind;
+  layoutName: string;
+  isTutorial?: boolean;
+  tutorialBeacons?: TutorialBeacon[];
   planets: Planet[];
   spikes: SpikeHazard[];
   portals: WormholePortal[];
   barrels: ExplosiveBarrel[];
+  springs: SpringPad[];
+  pois: StagePoi[];
+  nearbyPoi: StagePoi | null;
+  nearbyMonsterFeed: boolean;
   enemies: Enemy[];
   monster: Monster;
   pickups: Pickup[];
@@ -791,6 +896,8 @@ export interface LevelState {
 export interface RunState {
   characterId: CharacterId;
   sectorIndex: number; // 0..3
+  stageIndex: number; // 0..4 (5 linear stages per sector; 4 = Boss)
+  stagesPerSector: number; // 5
   mainSectors: number; // 3 main sectors (+ 4th bonus Void Abyss)
   inVoidAbyss: boolean;
   hp: number;
@@ -810,8 +917,43 @@ export interface RunState {
   nextWeaponUid: number;
   relicCounts: Record<string, number>;
   mods: PlayerModifiers;
-  sectorMap: SectorMap;
   shopRerollCost: number;
+  isTutorial?: boolean;
+  saveSlotIndex?: number; // 0..2
+  runElapsedSec?: number;
+}
+
+export interface SaveSlotData {
+  slotIndex: number; // 0..2
+  savedAt: number; // epoch ms
+  runSeed: number;
+  run: RunState;
+}
+
+export interface ClearRecordWeapon {
+  weaponId: WeaponId;
+  rarity: WeaponRarity;
+  mods: StarCoreModId[];
+}
+
+export interface ClearRecord {
+  id: string;
+  clearedAt: number; // epoch ms
+  characterId: CharacterId;
+  ending: 'main' | 'abyss';
+  stagesCleared: number;
+  totalKills: number;
+  diamonds: number;
+  durationSec: number;
+  weapons: ClearRecordWeapon[];
+  talents: string[]; // relic IDs
+}
+
+export interface ClearHistoryStats {
+  totalClears: number;
+  abyssClears: number;
+  fastestSec: number | null;
+  totalKills: number;
 }
 
 export interface BiomePalette {
