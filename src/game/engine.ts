@@ -1241,6 +1241,10 @@ export class GameEngine {
         relic.apply(this.run);
         this.run.relicCounts[relic.id] = (this.run.relicCounts[relic.id] ?? 0) + 1;
         if (this.pendingAfterReward === 'RESUME_PLAYING' && this.level && this.player) {
+          this.level.eventBannerText = `✦ 献祭觉醒 · ${relic.name}`;
+          this.level.eventBannerSub = relic.desc;
+          this.level.eventBannerColor = relic.color || '#e056fd';
+          this.level.eventBannerTimer = 3.4;
           spawnParticles(
             this.level,
             this.player.x,
@@ -1295,7 +1299,7 @@ export class GameEngine {
           this.saveBestRecord(this.run);
           if (!this.run.isTutorial) {
             this.run.difficulty = this.run.difficulty ?? 'normal';
-            this.run.mapComplexity = this.run.mapComplexity ?? 'simple';
+            this.run.mapComplexity = this.run.mapComplexity ?? 'normal';
             recordClearRun(this.run, 'main');
             this.ui.clearHistory = loadClearHistory();
             if (this.run.saveSlotIndex !== undefined) {
@@ -1526,7 +1530,7 @@ export class GameEngine {
       clonedRun.mapComplexity === 'normal' ||
       clonedRun.mapComplexity === 'huge'
         ? clonedRun.mapComplexity
-        : 'simple';
+        : 'normal';
     this.run = clonedRun;
     this.runSeed = slot.runSeed;
     this.ui.activeSaveSlot = safeIdx;
@@ -2095,21 +2099,36 @@ export class GameEngine {
 
     // 2. Grant Sacrifice Reward
     if (choice.rewardKind === 'talent_pick') {
+      const choices = rollRelicChoices(run, 3);
+      const rewardDetail =
+        choices.length > 0 ? '择一天赋作为血契回馈' : '血契觉醒 · 天赋已集齐';
       if (this.level) {
-        spawnParticles(this.level, fxX, fxY, 24, choice.color, 60, 210, 4, 8, 'diamond');
+        this.level.eventBannerText = `✦ 献祭成功 · ${choice.title}`;
+        this.level.eventBannerSub = rewardDetail;
+        this.level.eventBannerColor = choice.color || '#e056fd';
+        this.level.eventBannerTimer = 3.4;
+        spawnParticles(this.level, fxX, fxY, 22, '#e056fd', 65, 220, 4, 8, 'diamond');
+        spawnParticles(this.level, fxX, fxY, 16, '#ffd166', 50, 185, 3, 6, 'circle');
         addScreenShake(this.level, 8, 0.22);
-        addFloatingText(this.level, fxX, fxY - 34, `${choice.title} · 星穹赐福`, choice.color, 1.18);
+        addFloatingText(
+          this.level,
+          fxX,
+          fxY - 34,
+          `献祭觉醒 · ${choice.title}`,
+          choice.color || '#e056fd',
+          1.2
+        );
       }
-      sfx.tactical();
+      sfx.flavor();
+      sfx.uiConfirm();
       this.activePoi = null;
       this.ui.sacrificeChoices = [];
       this.autoSaveCurrentRun();
 
-      const choices = rollRelicChoices(run, 3);
       if (choices.length > 0) {
         this.ui.rewardChoices = choices;
-        this.ui.rewardTitle = '星穹赐福';
-        this.ui.rewardSubtitle = '暗星祭坛的回响 · 选一项带走';
+        this.ui.rewardTitle = '献祭觉醒';
+        this.ui.rewardSubtitle = '择一天赋作为血契回馈';
         this.pendingAfterReward = 'RESUME_PLAYING';
         this.setScreen('REWARD');
       } else {
@@ -2118,15 +2137,15 @@ export class GameEngine {
       return;
     }
 
-    let floatText = `${choice.title} 契约成立`;
-    let floatColor = choice.color;
+    let rewardDetail = choice.rewardText || '血契回馈已生效';
+    let floatColor = choice.color || '#e056fd';
 
     switch (choice.rewardKind) {
       case 'star_core_mod': {
         const attached = this.attachRandomStarCoreMod(run);
         if (attached) {
           const mod = STAR_CORE_MODS[attached.modId];
-          floatText = `${choice.title}: +${mod.icon}${mod.name}`;
+          rewardDetail = `获得星核「${mod.name}」→ 镶嵌于 ${attached.weaponName}`;
           floatColor = mod.color;
         } else {
           // All held weapons already have 2/2 mods -> upgrade active weapon or boost vitals
@@ -2135,13 +2154,14 @@ export class GameEngine {
           if (active && curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
             active.rarity = RARITY_ORDER[curIdx + 1];
             const rar = RARITY_META[active.rarity];
-            floatText = `${choice.title}: 升阶 ${rar.label}`;
+            const weaponName = getWeaponDef(active.weaponId).name;
+            rewardDetail = `「${weaponName}」升阶至 ${rar.label}`;
             floatColor = rar.color;
           } else {
             run.maxShield += 1;
             run.shield = run.maxShield;
             run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.5));
-            floatText = `${choice.title}: 护盾+1 & 回蓝`;
+            rewardDetail = '护盾上限 +1 并补满 · 回复 50% 蓝量';
             floatColor = '#74f2ff';
           }
         }
@@ -2151,23 +2171,24 @@ export class GameEngine {
       case 'upgrade_weapon': {
         const active = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
         if (active) {
+          const weaponName = getWeaponDef(active.weaponId).name;
           const curIdx = RARITY_ORDER.indexOf(active.rarity);
           if (curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
             active.rarity = RARITY_ORDER[curIdx + 1];
             const rar = RARITY_META[active.rarity];
-            floatText = `${choice.title}: 升阶至 ${rar.label}`;
+            rewardDetail = `「${weaponName}」升阶至 ${rar.label}`;
             floatColor = rar.color;
           } else {
             const attached = this.attachRandomStarCoreMod(run);
             if (attached) {
               const mod = STAR_CORE_MODS[attached.modId];
-              floatText = `获赠星核: ${mod.icon}${mod.name}`;
+              rewardDetail = `获得星核「${mod.name}」→ 镶嵌于 ${attached.weaponName}`;
               floatColor = mod.color;
             } else {
               run.maxShield += 1;
               run.shield = run.maxShield;
               run.mp = run.maxMp;
-              floatText = '祭坛赐福: 护盾上限+1 & 满蓝';
+              rewardDetail = '护盾上限 +1 并补满 · 蓝量回满';
               floatColor = '#ffd166';
             }
           }
@@ -2178,9 +2199,9 @@ export class GameEngine {
       case 'forge_weapon': {
         const ownedIds = run.weapons.map((w) => w.weaponId);
         const forged = rollWeaponInstance(run.nextWeaponUid++, run.sectorIndex, 0.85, ownedIds);
-        const def = getWeaponDef(forged.weaponId);
+        const forgedDef = getWeaponDef(forged.weaponId);
         const curIdx = RARITY_ORDER.indexOf(forged.rarity);
-        const maxIdx = RARITY_ORDER.indexOf(def.maxRarity);
+        const maxIdx = RARITY_ORDER.indexOf(forgedDef.maxRarity);
         if (curIdx < 2) {
           const targetIdx = Math.min(maxIdx, Math.random() < 0.42 ? 3 : 2);
           forged.rarity = RARITY_ORDER[Math.max(curIdx, targetIdx)];
@@ -2194,15 +2215,15 @@ export class GameEngine {
         if (run.weapons.length < 2) {
           run.weapons.push(forged);
           run.activeWeaponIdx = run.weapons.length - 1;
-          floatText = `${choice.title}: ${def.name}(${rar.label})`;
+          rewardDetail = `锻造获得 ${rar.label}·${forgedDef.name}`;
           floatColor = rar.color;
         } else if (this.level) {
           this.dropWeaponOutsidePoi(forged, poi);
-          floatText = `${choice.title}: 秘宝已铸落祭坛外!`;
+          rewardDetail = `锻造获得 ${rar.label}·${forgedDef.name}（留在祭坛外）`;
           floatColor = rar.color;
         } else {
           run.weapons[run.activeWeaponIdx] = forged;
-          floatText = `${choice.title}: ${def.name}(${rar.label})`;
+          rewardDetail = `锻造获得 ${rar.label}·${forgedDef.name}`;
           floatColor = rar.color;
         }
         sfx.weaponPickup();
@@ -2214,29 +2235,29 @@ export class GameEngine {
         run.shield = run.maxShield;
         run.shieldRegenDelay = 0;
         run.shieldRegenAccum = 0;
-        floatText = `${choice.title}: 护盾上限 +2 & 满盾!`;
+        rewardDetail = '护盾上限 +2 并补满';
         floatColor = '#74f2ff';
         break;
 
       case 'boost_hp_2':
         run.maxHp += 2;
         run.hp = Math.min(run.maxHp, run.hp + 3);
-        floatText = `${choice.title}: 生命上限 +2 & 回 3 ♥!`;
+        rewardDetail = '生命上限 +2 并回血';
         floatColor = '#2ed573';
         break;
 
       case 'boost_mp_45':
         run.maxMp += 45;
         run.mp = run.maxMp;
-        floatText = `${choice.title}: 蓝量上限 +45 & 满蓝!`;
+        rewardDetail = '蓝量上限 +45 并回满';
         floatColor = '#54a0ff';
         break;
 
       case 'gold_jackpot': {
         const match = choice.rewardText.match(/(\d+)/);
-        const amount = match ? Number(match[1]) : 12;
-        run.diamonds += amount;
-        floatText = `${choice.title}: +${amount} 🪙`;
+        const goldGain = match ? Number(match[1]) : 12;
+        run.diamonds += goldGain;
+        rewardDetail = `获得 +${goldGain} 金币`;
         floatColor = '#ffd166';
         sfx.diamond();
         break;
@@ -2244,11 +2265,16 @@ export class GameEngine {
     }
 
     if (this.level) {
-      spawnParticles(this.level, fxX, fxY, 24, floatColor, 60, 220, 4, 8, 'diamond');
+      this.level.eventBannerText = `✦ 献祭成功 · ${choice.title}`;
+      this.level.eventBannerSub = rewardDetail;
+      this.level.eventBannerColor = choice.color || '#e056fd';
+      this.level.eventBannerTimer = 3.4;
+      spawnParticles(this.level, fxX, fxY, 22, '#e056fd', 65, 225, 4, 8, 'diamond');
+      spawnParticles(this.level, fxX, fxY, 16, '#ffd166', 50, 190, 3, 6, 'circle');
       addScreenShake(this.level, 8, 0.22);
-      addFloatingText(this.level, fxX, fxY - 34, floatText, floatColor, 1.2);
+      addFloatingText(this.level, fxX, fxY - 34, rewardDetail, floatColor, 1.2);
     }
-    sfx.tactical();
+    sfx.flavor();
     sfx.uiConfirm();
     this.activePoi = null;
     this.ui.sacrificeChoices = [];
@@ -2680,6 +2706,14 @@ export class GameEngine {
       level.stageBannerTimer = Math.max(0, level.stageBannerTimer - dt);
     }
 
+    if (level.eventBannerTimer && level.eventBannerTimer > 0) {
+      level.eventBannerTimer = Math.max(0, level.eventBannerTimer - dt);
+      if (level.eventBannerTimer <= 0) {
+        level.eventBannerText = null;
+        level.eventBannerSub = null;
+      }
+    }
+
     // Hitstop freeze frame (keeps inputs buffered cleanly)
     if (level.hitstopTimer > 0) {
       level.hitstopTimer = Math.max(0, level.hitstopTimer - dt);
@@ -2917,7 +2951,7 @@ export class GameEngine {
       if (run.sectorIndex >= 3) {
         this.ui.trueVictory = true;
         run.difficulty = run.difficulty ?? 'normal';
-        run.mapComplexity = run.mapComplexity ?? 'simple';
+        run.mapComplexity = run.mapComplexity ?? 'normal';
         recordClearRun(run, 'abyss');
         this.ui.clearHistory = loadClearHistory();
         if (run.saveSlotIndex !== undefined) {

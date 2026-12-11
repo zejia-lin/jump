@@ -4276,7 +4276,16 @@ function renderMonsterBody(
   palette: BiomePalette,
   time: number
 ): void {
-  const rot = normalAngle(m.nx, m.ny);
+  const isFreeFloat = Boolean(m.isBoss && m.bossFreeFloat);
+  const vx = m.bossVx ?? 0;
+  const rot = isFreeFloat
+    ? clamp(vx * 0.0008, -0.25, 0.25)
+    : normalAngle(m.nx, m.ny);
+  const floatBobY =
+    isFreeFloat && !m.fed
+      ? Math.sin(time * 3.8 + (m.bossPhase === 2 ? 1.4 : 0)) * 6.5
+      : 0;
+  const renderY = m.y + floatBobY;
   const scale = m.isBoss ? 1.4 : 1.0;
   const accent = getBossThemeColor(m, palette);
 
@@ -4286,19 +4295,62 @@ function renderMonsterBody(
   const sy = (1 - chompWave * 0.2 - breath) * scale;
 
   const dx = player.x - m.x;
-  const dy = player.y - m.y;
+  const dy = player.y - renderY;
   const cos = Math.cos(-rot);
   const sin = Math.sin(-rot);
   const localPx = dx * cos - dy * sin;
   const localPy = dx * sin + dy * cos;
 
   ctx.save();
-  ctx.translate(m.x, m.y);
+  ctx.translate(m.x, renderY);
   ctx.rotate(rot);
 
   ctx.translate(0, 14 * scale);
   ctx.scale(sx, sy);
   ctx.translate(0, -14 * scale);
+
+  // Ethereal levitation thruster rings & cosmic under-glow for free-floating bosses
+  if (isFreeFloat && !m.fed) {
+    const hoverPulse = 0.5 + 0.5 * Math.sin(time * 7.2);
+    const thrusterGrad = ctx.createRadialGradient(0, 22, 3, 0, 26, 36);
+    thrusterGrad.addColorStop(0, `${accent}78`);
+    thrusterGrad.addColorStop(0.5, `${accent}26`);
+    thrusterGrad.addColorStop(1, `${accent}00`);
+    ctx.fillStyle = thrusterGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 25, 34, 15, 0, 0, TWO_PI);
+    ctx.fill();
+
+    // 3 gently descending, fading antigravity pulse rings beneath the hovering boss
+    for (let i = 0; i < 3; i++) {
+      const phase = (time * 1.45 + i / 3) % 1;
+      const ry = 21 + phase * 22;
+      const rx = (23 - phase * 11) * (0.94 + hoverPulse * 0.08);
+      const rry = Math.max(2.2, rx * 0.28);
+      const alpha = (1 - phase) * 0.72;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(0, ry, rx, rry, 0, 0, TWO_PI);
+      ctx.strokeStyle = i === 0 ? '#ffffff' : accent;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 2.0 - phase * 0.9;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Swooping / flaring thruster plume below core
+    if (m.bossMoveState === 'swoop' || m.bossMoveState === 'swoop_telegraph') {
+      const flare = 0.7 + 0.3 * Math.sin(time * 24);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-14, 18);
+      ctx.quadraticCurveTo(0, 42 + flare * 12, 14, 18);
+      ctx.closePath();
+      ctx.fillStyle = `${accent}55`;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
 
   // P2 RAGE AURA when Boss enters Phase 2!
   if (m.isBoss && m.bossPhase === 2 && !m.fed) {
@@ -5010,6 +5062,457 @@ function renderPrismMirrorShards(
   ctx.restore();
 }
 
+function renderBossFreeFloatWakeAndTelegraphs(
+  ctx: CanvasRenderingContext2D,
+  m: Monster,
+  accent: string,
+  time: number
+): void {
+  if (!m.isBoss || !m.bossFreeFloat || m.fed) return;
+
+  const vx = m.bossVx ?? 0;
+  const vy = m.bossVy ?? 0;
+  const speed = Math.hypot(vx, vy);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 8.5);
+  const hasTarget =
+    typeof m.bossTargetX === 'number' &&
+    typeof m.bossTargetY === 'number' &&
+    Number.isFinite(m.bossTargetX) &&
+    Number.isFinite(m.bossTargetY);
+
+  ctx.save();
+
+  // 1. Ethereal Cosmic Wake / Flight Trail behind roaming boss
+  const ambientGlow = ctx.createRadialGradient(m.x, m.y, m.radius * 0.3, m.x, m.y, m.radius + 42);
+  ambientGlow.addColorStop(0, `${accent}2c`);
+  ambientGlow.addColorStop(0.6, `${accent}10`);
+  ambientGlow.addColorStop(1, `${accent}00`);
+  ctx.fillStyle = ambientGlow;
+  ctx.beginPath();
+  ctx.arc(m.x, m.y, m.radius + 42, 0, TWO_PI);
+  ctx.fill();
+
+  if (speed > 14) {
+    const dirX = vx / speed;
+    const dirY = vy / speed;
+    const perpX = -dirY;
+    const perpY = dirX;
+    const isSwoop = m.bossMoveState === 'swoop';
+    const wakeLen = clamp(speed * (isSwoop ? 0.38 : 0.24), 48, isSwoop ? 210 : 128);
+    const tailX = m.x - dirX * wakeLen;
+    const tailY = m.y - dirY * wakeLen;
+    const baseHalfW = m.radius * (isSwoop ? 0.88 : 0.66);
+
+    const wakeGrad = ctx.createLinearGradient(m.x, m.y, tailX, tailY);
+    wakeGrad.addColorStop(0, `${accent}${isSwoop ? '88' : '4c'}`);
+    wakeGrad.addColorStop(0.55, `${accent}${isSwoop ? '38' : '1c'}`);
+    wakeGrad.addColorStop(1, `${accent}00`);
+
+    ctx.beginPath();
+    ctx.moveTo(m.x + perpX * baseHalfW, m.y + perpY * baseHalfW);
+    ctx.quadraticCurveTo(
+      m.x - dirX * wakeLen * 0.52 + perpX * baseHalfW * 0.45,
+      m.y - dirY * wakeLen * 0.52 + perpY * baseHalfW * 0.45,
+      tailX,
+      tailY
+    );
+    ctx.quadraticCurveTo(
+      m.x - dirX * wakeLen * 0.52 - perpX * baseHalfW * 0.45,
+      m.y - dirY * wakeLen * 0.52 - perpY * baseHalfW * 0.45,
+      m.x - perpX * baseHalfW,
+      m.y - perpY * baseHalfW
+    );
+    ctx.closePath();
+    ctx.fillStyle = wakeGrad;
+    ctx.fill();
+
+    // Luminous drifting stardust wake motes streaming behind
+    const moteCount = isSwoop ? 7 : 4;
+    for (let i = 0; i < moteCount; i++) {
+      const frac = ((time * (isSwoop ? 3.2 : 1.7) + i / moteCount) % 1);
+      const dist = 20 + frac * wakeLen;
+      const sway = Math.sin(time * 9 + i * 2.1) * baseHalfW * 0.55 * (1 - frac * 0.5);
+      const mx = m.x - dirX * dist + perpX * sway;
+      const my = m.y - dirY * dist + perpY * sway;
+      const mr = (1 - frac) * (isSwoop ? 4.4 : 3.2) + 1.0;
+      ctx.globalAlpha = (1 - frac) * 0.8;
+      ctx.fillStyle = i % 2 === 0 ? '#ffffff' : accent;
+      drawFourPointStar(ctx, mx, my, mr * 1.4, mr * 0.45);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // 2. Swoop Charge Telegraph: glowing dive corridor + dashed dive path + target crosshair + boss flare
+  if (m.bossMoveState === 'swoop_telegraph') {
+    const warnColor = m.bossId === 'frost_whale' ? '#74f2ff' : '#ff4757';
+    const hotColor = '#ff4757';
+    const flarePulse = 0.5 + 0.5 * Math.sin(time * 22);
+
+    // Flaring charge aura around boss
+    const flareR = m.radius + 32 + flarePulse * 14;
+    const flareGrad = ctx.createRadialGradient(m.x, m.y, m.radius * 0.35, m.x, m.y, flareR);
+    flareGrad.addColorStop(0, `${hotColor}66`);
+    flareGrad.addColorStop(0.55, `${warnColor}32`);
+    flareGrad.addColorStop(1, `${warnColor}00`);
+    ctx.fillStyle = flareGrad;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, flareR, 0, TWO_PI);
+    ctx.fill();
+
+    // Contracting warning lock-in ring around boss
+    const lockPhase = (time * 2.4) % 1;
+    const contractR = m.radius + 54 * (1 - lockPhase) + 6;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, contractR, 0, TWO_PI);
+    ctx.strokeStyle = hotColor;
+    ctx.globalAlpha = 0.3 + lockPhase * 0.65;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    if (hasTarget) {
+      const tx = m.bossTargetX as number;
+      const ty = m.bossTargetY as number;
+      const dx = tx - m.x;
+      const dy = ty - m.y;
+      const dist = Math.hypot(dx, dy);
+      const ux = dist > 1 ? dx / dist : 1;
+      const uy = dist > 1 ? dy / dist : 0;
+      const extDist = Math.max(dist + 96, 220);
+      const ex = m.x + ux * extDist;
+      const ey = m.y + uy * extDist;
+      const pathAngle = Math.atan2(uy, ux);
+
+      // Soft translucent dive danger lane
+      const laneGrad = ctx.createLinearGradient(m.x, m.y, ex, ey);
+      laneGrad.addColorStop(0, `${hotColor}2c`);
+      laneGrad.addColorStop(0.7, `${warnColor}1e`);
+      laneGrad.addColorStop(1, `${warnColor}00`);
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = laneGrad;
+      ctx.lineWidth = m.radius * 1.1;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Outer glowing dashed dive path line
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = warnColor;
+      ctx.globalAlpha = 0.55 + flarePulse * 0.35;
+      ctx.lineWidth = 7;
+      ctx.setLineDash([18, 14]);
+      ctx.lineDashOffset = -time * 190;
+      ctx.stroke();
+
+      // Crisp bright inner dashed centerline
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.82 + flarePulse * 0.18;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([18, 14]);
+      ctx.lineDashOffset = -time * 190;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Animated directional chevron arrows marching along dive path
+      const chevCount = clamp(Math.floor(extDist / 78), 2, 6);
+      for (let i = 0; i < chevCount; i++) {
+        const t = ((time * 1.65 + i / chevCount) % 1);
+        const cx = m.x + ux * (42 + t * (extDist - 54));
+        const cy = m.y + uy * (42 + t * (extDist - 54));
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(pathAngle);
+        ctx.beginPath();
+        ctx.moveTo(-7, -9);
+        ctx.lineTo(5, 0);
+        ctx.lineTo(-7, 9);
+        ctx.strokeStyle = i % 2 === 0 ? '#ffffff' : hotColor;
+        ctx.globalAlpha = Math.sin(t * Math.PI) * 0.9;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Pulsing target crosshair ring at (bossTargetX, bossTargetY)
+      const retR = 26 + flarePulse * 7;
+      ctx.save();
+      ctx.translate(tx, ty);
+
+      ctx.beginPath();
+      ctx.arc(0, 0, retR * 1.35, 0, TWO_PI);
+      ctx.fillStyle = `${hotColor}20`;
+      ctx.fill();
+
+      ctx.save();
+      ctx.rotate(time * 3.4);
+      ctx.beginPath();
+      ctx.arc(0, 0, retR, 0, TWO_PI);
+      ctx.strokeStyle = warnColor;
+      ctx.lineWidth = 2.8;
+      ctx.setLineDash([10, 7]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, retR * 0.62, 0, TWO_PI);
+      ctx.strokeStyle = hotColor;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // 4 crisp crosshair ticks
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (retR * 0.42), Math.sin(a) * (retR * 0.42));
+        ctx.lineTo(Math.cos(a) * (retR + 9), Math.sin(a) * (retR + 9));
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#ffffff';
+      drawFourPointStar(ctx, 0, 0, 6.5 + flarePulse * 2, 2.2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 3. Blink / Warp Telegraph: faint energy arc + spinning cosmic warp portal reticle at destination
+  if (m.bossMoveState === 'blink_telegraph' && hasTarget) {
+    const tx = m.bossTargetX as number;
+    const ty = m.bossTargetY as number;
+    const warpColor = m.bossId === 'void_god' ? '#ff3ea5' : accent;
+    const dx = tx - m.x;
+    const dy = ty - m.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const perpX = -dy / dist;
+    const perpY = dx / dist;
+    const bow = Math.sin(time * 4.5) * Math.min(54, dist * 0.18);
+    const midX = (m.x + tx) * 0.5 + perpX * bow;
+    const midY = (m.y + ty) * 0.5 + perpY * bow;
+
+    // Faint shimmering curved energy arc connecting current position to warp destination
+    const arcGrad = ctx.createLinearGradient(m.x, m.y, tx, ty);
+    arcGrad.addColorStop(0, `${warpColor}35`);
+    arcGrad.addColorStop(0.5, '#ffffff70');
+    arcGrad.addColorStop(1, `${warpColor}90`);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(m.x, m.y);
+    ctx.quadraticCurveTo(midX, midY, tx, ty);
+    ctx.strokeStyle = arcGrad;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([8, 8]);
+    ctx.lineDashOffset = -time * 120;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Traveling warp energy beads along the arc
+    for (let i = 0; i < 3; i++) {
+      const t = (time * 1.6 + i / 3) % 1;
+      const inv = 1 - t;
+      const bx = inv * inv * m.x + 2 * inv * t * midX + t * t * tx;
+      const by = inv * inv * m.y + 2 * inv * t * midY + t * t * ty;
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.2, 0, TWO_PI);
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = Math.sin(t * Math.PI);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Spinning cosmic warp portal reticle at destination (tx, ty)
+    const portalR = Math.max(30, m.radius * 0.78) + pulse * 5;
+    ctx.save();
+    ctx.translate(tx, ty);
+
+    const pGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, portalR * 1.45);
+    pGrad.addColorStop(0, `${warpColor}55`);
+    pGrad.addColorStop(0.55, '#c77dff28');
+    pGrad.addColorStop(1, `${warpColor}00`);
+    ctx.fillStyle = pGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, portalR * 1.45, 0, TWO_PI);
+    ctx.fill();
+
+    // Outer clockwise spinning dashed portal ring
+    ctx.save();
+    ctx.rotate(time * 4.2);
+    ctx.beginPath();
+    ctx.arc(0, 0, portalR, 0, TWO_PI);
+    ctx.strokeStyle = warpColor;
+    ctx.lineWidth = 3.0;
+    ctx.setLineDash([12, 8]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Inner counter-clockwise hexagonal warp lattice
+    ctx.save();
+    ctx.rotate(-time * 3.1);
+    drawRegularPolygon(ctx, 0, 0, portalR * 0.68, 6, 0);
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+
+    // 4 inward-pointing phase brackets
+    ctx.save();
+    ctx.rotate(time * 1.8);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 2);
+      ctx.beginPath();
+      ctx.moveTo(portalR + 10, -5);
+      ctx.lineTo(portalR + 3, 0);
+      ctx.lineTo(portalR + 10, 5);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Center warp star
+    ctx.fillStyle = '#ffffff';
+    drawFourPointStar(ctx, 0, 0, 8 + pulse * 2.5, 2.4);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function renderBossFreeFloatOverlay(
+  ctx: CanvasRenderingContext2D,
+  m: Monster,
+  accent: string,
+  time: number
+): void {
+  if (!m.isBoss || !m.bossFreeFloat || m.fed) return;
+
+  const vx = m.bossVx ?? 0;
+  const vy = m.bossVy ?? 0;
+  const speed = Math.hypot(vx, vy);
+
+  // 1. Active Swoop: aerodynamic Mach slipstream arcs + crisp speed streaks around diving boss
+  if (m.bossMoveState === 'swoop') {
+    const hasTarget =
+      typeof m.bossTargetX === 'number' &&
+      typeof m.bossTargetY === 'number' &&
+      Number.isFinite(m.bossTargetX) &&
+      Number.isFinite(m.bossTargetY);
+    const angle =
+      speed > 10
+        ? Math.atan2(vy, vx)
+        : hasTarget
+          ? Math.atan2((m.bossTargetY as number) - m.y, (m.bossTargetX as number) - m.x)
+          : 0;
+    const shockPulse = 0.5 + 0.5 * Math.sin(time * 28);
+    const noseR = m.radius + 16;
+
+    ctx.save();
+    ctx.translate(m.x, m.y);
+    ctx.rotate(angle);
+
+    // Outer glowing Mach bow-wave arc
+    ctx.beginPath();
+    ctx.arc(-6, 0, noseR + 6, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.72 + shockPulse * 0.25;
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Crisp white inner Mach slipstream shock cone
+    ctx.beginPath();
+    ctx.arc(-2, 0, noseR, -Math.PI * 0.36, Math.PI * 0.36);
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Swept Mach wingtip cone lines
+    ctx.strokeStyle = `${accent}cc`;
+    ctx.lineWidth = 2.0;
+    ctx.globalAlpha = 0.72;
+    ctx.beginPath();
+    ctx.moveTo(noseR - 4, -noseR * 0.55);
+    ctx.lineTo(-noseR * 1.45, -noseR * 1.05);
+    ctx.moveTo(noseR - 4, noseR * 0.55);
+    ctx.lineTo(-noseR * 1.45, noseR * 1.05);
+    ctx.stroke();
+
+    // Parallel aerodynamic speed streaks streaming past flanks
+    for (let i = 0; i < 6; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const lane = Math.floor(i / 2);
+      const offsetY = side * (m.radius * 0.52 + lane * 13);
+      const slide = ((time * 4.5 + i * 0.29) % 1);
+      const xHead = noseR * 0.3 - slide * 72;
+      const streakLen = 34 + lane * 12;
+      ctx.beginPath();
+      ctx.moveTo(xHead, offsetY);
+      ctx.lineTo(xHead - streakLen, offsetY);
+      ctx.strokeStyle = i % 3 === 0 ? '#ffffff' : accent;
+      ctx.globalAlpha = (1 - slide) * 0.82;
+      ctx.lineWidth = i % 3 === 0 ? 2.2 : 1.5;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // 2. Blink / Warp Telegraph: shimmering phase-rings on the boss itself
+  if (m.bossMoveState === 'blink_telegraph') {
+    const warpColor = m.bossId === 'void_god' ? '#ff3ea5' : accent;
+    ctx.save();
+    ctx.translate(m.x, m.y);
+
+    for (let i = 0; i < 3; i++) {
+      const ph = (time * 2.6 + i / 3) % 1;
+      const rx = m.radius * (0.7 + ph * 0.85);
+      const ry = rx * 0.45;
+      ctx.beginPath();
+      ctx.ellipse(0, (i - 1) * 14, rx, ry, 0, 0, TWO_PI);
+      ctx.strokeStyle = i === 1 ? '#ffffff' : warpColor;
+      ctx.globalAlpha = (1 - ph) * 0.8;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    // Horizontal shimmer scanlines conveying imminent phase-out
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
+      const sy = -m.radius * 0.65 + ((time * 90 + i * 26) % (m.radius * 1.3));
+      const sw = m.radius * (0.65 + 0.3 * Math.sin(time * 18 + i));
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(-sw, sy);
+      ctx.lineTo(sw, sy);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+}
+
 export function renderMonsterAndBoss(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -5019,17 +5522,19 @@ export function renderMonsterAndBoss(
   isTouchUi = false
 ): void {
   const m = level.monster;
-  const host = planetMap.get(m.planetId);
+  const host = m.planetId >= 0 ? planetMap.get(m.planetId) : undefined;
   const time = level.timeElapsed;
   const accent = getBossThemeColor(m, palette);
 
-  // Boss barrier & orbiting core tether beams
-  if (m.isBoss && host && !m.fed && !m.vulnerable) {
-    const shieldR = host.radius + 32;
+  // Boss barrier & orbiting core tether beams (supports both anchored and free-float planetId === -1 bosses!)
+  if (m.isBoss && !m.fed && !m.vulnerable) {
+    const anchorX = host && !m.bossFreeFloat ? host.x : m.x;
+    const anchorY = host && !m.bossFreeFloat ? host.y : m.y;
+    const shieldR = host && !m.bossFreeFloat ? host.radius + 32 : m.radius + 26;
     const pulse = 0.5 + 0.5 * Math.sin(time * 5);
 
     ctx.save();
-    ctx.translate(host.x, host.y);
+    ctx.translate(anchorX, anchorY);
     ctx.beginPath();
     ctx.arc(0, 0, shieldR, 0, TWO_PI);
     ctx.fillStyle = `${accent}14`;
@@ -5048,12 +5553,18 @@ export function renderMonsterAndBoss(
 
     for (const c of m.cores) {
       if (c.dead) continue;
-      renderCoreTether(ctx, host.x, host.y, c.x, c.y, accent, time);
+      renderCoreTether(ctx, anchorX, anchorY, c.x, c.y, accent, time);
     }
   }
 
+  // Free-float roaming boss cosmic wake + swoop/blink telegraphs behind boss body
+  renderBossFreeFloatWakeAndTelegraphs(ctx, m, accent, time);
+
   // Monster body
   renderMonsterBody(ctx, m, player, palette, time);
+
+  // Active swoop Mach slipstream arcs & blink phase-rings over boss body
+  renderBossFreeFloatOverlay(ctx, m, accent, time);
 
   // Custom Boss orbiting constructs (Twin Seraphs satellites / Prism Weaver mirror shards)
   if (m.isBoss && !m.fed) {
@@ -5072,11 +5583,16 @@ export function renderMonsterAndBoss(
     }
   }
 
+  // Safe upright normal for prompt callouts (handles free-float / planetId === -1 cleanly)
+  const nLen = Math.hypot(m.nx, m.ny);
+  const callNx = m.bossFreeFloat ? 0 : nLen > 0.001 ? m.nx / nLen : 0;
+  const callNy = m.bossFreeFloat ? -1 : nLen > 0.001 ? m.ny / nLen : -1;
+
   // Confirm-to-feed glowing upright prompt pill when player is nearby the monster!
   if (level.nearbyMonsterFeed && !m.fed) {
     const bob = Math.sin(time * 6.5) * 4;
-    const callX = m.x + m.nx * (m.radius + 36 + bob);
-    const callY = m.y + m.ny * (m.radius + 36 + bob);
+    const callX = m.x + callNx * (m.radius + 36 + bob);
+    const callY = m.y + callNy * (m.radius + 36 + bob);
     const pulse = 0.5 + 0.5 * Math.sin(time * 9);
     const scale = 1 + 0.045 * pulse;
 
@@ -5132,8 +5648,8 @@ export function renderMonsterAndBoss(
   } else if (m.isBoss && m.vulnerable && !m.fed) {
     // Distant pulsing golden execution callout once Boss is vulnerable
     const bob = Math.sin(time * 6.5) * 5;
-    const callX = m.x + m.nx * (m.radius + 52 + bob);
-    const callY = m.y + m.ny * (m.radius + 52 + bob);
+    const callX = m.x + callNx * (m.radius + 52 + bob);
+    const callY = m.y + callNy * (m.radius + 52 + bob);
     const pulse = 1 + 0.06 * Math.sin(time * 8);
 
     ctx.save();

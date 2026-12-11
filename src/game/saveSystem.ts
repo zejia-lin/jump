@@ -14,24 +14,29 @@ import type {
 export const SAVE_SLOTS_KEY = 'fed_rogue_save_slots_v1';
 export const CLEAR_HISTORY_KEY = 'fed_rogue_clear_history_v1';
 export const TUTORIAL_DONE_KEY = 'fed_rogue_tutorial_done_v1';
-export const RUN_PREFS_KEY = 'fed_rogue_run_prefs_v1';
+export const RUN_PREFS_KEY = 'fed_rogue_run_prefs_v2';
 
 export interface UserRunPrefs {
   difficulty: GameDifficulty;
   mapComplexity: MapComplexity;
 }
 
+export const DEFAULT_RUN_PREFS: UserRunPrefs = {
+  difficulty: 'normal',
+  mapComplexity: 'normal',
+};
+
 export const SAVE_SLOT_COUNT = 3;
 export const MAX_CLEAR_HISTORY = 30;
 
 function normalizeDifficulty(val: unknown): GameDifficulty {
   if (val === 'easy' || val === 'normal' || val === 'hard') return val;
-  return 'normal';
+  return DEFAULT_RUN_PREFS.difficulty;
 }
 
 function normalizeMapComplexity(val: unknown): MapComplexity {
   if (val === 'simple' || val === 'normal' || val === 'huge') return val;
-  return 'simple';
+  return DEFAULT_RUN_PREFS.mapComplexity;
 }
 
 function getStorage(): Storage | null {
@@ -344,7 +349,7 @@ export function getClearHistoryStats(records: ClearRecord[]): ClearHistoryStats 
 export function loadUserRunPrefs(): UserRunPrefs {
   const parsed = readJson<Partial<UserRunPrefs>>(RUN_PREFS_KEY);
   if (!parsed || typeof parsed !== 'object') {
-    return { difficulty: 'normal', mapComplexity: 'simple' };
+    return { ...DEFAULT_RUN_PREFS };
   }
   return {
     difficulty: normalizeDifficulty(parsed.difficulty),

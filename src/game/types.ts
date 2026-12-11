@@ -404,6 +404,15 @@ export interface Monster {
   bossTelegraph: number;
   bossTideSign: number; // Sector 4 gravity tide wave / glutton pull-push sign
   bossSubAngle?: number; // Twin Seraphs twin-core phase / Prism Weaver rotating lattice
+  bossFreeFloat?: boolean; // true = free-floating roaming boss; false/undefined = anchored boss
+  bossHomeX?: number;
+  bossHomeY?: number;
+  bossVx?: number;
+  bossVy?: number;
+  bossMoveTimer?: number;
+  bossMoveState?: 'orbit' | 'swoop_telegraph' | 'swoop' | 'blink_telegraph' | 'stalk';
+  bossTargetX?: number;
+  bossTargetY?: number;
   vulnerable: boolean;
   fed: boolean;
 }
@@ -920,6 +929,10 @@ export interface LevelState {
   stageCompleteTimer: number;
   stageBannerTimer: number;
   stageTitle: string;
+  eventBannerText?: string | null;
+  eventBannerSub?: string | null;
+  eventBannerColor?: string;
+  eventBannerTimer?: number;
   lockTarget: LockTarget | null;
   shakeTime: number;
   shakeIntensity: number;

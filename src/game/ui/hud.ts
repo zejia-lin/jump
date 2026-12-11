@@ -645,6 +645,40 @@ function renderTopLeftHud(
   return { rightX: x + panelW, bottomY: y + panelH };
 }
 
+const eventBannerAnimCache = new WeakMap<LevelState, { key: string; startSec: number }>();
+
+function drawSparkleDiamond(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  color: string,
+  pulse = 1
+): void {
+  const r = outerR * pulse;
+  const ir = r * 0.34;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const rad = i % 2 === 0 ? r : ir;
+    const a = (i * Math.PI) / 4 - Math.PI / 2;
+    const px = Math.cos(a) * rad;
+    const py = Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(1.4, r * 0.24), 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+}
+
 function renderTopCenterHud(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -816,6 +850,146 @@ function renderTopCenterHud(
     ctx.fillStyle = palette.planetRim;
     ctx.fillText(palette.name, bannerCx, y + (isCompact ? 25 : 30), bannerW - 16);
     ctx.restore();
+
+    y += bannerH + 6;
+  }
+
+  // 3. Prominent Non-Blocking Event / Sacrifice Success Banner
+  const evTimer = level.eventBannerTimer ?? 0;
+  const evTitle = level.eventBannerText?.trim() ?? '';
+  if (evTimer > 0 && evTitle.length > 0) {
+    const evSub = level.eventBannerSub?.trim() ?? '';
+    const accent = level.eventBannerColor || '#e056fd';
+
+    // Track smooth entrance slide animation per level + banner content
+    const cacheKey = `${evTitle}|${evSub}`;
+    let anim = eventBannerAnimCache.get(level);
+    if (!anim || anim.key !== cacheKey) {
+      anim = { key: cacheKey, startSec: nowSec };
+      eventBannerAnimCache.set(level, anim);
+    }
+    const elapsed = Math.max(0, nowSec - anim.startSec);
+    const slideT = clamp(elapsed / 0.26, 0, 1);
+    const slideEase = 1 - Math.pow(1 - slideT, 3);
+    const slideOffsetY = (1 - slideEase) * (isCompact ? -6 : -12);
+    const fadeOut = clamp(evTimer / 0.45, 0, 1);
+    const sparklePulse = 0.88 + 0.22 * Math.sin(nowSec * 9.5);
+
+    const fitsBetweenTopHud = availCenterW >= 220;
+    const minW = fitsBetweenTopHud
+      ? Math.min(availCenterW, isCompact ? 220 : 280)
+      : clamp(width - 24, 210, 280);
+    const maxW = fitsBetweenTopHud
+      ? Math.min(availCenterW, isCompact ? 360 : 460)
+      : clamp(width - 20, 220, 350);
+
+    const titleFontSize = isCompact ? 13 : 16;
+    const subFontSize = isCompact ? 11 : 13;
+    const sparklePad = isCompact ? 26 : 34;
+
+    ctx.font = `900 ${titleFontSize}px ${FONT_SANS}`;
+    const titleW = ctx.measureText(evTitle).width;
+    ctx.font = `800 ${subFontSize}px ${FONT_SANS}`;
+    const subSingleW = evSub ? ctx.measureText(evSub).width : 0;
+
+    const desiredW = Math.max(titleW, subSingleW) + sparklePad * 2 + 12;
+    const bannerW = clamp(Math.ceil(desiredW), minW, maxW);
+    const textMaxW = Math.max(120, bannerW - sparklePad * 2);
+
+    ctx.font = `800 ${subFontSize}px ${FONT_SANS}`;
+    const subLines = evSub ? wrapText(ctx, evSub, textMaxW).slice(0, 2) : [];
+    const subLineH = isCompact ? 14 : 17;
+    const padY = isCompact ? 7 : 10;
+    const titleH = isCompact ? 16 : 20;
+    const dividerGap = subLines.length > 0 ? (isCompact ? 7 : 9) : 0;
+    const bannerH = padY * 2 + titleH + dividerGap + subLines.length * subLineH;
+
+    const baseY = fitsBetweenTopHud ? y : Math.max(y, safeDropY);
+    const bannerY = Math.max(4, Math.round(baseY + slideOffsetY));
+    const bannerX = fitsBetweenTopHud
+      ? Math.round(leftOccupied + 8 + (availCenterW - bannerW) * 0.5)
+      : Math.round(cx - bannerW * 0.5);
+    const bannerCx = bannerX + bannerW * 0.5;
+    const bannerCy = bannerY + bannerH * 0.5;
+
+    ctx.save();
+    ctx.globalAlpha = fadeOut;
+
+    // Outer luminous glow + bold cosmic #140c24 card
+    ctx.save();
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = isCompact ? 14 : 20;
+    roundRectPath(ctx, bannerX, bannerY, bannerW, bannerH, isCompact ? 12 : 14);
+    ctx.fillStyle = '#140c24';
+    ctx.fill();
+    ctx.restore();
+
+    // Subtle cosmic inner top glow clipped to card
+    ctx.save();
+    roundRectPath(ctx, bannerX, bannerY, bannerW, bannerH, isCompact ? 12 : 14);
+    ctx.clip();
+    const sheenGrad = ctx.createLinearGradient(bannerX, bannerY, bannerX, bannerY + bannerH);
+    sheenGrad.addColorStop(0, `${accent}36`);
+    sheenGrad.addColorStop(0.5, `${accent}10`);
+    sheenGrad.addColorStop(1, 'rgba(20, 12, 36, 0)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
+    ctx.restore();
+
+    // Crisp glowing rim border
+    roundRectPath(ctx, bannerX, bannerY, bannerW, bannerH, isCompact ? 12 : 14);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = isCompact ? 1.9 : 2.3;
+    ctx.stroke();
+
+    // Sparkle diamond icons on both ends
+    const spR = isCompact ? 6.2 : 7.8;
+    drawSparkleDiamond(ctx, bannerX + sparklePad * 0.52, bannerCy, spR, accent, sparklePulse);
+    drawSparkleDiamond(
+      ctx,
+      bannerX + bannerW - sparklePad * 0.52,
+      bannerCy,
+      spR,
+      accent,
+      2 - sparklePulse
+    );
+
+    // Bold title
+    const titleY = bannerY + padY + titleH * 0.5;
+    ctx.font = `900 ${titleFontSize}px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(evTitle, bannerCx, titleY + 0.5, textMaxW);
+
+    // Subtle luminous divider + crisp concrete subtitle
+    if (subLines.length > 0) {
+      const divY = bannerY + padY + titleH + dividerGap * 0.45;
+      const divHalfW = Math.min(textMaxW * 0.42, 96);
+      const divGrad = ctx.createLinearGradient(bannerCx - divHalfW, divY, bannerCx + divHalfW, divY);
+      divGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      divGrad.addColorStop(0.5, accent);
+      divGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.strokeStyle = divGrad;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(bannerCx - divHalfW, divY);
+      ctx.lineTo(bannerCx + divHalfW, divY);
+      ctx.stroke();
+
+      ctx.font = `800 ${subFontSize}px ${FONT_SANS}`;
+      ctx.fillStyle = '#fff5d6';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const subStartY = bannerY + padY + titleH + dividerGap;
+      for (let i = 0; i < subLines.length; i++) {
+        ctx.fillText(subLines[i], bannerCx, subStartY + i * subLineH, textMaxW);
+      }
+    }
+
+    ctx.restore();
+  } else {
+    eventBannerAnimCache.delete(level);
   }
 }
 
@@ -1075,11 +1249,8 @@ function renderStarClusterMinimap(
   }
 
   // 2. ONLY 3 POI markers by distinct color & icon (NO text!)
-  // 2A. Monster Goal (pulsing bright pink/gold 5-point star icon)
-  for (const p of level.planets) {
-    if (p.kind !== 'monster') continue;
-    const mx = toX(p.x);
-    const my = toY(p.y);
+  // 2A. Monster Goal (pulsing bright pink/gold 5-point star icon; tracks free-floating boss live)
+  const drawMonsterMinimapStar = (mx: number, my: number): void => {
     const mPulse = 0.5 + 0.5 * Math.sin(nowSec * 6.5);
     const isVuln = level.monster.vulnerable && !level.monster.fed;
     const starColor = isVuln ? '#ffd166' : '#ff70c8';
@@ -1102,6 +1273,23 @@ function renderStarClusterMinimap(
       5,
       starColor
     );
+  };
+
+  if (level.monster.bossFreeFloat || level.monster.planetId === -1) {
+    drawMonsterMinimapStar(
+      clamp(toX(level.monster.x), mapX + 6, mapX + mapW - 6),
+      clamp(toY(level.monster.y), mapY + 6, mapY + mapH - 6)
+    );
+  } else {
+    let drewMonsterPlanet = false;
+    for (const p of level.planets) {
+      if (p.kind !== 'monster') continue;
+      drewMonsterPlanet = true;
+      drawMonsterMinimapStar(toX(p.x), toY(p.y));
+    }
+    if (!drewMonsterPlanet) {
+      drawMonsterMinimapStar(toX(level.monster.x), toY(level.monster.y));
+    }
   }
 
   // 2B. Shop & Sacrifice Altar POIs ONLY (NO elite POIs, NO springs, NO dropped weapons!)

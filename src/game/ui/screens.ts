@@ -3857,26 +3857,76 @@ function renderShopScreen(
   }
 
   // =========================================================================
-  // Shared Helpers: Left Item Shelf & Right Detail + Buy/Reroll/Sell Pane
+  // Shared Helpers: Left Item Shelf (+ Reroll) & Right Detail (+ Buy / Sell)
   // =========================================================================
   const drawShelfList = (sx: number, sy: number, sw: number, sh: number, compactList: boolean) => {
+    const rerollCost = run.shopRerollCost;
+    const canReroll = run.diamonds >= rerollCost;
+    const rerollH = compactList ? (tiny ? 30 : 34) : 42;
+    const rerollGap = compactList ? (tiny ? 6 : 8) : 12;
+    const itemsAreaH = Math.max(40, sh - rerollH - rerollGap);
+
+    const drawLeftRerollButton = (ry: number) => {
+      pushRect(ui, { id: 'shop:reroll', x: sx, y: ry, w: sw, h: rerollH });
+      const rerollHov = ui.hoveredId === 'shop:reroll';
+      drawPanel(
+        ctx,
+        sx,
+        ry,
+        sw,
+        rerollH,
+        compactList ? 11 : 14,
+        !canReroll
+          ? 'rgba(18, 12, 30, 0.56)'
+          : rerollHov
+            ? '#ffd166'
+            : 'rgba(255, 209, 102, 0.15)',
+        !canReroll ? 'rgba(255, 255, 255, 0.16)' : rerollHov ? '#ffffff' : '#ffd166',
+        rerollHov && canReroll ? 2.2 : 1.4,
+        rerollHov && canReroll
+      );
+
+      ctx.save();
+      if (!canReroll) {
+        ctx.globalAlpha = 0.48;
+      }
+      ctx.font = `900 ${compactList ? (tiny ? 11.5 : 12.5) : 14.5}px ${FONT_SANS}`;
+      drawCoinText(
+        ctx,
+        `${rerollCost}`,
+        sx + sw / 2,
+        ry + rerollH / 2,
+        compactList ? 5.2 : 6.4,
+        !canReroll ? 'rgba(255, 255, 255, 0.72)' : rerollHov ? '#140d21' : '#ffeaa7',
+        'center',
+        {
+          prefix: '↻ 刷新',
+          prefixColor: !canReroll ? 'rgba(255, 255, 255, 0.72)' : rerollHov ? '#140d21' : '#ffffff',
+          gap: compactList ? 5 : 7,
+          maxWidth: sw - 18,
+        }
+      );
+      ctx.restore();
+    };
+
     if (itemCount === 0) {
-      drawPanel(ctx, sx, sy, sw, sh, 14, 'rgba(18, 11, 34, 0.86)', 'rgba(255, 255, 255, 0.16)', 1.3, false);
+      drawPanel(ctx, sx, sy, sw, itemsAreaH, 14, 'rgba(18, 11, 34, 0.86)', 'rgba(255, 255, 255, 0.16)', 1.3, false);
       ctx.font = `800 14px ${FONT_SANS}`;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('货架已空', sx + sw / 2, sy + sh / 2);
+      ctx.fillText('货架已空', sx + sw / 2, sy + itemsAreaH / 2);
+      drawLeftRerollButton(sy + itemsAreaH + rerollGap);
       return;
     }
 
     const rowGap = compactList ? (tiny ? 5 : 6) : 10;
-    const rowH = Math.max(
-      34,
-      Math.min(compactList ? 76 : 108, Math.floor((sh - rowGap * (itemCount - 1)) / itemCount))
-    );
+    const maxRowH = compactList ? 74 : 108;
+    const rawRowH = Math.floor((itemsAreaH - rowGap * (itemCount - 1)) / itemCount);
+    const rowH = Math.max(28, Math.min(maxRowH, rawRowH));
     const totalListH = rowH * itemCount + rowGap * (itemCount - 1);
-    const startY = sy + Math.max(0, Math.floor((sh - totalListH) / 2));
+    const totalBlockH = totalListH + rerollGap + rerollH;
+    const startY = sy + Math.max(0, Math.floor((sh - totalBlockH) / 2));
 
     for (let i = 0; i < itemCount; i++) {
       const item = ui.shopItems[i];
@@ -3998,7 +4048,7 @@ function renderShopScreen(
       const textMaxW = Math.max(48, priceX - textX - 8);
       const typeTag = item.shelf === 'weapon' ? (item.tag || '武器') : '补给';
 
-      if (rowH >= 52) {
+      if (rowH >= 50) {
         ctx.font = `900 ${compactList ? (tiny ? 12.5 : 13.5) : 16}px ${FONT_SANS}`;
         ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.4)' : '#ffffff';
         ctx.textAlign = 'left';
@@ -4030,6 +4080,9 @@ function renderShopScreen(
         ctx.fillText(item.name, textX, midY + 0.5, textMaxW);
       }
     }
+
+    // Reroll button (`shop:reroll`) directly below the last shop item in the exact same column
+    drawLeftRerollButton(startY + totalListH + rerollGap);
   };
 
   const drawDetailPane = (dx: number, dy: number, dw: number, dh: number, compactPane: boolean) => {
@@ -4051,100 +4104,62 @@ function renderShopScreen(
     const innerW = dw - pad * 2;
     const ix = dx + pad;
 
-    // Bottom Action Zone (Anchored cleanly at bottom of right pane)
-    const secH = compactPane ? (tiny ? 30 : 34) : 40;
+    // Bottom Action Zone (Cleanly stacked full-width Buy CTA + Sell Weapon CTA)
+    const sellH = compactPane ? (tiny ? 30 : 34) : 40;
     const buyH = compactPane ? (tiny ? 36 : 42) : 50;
     const btnGap = compactPane ? 6 : 10;
-    const secY = dy + dh - pad - secH;
-    const buyY = secY - btnGap - buyH;
+    const sellY = dy + dh - pad - sellH;
+    const buyY = sellY - btnGap - buyH;
 
-    // Secondary Action Row: 刷新 (`shop:reroll`) & 卖出武器 (`shop:sell`)
+    // Sell active weapon button (`shop:sell`) — full width cleanly below Buy button
     const sellPrice = activeWeapon ? getWeaponSellPrice(activeWeapon) : 0;
     const canSell = run.weapons.length > 1 && activeWeapon !== undefined;
-    const rerollCost = run.shopRerollCost;
-    const canReroll = run.diamonds >= rerollCost;
 
-    const halfGap = compactPane ? 6 : 10;
-    const rerollW = Math.floor((innerW - halfGap) * 0.48);
-    const sellW = innerW - halfGap - rerollW;
-    const rerollX = ix;
-    const sellX = ix + rerollW + halfGap;
-
-    // Reroll button (`shop:reroll`)
-    pushRect(ui, { id: 'shop:reroll', x: rerollX, y: secY, w: rerollW, h: secH });
-    const rerollHov = ui.hoveredId === 'shop:reroll';
-    drawPanel(
-      ctx,
-      rerollX,
-      secY,
-      rerollW,
-      secH,
-      secH / 2,
-      !canReroll
-        ? 'rgba(18, 12, 30, 0.55)'
-        : rerollHov
-          ? '#ffd166'
-          : 'rgba(255, 209, 102, 0.14)',
-      !canReroll ? 'rgba(255, 255, 255, 0.16)' : rerollHov ? '#ffffff' : '#ffd166',
-      rerollHov ? 2 : 1.3,
-      false
-    );
-    ctx.font = `900 ${compactPane ? (tiny ? 11 : 12) : 13.5}px ${FONT_SANS}`;
-    drawCoinText(
-      ctx,
-      `${rerollCost}`,
-      rerollX + rerollW / 2,
-      secY + secH / 2,
-      compactPane ? 5 : 6,
-      !canReroll ? 'rgba(255, 255, 255, 0.36)' : rerollHov ? '#140d21' : '#ffeaa7',
-      'center',
-      {
-        prefix: '刷新',
-        prefixColor: !canReroll ? 'rgba(255, 255, 255, 0.36)' : rerollHov ? '#140d21' : '#ffffff',
-        maxWidth: rerollW - 12,
-      }
-    );
-
-    // Sell active weapon button (`shop:sell`)
-    pushRect(ui, { id: 'shop:sell', x: sellX, y: secY, w: sellW, h: secH });
+    pushRect(ui, { id: 'shop:sell', x: ix, y: sellY, w: innerW, h: sellH });
     const sellHov = ui.hoveredId === 'shop:sell';
     drawPanel(
       ctx,
-      sellX,
-      secY,
-      sellW,
-      secH,
-      secH / 2,
+      ix,
+      sellY,
+      innerW,
+      sellH,
+      sellH / 2,
       !canSell
         ? 'rgba(18, 12, 30, 0.55)'
         : sellHov
           ? '#ff9f43'
           : 'rgba(255, 159, 67, 0.14)',
       !canSell ? 'rgba(255, 255, 255, 0.16)' : sellHov ? '#ffffff' : '#ff9f43',
-      sellHov ? 2 : 1.3,
+      sellHov && canSell ? 2 : 1.3,
       false
     );
-    ctx.font = `900 ${compactPane ? (tiny ? 11 : 12) : 13.5}px ${FONT_SANS}`;
+    ctx.font = `900 ${compactPane ? (tiny ? 11.5 : 12.5) : 14}px ${FONT_SANS}`;
     if (canSell) {
       drawCoinText(
         ctx,
         `+${sellPrice}`,
-        sellX + sellW / 2,
-        secY + secH / 2,
-        compactPane ? 5 : 6,
+        ix + innerW / 2,
+        sellY + sellH / 2,
+        compactPane ? 5.2 : 6.2,
         sellHov ? '#140d21' : '#ffd166',
         'center',
         {
-          prefix: compactPane ? '卖出' : '卖出当前武器',
+          prefix: compactPane ? '卖出武器' : '卖出当前武器',
           prefixColor: sellHov ? '#140d21' : '#ffffff',
-          maxWidth: sellW - 12,
+          gap: compactPane ? 5 : 7,
+          maxWidth: innerW - 18,
         }
       );
     } else {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(compactPane ? '卖出武器' : '卖出当前武器', sellX + sellW / 2, secY + secH / 2 + 0.5, sellW - 12);
+      ctx.fillText(
+        compactPane ? '卖出武器（至少保留1把）' : '卖出当前武器（至少保留 1 把）',
+        ix + innerW / 2,
+        sellY + sellH / 2 + 0.5,
+        innerW - 18
+      );
     }
 
     // Dedicated Prominent Buy/Confirm Button (`shop:buy`)
@@ -4441,7 +4456,7 @@ function renderShopScreen(
     const contentW = width - margin * 2;
     const availH = height - bodyTopY - 10;
     const gapY = 10;
-    const shelfH = Math.floor((availH - gapY) * 0.46);
+    const shelfH = Math.floor((availH - gapY) * 0.48);
     const detailH = availH - gapY - shelfH;
 
     drawShelfList(margin, bodyTopY, contentW, shelfH, true);

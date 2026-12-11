@@ -100,10 +100,13 @@ interface SafeZones {
   angles: number[];
 }
 
+type RailTrackKind = 'horizontal' | 'vertical' | 'l_shape' | 'conveyor';
+
 interface WingRecord {
   direction: number;
   anchor: Planet;
   planets: Planet[];
+  tier?: 'primary' | 'secondary' | 'tertiary';
 }
 
 export function generateLevel(
@@ -116,7 +119,7 @@ export function generateLevel(
   const clampedSector = Math.max(0, Math.min(3, sectorIndex));
   const clampedStage = Math.max(0, Math.min(4, stageIndex));
   const difficulty: GameDifficulty = run.difficulty ?? 'normal';
-  const mapComplexity: MapComplexity = run.mapComplexity ?? 'simple';
+  const mapComplexity: MapComplexity = run.mapComplexity ?? 'normal';
   const nodeKind = getStageNodeKind(clampedStage);
   const stageCode = formatStageCode(clampedSector, clampedStage);
   const biomeId = getBiomeId(clampedSector);
@@ -1233,156 +1236,448 @@ export function generateLevel(
     };
   };
 
+  const makeTrackPlanet = (spec: {
+    radius: number;
+    trackPoints: Vec2[];
+    trackSpeed: number;
+    trackProgress: number;
+    trackDir: 1 | -1;
+    trackLoop: boolean;
+    trackPauseDuration: number;
+    trackKind: RailTrackKind;
+    trackGroupId?: number;
+    isBranch?: boolean;
+    kind?: PlanetKind;
+  }): Planet => {
+    const startPos = sampleTrackPoint(spec.trackPoints, spec.trackLoop, spec.trackProgress);
+    const p = makePlanet(startPos.x, startPos.y, spec.kind ?? 'normal', true, 'small');
+    p.radius = spec.radius;
+    p.halfW = spec.radius;
+    p.halfH = spec.radius;
+    p.cornerR = Math.floor(spec.radius * 0.4);
+    p.spinSpeed = 0;
+    p.x = startPos.x;
+    p.y = startPos.y;
+    p.baseX = startPos.x;
+    p.baseY = startPos.y;
+    p.prevX = startPos.x;
+    p.prevY = startPos.y;
+    p.trackPoints = spec.trackPoints;
+    p.trackSpeed = spec.trackSpeed;
+    p.trackProgress = spec.trackProgress;
+    p.trackDir = spec.trackDir;
+    p.trackLoop = spec.trackLoop;
+    p.trackPauseTimer = 0;
+    p.trackPauseDuration = spec.trackPauseDuration;
+    p.trackKind = spec.trackKind;
+    if (spec.trackGroupId !== undefined) {
+      p.trackGroupId = spec.trackGroupId;
+    }
+    p.gravityRadius = computeGravityRadius(p);
+    p.gravityStrength = 1220;
+    p.isBranch = !!spec.isBranch;
+    return p;
+  };
+
   let monster: Monster;
   let layoutName = '星域首领竞技场';
   let stageTitle: string;
 
   if (nodeKind === 'boss') {
-    // ===== 6 GRAND BESPOKE BOSS ARENAS (at most 1 bounce planet, crisp orbiting moons!) =====
+    // ===== 6 RADICALLY DISTINCT BESPOKE BOSS ARENAS (3 FREE-FLOATING + 3 ANCHORED!) =====
     const cfg = selectBossConfig(clampedSector, rng, forcedBossId);
     const bossHpMult = stageDiff.bossHpMult;
-    const bossPlanet = makePlanet(0, 0, 'monster', true, 'macro');
-    bossPlanet.radius = 100;
-    bossPlanet.halfW = 100;
-    bossPlanet.halfH = 100;
-    bossPlanet.gravityRadius = 350;
-    planets.push(bossPlanet);
 
-    const ringPlanets: Planet[] = [];
-    const outerDist = cfg.id === 'prism_weaver' ? 475 : 465;
+    let bossPlanet: Planet | null = null;
+    let startPlanet!: Planet;
+    const sanctuaryPlanets: Planet[] = []; // non-start, non-bossPlanet stationary/rotating islands for support enemies, barrels & MP orbs
 
-    type RingSpec = {
-      kind: PlanetKind;
-      r: number;
-      spin?: number;
-      moltenOffset?: number;
-      phaseOffset?: number;
+    let bossFreeFloat = false;
+    let bossHomeX = 0;
+    let bossHomeY = 0;
+    let bossMoveState: Monster['bossMoveState'] = 'orbit';
+    let bossMoveTimer = 2.0;
+
+    const addCircleIsland = (
+      x: number,
+      y: number,
+      kind: PlanetKind,
+      r: number,
+      opts: { spin?: number; moltenOffset?: number; phaseOffset?: number; isSanctuary?: boolean } = {}
+    ): Planet => {
+      const p = makePlanet(x, y, kind, true, r >= 95 ? 'macro' : 'medium');
+      p.radius = r;
+      p.halfW = r;
+      p.halfH = r;
+      p.cornerR = Math.floor(r * 0.4);
+      p.spinSpeed = opts.spin ?? 0;
+      p.gravityRadius = computeGravityRadius(p);
+      if (opts.moltenOffset !== undefined) p.moltenTimer = opts.moltenOffset;
+      if (opts.phaseOffset !== undefined) p.phaseTimer = opts.phaseOffset;
+      planets.push(p);
+      markSafe(p.id, Math.atan2(-y, -x));
+      if (kind === 'start') {
+        startPlanet = p;
+        markSafe(p.id, -Math.PI / 2);
+      } else if (opts.isSanctuary !== false && kind !== 'monster') {
+        sanctuaryPlanets.push(p);
+      }
+      return p;
     };
 
-    let spec: RingSpec[];
-    const moonKind: PlanetKind = 'orbiting';
-    let moonSpeed = 0.43;
-
-    if (cfg.id === 'glutton_prime') {
-      // Glutton Prime: sturdy macro anchors, 1 conveyor + 1 bounce pad + 2 orbiting moons
-      spec = [
-        { kind: 'start', r: 60 },
-        { kind: 'normal', r: 96 },
-        { kind: 'bounce', r: 58 },
-        { kind: 'normal', r: 96 },
-        { kind: 'conveyor', r: 60 },
-      ];
-      moonSpeed = 0.42;
-    } else if (cfg.id === 'frost_whale') {
-      // Frost Whale: icy macro cover + crumble platforms + 2 orbiting moons
-      spec = [
-        { kind: 'start', r: 60 },
-        { kind: 'crumble', r: 56 },
-        { kind: 'ice', r: 96 },
-        { kind: 'ice', r: 60 },
-        { kind: 'crumble', r: 56 },
-        { kind: 'ice', r: 96 },
-      ];
-      moonSpeed = 0.43;
-    } else if (cfg.id === 'forge_tyrant') {
-      // Forge Tyrant: rotating slingshot planets, molten pulse, macro stationary cover + 2 orbiting moons
-      spec = [
-        { kind: 'start', r: 60 },
-        { kind: 'rotating', spin: 0.82, r: 60 },
-        { kind: 'normal', r: 96 },
-        { kind: 'molten', r: 58, moltenOffset: 1.2 },
-        { kind: 'rotating', spin: -0.82, r: 60 },
-        { kind: 'normal', r: 96 },
-      ];
-      moonSpeed = 0.47;
-    } else if (cfg.id === 'twin_seraphs') {
-      // Twin Seraphs: rotating slingshots, conveyor & single bounce pad + 2 orbiting moons
-      spec = [
-        { kind: 'start', r: 60 },
-        { kind: 'rotating', spin: 0.85, r: 60 },
-        { kind: 'bounce', r: 62 },
-        { kind: 'normal', r: 96 },
-        { kind: 'conveyor', r: 62 },
-        { kind: 'rotating', spin: -0.85, r: 60 },
-      ];
-      moonSpeed = 0.45;
-    } else if (cfg.id === 'prism_weaver') {
-      // Prism Weaver: 3 stationary macro cover planets + 1 rotating & 1 bounce flank + 2 orbiting moons
-      spec = [
-        { kind: 'start', r: 60 },
-        { kind: 'normal', r: 96 },
-        { kind: 'rotating', spin: 0.78, r: 58 },
-        { kind: 'normal', r: 98 },
-        { kind: 'bounce', r: 58 },
-        { kind: 'normal', r: 96 },
-      ];
-      moonSpeed = 0.38;
-    } else {
-      // Void God: phase-blinking outer platforms + dual macro singularity anchors + 2 fast orbiting moons
-      spec = [
-        { kind: 'start', r: 60 },
-        { kind: 'phase', r: 56, phaseOffset: 0 },
-        { kind: 'singularity', r: 98 },
-        { kind: 'phase', r: 56, phaseOffset: 2.0 },
-        { kind: 'phase', r: 56, phaseOffset: 4.0 },
-        { kind: 'singularity', r: 98 },
-      ];
-      moonSpeed = 0.48;
-    }
-
-    for (let i = 0; i < spec.length; i++) {
-      const a = (i / spec.length) * Math.PI * 2 - Math.PI / 2;
-      const px = Math.cos(a) * outerDist;
-      const py = Math.sin(a) * outerDist;
-      const p = makePlanet(px, py, spec[i].kind, true, spec[i].r >= 95 ? 'macro' : 'medium');
-      p.radius = spec[i].r;
-      p.halfW = spec[i].r;
-      p.halfH = spec[i].r;
-      p.spinSpeed = spec[i].spin ?? 0;
+    const addBoxIsland = (
+      x: number,
+      y: number,
+      kind: PlanetKind,
+      halfW: number,
+      halfH: number,
+      cornerR: number,
+      rotation: number
+    ): Planet => {
+      const p = makePlanet(x, y, kind, true, 'medium');
+      p.shape = 'rounded_box';
+      p.halfW = halfW;
+      p.halfH = halfH;
+      p.cornerR = cornerR;
+      p.radius = Math.max(halfW, halfH);
+      p.rotation = rotation;
+      p.prevRotation = rotation;
+      p.spinSpeed = 0;
       p.gravityRadius = computeGravityRadius(p);
-      if (spec[i].moltenOffset !== undefined) p.moltenTimer = spec[i].moltenOffset;
-      if (spec[i].phaseOffset !== undefined) p.phaseTimer = spec[i].phaseOffset;
       planets.push(p);
-      ringPlanets.push(p);
-      markSafe(p.id, Math.atan2(-py, -px));
-      if (i === 0) markSafe(p.id, -Math.PI / 2);
-    }
-    planets.push(makeOrbitingMoon(bossPlanet, 268, 32, moonSpeed, 0, moonKind));
-    planets.push(makeOrbitingMoon(bossPlanet, 268, 32, moonSpeed, Math.PI, moonKind));
-
-    // Strict Boss Portal rule: 0 on Sector 0 & 1; on Sector 2 & 3, 1 pair ONLY between eligible stationary macro planets!
-    if (clampedSector >= 2) {
-      const eligibleRing = ringPlanets
-        .slice(1)
-        .filter((p) => isPortalEligiblePlanet(p) && p.radius >= 95);
-      if (eligibleRing.length >= 2) {
-        addPortalPair(eligibleRing[0], eligibleRing[eligibleRing.length - 1], 1, '#00f5d4');
+      markSafe(p.id, Math.atan2(-y, -x) - rotation);
+      if (kind === 'start') {
+        startPlanet = p;
+        markSafe(p.id, -Math.PI / 2);
+      } else if (kind !== 'monster') {
+        sanctuaryPlanets.push(p);
       }
+      return p;
+    };
+
+    if (cfg.id === 'frost_whale') {
+      // 1. 冰冠巨鲸 — FREE-FLOATING SKY-WHALE | Arena: 寒渊浮冰带 (NO center planet!)
+      layoutName = '寒渊浮冰带';
+      bossFreeFloat = true;
+      bossHomeX = 0;
+      bossHomeY = -30;
+      bossMoveState = 'orbit';
+      bossMoveTimer = 2.0;
+
+      // South-west glacial sanctuary start planet
+      addCircleIsland(-365, 255, 'start', 68);
+
+      // 2 Horizontal Moving Ice-Rail Platforms spanning the open glacial trench
+      planets.push(
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: -250, y: -250 },
+            { x: 250, y: -250 },
+          ],
+          trackSpeed: 84,
+          trackProgress: 0,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.35,
+          trackKind: 'horizontal',
+          kind: 'ice',
+        }),
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: -170, y: 250 },
+            { x: 250, y: 250 },
+          ],
+          trackSpeed: 80,
+          trackProgress: 420,
+          trackDir: -1,
+          trackLoop: false,
+          trackPauseDuration: 0.35,
+          trackKind: 'horizontal',
+          kind: 'ice',
+        })
+      );
+
+      // 3 Crescent Sanctuary Islands on NW & East flanks
+      addCircleIsland(-395, -45, 'ice', 62);
+      addCircleIsland(425, 35, 'crumble', 56);
+      addCircleIsland(435, -235, 'normal', 60);
+
+      // 1 wide standalone orbiting ice planet on the far east flank
+      planets.push(makeStandaloneOrbitingPlanet(695, -95, 135, 36, 0.45, Math.PI, false));
+    } else if (cfg.id === 'twin_seraphs') {
+      // 2. 双子星灵 — FREE-FLOATING TWIN SERAPHS | Arena: 双星协奏场
+      layoutName = '双星协奏场';
+      bossFreeFloat = true;
+      bossHomeX = 0;
+      bossHomeY = -80;
+      bossMoveState = 'orbit';
+      bossMoveTimer = 1.9;
+
+      // Twin Binary Anchor Sanctuaries (left start & right mirror)
+      const westTwin = addCircleIsland(-370, 0, 'start', 68);
+      const eastTwin = addCircleIsland(370, 0, 'normal', 68);
+
+      // Central Vertical Elevator Rail Planet bridging the binary twins
+      planets.push(
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: 0, y: -190 },
+            { x: 0, y: 190 },
+          ],
+          trackSpeed: 86,
+          trackProgress: 190,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'vertical',
+        })
+      );
+
+      // 2 Fast Rotating Slingshot Planets (top & bottom) for dramatic high-speed vaults
+      addCircleIsland(0, -370, 'rotating', 58, { spin: 0.92 });
+      addCircleIsland(0, 370, 'rotating', 58, { spin: -0.92 });
+
+      // 2 Outer Orbiting Moons around the left & right binary planets (99px clear of central rail!)
+      planets.push(makeOrbitingMoon(westTwin, 195, 32, 0.48, Math.PI, 'orbiting'));
+      planets.push(makeOrbitingMoon(eastTwin, 195, 32, -0.48, 0, 'orbiting'));
+    } else if (cfg.id === 'void_god') {
+      // 3. 噬星古神 — FREE-FLOATING STALKING LEVIATHAN | Arena: 裂隙深渊矩阵 (NO center ground!)
+      layoutName = '裂隙深渊矩阵';
+      bossFreeFloat = true;
+      bossHomeX = 0;
+      bossHomeY = 0;
+      bossMoveState = 'stalk';
+      bossMoveTimer = 1.8;
+
+      // 4 Corner Sanctuary Planets
+      const swStart = addCircleIsland(-390, 250, 'start', 66);
+      const neSanctuary = addCircleIsland(390, -250, 'normal', 66);
+      addCircleIsland(-380, -250, 'phase', 58, { phaseOffset: 0 });
+      addCircleIsland(380, 250, 'phase', 58, { phaseOffset: 2.4 });
+
+      // 2 Symmetric L-Shaped Corner Rail Planets sweeping upper-left & lower-right flanks
+      planets.push(
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: -220, y: 110 },
+            { x: -220, y: -110 },
+            { x: -40, y: -110 },
+          ],
+          trackSpeed: 88,
+          trackProgress: 0,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'l_shape',
+        }),
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: 220, y: -110 },
+            { x: 220, y: 110 },
+            { x: 40, y: 110 },
+          ],
+          trackSpeed: 88,
+          trackProgress: 0,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'l_shape',
+        })
+      );
+
+      // 1 Paired Tactical Wormhole Portal linking SW Start <-> NE Sanctuary
+      addPortalPair(swStart, neSanctuary, 1, '#c77dff', [-Math.PI / 2], []);
+
+      // 1 Wide Standalone Orbiting Void Planet on the north flank
+      planets.push(makeStandaloneOrbitingPlanet(0, -395, 135, 34, 0.48, Math.PI * 0.5, false));
+    } else if (cfg.id === 'glutton_prime') {
+      // 4. 贪食原初巨兽 — ANCHORED MAW FORTRESS | Arena: 饕餮引力井
+      layoutName = '饕餮引力井';
+      bossFreeFloat = false;
+      bossPlanet = addCircleIsland(0, 0, 'monster', 102, { isSanctuary: false });
+      bossPlanet.gravityRadius = 355;
+
+      // 4 Sturdy Asymmetric Outer Islands (dist 465..485)
+      const deg = Math.PI / 180;
+      const island0 = addCircleIsland(
+        Math.cos(-122 * deg) * 470,
+        Math.sin(-122 * deg) * 470,
+        'start',
+        66
+      );
+      const island1 = addCircleIsland(
+        Math.cos(-38 * deg) * 485,
+        Math.sin(-38 * deg) * 485,
+        'normal',
+        84
+      );
+      const island2 = addCircleIsland(
+        Math.cos(46 * deg) * 465,
+        Math.sin(46 * deg) * 465,
+        'bounce',
+        62
+      );
+      addCircleIsland(
+        Math.cos(142 * deg) * 475,
+        Math.sin(142 * deg) * 475,
+        'rotating',
+        64,
+        { spin: 0.85 }
+      );
+
+      // 2 Wide Orbiting Rescue Moons around the central Maw Planet
+      planets.push(makeOrbitingMoon(bossPlanet, 268, 34, 0.42, 0, 'orbiting'));
+      planets.push(makeOrbitingMoon(bossPlanet, 268, 34, 0.42, Math.PI, 'orbiting'));
+
+      // 2 Directional Lateral Escape Springs around the gravity well
+      tryAddSpringPad(island0, island1, '#00f5d4', 420, 950);
+      tryAddSpringPad(island1, island2, '#ffd166', 420, 950);
+    } else if (cfg.id === 'forge_tyrant') {
+      // 5. 熔核/锻炉暴君 — ANCHORED FOUNDRY FORTRESS | Arena: 熔炉齿轮传送带
+      layoutName = '熔炉齿轮传送带';
+      bossFreeFloat = false;
+      bossPlanet = addCircleIsland(0, 0, 'monster', 96, { isSanctuary: false });
+      bossPlanet.gravityRadius = 345;
+
+      // Signature 4-Planet Closed-Loop Mario Conveyor Belt orbiting the Forge Core!
+      const loopPts: Vec2[] = [
+        { x: -310, y: -250 },
+        { x: 310, y: -250 },
+        { x: 310, y: 250 },
+        { x: -310, y: 250 },
+      ];
+      const perimeter = trackTotalLength(loopPts, true);
+      for (let i = 0; i < 4; i++) {
+        planets.push(
+          makeTrackPlanet({
+            radius: 42,
+            trackPoints: loopPts,
+            trackSpeed: 92,
+            trackProgress: (i / 4) * perimeter,
+            trackDir: 1,
+            trackLoop: true,
+            trackPauseDuration: 0,
+            trackKind: 'conveyor',
+            trackGroupId: 1,
+          })
+        );
+      }
+
+      // 4 Outer Corner Bastions: West/East rounded_box iron shields + North/South molten cores
+      addBoxIsland(-485, 0, 'start', 52, 68, 20, 0);
+      addBoxIsland(485, 0, 'normal', 52, 68, 20, 0);
+      addCircleIsland(0, -435, 'molten', 60, { moltenOffset: 0 });
+      addCircleIsland(0, 435, 'molten', 60, { moltenOffset: 2.6 });
+    } else {
+      // 6. 棱镜织网者 — ANCHORED GEOMETRIC WEAVER | Arena: 星穹万花镜阵
+      layoutName = '星穹万花镜阵';
+      bossFreeFloat = false;
+      bossPlanet = addCircleIsland(0, 0, 'monster', 94, { isSanctuary: false });
+      bossPlanet.gravityRadius = 345;
+
+      // 3 Large Rounded-Box Mirror Monoliths in a wide equilateral triangle (dist = 455, 90° / 210° / 330°)
+      const monolithDist = 455;
+      const deg = Math.PI / 180;
+      addBoxIsland(
+        Math.cos(90 * deg) * monolithDist,
+        Math.sin(90 * deg) * monolithDist,
+        'start',
+        72,
+        40,
+        16,
+        0
+      );
+      addBoxIsland(
+        Math.cos(210 * deg) * monolithDist,
+        Math.sin(210 * deg) * monolithDist,
+        'normal',
+        72,
+        40,
+        16,
+        -Math.PI / 3
+      );
+      addBoxIsland(
+        Math.cos(330 * deg) * monolithDist,
+        Math.sin(330 * deg) * monolithDist,
+        'normal',
+        72,
+        40,
+        16,
+        Math.PI / 3
+      );
+
+      // 3 Sliding Crystal Rail Platforms weaving symmetrically between the monoliths
+      planets.push(
+        makeTrackPlanet({
+          radius: 42,
+          trackPoints: [
+            { x: -185, y: -345 },
+            { x: 185, y: -345 },
+          ],
+          trackSpeed: 84,
+          trackProgress: 185,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'horizontal',
+        }),
+        makeTrackPlanet({
+          radius: 42,
+          trackPoints: [
+            { x: -245, y: 5 },
+            { x: -245, y: 295 },
+          ],
+          trackSpeed: 80,
+          trackProgress: 40,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'vertical',
+        }),
+        makeTrackPlanet({
+          radius: 42,
+          trackPoints: [
+            { x: 245, y: 5 },
+            { x: 245, y: 295 },
+          ],
+          trackSpeed: 80,
+          trackProgress: 250,
+          trackDir: -1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'vertical',
+        })
+      );
     }
 
-    // Spawn progressive biome support enemies ONLY on outer ring planets (NEVER on start planet OR central bossPlanet!)
-    const supportCandidates = ringPlanets.slice(1);
+    // Spawn progressive biome support enemies ONLY on sanctuary islands (NEVER on startPlanet or bossPlanet!)
+    const supportCandidates = [...sanctuaryPlanets];
     shuffleInPlace(supportCandidates);
     const supportCount = clamp(
-      Math.round((3.4 + clampedSector * 0.7) * stageDiff.enemyCountScale),
+      Math.round((3.0 + clampedSector * 0.65) * stageDiff.enemyCountScale),
       2,
-      6
+      5
     );
     const firstBossSupportAngleByPlanet = new Map<number, number>();
     const firstBossSupportKindByPlanet = new Map<number, EnemyKind>();
-    for (let s = 0; s < supportCount; s++) {
+    for (let s = 0; s < supportCount && supportCandidates.length > 0; s++) {
       const rp = supportCandidates[s % supportCandidates.length];
-      if (rp.id === bossPlanet.id) continue;
+      if (rp.id === startPlanet.id || (bossPlanet && rp.id === bossPlanet.id)) continue;
       const unstableSurface = rp.kind === 'crumble' || rp.kind === 'phase';
       const existingAng = firstBossSupportAngleByPlanet.get(rp.id);
       const existingKind = firstBossSupportKindByPlanet.get(rp.id);
-      const outwardAng = Math.atan2(rp.baseY, rp.baseX);
+      const outwardAng = Math.atan2(rp.baseY, rp.baseX) - rp.rotation;
       let sKind: EnemyKind;
       let spawnAng: number;
       if (existingAng !== undefined && existingKind !== undefined) {
         sKind = pickComplementaryEnemy(clampedSector, clampedStage, existingKind, unstableSurface, rng);
-        // Keep second enemy on the outer hemisphere away from bossPlanet
-        spawnAng = outwardAng + (angleDiff(outwardAng, existingAng) >= 0 ? -1 : 1) * (0.95 + rng() * 0.35);
+        spawnAng =
+          outwardAng + (angleDiff(outwardAng, existingAng) >= 0 ? -1 : 1) * (0.95 + rng() * 0.35);
       } else {
         sKind = unstableSurface
           ? clampedSector === 3
@@ -1394,66 +1689,71 @@ export function generateLevel(
         firstBossSupportKindByPlanet.set(rp.id, sKind);
       }
       const created = createEnemy(rp, sKind, spawnAng, 1);
-      // Double-guard: ensure no enemy is on or close to bossPlanet
-      if (
-        created.planetId !== bossPlanet.id &&
-        Math.hypot(created.homeX - bossPlanet.baseX, created.homeY - bossPlanet.baseY) >
-          planetOuterRadius(bossPlanet) + 150
-      ) {
+      const clearFromBoss = bossPlanet
+        ? created.planetId !== bossPlanet.id &&
+          Math.hypot(created.homeX - bossPlanet.baseX, created.homeY - bossPlanet.baseY) >
+            planetOuterRadius(bossPlanet) + 150
+        : Math.hypot(created.homeX - bossHomeX, created.homeY - bossHomeY) > 210;
+      if (clearFromBoss) {
         enemies.push(created);
       }
     }
 
-    // Place 2 Explosive Plasma Barrels on outer ring planets (never on start planet or boss planet!)
-    const bossBarrelHosts = ringPlanets.slice(1).sort((a, b) => {
-      const aPortal = portals.some((pt) => pt.planetId === a.id) ? 1 : 0;
-      const bPortal = portals.some((pt) => pt.planetId === b.id) ? 1 : 0;
-      return aPortal - bPortal;
+    // Place 2 Explosive Plasma Barrels on sanctuary islands (never on startPlanet or bossPlanet!)
+    const bossBarrelHosts = [...sanctuaryPlanets].sort((a, b) => {
+      const aBusy =
+        (portals.some((pt) => pt.planetId === a.id) ? 1 : 0) +
+        (springs.some((sp) => sp.planetId === a.id) ? 1 : 0);
+      const bBusy =
+        (portals.some((pt) => pt.planetId === b.id) ? 1 : 0) +
+        (springs.some((sp) => sp.planetId === b.id) ? 1 : 0);
+      return aBusy - bBusy;
     });
     let bossBarrelsPlaced = 0;
     for (const bp of bossBarrelHosts) {
       if (bossBarrelsPlaced >= 2) break;
-      const bossFacingAng = Math.atan2(-bp.baseY, -bp.baseX);
+      const bossFacingAng = Math.atan2(-bp.baseY, -bp.baseX) - bp.rotation;
       if (tryAddBarrelOnPlanet(bp, [bossFacingAng])) {
         bossBarrelsPlaced++;
       }
     }
 
-    // Add 2 MP orbs (value 14) across outer ring planets (0 ambient diamonds on Boss!)
-    for (let i = 1; i < ringPlanets.length; i++) {
-      const p = ringPlanets[i];
-      if (i === 1 || i === 3) {
-        const ptB = pointOnPlanetAtAngle(p, -2.1, 24);
-        pickups.push({
-          id: nextId++,
-          kind: 'mp_orb',
-          x: ptB.x,
-          y: ptB.y,
-          planetId: p.id,
-          angle: -2.1,
-          altitude: 24,
-          vx: 0,
-          vy: 0,
-          freeFlying: false,
-          collected: false,
-          bobPhase: rng() * Math.PI * 2,
-          value: 14,
-        });
-      }
+    // Add 2 MP orbs (value 14) across sanctuary islands (0 ambient diamonds on Boss!)
+    for (let i = 0; i < Math.min(2, sanctuaryPlanets.length); i++) {
+      const p = sanctuaryPlanets[i];
+      const mAng = pickSurfaceSpotAngle(p, 14, 24, [], 0.65);
+      const ptB = pointOnPlanetAtAngle(p, mAng, 24);
+      pickups.push({
+        id: nextId++,
+        kind: 'mp_orb',
+        x: ptB.x,
+        y: ptB.y,
+        planetId: p.id,
+        angle: mAng,
+        altitude: 24,
+        vx: 0,
+        vy: 0,
+        freeFlying: false,
+        collected: false,
+        bobPhase: rng() * Math.PI * 2,
+        value: 14,
+      });
     }
 
     // Boss Parasitic Cores (scaled by stageDiff.bossHpMult)
+    const coreOriginX = bossPlanet ? bossPlanet.x : bossHomeX;
+    const coreOriginY = bossPlanet ? bossPlanet.y : bossHomeY;
+    const coreOrbitDist = bossPlanet ? bossPlanet.radius + 48 : 84;
     const cores: MonsterCore[] = [];
     for (let c = 0; c < cfg.coreCount; c++) {
       const ca = (c / cfg.coreCount) * Math.PI * 2;
-      const dist = bossPlanet.radius + 48;
       const cHp = scaleHp(cfg.baseCoreHp * bossHpMult);
       cores.push({
         id: nextId++,
         orbitAngle: ca,
-        orbitDist: dist,
-        x: Math.cos(ca) * dist,
-        y: Math.sin(ca) * dist,
+        orbitDist: coreOrbitDist,
+        x: coreOriginX + Math.cos(ca) * coreOrbitDist,
+        y: coreOriginY + Math.sin(ca) * coreOrbitDist,
         radius: 17,
         hp: cHp,
         maxHp: cHp,
@@ -1463,35 +1763,83 @@ export function generateLevel(
     }
 
     const bossMaxHp = scaleHp(cfg.baseHp * bossHpMult);
-    const bossPt = pointOnPlanetAtAngle(bossPlanet, -Math.PI / 2, 22);
-    monster = {
-      planetId: bossPlanet.id,
-      angle: -Math.PI / 2,
-      x: bossPt.x,
-      y: bossPt.y,
-      nx: bossPt.nx,
-      ny: bossPt.ny,
-      radius: 42,
-      mouthOpen: 0,
-      chompAnim: 0,
-      isBoss: true,
-      bossId: cfg.id,
-      bossName: cfg.name,
-      bossHp: bossMaxHp,
-      bossMaxHp,
-      bossPhase: 1,
-      cores,
-      bossFireTimer: 2.1,
-      bossPhaseAngle: 0,
-      bossPatternIndex: 0,
-      bossTelegraph: 0,
-      bossTideSign: 1,
-      bossSubAngle: 0,
-      vulnerable: false,
-      fed: false,
-    };
+    if (bossFreeFloat) {
+      monster = {
+        planetId: -1,
+        angle: -Math.PI / 2,
+        x: bossHomeX,
+        y: bossHomeY,
+        nx: 0,
+        ny: -1,
+        radius: 44,
+        mouthOpen: 0,
+        chompAnim: 0,
+        isBoss: true,
+        bossId: cfg.id,
+        bossName: cfg.name,
+        bossHp: bossMaxHp,
+        bossMaxHp,
+        bossPhase: 1,
+        cores,
+        bossFireTimer: 2.1,
+        bossPhaseAngle: 0,
+        bossPatternIndex: 0,
+        bossTelegraph: 0,
+        bossTideSign: 1,
+        bossSubAngle: 0,
+        bossFreeFloat: true,
+        bossHomeX,
+        bossHomeY,
+        bossVx: 0,
+        bossVy: 0,
+        bossMoveTimer,
+        bossMoveState,
+        bossTargetX: bossHomeX,
+        bossTargetY: bossHomeY,
+        vulnerable: false,
+        fed: false,
+      };
+    } else {
+      const anchoredPlanet = bossPlanet!;
+      const bossPt = pointOnPlanetAtAngle(anchoredPlanet, -Math.PI / 2, 22);
+      monster = {
+        planetId: anchoredPlanet.id,
+        angle: -Math.PI / 2,
+        x: bossPt.x,
+        y: bossPt.y,
+        nx: bossPt.nx,
+        ny: bossPt.ny,
+        radius: 42,
+        mouthOpen: 0,
+        chompAnim: 0,
+        isBoss: true,
+        bossId: cfg.id,
+        bossName: cfg.name,
+        bossHp: bossMaxHp,
+        bossMaxHp,
+        bossPhase: 1,
+        cores,
+        bossFireTimer: 2.1,
+        bossPhaseAngle: 0,
+        bossPatternIndex: 0,
+        bossTelegraph: 0,
+        bossTideSign: 1,
+        bossSubAngle: 0,
+        bossFreeFloat: false,
+        bossHomeX: bossPt.x,
+        bossHomeY: bossPt.y,
+        bossVx: 0,
+        bossVy: 0,
+        bossMoveTimer: 0,
+        bossMoveState: 'orbit',
+        bossTargetX: bossPt.x,
+        bossTargetY: bossPt.y,
+        vulnerable: false,
+        fed: false,
+      };
+    }
 
-    stageTitle = `${stageCode} · BOSS ${cfg.name}`;
+    stageTitle = `${stageCode} · BOSS ${cfg.name}（${layoutName}）`;
   } else {
     // ===== BIG 360° MULTI-BRANCH EXPLORATION STAR-CLUSTER + LONG ZERO-G CORRIDOR (5 LAYOUT TEMPLATES) =====
     const layoutIdx = Math.floor(rng() * LAYOUT_TEMPLATE_IDS.length);
@@ -1523,7 +1871,6 @@ export function generateLevel(
     const branchHopDepth = new Map<number, number>([[startPlanet.id, 0]]);
     let corridorChain: Planet[] = [];
 
-    type RailTrackKind = 'horizontal' | 'vertical' | 'l_shape' | 'conveyor';
     const ALL_RAIL_KINDS: RailTrackKind[] = ['horizontal', 'vertical', 'l_shape', 'conveyor'];
     const usedRailKinds: RailTrackKind[] = [];
     let nextTrackGroupId = 1;
@@ -1541,7 +1888,7 @@ export function generateLevel(
         : clampedSector === 0 && clampedStage <= 1
           ? 1
           : 2;
-    const wingStaticCap = isHugeMap ? 51 : isNormalMap ? 35 : 21;
+    const wingStaticCap = isHugeMap ? 68 : isNormalMap ? 42 : 21;
     const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
 
     const countStaticPlanets = (): number =>
@@ -1625,9 +1972,9 @@ export function generateLevel(
       parentHasMoons: boolean,
       candHasMoons: boolean
     ): [number, number] => {
-      if (parentHasMoons || candHasMoons) return [92, 118];
-      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [106, 134];
-      return [96, 132];
+      if (parentHasMoons || candHasMoons) return [94, 122];
+      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [110, 140];
+      return [106, 138];
     };
 
     // Places a new planet jump-reachable from `parent` with airy gaps & wide >=166px non-adjacent clearance
@@ -1780,48 +2127,6 @@ export function generateLevel(
         if (pool.includes('l_shape')) return 'l_shape';
       }
       return pool[Math.floor(rng() * pool.length)];
-    };
-
-    const makeTrackPlanet = (spec: {
-      radius: number;
-      trackPoints: Vec2[];
-      trackSpeed: number;
-      trackProgress: number;
-      trackDir: 1 | -1;
-      trackLoop: boolean;
-      trackPauseDuration: number;
-      trackKind: RailTrackKind;
-      trackGroupId?: number;
-      isBranch?: boolean;
-    }): Planet => {
-      const startPos = sampleTrackPoint(spec.trackPoints, spec.trackLoop, spec.trackProgress);
-      const p = makePlanet(startPos.x, startPos.y, 'normal', true, 'small');
-      p.radius = spec.radius;
-      p.halfW = spec.radius;
-      p.halfH = spec.radius;
-      p.cornerR = Math.floor(spec.radius * 0.4);
-      p.spinSpeed = 0;
-      p.x = startPos.x;
-      p.y = startPos.y;
-      p.baseX = startPos.x;
-      p.baseY = startPos.y;
-      p.prevX = startPos.x;
-      p.prevY = startPos.y;
-      p.trackPoints = spec.trackPoints;
-      p.trackSpeed = spec.trackSpeed;
-      p.trackProgress = spec.trackProgress;
-      p.trackDir = spec.trackDir;
-      p.trackLoop = spec.trackLoop;
-      p.trackPauseTimer = 0;
-      p.trackPauseDuration = spec.trackPauseDuration;
-      p.trackKind = spec.trackKind;
-      if (spec.trackGroupId !== undefined) {
-        p.trackGroupId = spec.trackGroupId;
-      }
-      p.gravityRadius = computeGravityRadius(p);
-      p.gravityStrength = 1220;
-      p.isBranch = !!spec.isBranch;
-      return p;
     };
 
     interface RailCandidateLayout {
@@ -2453,6 +2758,7 @@ export function generateLevel(
         preferSlingshot?: boolean;
         curvePerStep?: number;
         attachMoonsAt?: number;
+        tier?: 'primary' | 'secondary' | 'tertiary';
       } = {}
     ): WingRecord => {
       const created: Planet[] = [];
@@ -2479,7 +2785,12 @@ export function generateLevel(
         cur = placed;
         dir += defaultCurve + (rng() - 0.5) * 0.16;
       }
-      const record: WingRecord = { direction: wingDir, anchor, planets: created };
+      const record: WingRecord = {
+        direction: wingDir,
+        anchor,
+        planets: created,
+        tier: config.tier ?? 'primary',
+      };
       if (created.length > 0) wings.push(record);
       return record;
     };
@@ -2565,7 +2876,7 @@ export function generateLevel(
           corridorChain = fullChain;
         }
         if (config.isBranch) {
-          wings.push({ direction: startDir, anchor, planets: created });
+          wings.push({ direction: startDir, anchor, planets: created, tier: 'primary' });
         }
       }
       return created;
@@ -2624,25 +2935,44 @@ export function generateLevel(
       return tailStart;
     };
 
-    // ===== BUILD SELECTED LAYOUT TEMPLATE (SPACIOUS OPEN COSMOS + 1-2 MARIO RAIL-TRACK ZONES!) =====
+    // ===== BUILD SELECTED LAYOUT TEMPLATE (SPACIOUS OPEN COSMOS + COMPLEXITY-SCALED SPINE!) =====
     let mainRailExitAnchor: Planet | null = null;
+    const extraIntroSteps = isHugeMap ? 2 : isNormalMap ? 1 : 0;
+    const tailStepsAfterRail = isHugeMap ? 5 : isNormalMap ? 4 : 3;
+
+    const appendExtraSpineSteps = (startNode: Planet, heading: number, count: number): Planet => {
+      let cur = startNode;
+      let dir = heading;
+      for (let ex = 0; ex < count; ex++) {
+        const p = placeLinkedPlanet(cur, dir, {
+          kind: pickBiomePlanetKind(ex === count - 1 && isHugeMap, ex === 0 && rng() < 0.35, true),
+          sizeTier: ex === count - 1 && isHugeMap && rng() < 0.45 ? 'macro' : 'medium',
+          forceCircle: ex === count - 1 && isHugeMap,
+          angleJitter: 0.2,
+        });
+        if (!p) break;
+        mainRoute.push(p);
+        cur = p;
+        dir += (rng() - 0.5) * 0.14;
+      }
+      return cur;
+    };
 
     if (layoutId === 'zero_g_corridor') {
-      // 1. 失重深空长廊: 2 low-G intro steps -> Flagship Main Rail-Track Zone -> 3 low-G steps -> Monster + 4 spacious wings!
+      // 1. 失重深空长廊: low-G intro steps -> Flagship Main Rail-Track Zone -> low-G tail -> Monster + spacious wings!
       const curveSign = rng() < 0.5 ? 1 : -1;
-      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2, {
+      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2 + extraIntroSteps, {
         isBranch: false,
-        curvePerStep: curveSign * 0.07,
+        curvePerStep: curveSign * 0.06,
       });
       for (const cp of intro) mainRoute.push(cp);
 
       const railEntry = mainRoute[mainRoute.length - 1];
-      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, 3, {
+      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
         exitIsMacro: true,
         lowGravTail: true,
       });
 
-      // 4 spacious exploration wings (2 deep wings reaching hopDepth >= 4, flagship orbital macro tip!)
       const a1 = mainRoute[Math.min(1, mainRoute.length - 2)];
       buildWing(a1, compassHeading + curveSign * 1.42, 4, { endMacro: true, attachMoonsAt: 3 });
       buildWing(a1, compassHeading - curveSign * 1.45, 3, { preferCalmEnd: true });
@@ -2651,11 +2981,13 @@ export function generateLevel(
           preferCalmEnd: true,
         });
       }
-      buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.55, 3, {
-        preferCalmEnd: true,
-      });
+      if (mapComplexity !== 'simple') {
+        buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.55, 3, {
+          preferCalmEnd: true,
+        });
+      }
     } else if (layoutId === 'cross_nebula') {
-      // 2. 巨星十字星团: Start -> Central Orbital Macro Hub -> Step 2 -> Main Rail-Track Zone -> Exit Macro -> Tail -> Monster + 4 spacious wings!
+      // 2. 巨星十字星团: Start -> Central Orbital Macro Hub -> Spine Steps -> Main Rail-Track Zone -> Exit Macro -> Tail -> Monster!
       const centralHub = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
@@ -2672,8 +3004,9 @@ export function generateLevel(
         angleJitter: 0.18,
       });
       if (step2) mainRoute.push(step2);
+      const railEntry = appendExtraSpineSteps(step2 ?? hub, compassHeading, extraIntroSteps);
 
-      mainRailExitAnchor = appendMainRailAndTail(step2 ?? hub, compassHeading, 3, {
+      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
         exitIsMacro: true,
       });
 
@@ -2684,24 +3017,31 @@ export function generateLevel(
         curvePerStep: zSide * 0.08,
       });
       buildWing(hub, compassHeading - zSide * (Math.PI / 2), 4, { preferCalmEnd: true });
-      buildWing(startPlanet, compassHeading + Math.PI - zSide * 0.55, 3, { preferCalmEnd: true });
       if (mainRailExitAnchor && mainRailExitAnchor.id !== hub.id) {
         buildWing(mainRailExitAnchor, compassHeading - zSide * 1.32, 3, { preferCalmEnd: true });
       }
+      if (mapComplexity !== 'simple') {
+        buildWing(startPlanet, compassHeading + Math.PI - zSide * 0.55, 3, { preferCalmEnd: true });
+      }
     } else if (layoutId === 'slingshot_corridor') {
-      // 3. 引力弹弓长廊: Sweeping slingshot intro -> Main Rail-Track Zone -> Slingshot tail -> Monster + 4 spacious lateral wings!
+      // 3. 引力弹弓长廊: Sweeping slingshot intro -> Main Rail-Track Zone -> Slingshot tail -> Monster + lateral wings!
       const curveSign = rng() < 0.5 ? 1 : -1;
-      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2, {
+      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2 + extraIntroSteps, {
         isBranch: false,
-        curvePerStep: curveSign * 0.14,
+        curvePerStep: curveSign * 0.11,
       });
       for (const ap of intro) mainRoute.push(ap);
 
       const railEntry = mainRoute[mainRoute.length - 1];
-      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading + curveSign * 0.2, 3, {
-        exitIsMacro: true,
-        lowGravTail: true,
-      });
+      mainRailExitAnchor = appendMainRailAndTail(
+        railEntry,
+        compassHeading + curveSign * 0.2,
+        tailStepsAfterRail,
+        {
+          exitIsMacro: true,
+          lowGravTail: true,
+        }
+      );
 
       const anchorA = mainRoute[Math.min(1, mainRoute.length - 2)];
       buildWing(anchorA, compassHeading + curveSign * Math.PI * 0.58, 4, {
@@ -2715,11 +3055,13 @@ export function generateLevel(
           preferCalmEnd: true,
         });
       }
-      buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.5, 3, {
-        preferCalmEnd: true,
-      });
+      if (mapComplexity !== 'simple') {
+        buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.5, 3, {
+          preferCalmEnd: true,
+        });
+      }
     } else if (layoutId === 'orbital_hub_ring') {
-      // 4. 星环公转枢纽: Start -> Orbital Macro Hub 1 (2 moons) -> Bridge -> Main Rail-Track Zone -> Macro Hub 2 -> Tail -> Monster!
+      // 4. 星环公转枢纽: Start -> Orbital Macro Hub 1 -> Bridge -> Main Rail-Track Zone -> Macro Hub 2 -> Tail -> Monster!
       const hub1 = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
@@ -2736,8 +3078,9 @@ export function generateLevel(
         angleJitter: 0.2,
       });
       if (midBridge) mainRoute.push(midBridge);
+      const railEntry = appendExtraSpineSteps(midBridge ?? primaryHub, compassHeading, extraIntroSteps);
 
-      mainRailExitAnchor = appendMainRailAndTail(midBridge ?? primaryHub, compassHeading, 3, {
+      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
         exitIsMacro: true,
       });
 
@@ -2755,9 +3098,11 @@ export function generateLevel(
       if (mainRailExitAnchor && mainRailExitAnchor.id !== primaryHub.id) {
         buildWing(mainRailExitAnchor, compassHeading - zSide * 1.38, 3, { preferCalmEnd: true });
       }
-      buildWing(startPlanet, compassHeading + Math.PI + zSide * 0.55, 3, { preferCalmEnd: true });
+      if (mapComplexity !== 'simple') {
+        buildWing(startPlanet, compassHeading + Math.PI + zSide * 0.55, 3, { preferCalmEnd: true });
+      }
     } else {
-      // 5. 立体星井: Start -> Tier 1 -> Tier 2 Orbital Macro -> Main Rail-Track Zone (Vertical Shaft / L-Shape / Skyway!) -> Tail -> Monster!
+      // 5. 立体星井: Start -> Tier 1 -> Tier 2 Orbital Macro -> Main Rail-Track Zone -> Tail -> Monster!
       const vertDir = compassHeading; // ~ -PI/2 (up) or +PI/2 (down)
       let cur = startPlanet;
       for (let s = 1; s <= 2; s++) {
@@ -2777,19 +3122,19 @@ export function generateLevel(
         cur = nextP;
       }
 
-      const railEntryAnchor =
-        orbitalHubIds.has(cur.id)
-          ? (placeLinkedPlanet(cur, vertDir, {
-              kind: pickBiomePlanetKind(false, false, true),
-              sizeTier: 'medium',
-              angleJitter: 0.18,
-            }) ?? cur)
-          : cur;
-      if (railEntryAnchor.id !== cur.id) {
-        mainRoute.push(railEntryAnchor);
+      const railEntryBase = orbitalHubIds.has(cur.id)
+        ? (placeLinkedPlanet(cur, vertDir, {
+            kind: pickBiomePlanetKind(false, false, true),
+            sizeTier: 'medium',
+            angleJitter: 0.18,
+          }) ?? cur)
+        : cur;
+      if (railEntryBase.id !== cur.id) {
+        mainRoute.push(railEntryBase);
       }
+      const railEntryAnchor = appendExtraSpineSteps(railEntryBase, vertDir, extraIntroSteps);
 
-      mainRailExitAnchor = appendMainRailAndTail(railEntryAnchor, vertDir, 3, {
+      mainRailExitAnchor = appendMainRailAndTail(railEntryAnchor, vertDir, tailStepsAfterRail, {
         exitIsMacro: true,
       });
 
@@ -2805,9 +3150,11 @@ export function generateLevel(
       if (mainRailExitAnchor && mainRailExitAnchor.id !== tier1.id) {
         buildWing(mainRailExitAnchor, firstSide, 3, { preferCalmEnd: true });
       }
-      buildWing(startPlanet, vertDir + Math.PI + (firstSide === 0 ? 0.5 : -0.5), 3, {
-        preferCalmEnd: true,
-      });
+      if (mapComplexity !== 'simple') {
+        buildWing(startPlanet, vertDir + Math.PI + (firstSide === 0 ? 0.5 : -0.5), 3, {
+          preferCalmEnd: true,
+        });
+      }
     }
 
     // Ensure mainRoute ends with a dedicated 'monster' planet
@@ -2828,6 +3175,9 @@ export function generateLevel(
     }
 
     const endPlanet = mainRoute[mainRoute.length - 1];
+    const mainRouteStaticIds = new Set(
+      mainRoute.filter((p) => p.orbitParentId === null && !isTrackPlanet(p)).map((p) => p.id)
+    );
 
     // Helper: try placing a single branch Mario Rail-Track Zone into wide open cosmos
     const tryPlaceBranchRailZone = (extendAfterExit: number): boolean => {
@@ -2850,43 +3200,49 @@ export function generateLevel(
       const nextKind = pickNextRailKind(false);
       // Pass 1: try requested nextKind across candidate anchors first for balanced 4-kind representation!
       for (const strictPass of [true, false]) {
-        for (const anchor of branchRailAnchors.slice(0, isHugeMap ? 18 : 14)) {
+        for (const anchor of branchRailAnchors.slice(0, isHugeMap ? 32 : 18)) {
           const outwardDir =
             anchor.id === startPlanet.id
               ? compassHeading + Math.PI
               : Math.atan2(anchor.baseY - startPlanet.baseY, anchor.baseX - startPlanet.baseX);
-          const railBranch = buildRailTrackZone(anchor, outwardDir, nextKind, {
-            exitIsMacro: rng() < 0.55,
-            isBranch: true,
-            strictKind: strictPass,
-          });
-          if (railBranch) {
-            const wingPlanets: Planet[] = [...railBranch.trackPlanets, railBranch.exitAnchor];
-            if (extendAfterExit > 0) {
-              let cur = railBranch.exitAnchor;
-              let curDir = railBranch.exitDir;
-              for (let ex = 0; ex < extendAfterExit; ex++) {
-                if (countStaticPlanets() >= wingStaticCap) break;
-                const isTip = ex === extendAfterExit - 1;
-                const nextP = placeLinkedPlanet(cur, curDir, {
-                  kind: pickBiomePlanetKind(isTip, !isTip && rng() < 0.35, !isTip),
-                  sizeTier: isTip && rng() < 0.35 ? 'macro' : 'medium',
-                  forceCircle: isTip,
-                  isBranch: true,
-                  angleJitter: 0.42,
-                });
-                if (!nextP) break;
-                wingPlanets.push(nextP);
-                cur = nextP;
-                curDir += (rng() - 0.5) * 0.35;
-              }
-            }
-            wings.push({
-              direction: outwardDir,
-              anchor,
-              planets: wingPlanets,
+          const dirCandidates = isHugeMap
+            ? [outwardDir, outwardDir + Math.PI * 0.5, outwardDir - Math.PI * 0.5]
+            : [outwardDir];
+          for (const prefDir of dirCandidates) {
+            const railBranch = buildRailTrackZone(anchor, prefDir, nextKind, {
+              exitIsMacro: rng() < 0.55,
+              isBranch: true,
+              strictKind: strictPass,
             });
-            return true;
+            if (railBranch) {
+              const wingPlanets: Planet[] = [...railBranch.trackPlanets, railBranch.exitAnchor];
+              if (extendAfterExit > 0) {
+                let cur = railBranch.exitAnchor;
+                let curDir = railBranch.exitDir;
+                for (let ex = 0; ex < extendAfterExit; ex++) {
+                  if (countStaticPlanets() >= wingStaticCap) break;
+                  const isTip = ex === extendAfterExit - 1;
+                  const nextP = placeLinkedPlanet(cur, curDir, {
+                    kind: pickBiomePlanetKind(isTip, !isTip && rng() < 0.35, !isTip),
+                    sizeTier: isTip && rng() < 0.35 ? 'macro' : 'medium',
+                    forceCircle: isTip,
+                    isBranch: true,
+                    angleJitter: 0.42,
+                  });
+                  if (!nextP) break;
+                  wingPlanets.push(nextP);
+                  cur = nextP;
+                  curDir += (rng() - 0.5) * 0.35;
+                }
+              }
+              wings.push({
+                direction: prefDir,
+                anchor,
+                planets: wingPlanets,
+                tier: mainRouteStaticIds.has(anchor.id) ? 'primary' : 'secondary',
+              });
+              return true;
+            }
           }
         }
       }
@@ -2909,91 +3265,162 @@ export function generateLevel(
         tryPlaceBranchRailZone(0);
       }
     } else {
-      // ===== NORMAL & HUGE MAP COMPLEXITY: MULTI-TIER BRANCHING + 2-4 MARIO RAIL-TRACK ZONES =====
-      // 1) Extra primary branches fanning out from main spine / start / rail exit into open cosmic bays
-      const extraPrimaryCount = isHugeMap ? (rng() < 0.5 ? 3 : 2) : rng() < 0.55 ? 2 : 1;
-      const spineAnchors = mainRoute.filter(
-        (p) =>
-          p.orbitParentId === null &&
-          !isTrackPlanet(p) &&
-          p.id !== endPlanet.id &&
-          !railAnchorIds.has(p.id)
+      // ===== NORMAL & HUGE MAP COMPLEXITY: GENUINE MULTI-TIER BRANCHING TREE + 2-5 MARIO RAIL-TRACK ZONES =====
+      // 1) Sprout MANY distinct primary branches radiating from spread-out spine nodes (alternating sides!)
+      const spineStaticNodes = mainRoute.filter(
+        (p) => p.orbitParentId === null && !isTrackPlanet(p) && p.id !== endPlanet.id
       );
-      const extraAnchorPool = spineAnchors.length > 0 ? [...spineAnchors] : [startPlanet];
-      shuffleInPlace(extraAnchorPool);
+      const countPrimaryWings = (): number =>
+        wings.filter((w) => (w.tier ?? 'primary') === 'primary' && w.planets.length >= 2).length;
 
-      for (let ep = 0; ep < extraPrimaryCount; ep++) {
-        if (countStaticPlanets() >= wingStaticCap - 3) break;
-        const anchor = extraAnchorPool[ep % extraAnchorPool.length];
-        // Pick an angular direction furthest from existing wings on this anchor
-        const existingDirs = wings
-          .filter((w) => w.anchor.id === anchor.id)
-          .map((w) => w.direction);
-        let bestDir = compassHeading + (ep % 2 === 0 ? 1 : -1) * (1.25 + ep * 0.45);
-        let bestSep = -1;
-        for (let k = 0; k < 12; k++) {
-          const candDir = (k / 12) * Math.PI * 2 + (rng() - 0.5) * 0.22;
-          let minSep = Math.PI;
-          for (const ed of existingDirs) {
-            minSep = Math.min(minSep, Math.abs(angleDiff(candDir, ed)));
-          }
-          if (minSep > bestSep) {
-            bestSep = minSep;
-            bestDir = candDir;
-          }
+      const targetPrimaryBranches = isHugeMap
+        ? 8 + Math.floor(rng() * 3) // 8..10 distinct primary branches!
+        : 5 + (rng() < 0.55 ? 1 : 0); // 5..6 distinct primary branches!
+
+      const getLocalSpineHeading = (node: Planet): number => {
+        const idx = spineStaticNodes.findIndex((p) => p.id === node.id);
+        if (idx >= 0 && idx + 1 < spineStaticNodes.length) {
+          const nxt = spineStaticNodes[idx + 1];
+          return Math.atan2(nxt.baseY - node.baseY, nxt.baseX - node.baseX);
         }
-        const wingLen = isHugeMap ? 4 + (rng() < 0.4 ? 1 : 0) : 3 + (rng() < 0.5 ? 1 : 0);
-        buildWing(anchor, bestDir, wingLen, {
-          endMacro: ep === 0 && rng() < 0.65,
-          preferCalmEnd: true,
-          preferSlingshot: ep % 2 === 1 && rng() < 0.45,
+        if (idx > 0) {
+          const prv = spineStaticNodes[idx - 1];
+          return Math.atan2(node.baseY - prv.baseY, node.baseX - prv.baseX);
+        }
+        return compassHeading;
+      };
+
+      let primarySide: 1 | -1 = rng() < 0.5 ? 1 : -1;
+      let primaryAttempts = 0;
+      const maxPrimaryAttempts = isHugeMap ? 26 : 16;
+      const primaryBudgetReserve = isHugeMap ? 18 : 10; // leave room for secondary/tertiary forks & rail exits!
+
+      while (
+        countPrimaryWings() < targetPrimaryBranches &&
+        primaryAttempts < maxPrimaryAttempts &&
+        countStaticPlanets() < wingStaticCap - primaryBudgetReserve
+      ) {
+        primaryAttempts++;
+        // Pick spine node with FEWEST existing wings so primary branches spread across DIFFERENT spine nodes!
+        const rankedSpine = [...spineStaticNodes].sort((a, b) => {
+          const aCount = wings.filter((w) => w.anchor.id === a.id).length;
+          const bCount = wings.filter((w) => w.anchor.id === b.id).length;
+          if (aCount !== bCount) return aCount - bCount;
+          return rng() - 0.5;
         });
+
+        let sprouted = false;
+        for (const anchor of rankedSpine) {
+          const existingWings = wings.filter((w) => w.anchor.id === anchor.id);
+          if (existingWings.length >= 2 && primaryAttempts < maxPrimaryAttempts - 4) continue;
+          const localHeading = getLocalSpineHeading(anchor);
+          const existingDirs = existingWings.map((w) => w.direction);
+
+          // Try alternating perpendicular side first, then opposite side, then best angular gap
+          const candidateDirs: number[] = [
+            localHeading + primarySide * (1.28 + rng() * 0.34),
+            localHeading - primarySide * (1.28 + rng() * 0.34),
+          ];
+          if (existingDirs.length > 0) {
+            // Sort candidates by angular separation from existing wings on this anchor
+            candidateDirs.sort((dA, dB) => {
+              const sepA = Math.min(...existingDirs.map((ed) => Math.abs(angleDiff(dA, ed))));
+              const sepB = Math.min(...existingDirs.map((ed) => Math.abs(angleDiff(dB, ed))));
+              return sepB - sepA;
+            });
+          }
+
+          const wingLen = 3 + Math.floor(rng() * 3); // 3..5 stars each!
+          for (const dir of candidateDirs) {
+            if (existingDirs.some((ed) => Math.abs(angleDiff(dir, ed)) < 0.72)) continue;
+            const w = buildWing(anchor, dir, wingLen, {
+              endMacro: countPrimaryWings() % 3 === 0 && rng() < 0.55,
+              preferCalmEnd: true,
+              preferSlingshot: primaryAttempts % 2 === 1 && rng() < 0.4,
+              tier: 'primary',
+            });
+            if (w.planets.length >= 2) {
+              primarySide = (primarySide * -1) as 1 | -1;
+              sprouted = true;
+              break;
+            }
+          }
+          if (sprouted) break;
+        }
+        if (!sprouted) break;
       }
 
-      // 2) Branch Mario Rail-Track Zones: 2-3 total on 'normal', 3-4 total on 'huge' (varied trackKinds!)
-      const targetRailZones = isHugeMap ? (rng() < 0.55 ? 4 : 3) : rng() < 0.55 ? 3 : 2;
+      // 2) Branch Mario Rail-Track Zones: 2-3 total on 'normal', 4-5 total on 'huge' (mixing all 4 trackKinds!)
+      const targetRailZones = isHugeMap ? (rng() < 0.5 ? 5 : 4) : rng() < 0.55 ? 3 : 2;
       let railAttempts = 0;
-      while (usedRailKinds.length < targetRailZones && railAttempts < targetRailZones + 2) {
+      while (usedRailKinds.length < targetRailZones && railAttempts < targetRailZones + 4) {
         railAttempts++;
-        const extendLen = isHugeMap ? (rng() < 0.6 ? 2 : 1) : rng() < 0.5 ? 2 : 1;
+        const extendLen = isHugeMap ? (rng() < 0.55 ? 2 : 1) : rng() < 0.5 ? 2 : 1;
         if (!tryPlaceBranchRailZone(extendLen)) break;
       }
 
-      // 3) Secondary sub-forks branching perpendicularly off primary wings (depth 3-4 planets)
-      const primaryWingSnapshot = wings.slice();
+      // 3) Secondary sub-forks splitting mid-branch off primary wings (normal: 3-4 of len 2-3; huge: 4-5 of len 2-4!)
+      const primaryWingSnapshot = wings.filter(
+        (w) => (w.tier ?? 'primary') === 'primary' && w.planets.length >= 2
+      );
       shuffleInPlace(primaryWingSnapshot);
-      const targetSecondaryForks = isHugeMap ? (rng() < 0.5 ? 4 : 3) : rng() < 0.55 ? 3 : 2;
+      const targetSecondaryForks = isHugeMap
+        ? rng() < 0.55
+          ? 5
+          : 4
+        : rng() < 0.55
+          ? 4
+          : 3;
       const secondaryWings: WingRecord[] = [];
       let secSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
 
-      for (const pw of primaryWingSnapshot) {
-        if (secondaryWings.length >= targetSecondaryForks) break;
-        if (countStaticPlanets() >= wingStaticCap - 2) break;
-        const staticWingNodes = pw.planets.filter(
-          (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
-        );
-        if (staticWingNodes.length < 2) continue;
-        const forkAnchor = staticWingNodes[Math.min(1, staticWingNodes.length - 2)];
-        const forkDir = pw.direction + secSide * (1.15 + rng() * 0.35);
-        secSide = (secSide * -1) as 1 | -1;
-        const subLen = rng() < 0.55 ? 3 : 4;
-        const subWing = buildWing(forkAnchor, forkDir, subLen, {
-          endMacro: secondaryWings.length === 0 && rng() < 0.5,
-          preferCalmEnd: true,
-        });
-        if (subWing.planets.length > 0) {
-          secondaryWings.push(subWing);
+      // Two passes: Pass 0 = 1 fork per primary wing at hop 1/2; Pass 1 (huge / fallback) = 2nd opposite-side fork on longer wings!
+      for (let pass = 0; pass < 2 && secondaryWings.length < targetSecondaryForks; pass++) {
+        for (const pw of primaryWingSnapshot) {
+          if (secondaryWings.length >= targetSecondaryForks) break;
+          if (countStaticPlanets() >= wingStaticCap - (isHugeMap ? 6 : 1)) break;
+          const staticWingNodes = pw.planets.filter(
+            (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
+          );
+          if (staticWingNodes.length < (pass === 0 ? 2 : 3)) continue;
+          const nodeIdx =
+            pass === 0
+              ? Math.min(1, staticWingNodes.length - 1)
+              : Math.min(2, staticWingNodes.length - 1);
+          const forkAnchor = staticWingNodes[nodeIdx];
+          const subLen = isHugeMap
+            ? 2 + Math.floor(rng() * 3) // 2..4 stars
+            : rng() < 0.55
+              ? 3
+              : 2; // 2..3 stars
+
+          // Try preferred side, then opposite side if blocked!
+          const sideOrder: Array<1 | -1> = [secSide, (secSide * -1) as 1 | -1];
+          for (const side of sideOrder) {
+            const forkDir = pw.direction + side * (1.12 + rng() * 0.36);
+            const subWing = buildWing(forkAnchor, forkDir, subLen, {
+              endMacro: secondaryWings.length === 0 && rng() < 0.45,
+              preferCalmEnd: true,
+              tier: 'secondary',
+            });
+            if (subWing.planets.length > 0) {
+              secondaryWings.push(subWing);
+              secSide = (side * -1) as 1 | -1;
+              break;
+            }
+          }
         }
       }
 
-      // 4) Tertiary sub-forks on 'huge' maps for epic multi-tier galactic exploration
+      // 4) Tertiary sub-forks on 'huge' maps (2-4 forks -> 6-8 total secondary+tertiary sub-forks!)
       if (isHugeMap && countStaticPlanets() < wingStaticCap - 2) {
         const tertiarySources = [
           ...secondaryWings,
           ...wings.filter((w) => w.planets.some((p) => isTrackPlanet(p))),
+          ...primaryWingSnapshot.filter((w) => w.planets.length >= 4),
         ];
         shuffleInPlace(tertiarySources);
-        const targetTertiaryForks = rng() < 0.5 ? 3 : 2;
+        const targetTertiaryForks = Math.max(2, 7 - secondaryWings.length + (rng() < 0.55 ? 1 : 0)); // keeps secondary+tertiary in 6..8!
         let tertiaryBuilt = 0;
         let tertSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
 
@@ -3005,23 +3432,32 @@ export function generateLevel(
           );
           if (staticNodes.length === 0) continue;
           const anchor = staticNodes[Math.min(staticNodes.length - 1, 1)];
-          const forkDir = sw.direction + tertSide * (1.1 + rng() * 0.4);
-          tertSide = (tertSide * -1) as 1 | -1;
           const tertLen = rng() < 0.55 ? 3 : 2;
-          const tw = buildWing(anchor, forkDir, tertLen, { preferCalmEnd: true });
-          if (tw.planets.length > 0) tertiaryBuilt++;
+          const sideOrder: Array<1 | -1> = [tertSide, (tertSide * -1) as 1 | -1];
+          for (const side of sideOrder) {
+            const forkDir = sw.direction + side * (1.08 + rng() * 0.42);
+            const tw = buildWing(anchor, forkDir, tertLen, {
+              preferCalmEnd: true,
+              tier: 'tertiary',
+            });
+            if (tw.planets.length > 0) {
+              tertiaryBuilt++;
+              tertSide = (side * -1) as 1 | -1;
+              break;
+            }
+          }
         }
       }
     }
 
-    // Gentle top-up to hit complexity-calibrated static planet target
-    // simple: 21..25 (~22-25) | normal: 34..38 (~33-39) | huge: 48..55 (~46-56)
+    // Smart branch-aware top-up to hit complexity-calibrated static planet target
+    // simple: 21..24 (-> 22..25 after orbital hubs) | normal: 39..44 (-> 40..46) | huge: 61..70 (-> 62..74)
     const targetStaticCount = isHugeMap
-      ? 48 + Math.floor(rng() * 8)
+      ? 61 + Math.floor(rng() * 10)
       : isNormalMap
-        ? 34 + Math.floor(rng() * 5)
-        : 21 + Math.floor(rng() * 5);
-    const maxTopUpTries = isHugeMap ? 140 : isNormalMap ? 96 : 72;
+        ? 39 + Math.floor(rng() * 6)
+        : 21 + Math.floor(rng() * 4);
+    const maxTopUpTries = isHugeMap ? 160 : isNormalMap ? 105 : 72;
     let topUpGuard = 0;
     while (countStaticPlanets() < targetStaticCount && topUpGuard < maxTopUpTries) {
       topUpGuard++;
@@ -3032,13 +3468,58 @@ export function generateLevel(
           p.id !== endPlanet.id &&
           !railAnchorIds.has(p.id)
       );
-      // Prefer outer branch tips to create crisp deep multi-hop frontiers without crowding the core
+      if (hosts.length === 0) break;
+
+      if (mapComplexity !== 'simple' && countStaticPlanets() <= targetStaticCount - 2 && rng() < 0.72) {
+        // Sprout a NEW 2-star side fork off an internal branch or spine node (more routes, not one giant snake!)
+        const forkHosts = hosts.filter((h) => {
+          const childWings = wings.filter((w) => w.anchor.id === h.id).length;
+          return childWings < 2;
+        });
+        const pool = forkHosts.length > 0 ? forkHosts : hosts;
+        const host = pool[Math.floor(rng() * pool.length)];
+        const outward =
+          host.id === startPlanet.id
+            ? rng() * Math.PI * 2
+            : Math.atan2(host.baseY - startPlanet.baseY, host.baseX - startPlanet.baseX);
+        const side = rng() < 0.5 ? 1 : -1;
+        const forkDir = outward + side * (0.85 + rng() * 0.75);
+        const first = placeLinkedPlanet(host, forkDir, {
+          kind: pickBiomePlanetKind(false, rng() < 0.3, true),
+          sizeTier: 'medium',
+          isBranch: true,
+          angleJitter: 0.55,
+          minOtherClearance: 168,
+        });
+        if (first) {
+          const newForkPlanets: Planet[] = [first];
+          if (countStaticPlanets() < targetStaticCount) {
+            const second = placeLinkedPlanet(first, forkDir + side * 0.18, {
+              kind: pickBiomePlanetKind(true, false, true),
+              sizeTier: 'medium',
+              isBranch: true,
+              angleJitter: 0.45,
+              minOtherClearance: 168,
+            });
+            if (second) newForkPlanets.push(second);
+          }
+          const tier = mainRouteStaticIds.has(host.id)
+            ? 'primary'
+            : wings.some((w) => (w.tier ?? 'primary') === 'primary' && w.planets.some((wp) => wp.id === host.id))
+              ? 'secondary'
+              : 'tertiary';
+          wings.push({ direction: forkDir, anchor: host, planets: newForkPlanets, tier });
+          continue;
+        }
+      }
+
+      // Fallback: extend a short outer branch tip (avoid making any single branch excessively long!)
       hosts.sort(
         (a, b) =>
           Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
           Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
       );
-      const poolSize = Math.min(hosts.length, isHugeMap ? 16 : isNormalMap ? 12 : 8);
+      const poolSize = Math.min(hosts.length, isHugeMap ? 22 : isNormalMap ? 14 : 8);
       const host = hosts[Math.floor(rng() * poolSize)];
       if (!host) break;
       const outward = Math.atan2(host.baseY - startPlanet.baseY, host.baseX - startPlanet.baseX);
@@ -3055,12 +3536,16 @@ export function generateLevel(
       });
       if (placed) {
         const parentWing = wings.find(
-          (w) => w.planets.length > 0 && w.planets[w.planets.length - 1].id === host.id
+          (w) =>
+            w.planets.length > 0 &&
+            w.planets.length < 5 &&
+            w.planets[w.planets.length - 1].id === host.id
         );
         if (parentWing) {
           parentWing.planets.push(placed);
         } else {
-          wings.push({ direction: dir, anchor: host, planets: [placed] });
+          const tier = mainRouteStaticIds.has(host.id) ? 'primary' : 'secondary';
+          wings.push({ direction: dir, anchor: host, planets: [placed], tier });
         }
       }
     }
@@ -3091,11 +3576,9 @@ export function generateLevel(
     }
 
     // ===== GUARANTEED ORBITING / REVOLVING PLANET SYSTEMS (ZERO OVERLAPS!) =====
-    // 1) Revolving moons orbiting large parent planets (simple: 1-2, normal: 2-3, huge: 3-4 systems; 1-2 moons each)
+    // 1) Revolving moons orbiting large parent planets (simple: 1-2, normal: 2-3, huge: 3-5 systems; 1-2 moons each)
     const desiredOrbitalHubs = isHugeMap
-      ? rng() < 0.55
-        ? 4
-        : 3
+      ? 3 + Math.floor(rng() * 3) // 3..5 systems
       : isNormalMap
         ? rng() < 0.55
           ? 3
@@ -3211,7 +3694,17 @@ export function generateLevel(
       return true;
     };
 
-    const desiredStandaloneOrbiters = isHugeMap ? 2 : rng() < 0.55 ? 2 : 1;
+    const desiredStandaloneOrbiters = isHugeMap
+      ? rng() < 0.55
+        ? 3
+        : 2
+      : isNormalMap
+        ? rng() < 0.65
+          ? 2
+          : 1
+        : rng() < 0.35
+          ? 2
+          : 1;
     const orbiterAnchorPool = planets.filter(
       (p) =>
         p.orbitParentId === null &&
@@ -3336,6 +3829,15 @@ export function generateLevel(
       bossTelegraph: 0,
       bossTideSign: 1,
       bossSubAngle: 0,
+      bossFreeFloat: false,
+      bossHomeX: mPt.x,
+      bossHomeY: mPt.y,
+      bossVx: 0,
+      bossVy: 0,
+      bossMoveTimer: 0,
+      bossMoveState: 'orbit',
+      bossTargetX: mPt.x,
+      bossTargetY: mPt.y,
       vulnerable: true,
       fed: false,
     };
@@ -3372,8 +3874,8 @@ export function generateLevel(
       }
     };
 
-    // Guarantee enough Macro Planets (radius >= 95px): 3 on simple, 4 on normal, 6 on huge
-    const minMacroPlanets = isHugeMap ? 6 : isNormalMap ? 4 : 3;
+    // Guarantee enough Macro Planets (radius >= 95px): 3 on simple, 5 on normal, 7 on huge
+    const minMacroPlanets = isHugeMap ? 7 : isNormalMap ? 5 : 3;
     const existingMacros = staticNonStartEnd().filter((p) => p.radius >= 95);
     if (existingMacros.length < minMacroPlanets) {
       const promoCandidates = staticNonStartEnd().filter(
@@ -3657,8 +4159,8 @@ export function generateLevel(
 
     const maxReturnSprings = isHugeMap
       ? clampedSector === 0 && clampedStage <= 1
-        ? 3
-        : 4
+        ? 4
+        : 5
       : isNormalMap
         ? clampedSector === 0 && clampedStage <= 1
           ? 2
@@ -3669,7 +4171,7 @@ export function generateLevel(
             ? 2
             : 1;
     const springMinDist = isHugeMap ? 900 : 880;
-    const springMaxDist = isHugeMap ? 2850 : isNormalMap ? 2350 : 1850;
+    const springMaxDist = isHugeMap ? 3200 : isNormalMap ? 2550 : 1850;
     const maxJunctionDepth = isHugeMap || isNormalMap ? 2 : 1;
 
     for (const w of scoredDeepWings) {
@@ -3902,11 +4404,11 @@ export function generateLevel(
       return null;
     };
 
-    // ===== SCARCE NATURAL COINS (simple: 2-4; normal: 4-6; huge: 7-10 across remote moons & deep dead-ends!) =====
+    // ===== SCARCE NATURAL COINS (simple: 2-4; normal: 5-8; huge: 9-13 across remote moons & deep dead-ends!) =====
     const targetCoins = isHugeMap
-      ? 7 + Math.floor(rng() * 4)
+      ? 9 + Math.floor(rng() * 5)
       : isNormalMap
-        ? 4 + Math.floor(rng() * 3)
+        ? 5 + Math.floor(rng() * 4)
         : 2 + Math.floor(rng() * 3);
     const coinCandidates: Planet[] = [
       ...orbitingMoons,
@@ -3963,7 +4465,7 @@ export function generateLevel(
       }
     }
 
-    const maxMpOrbs = isHugeMap ? 18 : isNormalMap ? 13 : 9;
+    const maxMpOrbs = isHugeMap ? 24 : isNormalMap ? 16 : 9;
     let mpOrbsPlaced = 0;
     for (let i = 1; i < planets.length; i++) {
       const p = planets[i];
@@ -4166,11 +4668,11 @@ export function generateLevel(
       }
     }
 
-    // ===== EXPLOSIVE PLASMA BARRELS (simple: 5-7, normal: 7-9, huge: 10-13, prioritizing Macro & Elite!) =====
+    // ===== EXPLOSIVE PLASMA BARRELS (simple: 5-7, normal: 8-11, huge: 12-16, prioritizing Macro & Elite!) =====
     const targetBarrels = isHugeMap
-      ? 10 + Math.floor(rng() * 4)
+      ? 12 + Math.floor(rng() * 5)
       : isNormalMap
-        ? 7 + Math.floor(rng() * 3)
+        ? 8 + Math.floor(rng() * 4)
         : 5 + Math.floor(rng() * 3);
     const hasEnemyOnOrNearPlanet = (p: Planet): boolean => {
       for (const e of enemies) {
@@ -4277,6 +4779,10 @@ export function generateLevel(
     stageCompleteTimer: 0,
     stageBannerTimer: 2.3,
     stageTitle,
+    eventBannerText: null,
+    eventBannerSub: null,
+    eventBannerColor: '#ffd166',
+    eventBannerTimer: 0,
     lockTarget: null,
     shakeTime: 0,
     shakeIntensity: 0,
@@ -5302,6 +5808,10 @@ export function generateTutorialLevel(run: RunState): LevelState {
     stageCompleteTimer: 0,
     stageBannerTimer: 2.3,
     stageTitle: '新手引导 · 启程星带',
+    eventBannerText: null,
+    eventBannerSub: null,
+    eventBannerColor: '#ffd166',
+    eventBannerTimer: 0,
     lockTarget: null,
     shakeTime: 0,
     shakeIntensity: 0,
