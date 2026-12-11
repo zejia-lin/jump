@@ -3646,7 +3646,6 @@ function renderShopScreen(
   // Translucent dark cosmic scrim over the live planetary stage behind
   ctx.fillStyle = 'rgba(10, 6, 26, 0.88)';
   ctx.fillRect(0, 0, width, height);
-  const muteRect = drawGlobalMutePill(ctx, width, ui, mobile);
 
   const margin = mobile ? 8 : 18;
   const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
@@ -3654,11 +3653,11 @@ function renderShopScreen(
   const selIdx = itemCount > 0 ? clamp(ui.selectedIndex, 0, itemCount - 1) : 0;
   const selectedItem: ShopItem | undefined = ui.shopItems[selIdx];
 
-  // Top-right Leave button (`shop:leave`) right next to Mute pill
-  const leaveW = mobile ? 56 : 78;
-  const leaveH = muteRect.h;
-  const leaveX = muteRect.x - leaveW - (mobile ? 6 : 8);
-  const leaveY = muteRect.y;
+  // Top-right Leave button (`shop:leave`) flush with top-right margin
+  const leaveW = mobile ? 60 : 84;
+  const leaveH = portrait ? 28 : mobile ? (tiny ? 32 : 36) : 36;
+  const leaveX = width - margin - leaveW;
+  const leaveY = portrait ? 6 : mobile ? 6 : 14;
   const leaveHov = ui.hoveredId === 'shop:leave';
   pushRect(ui, { id: 'shop:leave', x: leaveX, y: leaveY, w: leaveW, h: leaveH });
   drawPill(
@@ -3854,7 +3853,7 @@ function renderShopScreen(
       );
     }
 
-    bodyTopY = Math.max(topBarY + topBarH, muteRect.y + muteRect.h) + (mobile ? 6 : 12);
+    bodyTopY = Math.max(topBarY + topBarH, leaveY + leaveH) + (mobile ? 6 : 12);
   }
 
   // =========================================================================
@@ -5260,12 +5259,11 @@ function renderPausedOverlay(
   }
 
   // =========================================================================
-  // CONTROLS AREA (2-Col Tappable Grid on Mobile | Single-Col on Desktop)
+  // CONTROLS AREA (Unified 5-Row Structured Grid on Mobile, Portrait & Desktop)
   // =========================================================================
-  const canManualSave = Boolean(run && !run.isTutorial);
-  const slotNum = run ? (run.saveSlotIndex ?? ui.activeSaveSlot) + 1 : ui.activeSaveSlot + 1;
-  const swapLabel = ui.weaponSlotsSwapped ? '⇄ 武器位置：2下1中' : '⇄ 武器位置：1下2中';
   const swapCompactLabel = ui.weaponSlotsSwapped ? '⇄ 2下1中' : '⇄ 1下2中';
+  const swapSub = ui.weaponSlotsSwapped ? '当前：2下 · 1中' : '当前：1下 · 2中';
+  const homeSub = run && !run.isTutorial ? '保留自动存档' : '返回标题页';
 
   const pauseButtons: {
     id: string;
@@ -5273,31 +5271,29 @@ function renderPausedOverlay(
     compactLabel?: string;
     sub?: string;
     color: string;
+    tint?: string;
   }[] = [
-    { id: 'pause:resume', label: '▶ 继续游戏', color: '#2ed573' },
-    ...(canManualSave
-      ? [
-          {
-            id: 'pause:save',
-            label: '💾 保存进度',
-            compactLabel: `💾 保存 · 槽${slotNum}`,
-            sub: `槽位 ${slotNum}`,
-            color: '#38ef7d',
-          },
-        ]
-      : []),
+    { id: 'pause:resume', label: '▶ 继续游戏', color: '#2ed573', tint: 'rgba(46, 213, 115, 0.22)' },
+    {
+      id: 'pause:home',
+      label: '⌂ 返回主页',
+      compactLabel: '⌂ 返回主页',
+      sub: homeSub,
+      color: '#82aaff',
+      tint: 'rgba(130, 170, 255, 0.14)',
+    },
     {
       id: 'pause:layout',
-      label: '⚙ UI 布局设置',
+      label: '⚙ UI 布局',
       compactLabel: '⚙ UI 布局',
       sub: '自定义按键布局',
       color: '#5cf2ff',
     },
     {
       id: 'pause:swap_weapon_pos',
-      label: swapLabel,
+      label: '⇄ 武器位置',
       compactLabel: swapCompactLabel,
-      sub: '互换武器键位',
+      sub: swapSub,
       color: '#74b9ff',
     },
     {
@@ -5307,70 +5303,30 @@ function renderPausedOverlay(
     },
     { id: 'pause:dev', label: '🛠 调试面板', color: '#feca57' },
     { id: 'pause:retry', label: '↻ 重开本关', color: '#ffd166' },
-    { id: 'pause:abandon', label: '✕ 放弃本局', color: '#ff6b81' },
+    {
+      id: 'pause:abandon',
+      label: '✕ 放弃本局',
+      sub: '清空当前进度',
+      color: '#ff6b81',
+      tint: 'rgba(255, 107, 129, 0.14)',
+    },
   ];
 
   const selIdx = clamp(ui.selectedIndex, 0, pauseButtons.length - 1);
+  const btnById = new Map(pauseButtons.map((b, idx) => [b.id, { b, idx }]));
+  const rows: string[][] = [
+    ['pause:resume'],
+    ['pause:home', 'pause:layout'],
+    ['pause:swap_weapon_pos', 'pause:mute'],
+    ['pause:dev', 'pause:retry'],
+    ['pause:abandon'],
+  ];
 
-  if (mobile) {
-    // Mobile: 5-row structured 2-column grid -> every button is >= 40px tall & super tappable!
-    const btnById = new Map(pauseButtons.map((b, idx) => [b.id, { b, idx }]));
-    const rows: string[][] = [
-      ['pause:resume'],
-      canManualSave ? ['pause:save', 'pause:layout'] : ['pause:layout'],
-      ['pause:swap_weapon_pos', 'pause:mute'],
-      ['pause:dev', 'pause:retry'],
-      ['pause:abandon'],
-    ];
-    const rowGap = tiny ? 5 : 7;
-    const colBtnGap = tiny ? 5 : 7;
-    const rowH = Math.min(54, Math.floor((rightH - rowGap * (rows.length - 1)) / rows.length));
-    const totalGridH = rowH * rows.length + rowGap * (rows.length - 1);
-    const startY = rightY + Math.max(0, Math.floor((rightH - totalGridH) / 2));
-    const btnRadius = Math.min(12, Math.floor(rowH / 2));
+  let gridTopY = rightY;
+  let gridAvailH = rightH;
 
-    for (let r = 0; r < rows.length; r++) {
-      const ids = rows[r];
-      const by = startY + r * (rowH + rowGap);
-      const colsInRow = ids.length;
-      const bw = Math.floor((rightW - colBtnGap * (colsInRow - 1)) / colsInRow);
-
-      for (let c = 0; c < colsInRow; c++) {
-        const entry = btnById.get(ids[c]);
-        if (!entry) continue;
-        const { b, idx } = entry;
-        const bx = rightX + c * (bw + colBtnGap);
-        const wActual = c === colsInRow - 1 ? rightX + rightW - bx : bw;
-
-        if (!confirmActive) {
-          pushRect(ui, { id: b.id, x: bx, y: by, w: wActual, h: rowH });
-        }
-        const active = !confirmActive && ((showKeyHints && selIdx === idx) || ui.hoveredId === b.id);
-        const isPrimary = b.id === 'pause:resume';
-
-        drawPanel(
-          ctx,
-          bx,
-          by,
-          wActual,
-          rowH,
-          btnRadius,
-          active ? b.color : isPrimary ? 'rgba(46, 213, 115, 0.22)' : 'rgba(255, 255, 255, 0.08)',
-          active ? '#ffffff' : b.color,
-          active ? 2.2 : isPrimary ? 1.8 : 1.3,
-          active || isPrimary
-        );
-
-        const displayLabel = colsInRow > 1 && b.compactLabel ? b.compactLabel : b.label;
-        ctx.font = `900 ${isPrimary ? (tiny ? 13 : 14.5) : tiny ? 10.5 : 12}px ${FONT_SANS}`;
-        ctx.fillStyle = active ? '#140d21' : '#ffffff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(displayLabel, bx + wActual / 2, by + rowH / 2 + 0.5, wActual - 10);
-      }
-    }
-  } else {
-    // Desktop: Vitals card + single-column action buttons
+  if (!mobile) {
+    // Desktop: Vitals summary card above the 5-row action grid
     const vitalsH = 72;
     drawPanel(ctx, rightX, rightY, rightW, vitalsH, 14, 'rgba(22, 13, 44, 0.92)', 'rgba(255, 209, 102, 0.45)', 1.4, false);
 
@@ -5409,39 +5365,81 @@ function renderPausedOverlay(
       ctx.fillText('⏸ 暂停中', rightX + rightW / 2, rightY + vitalsH / 2);
     }
 
-    const btnStartY = rightY + vitalsH + 8;
-    const btnAreaH = Math.max(120, rightY + rightH - btnStartY);
-    const btnGap = pauseButtons.length >= 8 ? 6 : pauseButtons.length >= 7 ? 7 : 9;
-    const btnH = Math.min(54, Math.floor((btnAreaH - btnGap * (pauseButtons.length - 1)) / pauseButtons.length));
-    const totalBtnsH = btnH * pauseButtons.length + btnGap * (pauseButtons.length - 1);
-    const offsetY = btnStartY + Math.max(0, Math.floor((btnAreaH - totalBtnsH) / 2));
-    const allowTwoLine = btnH >= 40;
-    const btnRadius = Math.min(14, Math.floor(btnH / 2));
+    gridTopY = rightY + vitalsH + 10;
+    gridAvailH = Math.max(160, rightY + rightH - gridTopY);
+  }
 
-    for (let i = 0; i < pauseButtons.length; i++) {
-      const b = pauseButtons[i];
-      const by = offsetY + i * (btnH + btnGap);
+  const rowGap = mobile ? (tiny ? 5 : 7) : 10;
+  const colBtnGap = mobile ? (tiny ? 5 : 7) : 10;
+  const maxRowH = mobile ? 54 : 66;
+  const rowH = Math.min(maxRowH, Math.floor((gridAvailH - rowGap * (rows.length - 1)) / rows.length));
+  const totalGridH = rowH * rows.length + rowGap * (rows.length - 1);
+  const startY = gridTopY + Math.max(0, Math.floor((gridAvailH - totalGridH) / 2));
+  const btnRadius = Math.min(mobile ? 12 : 14, Math.floor(rowH / 2));
+
+  for (let r = 0; r < rows.length; r++) {
+    const ids = rows[r];
+    const by = startY + r * (rowH + rowGap);
+    const colsInRow = ids.length;
+    const bw = Math.floor((rightW - colBtnGap * (colsInRow - 1)) / colsInRow);
+
+    for (let c = 0; c < colsInRow; c++) {
+      const entry = btnById.get(ids[c]);
+      if (!entry) continue;
+      const { b, idx } = entry;
+      const bx = rightX + c * (bw + colBtnGap);
+      const wActual = c === colsInRow - 1 ? rightX + rightW - bx : bw;
+
       if (!confirmActive) {
-        pushRect(ui, { id: b.id, x: rightX, y: by, w: rightW, h: btnH });
+        pushRect(ui, { id: b.id, x: bx, y: by, w: wActual, h: rowH });
       }
-      const active = !confirmActive && (selIdx === i || ui.hoveredId === b.id);
+      const active = !confirmActive && ((showKeyHints && selIdx === idx) || ui.hoveredId === b.id);
+      const isPrimary = b.id === 'pause:resume';
 
-      drawPanel(ctx, rightX, by, rightW, btnH, btnRadius, active ? b.color : 'rgba(255, 255, 255, 0.07)', active ? '#ffffff' : b.color, active ? 2.4 : 1.4, active);
+      drawPanel(
+        ctx,
+        bx,
+        by,
+        wActual,
+        rowH,
+        btnRadius,
+        active ? b.color : (b.tint ?? 'rgba(255, 255, 255, 0.08)'),
+        active ? '#ffffff' : b.color,
+        active ? 2.2 : isPrimary ? 1.8 : 1.35,
+        active || isPrimary
+      );
 
+      const showSub = Boolean(b.sub && rowH >= 50 && wActual >= 145);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      if (b.sub && allowTwoLine) {
-        ctx.font = `900 14px ${FONT_SANS}`;
+      if (showSub && b.sub) {
+        ctx.font = `900 ${mobile ? 12.5 : 14}px ${FONT_SANS}`;
         ctx.fillStyle = active ? '#140d21' : '#ffffff';
-        ctx.fillText(b.label, rightX + rightW / 2, by + btnH * 0.36, rightW - 14);
-        ctx.font = `700 10.5px ${FONT_SANS}`;
-        ctx.fillStyle = active ? 'rgba(20, 13, 33, 0.85)' : 'rgba(195, 232, 255, 0.82)';
-        ctx.fillText(b.sub, rightX + rightW / 2, by + btnH * 0.72, rightW - 14);
+        ctx.fillText(b.label, bx + wActual / 2, by + rowH * 0.37, wActual - 12);
+        ctx.font = `700 ${mobile ? 9.5 : 10.5}px ${FONT_SANS}`;
+        ctx.fillStyle = active
+          ? 'rgba(20, 13, 33, 0.85)'
+          : b.id === 'pause:abandon'
+            ? 'rgba(255, 198, 208, 0.84)'
+            : 'rgba(204, 232, 255, 0.82)';
+        ctx.fillText(b.sub, bx + wActual / 2, by + rowH * 0.72, wActual - 12);
       } else {
-        const displayLabel = !allowTwoLine && b.compactLabel ? b.compactLabel : b.label;
-        ctx.font = `900 14.5px ${FONT_SANS}`;
+        const displayLabel = colsInRow > 1 && b.compactLabel ? b.compactLabel : b.label;
+        ctx.font = `900 ${
+          isPrimary
+            ? mobile
+              ? tiny
+                ? 13
+                : 14.5
+              : 16
+            : mobile
+              ? tiny
+                ? 10.5
+                : 12
+              : 14
+        }px ${FONT_SANS}`;
         ctx.fillStyle = active ? '#140d21' : '#ffffff';
-        ctx.fillText(displayLabel, rightX + rightW / 2, by + btnH / 2 + 0.5, rightW - 14);
+        ctx.fillText(displayLabel, bx + wActual / 2, by + rowH / 2 + 0.5, wActual - 10);
       }
     }
   }

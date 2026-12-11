@@ -2,7 +2,7 @@ import { RARITY_META } from './data/weapons';
 import type { GameEngine } from './engine';
 import type { WeaponId, WeaponRarity } from './types';
 
-export type TouchInteractKind = 'feed' | 'shop' | 'sacrifice' | 'pickup';
+export type TouchInteractKind = 'feed' | 'shop' | 'sacrifice' | 'pickup' | 'portal';
 
 export interface TouchHudState {
   screen?: string;
@@ -192,6 +192,18 @@ const INTERACT_SVG_MAP: Record<TouchInteractKind, string> = {
     <path d="M12.5 25.5C12.5 23 14.5 21.5 16.5 21.5H23.5C25.5 21.5 27.5 23 27.5 25.5V28C27.5 31.2 24.4 33.5 20 33.5C15.6 33.5 12.5 31.2 12.5 28Z" fill="#ffd166" stroke="#140c24" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M16 25.5V21M20 25.2V19.8M24 25.5V21" stroke="#140c24" stroke-width="2.2" stroke-linecap="round"/>
   `),
+  portal: wrapSvg(`
+    <circle cx="20" cy="20" r="14.2" fill="#211042" stroke="#140c24" stroke-width="2.8"/>
+    <circle cx="20" cy="20" r="11.6" stroke="#9b5de5" stroke-width="2.4" stroke-dasharray="15 5.5" stroke-linecap="round"/>
+    <path d="M8.8 18.2C10 10.6 18.2 7.8 24.8 11.2C28.8 13.3 29.8 18.4 25.6 21.2" stroke="#140c24" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M8.8 18.2C10 10.6 18.2 7.8 24.8 11.2C28.8 13.3 29.8 18.4 25.6 21.2" stroke="#5cf2ff" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M31.2 21.8C30 29.4 21.8 32.2 15.2 28.8C11.2 26.7 10.2 21.6 14.4 18.8" stroke="#140c24" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M31.2 21.8C30 29.4 21.8 32.2 15.2 28.8C11.2 26.7 10.2 21.6 14.4 18.8" stroke="#e056fd" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M20 12.2L22.1 17.9L27.8 20L22.1 22.1L20 27.8L17.9 22.1L12.2 20L17.9 17.9Z" fill="#fff8d6" stroke="#140c24" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="20" cy="20" r="2.1" fill="#ffffff"/>
+    <circle cx="9.6" cy="11.4" r="2.1" fill="#5cf2ff" stroke="#140c24" stroke-width="1.5"/>
+    <circle cx="30.6" cy="28.8" r="2.1" fill="#ffd166" stroke="#140c24" stroke-width="1.5"/>
+  `),
 };
 
 // Exhaustive 24-Weapon Cartoon Bold-Ink SVG Icon Map
@@ -379,6 +391,7 @@ function resolveInteractKind(state: TouchHudState): TouchInteractKind {
   if (label === '喂食') return 'feed';
   if (label === '商店') return 'shop';
   if (label === '献祭') return 'sacrifice';
+  if (label === '传送' || label === '传送门') return 'portal';
   return 'pickup';
 }
 
@@ -2045,7 +2058,9 @@ export class TouchControls {
             ? '打开星际商店'
             : kind === 'sacrifice'
               ? '打开星穹献祭坛'
-              : '拾取武器';
+              : kind === 'portal'
+                ? '进入传送门'
+                : '拾取武器';
       this.pickupBtn.setAttribute('aria-label', ariaLabel);
     }
 
@@ -2053,6 +2068,7 @@ export class TouchControls {
     this.pickupBtn.classList.toggle('is-poi-shop', kind === 'shop');
     this.pickupBtn.classList.toggle('is-poi-sacrifice', kind === 'sacrifice');
     this.pickupBtn.classList.toggle('is-poi-pickup', kind === 'pickup');
+    this.pickupBtn.classList.toggle('is-poi-portal', kind === 'portal');
   }
 
   // ==========================================================================

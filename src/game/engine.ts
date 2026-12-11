@@ -49,6 +49,7 @@ import {
   spawnParticles,
   updatePlanets,
   updatePlayerPhysics,
+  useNearbyPortal,
 } from './physics';
 import { type CameraState, renderWorld } from './renderer';
 import {
@@ -219,6 +220,8 @@ export class GameEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    window.addEventListener('pagehide', this.handlePageHide);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
@@ -261,6 +264,8 @@ export class GameEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    window.removeEventListener('pagehide', this.handlePageHide);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
@@ -383,20 +388,9 @@ export class GameEngine {
           id !== 'pause:cancel_confirm'
       );
     if (fromUi.length > 0) return fromUi;
-    if (this.run?.isTutorial) {
-      return [
-        'pause:resume',
-        'pause:layout',
-        'pause:swap_weapon_pos',
-        'pause:mute',
-        'pause:dev',
-        'pause:retry',
-        'pause:abandon',
-      ];
-    }
     return [
       'pause:resume',
-      'pause:save',
+      'pause:home',
       'pause:layout',
       'pause:swap_weapon_pos',
       'pause:mute',
@@ -528,6 +522,33 @@ export class GameEngine {
     this.mouseLeftDown = false;
     this.clearTouchHeldInputs();
     this.clearTransientInputs();
+  };
+
+  private isAutoSaveableScreen(): boolean {
+    return (
+      this.screen === 'PLAYING' ||
+      this.screen === 'PAUSED' ||
+      this.screen === 'SHOP' ||
+      this.screen === 'SACRIFICE' ||
+      this.screen === 'REWARD'
+    );
+  }
+
+  private readonly handleVisibilityChange = (): void => {
+    if (
+      document.visibilityState === 'hidden' &&
+      this.run &&
+      !this.run.isTutorial &&
+      this.isAutoSaveableScreen()
+    ) {
+      this.autoSaveCurrentRun();
+    }
+  };
+
+  private readonly handlePageHide = (): void => {
+    if (this.run && !this.run.isTutorial && this.isAutoSaveableScreen()) {
+      this.autoSaveCurrentRun();
+    }
   };
 
   private clearTouchHeldInputs(): void {
@@ -932,13 +953,17 @@ export class GameEngine {
           if (idx >= 0) this.ui.selectedIndex = idx;
           sfx.uiConfirm();
           this.setScreen('PLAYING');
-        } else if (id === 'pause:save') {
+        } else if (id === 'pause:home') {
           const idx = this.getPauseActionIds().indexOf(id);
           if (idx >= 0) this.ui.selectedIndex = idx;
+          sfx.uiConfirm();
           if (this.run && !this.run.isTutorial) {
-            this.persistActiveRun(true);
-            sfx.uiConfirm();
+            this.autoSaveCurrentRun();
           }
+          this.ui.saveSlots = loadAllSaveSlots();
+          this.clearTransientInputs();
+          this.ui.pauseConfirmAction = null;
+          this.setScreen('TITLE');
         } else if (id === 'pause:layout') {
           const idx = this.getPauseActionIds().indexOf(id);
           if (idx >= 0) this.ui.selectedIndex = idx;
@@ -1131,7 +1156,7 @@ export class GameEngine {
     this.ui.rewardSubtitle = undefined;
     const nextAction = this.pendingAfterReward;
     this.pendingAfterReward = 'NEXT_STAGE';
-    this.persistActiveRun(false);
+    this.autoSaveCurrentRun();
 
     if (nextAction === 'RESUME_PLAYING' && this.level && this.player) {
       this.setScreen('PLAYING');
@@ -1289,7 +1314,7 @@ export class GameEngine {
           this.run.shieldRegenDelay = 0;
           this.run.shieldRegenAccum = 0;
           this.saveBestRecord(this.run);
-          this.persistActiveRun(false);
+          this.autoSaveCurrentRun();
           const choices = rollRelicChoices(this.run, 3);
           if (choices.length > 0) {
             this.ui.rewardChoices = choices;
@@ -1392,9 +1417,12 @@ export class GameEngine {
       this.mouseLeftDown = false;
       this.clearTouchHeldInputs();
     }
+    if (screen === 'PAUSED') {
+      this.autoSaveCurrentRun();
+    }
   }
 
-  private persistActiveRun(showToast = false): void {
+  private autoSaveCurrentRun(): void {
     if (!this.run || this.run.isTutorial) return;
     const slot = clamp(
       this.run.saveSlotIndex ?? this.ui.activeSaveSlot,
@@ -1404,10 +1432,6 @@ export class GameEngine {
     this.run.saveSlotIndex = slot;
     saveRunToSlot(slot, this.run, this.runSeed);
     this.ui.saveSlots = loadAllSaveSlots();
-    if (showToast) {
-      this.ui.saveToastText = `已保存至存档槽 ${slot + 1}`;
-      this.ui.saveToastTimer = 2.4;
-    }
   }
 
   private startTutorialRun(): void {
@@ -1578,7 +1602,7 @@ export class GameEngine {
     this.ui.sacrificeChoices = [];
     this.ui.trueVictory = false;
     this.startStage(0, 0);
-    this.persistActiveRun(false);
+    this.autoSaveCurrentRun();
   }
 
   private startStage(
@@ -1624,6 +1648,7 @@ export class GameEngine {
     this.camera.x = player.x;
     this.camera.y = player.y;
     this.camera.zoom = this.computeTargetZoom(level, player);
+    this.autoSaveCurrentRun();
     this.setScreen('PLAYING');
   }
 
@@ -1682,7 +1707,7 @@ export class GameEngine {
       this.activePoi.shopRerollCost = this.run.shopRerollCost;
     }
     this.activePoi = null;
-    this.persistActiveRun(false);
+    this.autoSaveCurrentRun();
     sfx.uiConfirm();
     if (this.level && this.player) {
       this.setScreen('PLAYING');
@@ -2077,7 +2102,7 @@ export class GameEngine {
       sfx.tactical();
       this.activePoi = null;
       this.ui.sacrificeChoices = [];
-      this.persistActiveRun(false);
+      this.autoSaveCurrentRun();
 
       const choices = rollRelicChoices(run, 3);
       if (choices.length > 0) {
@@ -2226,7 +2251,7 @@ export class GameEngine {
     sfx.uiConfirm();
     this.activePoi = null;
     this.ui.sacrificeChoices = [];
-    this.persistActiveRun(false);
+    this.autoSaveCurrentRun();
     this.setScreen('PLAYING');
   }
 
@@ -2626,7 +2651,11 @@ export class GameEngine {
           this.openPoiSacrifice(poi, run);
           return;
         }
-        pickupOrSwapDroppedWeapon(level, player, run);
+        if (level.nearbyPortal) {
+          useNearbyPortal(level, player);
+        } else {
+          pickupOrSwapDroppedWeapon(level, player, run);
+        }
       }
     }
 
@@ -2797,7 +2826,7 @@ export class GameEngine {
     if (level.nodeKind === 'boss' || isBossStage(clearedStage)) {
       // Sector 2 Boss (3-5) -> Main Victory vs Void Abyss Choice!
       if (run.sectorIndex === 2) {
-        this.persistActiveRun(false);
+        this.autoSaveCurrentRun();
         this.setScreen('SECTOR3_CHOICE');
         return;
       }
@@ -2824,7 +2853,7 @@ export class GameEngine {
       run.sectorIndex += 1;
       run.stageIndex = 0;
       this.saveBestRecord(run);
-      this.persistActiveRun(false);
+      this.autoSaveCurrentRun();
 
       const choices = rollRelicChoices(run, 3);
       if (choices.length > 0) {
@@ -2842,7 +2871,7 @@ export class GameEngine {
     // Non-boss linear stage (X-1 .. X-4)
     const wasMilestone = isTalentMilestoneStage(clearedStage);
     run.stageIndex = Math.min(STAGES_PER_SECTOR - 1, clearedStage + 1);
-    this.persistActiveRun(false);
+    this.autoSaveCurrentRun();
 
     if (wasMilestone) {
       const choices = rollRelicChoices(run, 3);
@@ -3391,7 +3420,7 @@ export class GameEngine {
     hasNearbyWeapon: boolean;
     hasNearbyInteractable: boolean;
     interactLabel: string;
-    interactKind: 'feed' | 'shop' | 'sacrifice' | 'pickup';
+    interactKind: 'feed' | 'shop' | 'sacrifice' | 'portal' | 'pickup';
     accentColor: string;
   } {
     const poi = this.level?.nearbyPoi ?? null;
@@ -3399,8 +3428,9 @@ export class GameEngine {
       poi && (poi.kind === 'shop' || (poi.kind === 'sacrifice' && !poi.used))
     );
     const hasMonsterFeed = Boolean(this.level?.nearbyMonsterFeed);
+    const hasPortal = Boolean(this.level?.nearbyPortal);
     const hasNearby = Boolean(
-      this.level && (hasMonsterFeed || hasInteractivePoi || this.level.nearbyWeapon)
+      this.level && (hasMonsterFeed || hasInteractivePoi || hasPortal || this.level.nearbyWeapon)
     );
     const interactLabel = hasMonsterFeed
       ? '喂食'
@@ -3408,7 +3438,9 @@ export class GameEngine {
         ? '商店'
         : poi?.kind === 'sacrifice' && !poi.used
           ? '献祭'
-          : '拾取';
+          : hasPortal
+            ? '传送'
+            : '拾取';
     const hasSecondWeapon = Boolean(this.run && this.run.weapons.length >= 2);
     const otherIdx =
       this.run && this.run.weapons.length >= 2
@@ -3418,13 +3450,15 @@ export class GameEngine {
     const activeWeapon = this.run
       ? (this.run.weapons[this.run.activeWeaponIdx] ?? this.run.weapons[0] ?? null)
       : null;
-    const interactKind: 'feed' | 'shop' | 'sacrifice' | 'pickup' = this.level?.nearbyMonsterFeed
+    const interactKind: 'feed' | 'shop' | 'sacrifice' | 'portal' | 'pickup' = hasMonsterFeed
       ? 'feed'
-      : this.level?.nearbyPoi?.kind === 'shop'
+      : poi?.kind === 'shop'
         ? 'shop'
-        : this.level?.nearbyPoi?.kind === 'sacrifice' && !this.level.nearbyPoi.used
+        : poi?.kind === 'sacrifice' && !poi.used
           ? 'sacrifice'
-          : 'pickup';
+          : hasPortal
+            ? 'portal'
+            : 'pickup';
     const activePlay = this.screen === 'PLAYING' && !this.isLayoutEditorOpen;
     return {
       screen: this.screen,

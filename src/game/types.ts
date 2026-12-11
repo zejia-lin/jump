@@ -887,6 +887,7 @@ export interface LevelState {
   springs: SpringPad[];
   pois: StagePoi[];
   nearbyPoi: StagePoi | null;
+  nearbyPortal: WormholePortal | null;
   nearbyMonsterFeed: boolean;
   enemies: Enemy[];
   monster: Monster;

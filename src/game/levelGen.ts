@@ -185,9 +185,12 @@ export function generateLevel(
     });
   };
 
-  // Track-planet geometry & swept-path collision helpers
+  // Track-planet & orbiting-planet geometry / swept-path collision helpers
   const isTrackPlanet = (p: Planet): boolean =>
     Array.isArray(p.trackPoints) && p.trackPoints.length >= 2;
+
+  const isStandaloneOrbiting = (p: Planet): boolean =>
+    p.orbitParentId === null && p.kind === 'orbiting' && p.orbitRadius > 0;
 
   const getTrackSegments = (p: Planet): Array<[Vec2, Vec2]> => {
     const pts = p.trackPoints;
@@ -275,7 +278,11 @@ export function generateLevel(
 
   // Returns the maximum radius swept around a planet's center (O(1) via parentMoonSweptR cache)
   const sweptRadiusForPlanet = (p: Planet): number => {
-    const baseR = planetOuterRadius(p) + Math.hypot(p.moveAmpX, p.moveAmpY);
+    const motionR =
+      p.orbitParentId === null && p.orbitRadius > 0
+        ? p.orbitRadius
+        : Math.hypot(p.moveAmpX, p.moveAmpY);
+    const baseR = planetOuterRadius(p) + motionR;
     const moonR = parentMoonSweptR.get(p.id) ?? 0;
     return Math.max(baseR, moonR);
   };
@@ -310,7 +317,10 @@ export function generateLevel(
     moonRadius: number,
     minClearance = 82
   ): boolean => {
-    if (orbitRadius < planetOuterRadius(host) + moonRadius + 60) return false;
+    if (host.orbitParentId !== null || isTrackPlanet(host) || isStandaloneOrbiting(host)) {
+      return false;
+    }
+    if (orbitRadius < planetOuterRadius(host) + moonRadius + 38) return false;
     const moonSweptR = orbitRadius + moonRadius;
     for (const q of planets) {
       if (q.id === host.id || q.orbitParentId === host.id) continue;
@@ -322,7 +332,7 @@ export function generateLevel(
         if (d < moonSweptR + q.orbitRadius + planetOuterRadius(q) + minClearance) return false;
       } else {
         const d = Math.hypot(host.baseX - q.baseX, host.baseY - q.baseY);
-        const qOuter = planetOuterRadius(q) + Math.hypot(q.moveAmpX, q.moveAmpY);
+        const qOuter = sweptRadiusForPlanet(q);
         if (d < moonSweptR + qOuter + minClearance) return false;
       }
     }
@@ -477,6 +487,42 @@ export function generateLevel(
     return moon;
   };
 
+  const makeStandaloneOrbitingPlanet = (
+    centerX: number,
+    centerY: number,
+    orbitRadius: number,
+    planetRadius: number,
+    orbitSpeed: number,
+    startAngle: number,
+    isBranch = true
+  ): Planet => {
+    const px = centerX + Math.cos(startAngle) * orbitRadius;
+    const py = centerY + Math.sin(startAngle) * orbitRadius;
+    const orb = makePlanet(px, py, 'orbiting', true, 'small');
+    orb.radius = planetRadius;
+    orb.halfW = planetRadius;
+    orb.halfH = planetRadius;
+    orb.cornerR = Math.floor(planetRadius * 0.4);
+    orb.baseX = centerX;
+    orb.baseY = centerY;
+    orb.x = px;
+    orb.y = py;
+    orb.prevX = px;
+    orb.prevY = py;
+    orb.orbitParentId = null;
+    orb.orbitRadius = orbitRadius;
+    orb.orbitSpeed = orbitSpeed;
+    orb.orbitAngle = startAngle;
+    // Mirror circular orbit radius into moveAmpX/Y so renderer draws the dashed circular orbit path & minimap fits bounds
+    orb.moveAmpX = orbitRadius;
+    orb.moveAmpY = orbitRadius;
+    orb.moveFreq = 0;
+    orb.gravityRadius = Math.round(planetRadius + 190);
+    orb.gravityStrength = 1200;
+    orb.isBranch = isBranch;
+    return orb;
+  };
+
   const isPointClearOfOtherPlanets = (
     x: number,
     y: number,
@@ -496,7 +542,11 @@ export function generateLevel(
         }
       } else {
         const d = Math.hypot(x - q.baseX, y - q.baseY);
-        const qOuter = planetOuterRadius(q) + Math.hypot(q.moveAmpX, q.moveAmpY);
+        const motionR =
+          q.orbitParentId === null && q.orbitRadius > 0
+            ? q.orbitRadius
+            : Math.hypot(q.moveAmpX, q.moveAmpY);
+        const qOuter = planetOuterRadius(q) + motionR;
         if (d < qOuter + radius + margin) return false;
       }
     }
@@ -693,7 +743,12 @@ export function generateLevel(
     maxDist = 1850
   ): boolean => {
     if (host.id === target.id) return false;
-    if (!isSpringEligiblePlanet(host) || target.orbitParentId !== null || isTrackPlanet(target)) {
+    if (
+      !isSpringEligiblePlanet(host) ||
+      target.orbitParentId !== null ||
+      isTrackPlanet(target) ||
+      isStandaloneOrbiting(target)
+    ) {
       return false;
     }
     // Limit to 1 SpringPad per planet for clean UX
@@ -756,7 +811,7 @@ export function generateLevel(
             target.baseX,
             target.baseY
           );
-          if (segDist < planetOuterRadius(q) + 26) {
+          if (segDist < sweptRadiusForPlanet(q) + 26) {
             blocked = true;
             break;
           }
@@ -1427,6 +1482,7 @@ export function generateLevel(
     markSafe(startPlanet.id, -Math.PI / 2);
 
     const orbitingMoons: Planet[] = [];
+    const standaloneOrbiters: Planet[] = [];
     const mainRoute: Planet[] = [startPlanet];
     const wings: WingRecord[] = [];
     const orbitalHubIds = new Set<number>();
@@ -1440,6 +1496,7 @@ export function generateLevel(
     const usedRailKinds: RailTrackKind[] = [];
     let nextTrackGroupId = 1;
     const pendingRailHoverEnemies: Array<{ x: number; y: number; kind: EnemyKind }> = [];
+    const pendingOrbiterHoverEnemies: Array<{ x: number; y: number; kind: EnemyKind }> = [];
 
     const isHugeMap = mapComplexity === 'huge';
     const isNormalMap = mapComplexity === 'normal';
@@ -1456,7 +1513,9 @@ export function generateLevel(
     const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
 
     const countStaticPlanets = (): number =>
-      planets.filter((p) => p.orbitParentId === null && !isTrackPlanet(p)).length;
+      planets.filter(
+        (p) => p.orbitParentId === null && !isTrackPlanet(p) && !isStandaloneOrbiting(p)
+      ).length;
 
     const pickBiomePlanetKind = (
       preferCalm = false,
@@ -1550,6 +1609,7 @@ export function generateLevel(
         isBranch?: boolean;
         angleJitter?: number;
         attachMoons?: boolean;
+        moonCount?: 1 | 2;
         minOtherClearance?: number;
         customGapRange?: [number, number];
         lowGravity?: boolean;
@@ -1572,8 +1632,8 @@ export function generateLevel(
 
       const tryCandidate = (cand: Planet, ang: number, gap: number, clearance: number): boolean => {
         const baseOuter = planetOuterRadius(cand);
-        const moonR = attachMoons ? 31 + Math.round(rng() * 7) : 0;
-        const orbitR = attachMoons ? Math.round(baseOuter + moonR + 82 + rng() * 14) : 0;
+        const moonR = attachMoons ? 30 + Math.round(rng() * 6) : 0; // 30..36
+        const orbitR = attachMoons ? Math.round(baseOuter + 76 + rng() * 16) : 0; // parent.r + 76..92
         const candSwept = attachMoons ? orbitR + moonR : baseOuter;
 
         const dist = parentSweptR + candSwept + gap;
@@ -1594,20 +1654,25 @@ export function generateLevel(
           }
           planets.push(cand);
 
-          if (attachMoons && canPlaceOrbitingMoon(cand, orbitR, moonR, 80)) {
-            const speed = (rng() < 0.5 ? 1 : -1) * (0.42 + rng() * 0.14);
+          if (attachMoons && canPlaceOrbitingMoon(cand, orbitR, moonR, 76)) {
+            const speed = (rng() < 0.5 ? 1 : -1) * (0.52 + rng() * 0.26); // ±0.52..0.78
             const startAng = rng() * Math.PI * 2;
+            const moonCount = opts.moonCount ?? (sizeTier === 'macro' ? 2 : rng() < 0.65 ? 2 : 1);
             const moonA = makeOrbitingMoon(cand, orbitR, moonR, speed, startAng, 'orbiting');
-            const moonB = makeOrbitingMoon(
-              cand,
-              orbitR,
-              moonR,
-              speed,
-              startAng + Math.PI,
-              'orbiting'
-            );
-            planets.push(moonA, moonB);
-            orbitingMoons.push(moonA, moonB);
+            planets.push(moonA);
+            orbitingMoons.push(moonA);
+            if (moonCount >= 2) {
+              const moonB = makeOrbitingMoon(
+                cand,
+                orbitR,
+                moonR,
+                speed,
+                startAng + Math.PI,
+                'orbiting'
+              );
+              planets.push(moonB);
+              orbitingMoons.push(moonB);
+            }
             orbitalHubIds.add(cand.id);
           }
 
@@ -2221,7 +2286,9 @@ export function generateLevel(
       exitDir: number;
       trackKind: RailTrackKind;
     } | null => {
-      if (isTrackPlanet(anchor) || anchor.orbitParentId !== null) return null;
+      if (isTrackPlanet(anchor) || anchor.orbitParentId !== null || isStandaloneOrbiting(anchor)) {
+        return null;
+      }
       if (orbitingMoons.some((m) => m.orbitParentId === anchor.id)) return null;
 
       const exitIsMacro = !!opts.exitIsMacro;
@@ -2540,9 +2607,9 @@ export function generateLevel(
         lowGravTail: true,
       });
 
-      // 4 spacious exploration wings (2 deep wings reaching hopDepth >= 4)
+      // 4 spacious exploration wings (2 deep wings reaching hopDepth >= 4, flagship orbital macro tip!)
       const a1 = mainRoute[Math.min(1, mainRoute.length - 2)];
-      buildWing(a1, compassHeading + curveSign * 1.42, 4, { endMacro: true });
+      buildWing(a1, compassHeading + curveSign * 1.42, 4, { endMacro: true, attachMoonsAt: 3 });
       buildWing(a1, compassHeading - curveSign * 1.45, 3, { preferCalmEnd: true });
       if (mainRailExitAnchor && mainRailExitAnchor.id !== startPlanet.id) {
         buildWing(mainRailExitAnchor, compassHeading + curveSign * 1.35, 4, {
@@ -2553,11 +2620,12 @@ export function generateLevel(
         preferCalmEnd: true,
       });
     } else if (layoutId === 'cross_nebula') {
-      // 2. 巨星十字星团: Start -> Central Macro Hub -> Step 2 -> Main Rail-Track Zone -> Exit Macro -> Tail -> Monster + 4 spacious wings!
+      // 2. 巨星十字星团: Start -> Central Orbital Macro Hub -> Step 2 -> Main Rail-Track Zone -> Exit Macro -> Tail -> Monster + 4 spacious wings!
       const centralHub = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
         forceCircle: true,
+        attachMoons: true,
         angleJitter: 0.14,
       });
       if (centralHub) mainRoute.push(centralHub);
@@ -2601,7 +2669,10 @@ export function generateLevel(
       });
 
       const anchorA = mainRoute[Math.min(1, mainRoute.length - 2)];
-      buildWing(anchorA, compassHeading + curveSign * Math.PI * 0.58, 4, { endMacro: true });
+      buildWing(anchorA, compassHeading + curveSign * Math.PI * 0.58, 4, {
+        endMacro: true,
+        attachMoonsAt: 3,
+      });
       buildWing(anchorA, compassHeading - curveSign * Math.PI * 0.56, 4, { preferCalmEnd: true });
       if (mainRailExitAnchor && mainRailExitAnchor.id !== startPlanet.id) {
         buildWing(mainRailExitAnchor, compassHeading + curveSign * 1.4, 3, {
@@ -2641,13 +2712,17 @@ export function generateLevel(
         isBranch: true,
         curvePerStep: zSide * 0.07,
       });
-      buildWing(primaryHub, compassHeading - zSide * 1.72, 4, { preferCalmEnd: true });
+      buildWing(primaryHub, compassHeading - zSide * 1.72, 4, {
+        endMacro: true,
+        attachMoonsAt: 3,
+        preferCalmEnd: true,
+      });
       if (mainRailExitAnchor && mainRailExitAnchor.id !== primaryHub.id) {
         buildWing(mainRailExitAnchor, compassHeading - zSide * 1.38, 3, { preferCalmEnd: true });
       }
       buildWing(startPlanet, compassHeading + Math.PI + zSide * 0.55, 3, { preferCalmEnd: true });
     } else {
-      // 5. 立体星井: Start -> Tier 1 -> Tier 2 Macro -> Main Rail-Track Zone (Vertical Shaft / L-Shape / Skyway!) -> Tail -> Monster!
+      // 5. 立体星井: Start -> Tier 1 -> Tier 2 Orbital Macro -> Main Rail-Track Zone (Vertical Shaft / L-Shape / Skyway!) -> Tail -> Monster!
       const vertDir = compassHeading; // ~ -PI/2 (up) or +PI/2 (down)
       let cur = startPlanet;
       for (let s = 1; s <= 2; s++) {
@@ -2659,6 +2734,7 @@ export function generateLevel(
             : pickBiomePlanetKind(false, false, true),
           sizeTier: isMacroTier ? 'macro' : 'medium',
           forceCircle: isMacroTier,
+          attachMoons: isMacroTier,
           angleJitter: 0.14,
         });
         if (!nextP) break;
@@ -2666,7 +2742,19 @@ export function generateLevel(
         cur = nextP;
       }
 
-      mainRailExitAnchor = appendMainRailAndTail(cur, vertDir, 3, {
+      const railEntryAnchor =
+        orbitalHubIds.has(cur.id)
+          ? (placeLinkedPlanet(cur, vertDir, {
+              kind: pickBiomePlanetKind(false, false, true),
+              sizeTier: 'medium',
+              angleJitter: 0.18,
+            }) ?? cur)
+          : cur;
+      if (railEntryAnchor.id !== cur.id) {
+        mainRoute.push(railEntryAnchor);
+      }
+
+      mainRailExitAnchor = appendMainRailAndTail(railEntryAnchor, vertDir, 3, {
         exitIsMacro: true,
       });
 
@@ -2967,13 +3055,27 @@ export function generateLevel(
       }
     }
 
-    // Optional bonus orbiting moons on spacious non-orbital-hub static planets (1 simple, up to 2 normal, up to 3 huge)
-    const desiredOrbitalHubs = isHugeMap ? 3 : isNormalMap ? 2 : 1;
+    // ===== GUARANTEED ORBITING / REVOLVING PLANET SYSTEMS (ZERO OVERLAPS!) =====
+    // 1) Revolving moons orbiting large parent planets (simple: 1-2, normal: 2-3, huge: 3-4 systems; 1-2 moons each)
+    const desiredOrbitalHubs = isHugeMap
+      ? rng() < 0.55
+        ? 4
+        : 3
+      : isNormalMap
+        ? rng() < 0.55
+          ? 3
+          : 2
+        : rng() < 0.55
+          ? 2
+          : 1;
+
     if (orbitalHubIds.size < desiredOrbitalHubs) {
+      // Pass A: Try retrofitting moons onto any already-spacious existing static planet
       const moonHosts = planets.filter(
         (p) =>
           p.orbitParentId === null &&
           !isTrackPlanet(p) &&
+          !isStandaloneOrbiting(p) &&
           !railAnchorIds.has(p.id) &&
           !orbitalHubIds.has(p.id) &&
           p.id !== startPlanet.id &&
@@ -2984,15 +3086,166 @@ export function generateLevel(
       shuffleInPlace(moonHosts);
       for (const mh of moonHosts) {
         if (orbitalHubIds.size >= desiredOrbitalHubs) break;
-        const mR = 32 + Math.round(rng() * 6);
-        const oR = Math.round(planetOuterRadius(mh) + mR + 84);
-        if (canPlaceOrbitingMoon(mh, oR, mR, 82)) {
-          const spd = (rng() < 0.5 ? 1 : -1) * (0.44 + rng() * 0.14);
+        const mR = 30 + Math.round(rng() * 6); // 30..36
+        const oR = Math.round(planetOuterRadius(mh) + 76 + rng() * 16); // parent.r + 76..92
+        if (canPlaceOrbitingMoon(mh, oR, mR, 76)) {
+          const spd = (rng() < 0.5 ? 1 : -1) * (0.52 + rng() * 0.26); // ±0.52..0.78
           const ang = rng() * Math.PI * 2;
-          const m = makeOrbitingMoon(mh, oR, mR, spd, ang, 'orbiting');
-          planets.push(m);
-          orbitingMoons.push(m);
+          const moonCount = mh.radius >= 90 || rng() < 0.65 ? 2 : 1;
+          const mA = makeOrbitingMoon(mh, oR, mR, spd, ang, 'orbiting');
+          planets.push(mA);
+          orbitingMoons.push(mA);
+          if (moonCount >= 2) {
+            const mB = makeOrbitingMoon(mh, oR, mR, spd, ang + Math.PI, 'orbiting');
+            planets.push(mB);
+            orbitingMoons.push(mB);
+          }
           orbitalHubIds.add(mh.id);
+        }
+      }
+
+      // Pass B: Spawn dedicated spacious Macro Orbital Hub systems off outer anchors if still below target!
+      let hubGuard = 0;
+      while (orbitalHubIds.size < desiredOrbitalHubs && hubGuard < 24) {
+        hubGuard++;
+        const anchorPool = planets.filter(
+          (p) =>
+            p.orbitParentId === null &&
+            !isTrackPlanet(p) &&
+            !isStandaloneOrbiting(p) &&
+            !railAnchorIds.has(p.id) &&
+            !orbitalHubIds.has(p.id) &&
+            p.id !== endPlanet.id
+        );
+        anchorPool.sort(
+          (a, b) =>
+            Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
+            Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
+        );
+        const topSlice = anchorPool.slice(0, Math.min(anchorPool.length, 14));
+        if (topSlice.length === 0) break;
+        const anchor = topSlice[(hubGuard - 1) % topSlice.length];
+        const outward =
+          anchor.id === startPlanet.id
+            ? rng() * Math.PI * 2
+            : Math.atan2(anchor.baseY - startPlanet.baseY, anchor.baseX - startPlanet.baseX);
+        const hubPlaced = placeLinkedPlanet(anchor, outward + (rng() - 0.5) * 0.9, {
+          kind: pickBiomePlanetKind(true, false, false),
+          sizeTier: 'macro',
+          forceCircle: true,
+          isBranch: true,
+          attachMoons: true,
+          moonCount: rng() < 0.7 ? 2 : 1,
+          angleJitter: 0.75,
+          minOtherClearance: 166,
+        });
+        if (hubPlaced) {
+          wings.push({ direction: outward, anchor, planets: [hubPlaced] });
+          const anchorDepth = branchHopDepth.get(anchor.id);
+          if (anchorDepth !== undefined) {
+            branchHopDepth.set(hubPlaced.id, anchorDepth + 1);
+          }
+        }
+      }
+    }
+
+    // 2) Standalone circular-revolving planets (kind: 'orbiting', orbitParentId: null, orbitRadius: 68..108, orbitSpeed: ±0.55..0.85)
+    const canPlaceStandaloneOrbiter = (
+      cx: number,
+      cy: number,
+      orbitRadius: number,
+      planetRadius: number,
+      anchorId: number
+    ): boolean => {
+      const sweptR = orbitRadius + planetRadius;
+      for (const q of planets) {
+        if (isTrackPlanet(q)) {
+          const d = pointToPlanetTrackDist(cx, cy, q);
+          if (d < planetOuterRadius(q) + sweptR + 155) return false;
+        } else if (q.orbitParentId !== null) {
+          const d = Math.hypot(cx - q.baseX, cy - q.baseY);
+          if (d < q.orbitRadius + planetOuterRadius(q) + sweptR + 62) return false;
+        } else if (q.id === anchorId) {
+          const d = Math.hypot(cx - q.baseX, cy - q.baseY);
+          if (d < sweptRadiusForPlanet(q) + sweptR + 58) return false;
+        } else {
+          const d = Math.hypot(cx - q.baseX, cy - q.baseY);
+          if (d < sweptRadiusForPlanet(q) + sweptR + 66) return false;
+        }
+      }
+      return true;
+    };
+
+    const desiredStandaloneOrbiters = isHugeMap ? 2 : rng() < 0.55 ? 2 : 1;
+    const orbiterAnchorPool = planets.filter(
+      (p) =>
+        p.orbitParentId === null &&
+        !isTrackPlanet(p) &&
+        !isStandaloneOrbiting(p) &&
+        !railAnchorIds.has(p.id) &&
+        !orbitalHubIds.has(p.id) &&
+        p.id !== startPlanet.id &&
+        p.id !== endPlanet.id
+    );
+    // Prefer spacious wing pockets & outer hubs
+    orbiterAnchorPool.sort(
+      (a, b) =>
+        Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
+        Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
+    );
+    const usedOrbiterAnchorIds = new Set<number>();
+
+    for (const anchor of orbiterAnchorPool) {
+      if (standaloneOrbiters.length >= desiredStandaloneOrbiters) break;
+      if (usedOrbiterAnchorIds.has(anchor.id)) continue;
+
+      const planetR = 34 + Math.round(rng() * 8); // 34..42
+      const orbitR = 68 + Math.round(rng() * 40); // 68..108
+      const sweptR = orbitR + planetR;
+      const anchorSwept = sweptRadiusForPlanet(anchor);
+      const outward = Math.atan2(anchor.baseY - startPlanet.baseY, anchor.baseX - startPlanet.baseX);
+
+      let placedOrb: Planet | null = null;
+      let placedCenterX = 0;
+      let placedCenterY = 0;
+      let placedDir = outward;
+
+      for (let step = 0; step < 24; step++) {
+        const offset = (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 12);
+        const dir = outward + offset;
+        const gap = 64 + (step % 3) * 10; // closest approach 64..84px (>= 55px clearance, crisp jump!)
+        const dist = anchorSwept + sweptR + gap;
+        const cx = anchor.baseX + Math.cos(dir) * dist;
+        const cy = anchor.baseY + Math.sin(dir) * dist;
+        if (canPlaceStandaloneOrbiter(cx, cy, orbitR, planetR, anchor.id)) {
+          const spd = (rng() < 0.5 ? 1 : -1) * (0.55 + rng() * 0.3); // ±0.55..0.85
+          const startAng = dir + Math.PI + (rng() - 0.5) * 0.8;
+          placedOrb = makeStandaloneOrbitingPlanet(cx, cy, orbitR, planetR, spd, startAng, true);
+          placedCenterX = cx;
+          placedCenterY = cy;
+          placedDir = dir;
+          break;
+        }
+      }
+
+      if (placedOrb) {
+        planets.push(placedOrb);
+        standaloneOrbiters.push(placedOrb);
+        usedOrbiterAnchorIds.add(anchor.id);
+        markSafe(anchor.id, placedDir - anchor.rotation);
+
+        // Queue 1-2 hovering space enemies nearby so riding the revolving planet while fighting feels awesome!
+        const hoverCount = clampedSector === 0 && clampedStage === 0 ? 1 : 2;
+        for (let h = 0; h < hoverCount; h++) {
+          const hAng = placedDir + (h === 0 ? 0.55 : -0.55) + (rng() - 0.5) * 0.3;
+          const hDist = sweptR + 82 + rng() * 24;
+          const hx = placedCenterX + Math.cos(hAng) * hDist;
+          const hy = placedCenterY + Math.sin(hAng) * hDist;
+          const hKind: EnemyKind =
+            clampedSector === 0 && clampedStage === 0
+              ? 'sniper_bee'
+              : pickHoverThreat(clampedSector, clampedStage, rng);
+          pendingOrbiterHoverEnemies.push({ x: hx, y: hy, kind: hKind });
         }
       }
     }
@@ -3002,6 +3255,7 @@ export function generateLevel(
         (p) =>
           p.orbitParentId === null &&
           !isTrackPlanet(p) &&
+          !isStandaloneOrbiting(p) &&
           p.id !== startPlanet.id &&
           p.id !== endPlanet.id
       );
@@ -3052,7 +3306,15 @@ export function generateLevel(
     };
 
     const promoteToMacro = (p: Planet): void => {
-      if (p.radius >= 95 || isTrackPlanet(p) || railAnchorIds.has(p.id)) return;
+      if (
+        p.radius >= 95 ||
+        isTrackPlanet(p) ||
+        isStandaloneOrbiting(p) ||
+        railAnchorIds.has(p.id) ||
+        orbitalHubIds.has(p.id)
+      ) {
+        return;
+      }
       // Only grow if clearance remains >= 145px to all other planets (never create an overlap!)
       const targetR = 98;
       const growth = targetR - planetOuterRadius(p);
@@ -3112,7 +3374,9 @@ export function generateLevel(
           if (
             poiReservedPlanetIds.has(cand.id) ||
             cand.orbitParentId !== null ||
-            isTrackPlanet(cand)
+            isTrackPlanet(cand) ||
+            isStandaloneOrbiting(cand) ||
+            orbitalHubIds.has(cand.id)
           ) {
             continue;
           }
@@ -3272,23 +3536,14 @@ export function generateLevel(
       }
     }
 
-    // 2) Shop POI (simple: ~65% / guaranteed X-4; normal & huge: guaranteed 1st Shop + occasional 2nd Shop on a distant wing!)
-    const spawnShop = isNormalMap || isHugeMap || clampedStage === 3 || rng() < 0.65;
-    if (spawnShop) {
+    // 2) Shop POI (strictly MAX 1 per stage across all map complexities, ~32% spawn chance)
+    const shopSpawnChance = 0.32;
+    if (rng() < shopSpawnChance) {
       const shopHost = pickPoiHost(false);
       if (shopHost) {
         makePlanetCalmStationary(shopHost);
         attachPoiToPlanet(shopHost, 'shop', '星际商店');
         shopPlanetIds.add(shopHost.id);
-      }
-      const secondShopChance = isHugeMap ? 0.38 : isNormalMap ? 0.24 : 0;
-      if (secondShopChance > 0 && rng() < secondShopChance) {
-        const secondShopHost = pickPoiHost(false);
-        if (secondShopHost) {
-          makePlanetCalmStationary(secondShopHost);
-          attachPoiToPlanet(secondShopHost, 'shop', '星际商店');
-          shopPlanetIds.add(secondShopHost.id);
-        }
       }
     }
 
@@ -3328,7 +3583,9 @@ export function generateLevel(
           tip.id === startPlanet.id ||
           tip.id === endPlanet.id ||
           mainRouteIds.has(tip.id) ||
-          isTrackPlanet(tip)
+          isTrackPlanet(tip) ||
+          isStandaloneOrbiting(tip) ||
+          orbitalHubIds.has(tip.id)
         ) {
           return false;
         }
@@ -3580,6 +3837,7 @@ export function generateLevel(
         : 2 + Math.floor(rng() * 3);
     const coinCandidates: Planet[] = [
       ...orbitingMoons,
+      ...standaloneOrbiters,
       ...staticNonStartEnd()
         .filter((p) => p.isBranch || elitePoiHostIds.has(p.id))
         .sort(
@@ -3619,15 +3877,15 @@ export function generateLevel(
     }
 
     // ===== POPULATE MP ORBS, SPARSE SPIKES & BIOME ENEMIES =====
-    // First spawn free-hovering space enemies around Rail-Track Zones (strictly clear of Start, Monster & surfaces!)
-    for (const hSpec of pendingRailHoverEnemies) {
+    // First spawn free-hovering space enemies around Rail-Track Zones & Orbiting Planets (strictly clear of Start, Monster & surfaces!)
+    for (const hSpec of [...pendingRailHoverEnemies, ...pendingOrbiterHoverEnemies]) {
       const clearStart =
         Math.hypot(hSpec.x - startPlanet.baseX, hSpec.y - startPlanet.baseY) >=
         planetOuterRadius(startPlanet) + 145;
       const clearMonster =
         Math.hypot(hSpec.x - endPlanet.baseX, hSpec.y - endPlanet.baseY) >=
         planetOuterRadius(endPlanet) + 175;
-      if (clearStart && clearMonster && isPointClearOfOtherPlanets(hSpec.x, hSpec.y, 24, null, 36)) {
+      if (clearStart && clearMonster && isPointClearOfOtherPlanets(hSpec.x, hSpec.y, 24, null, 34)) {
         enemies.push(createSpaceHoverEnemy(hSpec.x, hSpec.y, hSpec.kind));
       }
     }
@@ -3640,7 +3898,7 @@ export function generateLevel(
       // Moving rail-track planets stay 100% clean: 0 surface spikes, 0 surface enemies!
       if (isTrackPlanet(p)) continue;
       const isEnd = p.id === endPlanet.id;
-      const isMoon = p.orbitParentId !== null;
+      const isMoon = p.orbitParentId !== null || isStandaloneOrbiting(p);
       const isCalmPoiPlanet = shopPlanetIds.has(p.id) || sacrificePlanetIds.has(p.id);
 
       // Generous scattered MP orbs (capped by mapComplexity: 9 simple, 13 normal, 18 huge; +14 MP each)
@@ -3813,11 +4071,25 @@ export function generateLevel(
           if (fourthAng !== null) placedAngles.push(fourthAng);
         }
 
-        // Orbital Hubs get an aerial sentinel from Stage 1-2 onward (keep 1-1 extra clean!)
-        if (orbitalHubIds.has(p.id) && !(clampedSector === 0 && clampedStage === 0)) {
-          const aerialKind = pickHoverThreat(clampedSector, clampedStage, rng);
+        // Orbital Hubs always get exciting nearby ranged/aerial combat so riding revolving moons feels awesome!
+        if (orbitalHubIds.has(p.id)) {
+          const aerialKind =
+            clampedSector === 0 && clampedStage === 0
+              ? 'sniper_bee'
+              : pickHoverThreat(clampedSector, clampedStage, rng);
           spawnBiomeEnemyOnPlanet(p, aerialKind, 1, placedAngles, 1.1);
         }
+      } else if (orbitalHubIds.has(p.id)) {
+        // Ensure orbital hub parent always has at least 1 ranged combatant for orbiting-moon gunfights
+        const rangedKind =
+          clampedSector === 0
+            ? 'spitter'
+            : clampedSector === 1
+              ? 'frost_cannon'
+              : clampedSector === 2
+                ? 'turret'
+                : 'shadow_blink';
+        spawnBiomeEnemyOnPlanet(p, rangedKind, 1, [], 1.2);
       }
     }
 
@@ -3868,7 +4140,7 @@ export function generateLevel(
   let maxY = -Infinity;
   for (const p of planets) {
     const r =
-      p.orbitParentId !== null
+      p.orbitParentId !== null || p.orbitRadius > 0
         ? p.orbitRadius + planetOuterRadius(p) + 480
         : planetOuterRadius(p) + 480;
     minX = Math.min(minX, p.baseX - r);
@@ -3901,6 +4173,7 @@ export function generateLevel(
     springs,
     pois,
     nearbyPoi: null,
+    nearbyPortal: null,
     nearbyMonsterFeed: false,
     enemies,
     monster,
@@ -4094,11 +4367,19 @@ export function generateTutorialLevel(run: RunState): LevelState {
     radius: number;
     kind: PlanetKind;
     spinSpeed?: number;
-    isBranch?: boolean;
+    crumbleDuration?: number;
+    respawnDuration?: number;
+    trackPoints?: Vec2[];
+    trackSpeed?: number;
+    trackPauseDuration?: number;
+    trackKind?: 'horizontal' | 'vertical' | 'l_shape' | 'conveyor';
     seed: number;
   }): Planet => {
     const r = opts.radius;
-    const gravityRadius = Math.min(390, Math.max(295, Math.round(r + 235)));
+    const isTrack = Array.isArray(opts.trackPoints) && opts.trackPoints.length >= 2;
+    const gravityRadius = isTrack
+      ? Math.round(r + 188)
+      : Math.min(390, Math.max(290, Math.round(r + 225)));
     return {
       id: nextId++,
       x: opts.x,
@@ -4116,7 +4397,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
       prevRotation: 0,
       spinSpeed: opts.spinSpeed ?? 0,
       gravityRadius,
-      gravityStrength: 1260,
+      gravityStrength: isTrack ? 1220 : 1260,
       kind: opts.kind,
 
       orbitParentId: null,
@@ -4130,8 +4411,8 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
       crumbleState: 'solid',
       crumbleTimer: 0,
-      crumbleDuration: 1.45 + run.mods.crumbleDelayBonus,
-      respawnDuration: 3.4,
+      crumbleDuration: (opts.crumbleDuration ?? 1.45) + run.mods.crumbleDelayBonus,
+      respawnDuration: opts.respawnDuration ?? 3.4,
       respawnFlash: 0,
 
       moltenState: 'cool',
@@ -4141,92 +4422,170 @@ export function generateTutorialLevel(run: RunState): LevelState {
       phaseTimer: 0,
 
       frozenOverlayTimer: 0,
-      ...(opts.isBranch ? { isBranch: true } : {}),
+      ...(isTrack
+        ? {
+            trackPoints: opts.trackPoints,
+            trackSpeed: opts.trackSpeed ?? 76,
+            trackProgress: 0,
+            trackDir: 1 as const,
+            trackLoop: false,
+            trackPauseTimer: 0,
+            trackPauseDuration: opts.trackPauseDuration ?? 0.45,
+            trackKind: opts.trackKind ?? 'horizontal',
+          }
+        : {}),
       seed: opts.seed,
     };
   };
 
-  // 1. Start Planet — Safe Home Star
-  const p1 = makeTutorialPlanet({
+  // ===== 9-STAR LINEAR WEST-TO-EAST PROGRESSIVE HANDS-ON TUTORIAL =====
+  // Star 1: Start — Gravity & CCW/CW walking around a welcoming ring of gold coins
+  const s1 = makeTutorialPlanet({
     x: 0,
     y: 0,
-    radius: 66,
+    radius: 68,
     kind: 'start',
     seed: 101,
   });
 
-  // 2. Combat & Explosive Barrel Planet (gap ~103px from P1)
-  const p2 = makeTutorialPlanet({
-    x: 245,
-    y: -35,
-    radius: 78,
-    kind: 'normal',
+  // Star 2: Rotating Planet (edge gap ~100.5px from Star 1)
+  const s2 = makeTutorialPlanet({
+    x: 232,
+    y: -16,
+    radius: 64,
+    kind: 'rotating',
+    spinSpeed: 0.72,
     seed: 202,
   });
 
-  // 3. Rotating Slingshot Planet (gap ~105px from P2)
-  const p3 = makeTutorialPlanet({
-    x: 490,
-    y: -70,
-    radius: 64,
-    kind: 'rotating',
-    spinSpeed: 0.95,
+  // Star 3: Crumbling Planet (edge gap ~104.5px from Star 2, generous shake & quick respawn)
+  const s3 = makeTutorialPlanet({
+    x: 458,
+    y: -32,
+    radius: 58,
+    kind: 'crumble',
+    crumbleDuration: 1.9,
+    respawnDuration: 2.2,
     seed: 303,
   });
 
-  // 4. Side Branch Weapon & Return Spring Planet (gap ~126px up from P3)
-  const p4 = makeTutorialPlanet({
-    x: 495,
-    y: -330,
-    radius: 70,
-    kind: 'normal',
-    isBranch: true,
+  // Star 4: Bouncy Planet (edge gap ~100.5px from Star 3)
+  const s4 = makeTutorialPlanet({
+    x: 672,
+    y: -18,
+    radius: 56,
+    kind: 'bounce',
     seed: 404,
   });
 
-  // 5. Calm Shop Planet (gap ~127px from P3; also reachable via P4's return spring!)
-  const p5 = makeTutorialPlanet({
-    x: 755,
-    y: -55,
-    radius: 74,
+  // Star 5: Horizontal Moving Rail Planet (west endpoint 98px east of Star 4, glides 230px east)
+  const s5 = makeTutorialPlanet({
+    x: 872,
+    y: -18,
+    radius: 46,
     kind: 'normal',
+    trackPoints: [
+      { x: 872, y: -18 },
+      { x: 1102, y: -18 },
+    ],
+    trackSpeed: 76,
+    trackPauseDuration: 0.45,
+    trackKind: 'horizontal',
     seed: 505,
   });
 
-  // 6. Monster Goal Planet (gap ~114px from P5; zero enemies)
-  const p6 = makeTutorialPlanet({
-    x: 1015,
-    y: -45,
-    radius: 72,
-    kind: 'monster',
+  // Star 6: Spring Launch Planet (98px east of Star 5's east endpoint, launches across a wide chasm to Star 7)
+  const s6 = makeTutorialPlanet({
+    x: 1308,
+    y: -18,
+    radius: 62,
+    kind: 'normal',
     seed: 606,
   });
 
-  const planets: Planet[] = [p1, p2, p3, p4, p5, p6];
+  // Star 7: First Combat Planet (across a dramatic ~440px chasm from Star 6, reached cleanly via Star 6's SpringPad!)
+  const s7 = makeTutorialPlanet({
+    x: 1882,
+    y: -18,
+    radius: 72,
+    kind: 'normal',
+    seed: 707,
+  });
 
-  // ===== GENTLE PRACTICE ENEMIES + EXPLOSIVE BARREL ON PLANET 2 =====
-  const crawlerAng = -0.35;
-  const crawlerPt = pointOnPlanetAtAngle(p2, crawlerAng, 13);
-  const spitterAng = 0.45;
-  const spitterPt = pointOnPlanetAtAngle(p2, spitterAng, 14);
+  // Star 8: Star-Leap & Airborne Weapon Synergy Planet (easy ~98px hop from Star 7!)
+  const s8 = makeTutorialPlanet({
+    x: 2126,
+    y: -26,
+    radius: 74,
+    kind: 'normal',
+    seed: 808,
+  });
+
+  // Star 9: Hungry Giant Monster Goal Planet (~104px east of Star 8; strictly 0 enemies!)
+  const s9 = makeTutorialPlanet({
+    x: 2382,
+    y: -18,
+    radius: 78,
+    kind: 'monster',
+    seed: 909,
+  });
+
+  const planets: Planet[] = [s1, s2, s3, s4, s5, s6, s7, s8, s9];
+
+  // ===== STAR 6 SPRING PAD POINTING CLEANLY ACROSS THE WIDE CHASM TO STAR 7 =====
+  const springPadAngle = Math.atan2(s7.baseY - s6.baseY, s7.baseX - s6.baseX);
+  const springPadPt = pointOnPlanetAtAngle(s6, springPadAngle, 6);
+  const springDist = Math.hypot(s7.baseX - springPadPt.x, s7.baseY - springPadPt.y);
+  const springLaunchDir = normalize(s7.baseX - springPadPt.x, s7.baseY - springPadPt.y);
+  const springLaunchSpeed = clamp(500 + springDist * 0.92, 680, 1220);
+
+  const springs: SpringPad[] = [
+    {
+      id: nextId++,
+      planetId: s6.id,
+      angle: springPadAngle,
+      x: springPadPt.x,
+      y: springPadPt.y,
+      nx: springPadPt.nx,
+      ny: springPadPt.ny,
+      targetX: s7.baseX,
+      targetY: s7.baseY,
+      launchDirX: springLaunchDir.x,
+      launchDirY: springLaunchDir.y,
+      launchSpeed: springLaunchSpeed,
+      color: '#00f5d4',
+      compressAnim: 0,
+    },
+  ];
+
+  // ===== GENTLE COMBAT ON STAR 7 (1 SLOW CRAWLER + 1 GENTLE SPITTER) & STAR 8 (1 SPITTER + 1 HOVER SENTINEL) =====
+  const s7CrawlerAng = -0.55;
+  const s7CrawlerPt = pointOnPlanetAtAngle(s7, s7CrawlerAng, 13);
+  const s7SpitterAng = 0.42;
+  const s7SpitterPt = pointOnPlanetAtAngle(s7, s7SpitterAng, 14);
+
+  const s8SpitterAng = 0.35;
+  const s8SpitterPt = pointOnPlanetAtAngle(s8, s8SpitterAng, 14);
+  const s8HoverX = s8.baseX + 36;
+  const s8HoverY = s8.baseY - s8.radius - 92;
 
   const enemies: Enemy[] = [
     {
       id: nextId++,
       kind: 'crawler',
       tier: 'normal',
-      planetId: p2.id,
-      angle: crawlerAng,
+      planetId: s7.id,
+      angle: s7CrawlerAng,
       dir: 1,
-      speed: 0.65,
-      x: crawlerPt.x,
-      y: crawlerPt.y,
-      homeX: crawlerPt.x,
-      homeY: crawlerPt.y,
+      speed: 0.52,
+      x: s7CrawlerPt.x,
+      y: s7CrawlerPt.y,
+      homeX: s7CrawlerPt.x,
+      homeY: s7CrawlerPt.y,
       vx: 0,
       vy: 0,
-      nx: crawlerPt.nx,
-      ny: crawlerPt.ny,
+      nx: s7CrawlerPt.nx,
+      ny: s7CrawlerPt.ny,
       radius: 13,
       hp: 26,
       maxHp: 26,
@@ -4252,24 +4611,98 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       kind: 'spitter',
       tier: 'normal',
-      planetId: p2.id,
-      angle: spitterAng,
+      planetId: s7.id,
+      angle: s7SpitterAng,
       dir: 0,
       speed: 0,
-      x: spitterPt.x,
-      y: spitterPt.y,
-      homeX: spitterPt.x,
-      homeY: spitterPt.y,
+      x: s7SpitterPt.x,
+      y: s7SpitterPt.y,
+      homeX: s7SpitterPt.x,
+      homeY: s7SpitterPt.y,
       vx: 0,
       vy: 0,
-      nx: spitterPt.nx,
-      ny: spitterPt.ny,
+      nx: s7SpitterPt.nx,
+      ny: s7SpitterPt.ny,
       radius: 14,
       hp: 28,
       maxHp: 28,
       shieldHp: 0,
-      fireTimer: 2.2,
-      fireInterval: 2.6,
+      fireTimer: 2.4,
+      fireInterval: 3.2,
+      chargeProgress: 0,
+      aimAngle: 0,
+      aiState: 'idle',
+      aiTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      vulnTimer: 0,
+      slowTimer: 0,
+      pairId: 0,
+      hitFlash: 0,
+      stunTimer: 0,
+      contactCooldown: 0,
+      dead: false,
+      rewardDiamonds: 1,
+    },
+    {
+      id: nextId++,
+      kind: 'spitter',
+      tier: 'normal',
+      planetId: s8.id,
+      angle: s8SpitterAng,
+      dir: 0,
+      speed: 0,
+      x: s8SpitterPt.x,
+      y: s8SpitterPt.y,
+      homeX: s8SpitterPt.x,
+      homeY: s8SpitterPt.y,
+      vx: 0,
+      vy: 0,
+      nx: s8SpitterPt.nx,
+      ny: s8SpitterPt.ny,
+      radius: 14,
+      hp: 30,
+      maxHp: 30,
+      shieldHp: 0,
+      fireTimer: 2.6,
+      fireInterval: 3.3,
+      chargeProgress: 0,
+      aimAngle: 0,
+      aiState: 'idle',
+      aiTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      vulnTimer: 0,
+      slowTimer: 0,
+      pairId: 0,
+      hitFlash: 0,
+      stunTimer: 0,
+      contactCooldown: 0,
+      dead: false,
+      rewardDiamonds: 1,
+    },
+    {
+      id: nextId++,
+      kind: 'sniper_bee',
+      tier: 'normal',
+      planetId: -1,
+      angle: 0,
+      dir: 1,
+      speed: 0,
+      x: s8HoverX,
+      y: s8HoverY,
+      homeX: s8HoverX,
+      homeY: s8HoverY,
+      vx: 0,
+      vy: 0,
+      nx: 0,
+      ny: -1,
+      radius: 13,
+      hp: 26,
+      maxHp: 26,
+      shieldHp: 0,
+      fireTimer: 2.8,
+      fireInterval: 3.6,
       chargeProgress: 0,
       aimAngle: 0,
       aiState: 'idle',
@@ -4287,39 +4720,19 @@ export function generateTutorialLevel(run: RunState): LevelState {
     },
   ];
 
-  const barrelAng = 0.05;
-  const barrelRadius = 13;
-  const barrelPt = pointOnPlanetAtAngle(p2, barrelAng, barrelRadius - 1);
-  const barrels: ExplosiveBarrel[] = [
-    {
-      id: nextId++,
-      planetId: p2.id,
-      angle: barrelAng,
-      x: barrelPt.x,
-      y: barrelPt.y,
-      nx: barrelPt.nx,
-      ny: barrelPt.ny,
-      radius: barrelRadius,
-      hp: 16,
-      maxHp: 16,
-      hitFlash: 0,
-      dead: false,
-    },
-  ];
-
-  // ===== DROPPED SECOND WEAPON ON TOP OF PLANET 4 (引力回旋刃 / uncommon) =====
-  const weaponAng = -Math.PI * 0.68;
-  const weaponPt = pointOnPlanetAtAngle(p4, weaponAng, 24);
+  // ===== DROPPED STAR-LEAP / AIRBORNE-SYNERGY WEAPON ON STAR 8 (引力星弓 / epic) =====
+  const weaponAng = Math.PI * 0.88;
+  const weaponPt = pointOnPlanetAtAngle(s8, weaponAng, 24);
   const droppedWeapons: DroppedWeapon[] = [
     {
       id: nextId++,
       weapon: {
         uid: run.nextWeaponUid++,
-        weaponId: 'orbit_glaive',
-        rarity: 'uncommon',
+        weaponId: 'gravity_starbow',
+        rarity: 'epic',
         mods: [],
       },
-      planetId: p4.id,
+      planetId: s8.id,
       angle: weaponAng,
       altitude: 24,
       x: weaponPt.x,
@@ -4330,60 +4743,16 @@ export function generateTutorialLevel(run: RunState): LevelState {
     },
   ];
 
-  // ===== RETURN SPRING PAD ON PLANET 4 AIMED CLEANLY AT PLANET 5 =====
-  const springPadAngle = Math.atan2(p5.baseY - p4.baseY, p5.baseX - p4.baseX);
-  const springPadPt = pointOnPlanetAtAngle(p4, springPadAngle, 6);
-  const springDist = Math.hypot(p5.baseX - springPadPt.x, p5.baseY - springPadPt.y);
-  const springLaunchDir = normalize(p5.baseX - springPadPt.x, p5.baseY - springPadPt.y);
-  const springLaunchSpeed = clamp(500 + springDist * 0.92, 680, 1220);
-
-  const springs: SpringPad[] = [
-    {
-      id: nextId++,
-      planetId: p4.id,
-      angle: springPadAngle,
-      x: springPadPt.x,
-      y: springPadPt.y,
-      nx: springPadPt.nx,
-      ny: springPadPt.ny,
-      targetX: p5.baseX,
-      targetY: p5.baseY,
-      launchDirX: springLaunchDir.x,
-      launchDirY: springLaunchDir.y,
-      launchSpeed: springLaunchSpeed,
-      color: '#38ef7d',
-      compressAnim: 0,
-    },
-  ];
-
-  // ===== CALM SHOP POI ON PLANET 5 =====
-  const shopAng = -0.52;
-  const shopPt = pointOnPlanetAtAngle(p5, shopAng, 24);
-  const pois: StagePoi[] = [
-    {
-      id: nextId++,
-      kind: 'shop',
-      planetId: p5.id,
-      angle: shopAng,
-      x: shopPt.x,
-      y: shopPt.y,
-      nx: shopPt.nx,
-      ny: shopPt.ny,
-      radius: 30,
-      used: false,
-      label: '星际商店',
-    },
-  ];
-
-  // ===== 6 GOLD COINS ACROSS PLANETS 2-5 + 1 MP ORB ON PLANET 2 =====
+  // ===== GUIDING GOLD COIN ARCS + MP ORBS ALONG THE 9-STAR JOURNEY =====
   const pickups: Pickup[] = [];
-  const addPickup = (
+  let bobStep = 0;
+
+  const addSurfacePickup = (
     host: Planet,
     kind: Pickup['kind'],
     angle: number,
     altitude: number,
-    value: number,
-    bobPhase: number
+    value: number
   ): void => {
     const pt = pointOnPlanetAtAngle(host, angle, altitude);
     pickups.push({
@@ -4398,28 +4767,72 @@ export function generateTutorialLevel(run: RunState): LevelState {
       vy: 0,
       freeFlying: false,
       collected: false,
-      bobPhase,
+      bobPhase: bobStep++ * 0.65,
       value,
     });
   };
 
-  // Planet 2: 2 gold coins + 1 MP orb
-  addPickup(p2, 'diamond', -1.15, 24, 1, 0.2);
-  addPickup(p2, 'diamond', 1.35, 24, 1, 1.1);
-  addPickup(p2, 'mp_orb', 2.25, 25, 14, 2.0);
-  // Planet 3: 1 gold coin
-  addPickup(p3, 'diamond', 0.9, 24, 1, 2.8);
-  // Planet 4: 1 gold coin
-  addPickup(p4, 'diamond', Math.PI * 0.9, 24, 1, 3.6);
-  // Planet 5: 2 gold coins (6 gold coins scattered across P2-P5 total!)
-  addPickup(p5, 'diamond', Math.PI * 0.72, 24, 1, 4.4);
-  addPickup(p5, 'diamond', Math.PI * 0.45, 24, 1, 5.2);
+  const addSpacePickup = (x: number, y: number, kind: Pickup['kind'], value: number): void => {
+    pickups.push({
+      id: nextId++,
+      kind,
+      x,
+      y,
+      planetId: -1,
+      angle: 0,
+      altitude: 0,
+      vx: 0,
+      vy: 0,
+      freeFlying: true,
+      collected: false,
+      bobPhase: bobStep++ * 0.65,
+      value,
+    });
+  };
 
-  // ===== FRIENDLY HUNGRY MONSTER ON PLANET 6 (RIGHT SIDE, ANGLE 0) =====
+  // Star 1: Full welcoming ring of 8 gold coins around the circumference (encourages full CCW/CW walk!)
+  for (let i = 0; i < 8; i++) {
+    const ang = -Math.PI / 2 + (i + 0.5) * ((Math.PI * 2) / 8);
+    addSurfacePickup(s1, 'diamond', ang, 24, 1);
+  }
+
+  // Guiding coin arc: Star 1 -> Star 2
+  addSpacePickup(118, -32, 'diamond', 1);
+
+  // Star 2 -> Star 3 guiding arc
+  addSurfacePickup(s2, 'diamond', -0.25, 24, 1);
+  addSpacePickup(348, -48, 'diamond', 1);
+
+  // Star 3 -> Star 4 guiding arc
+  addSpacePickup(s3.baseX + 108, -50, 'diamond', 1);
+
+  // Star 4 -> Star 5 high bouncy arc
+  addSpacePickup(768, -74, 'diamond', 1);
+
+  // Star 5: 3 guiding gold coins floating along the horizontal moving rail
+  addSpacePickup(922, -82, 'diamond', 1);
+  addSpacePickup(987, -82, 'diamond', 1);
+  addSpacePickup(1052, -82, 'diamond', 1);
+
+  // Star 5 -> Star 6 exit coin
+  addSpacePickup(1196, -54, 'diamond', 1);
+
+  // Star 6 -> Star 7 dramatic Spring launch trail of 3 gold coins across the chasm!
+  addSpacePickup(1500, -18, 'diamond', 1);
+  addSpacePickup(1620, -18, 'diamond', 1);
+  addSpacePickup(1740, -18, 'diamond', 1);
+
+  // Star 7 & Star 8: MP orbs for comfortable shooting practice + guiding coins onward
+  addSurfacePickup(s7, 'mp_orb', -2.25, 25, 18);
+  addSpacePickup(2003, -44, 'diamond', 1);
+  addSurfacePickup(s8, 'mp_orb', 2.2, 25, 20);
+  addSpacePickup(2252, -46, 'diamond', 1);
+
+  // ===== FRIENDLY HUNGRY GIANT MONSTER ON STAR 9 (EAST SIDE, ANGLE 0; 0 ENEMIES) =====
   const monsterAngle = 0;
-  const monsterPt = pointOnPlanetAtAngle(p6, monsterAngle, 16);
+  const monsterPt = pointOnPlanetAtAngle(s9, monsterAngle, 16);
   const monster: Monster = {
-    planetId: p6.id,
+    planetId: s9.id,
     angle: monsterAngle,
     x: monsterPt.x,
     y: monsterPt.y,
@@ -4445,66 +4858,96 @@ export function generateTutorialLevel(run: RunState): LevelState {
     fed: false,
   };
 
-  // ===== 6 GENTLE WORLD-SPACE TUTORIAL BEACONS =====
+  // ===== 9 CONCISE, KEYCAP-FREE MOBILE-FIRST TUTORIAL BEACONS =====
   const tutorialBeacons: TutorialBeacon[] = [
     {
       id: nextId++,
-      planetId: p1.id,
+      planetId: s1.id,
       angle: -Math.PI / 2,
-      altitude: 64,
-      title: '星海启程',
-      desktopText: 'A / D 绕星奔跑 · 空格跳跃',
-      touchText: '左下滑动绕星 · 右下起跳',
+      altitude: 68,
+      title: '绕星与引力',
+      desktopText: 'A/D 绕星移动，感受引力',
+      touchText: '绕着星球走一圈，感受引力',
       color: '#74f2ff',
     },
     {
       id: nextId++,
-      planetId: p2.id,
-      angle: -Math.PI / 2,
-      altitude: 68,
-      title: '瞄准与星爆',
-      desktopText: '左键 / J 自动锁敌 · K 释放技能',
-      touchText: '点武器图标自动锁敌 · 顺手引爆炸药桶',
-      color: '#ff9f43',
-    },
-    {
-      id: nextId++,
-      planetId: p3.id,
+      planetId: s2.id,
       angle: -Math.PI / 2,
       altitude: 64,
-      title: '引力弹弓',
-      desktopText: '顺着旋转方向起跳，借力甩向远方',
-      touchText: '顺着旋转方向起跳，借力甩向远方',
+      title: '旋转星球',
+      desktopText: '顺着自转起跳，飞得更远',
+      touchText: '顺着自转起跳，飞得更远',
       color: '#c77dff',
     },
     {
       id: nextId++,
-      planetId: p4.id,
+      planetId: s3.id,
       angle: -Math.PI / 2,
-      altitude: 68,
-      title: '双武与返航弹簧',
-      desktopText: 'E 拾取 · Shift/Q 切武 · 跳上弹簧飞去下一星',
-      touchText: '点交互键拾取副武 · 点对应武器即可开火',
+      altitude: 62,
+      title: '崩塌星球',
+      desktopText: '落脚后会晃动，趁早起跳',
+      touchText: '落脚后会晃动，趁早起跳',
+      color: '#ff9f43',
+    },
+    {
+      id: nextId++,
+      planetId: s4.id,
+      angle: -Math.PI / 2,
+      altitude: 62,
+      title: '弹力星球',
+      desktopText: '落地自动高弹，借力跃空',
+      touchText: '落地自动高弹，借力跃空',
       color: '#38ef7d',
     },
     {
       id: nextId++,
-      planetId: p5.id,
+      planetId: s5.id,
+      angle: -Math.PI / 2,
+      altitude: 58,
+      title: '移动星球',
+      desktopText: '乘轨道前行，顺势跳离',
+      touchText: '乘轨道前行，顺势跳离',
+      color: '#48dbfb',
+    },
+    {
+      id: nextId++,
+      planetId: s6.id,
+      angle: -Math.PI / 2,
+      altitude: 64,
+      title: '弹射弹簧',
+      desktopText: '跳上弹簧，高速飞越深空',
+      touchText: '跳上弹簧，高速飞越深空',
+      color: '#00f5d4',
+    },
+    {
+      id: nextId++,
+      planetId: s7.id,
       angle: -Math.PI / 2,
       altitude: 68,
-      title: '星际商船',
-      desktopText: '靠近按 E 逛店，随时可以离开',
-      touchText: '靠近商船点交互键即可逛店',
+      title: '星际战斗',
+      desktopText: '靠近自动锁敌，开火清怪',
+      touchText: '靠近自动锁敌，边走边打',
+      color: '#ff6b6b',
+    },
+    {
+      id: nextId++,
+      planetId: s8.id,
+      angle: -Math.PI / 2,
+      altitude: 70,
+      title: '跨星与滞空',
+      desktopText: '换星首击增强，滞空开火有特效',
+      touchText: '换星首击增强，滞空开火有特效',
       color: '#ffd166',
     },
     {
       id: nextId++,
-      planetId: p6.id,
+      planetId: s9.id,
       angle: -Math.PI / 2,
-      altitude: 68,
+      altitude: 70,
       title: '喂饱巨兽',
-      desktopText: '靠近巨兽按 E 确认喂食，完成启程',
-      touchText: '靠近巨兽点交互键确认喂食',
+      desktopText: '靠近巨兽，按 E 喂食通关',
+      touchText: '靠近巨兽，确认喂食通关',
       color: '#ff9ff3',
     },
   ];
@@ -4522,10 +4965,11 @@ export function generateTutorialLevel(run: RunState): LevelState {
     planets,
     spikes: [],
     portals: [],
-    barrels,
+    barrels: [],
     springs,
-    pois,
+    pois: [],
     nearbyPoi: null,
+    nearbyPortal: null,
     nearbyMonsterFeed: false,
     enemies,
     monster,
@@ -4545,10 +4989,10 @@ export function generateTutorialLevel(run: RunState): LevelState {
     lightnings: [],
     particles: [],
     floatingTexts: [],
-    boundsMinX: -480,
-    boundsMaxX: 1500,
-    boundsMinY: -820,
-    boundsMaxY: 480,
+    boundsMinX: -520,
+    boundsMaxX: 2920,
+    boundsMinY: -620,
+    boundsMaxY: 540,
     chronoTimer: 0,
     timeElapsed: 0,
     diamondsCollected: 0,

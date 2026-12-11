@@ -199,6 +199,8 @@ const backdropViewportCache = new WeakMap<
   { x: number; y: number; zoom: number; width: number; height: number }
 >();
 
+const touchUiByCtx = new WeakMap<CanvasRenderingContext2D, boolean>();
+
 export function renderBackdrop(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -3375,62 +3377,75 @@ export function renderTutorialBeacons(
   if (!beacons || beacons.length === 0) return;
 
   const time = level.timeElapsed;
+  const viewport = backdropViewportCache.get(ctx);
+  const isCompactMobile =
+    isTouchUi || (viewport !== undefined && viewport.height > 0 && viewport.height < 520);
 
   for (const beacon of beacons) {
     const host = planetMap.get(beacon.planetId);
     if (!host || !isPlanetSolid(host)) continue;
 
-    // Keep signpost anchored stably at world-space beacon.angle even on rotating planets
-    const anchor = pointOnPlanetAtAngle(host, beacon.angle - host.rotation, beacon.altitude);
-    const bob = Math.sin(time * 2.5 + beacon.id * 1.4) * 2.4;
+    // Follow live host position smoothly (including moving track & orbiting planets) while
+    // keeping signpost anchored stably upright at world-space beacon.angle even on rotating planets.
+    const effectiveAltitude = beacon.altitude + (isCompactMobile ? 6 : 0);
+    const anchor = pointOnPlanetAtAngle(host, beacon.angle - host.rotation, effectiveAltitude);
+    const bob = Math.sin(time * 2.5 + beacon.id * 1.4) * (isCompactMobile ? 1.8 : 2.4);
     const pulse = 0.5 + 0.5 * Math.sin(time * 3.8 + beacon.id * 1.1);
     const px = anchor.x;
     const py = anchor.y + bob;
     const accent = beacon.color || '#74f2ff';
+    // On touch devices, render concise experiential copy with zero keyboard/keycap symbols
     const subText = isTouchUi ? beacon.touchText : beacon.desktopText;
 
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    const titleFont = '900 11.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
-    const subFont = '700 9.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
+    const titleFont = isCompactMobile
+      ? '900 10.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif'
+      : '900 11.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
+    const subFont = isCompactMobile
+      ? '700 9px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif'
+      : '700 9.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
 
     ctx.font = titleFont;
     const titleW = ctx.measureText(beacon.title).width;
     ctx.font = subFont;
-    const subW = ctx.measureText(subText).width;
+    const subW = subText ? ctx.measureText(subText).width : 0;
 
-    const pillW = Math.max(titleW + 28, subW + 22, 114);
-    const pillH = 38;
+    const pillW = isCompactMobile
+      ? Math.max(titleW + 22, subW + 18, 96)
+      : Math.max(titleW + 28, subW + 22, 114);
+    const pillH = subText ? (isCompactMobile ? 32 : 38) : isCompactMobile ? 22 : 26;
     const left = px - pillW * 0.5;
     const top = py - pillH * 0.5;
-    const radius = 11;
+    const radius = isCompactMobile ? 9.5 : 11;
 
     // Subtle short stem tick + glowing anchor dot pointing toward host planet surface
+    const stemLen = isCompactMobile ? 8 : 10;
     const stemDirX = -anchor.nx;
     const stemDirY = -anchor.ny;
     const stemStartX = px + stemDirX * (pillH * 0.5 + 1);
     const stemStartY = py + stemDirY * (pillH * 0.5 + 1);
-    const stemEndX = px + stemDirX * (pillH * 0.5 + 10);
-    const stemEndY = py + stemDirY * (pillH * 0.5 + 10);
+    const stemEndX = px + stemDirX * (pillH * 0.5 + stemLen);
+    const stemEndY = py + stemDirY * (pillH * 0.5 + stemLen);
 
     ctx.beginPath();
     ctx.moveTo(stemStartX, stemStartY);
     ctx.lineTo(stemEndX, stemEndY);
     ctx.strokeStyle = accent;
     ctx.globalAlpha = 0.45 + pulse * 0.2;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = isCompactMobile ? 1.4 : 1.6;
     ctx.lineCap = 'round';
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(stemEndX, stemEndY, 2.6, 0, TWO_PI);
+    ctx.arc(stemEndX, stemEndY, isCompactMobile ? 2.2 : 2.6, 0, TWO_PI);
     ctx.fillStyle = accent;
     ctx.globalAlpha = 0.78 + pulse * 0.22;
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(stemEndX, stemEndY, 1.2, 0, TWO_PI);
+    ctx.arc(stemEndX, stemEndY, 1.1, 0, TWO_PI);
     ctx.fillStyle = '#ffffff';
     ctx.globalAlpha = 0.9;
     ctx.fill();
@@ -3438,8 +3453,8 @@ export function renderTutorialBeacons(
     // Soft outer accent glow behind glass pill
     ctx.save();
     ctx.shadowColor = accent;
-    ctx.shadowBlur = 12 + pulse * 4;
-    ctx.globalAlpha = 0.26;
+    ctx.shadowBlur = (isCompactMobile ? 9 : 12) + pulse * 3.5;
+    ctx.globalAlpha = 0.24;
     traceRoundedRect(ctx, left, top, pillW, pillH, radius);
     ctx.fillStyle = accent;
     ctx.fill();
@@ -3448,7 +3463,7 @@ export function renderTutorialBeacons(
     // Translucent warm cosmic glass body
     ctx.globalAlpha = 1;
     traceRoundedRect(ctx, left, top, pillW, pillH, radius);
-    ctx.fillStyle = 'rgba(20, 12, 36, 0.80)';
+    ctx.fillStyle = isCompactMobile ? 'rgba(20, 12, 36, 0.78)' : 'rgba(20, 12, 36, 0.80)';
     ctx.fill();
 
     // Subtle warm top glass sheen highlight
@@ -3461,26 +3476,29 @@ export function renderTutorialBeacons(
     // Crisp dark ink outer contour (#140c24)
     traceRoundedRect(ctx, left, top, pillW, pillH, radius);
     ctx.strokeStyle = '#140c24';
-    ctx.lineWidth = 3.0;
+    ctx.lineWidth = isCompactMobile ? 2.6 : 3.0;
     ctx.stroke();
 
     // Soft glowing accent rim
     traceRoundedRect(ctx, left + 0.6, top + 0.6, pillW - 1.2, pillH - 1.2, radius - 0.5);
     ctx.strokeStyle = accent;
     ctx.globalAlpha = 0.78 + pulse * 0.16;
-    ctx.lineWidth = 1.35;
+    ctx.lineWidth = isCompactMobile ? 1.2 : 1.35;
     ctx.stroke();
     ctx.globalAlpha = 1;
 
     // Line 1: Bold signpost title
     ctx.font = titleFont;
     ctx.fillStyle = accent;
-    ctx.fillText(beacon.title, px, py - 7.5);
+    const titleY = subText ? py - (isCompactMobile ? 6.2 : 7.5) : py + 0.5;
+    ctx.fillText(beacon.title, px, titleY);
 
     // Line 2: Crisp input-aware subtitle (never shows keyboard keys on touch UI)
-    ctx.font = subFont;
-    ctx.fillStyle = 'rgba(246, 242, 255, 0.92)';
-    ctx.fillText(subText, px, py + 8.5);
+    if (subText) {
+      ctx.font = subFont;
+      ctx.fillStyle = 'rgba(246, 242, 255, 0.92)';
+      ctx.fillText(subText, px, py + (isCompactMobile ? 7.2 : 8.5));
+    }
 
     ctx.restore();
   }
@@ -3493,6 +3511,8 @@ export function renderSpikes(
   palette: BiomePalette,
   isTouchUi = false
 ): void {
+  touchUiByCtx.set(ctx, isTouchUi);
+
   for (const s of level.spikes) {
     if (s.dead) continue;
     const host = planetMap.get(s.planetId);
@@ -3679,7 +3699,9 @@ function renderPickup(
 function renderWormholePortal(
   ctx: CanvasRenderingContext2D,
   portal: WormholePortal,
-  time: number
+  time: number,
+  isNearby = false,
+  isTouchUi = false
 ): void {
   const r = Math.max(16, portal.radius);
   const pulse = 0.5 + 0.5 * Math.sin(time * 4.8 + portal.pairId * 1.9);
@@ -3687,24 +3709,46 @@ function renderWormholePortal(
   ctx.save();
   ctx.translate(portal.x, portal.y);
 
+  // Crisp pulsing highlight ring when player is within manual-confirm range
+  if (isNearby) {
+    const readyPulse = 0.5 + 0.5 * Math.sin(time * 7.2 + portal.pairId);
+    const ringR = r + 10 + readyPulse * 3.8;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR + 3, 0, TWO_PI);
+    ctx.strokeStyle = portal.color;
+    ctx.globalAlpha = 0.24 + readyPulse * 0.18;
+    ctx.lineWidth = 6.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, TWO_PI);
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.72 + readyPulse * 0.28;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Soft outer cosmic aura glow
-  const outerGlow = ctx.createRadialGradient(0, 0, r * 0.45, 0, 0, r * 1.65);
+  const outerGlow = ctx.createRadialGradient(0, 0, r * 0.45, 0, 0, r * (isNearby ? 1.85 : 1.65));
   outerGlow.addColorStop(0, `${portal.color}55`);
   outerGlow.addColorStop(0.65, `${portal.color}1e`);
   outerGlow.addColorStop(1, `${portal.color}00`);
   ctx.fillStyle = outerGlow;
   ctx.beginPath();
-  ctx.arc(0, 0, r * 1.65, 0, TWO_PI);
+  ctx.arc(0, 0, r * (isNearby ? 1.85 : 1.65), 0, TWO_PI);
   ctx.fill();
 
   // Rotating outer dashed halo
   ctx.save();
-  ctx.rotate(time * 2.1 + portal.pairId);
+  ctx.rotate(time * (isNearby ? 3.2 : 2.1) + portal.pairId);
   ctx.beginPath();
   ctx.arc(0, 0, r + 5.5 + pulse * 1.8, 0, TWO_PI);
-  ctx.strokeStyle = portal.color;
-  ctx.globalAlpha = 0.85;
-  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = isNearby ? '#ffffff' : portal.color;
+  ctx.globalAlpha = isNearby ? 0.95 : 0.85;
+  ctx.lineWidth = isNearby ? 2.8 : 2.4;
   ctx.setLineDash([8, 6]);
   ctx.stroke();
   ctx.setLineDash([]);
@@ -3762,17 +3806,17 @@ function renderWormholePortal(
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, TWO_PI);
   ctx.strokeStyle = portal.color;
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = isNearby ? 3.6 : 3.2;
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(0, 0, r - 2.2, 0, TWO_PI);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.strokeStyle = isNearby ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.55)';
   ctx.lineWidth = 1.1;
   ctx.stroke();
 
   // Crisp tiny pair symbol '◈' at center (geometric diamond-in-diamond)
-  const symScale = 1 + pulse * 0.1;
+  const symScale = 1 + pulse * (isNearby ? 0.16 : 0.1);
   ctx.save();
   ctx.scale(symScale, symScale);
   drawRegularPolygon(ctx, 0, 0, 6.2, 4, 0);
@@ -3788,26 +3832,46 @@ function renderWormholePortal(
   ctx.restore();
 
   ctx.restore();
+
+  // Compact floating confirm pill above active nearby portal (zero keycaps on touch UI)
+  if (isNearby) {
+    const bob = Math.sin(time * 5.2 + portal.pairId) * 2.2;
+    const promptText = isTouchUi ? '虫洞传送' : '[E] 传送';
+    drawPoiPromptPill(
+      ctx,
+      portal.x,
+      portal.y - (r + 24) + bob,
+      promptText,
+      portal.color,
+      '#ffffff',
+      pulse
+    );
+  }
 }
 
 export function renderPortals(
   ctx: CanvasRenderingContext2D,
-  level: LevelState
+  level: LevelState,
+  isTouchUi?: boolean
 ): void {
   if (!level.portals || level.portals.length === 0) return;
+  const effectiveTouchUi = isTouchUi ?? touchUiByCtx.get(ctx) ?? false;
+  const nearbyPortalId = level.nearbyPortal?.id ?? -1;
   const time = level.timeElapsed;
   for (const portal of level.portals) {
-    renderWormholePortal(ctx, portal, time);
+    renderWormholePortal(ctx, portal, time, portal.id === nearbyPortalId, effectiveTouchUi);
   }
 }
 
 export function renderPickups(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
-  palette: BiomePalette
+  palette: BiomePalette,
+  isTouchUi?: boolean
 ): void {
   // Interactive space components: Paired Wormhole Portals
-  renderPortals(ctx, level);
+  const effectiveTouchUi = isTouchUi ?? touchUiByCtx.get(ctx) ?? false;
+  renderPortals(ctx, level, effectiveTouchUi);
 
   const time = level.timeElapsed;
   for (const pk of level.pickups) {
@@ -3996,6 +4060,7 @@ export function renderDroppedWeapons(
   level: LevelState,
   isTouchUi = false
 ): void {
+  touchUiByCtx.set(ctx, isTouchUi);
   const time = level.timeElapsed;
   const nearbyId = level.nearbyWeapon?.id ?? -1;
   for (const dw of level.droppedWeapons) {

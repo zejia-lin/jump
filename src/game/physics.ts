@@ -10,7 +10,16 @@ import {
   pointOnPlanetAtAngle,
   samplePlanetSurface,
 } from './math';
-import type { DroppedWeapon, LevelState, Planet, PlayerState, RunState, StagePoi, Vec2 } from './types';
+import type {
+  DroppedWeapon,
+  LevelState,
+  Planet,
+  PlayerState,
+  RunState,
+  StagePoi,
+  Vec2,
+  WormholePortal,
+} from './types';
 
 export interface MovementInput {
   moveDir: number; // -1 CCW, 0 none, +1 CW
@@ -40,10 +49,6 @@ const springTargetByPlayer = new WeakMap<
   { tx: number; ty: number; speed: number }
 >();
 const PHASE_GHOST_DUR = 2.1;
-
-// Tracks the exit portal each player just emerged from so they cannot oscillate back
-// until they have physically moved well away from that exit portal.
-const lastExitPortalByPlayer = new WeakMap<PlayerState, number>();
 
 export function spawnParticles(
   level: LevelState,
@@ -390,19 +395,10 @@ export function updatePlanets(
     p.y = pos.y;
   }
 
-  // Pass 2b: Orbiting satellites / legacy moving planets (after parents & track planets have updated)
+  // Pass 2b: Standalone orbiting/revolving planets first (so moons orbiting them see fresh parent coords)
   for (const p of level.planets) {
     if (p.trackPoints && p.trackPoints.length >= 2) continue;
-
-    if (p.orbitParentId !== null) {
-      const parent = findPlanetById(level, p.orbitParentId);
-      if (parent) {
-        p.orbitAngle += p.orbitSpeed * dt * worldScale;
-        p.x = parent.x + Math.cos(p.orbitAngle) * p.orbitRadius;
-        p.y = parent.y + Math.sin(p.orbitAngle) * p.orbitRadius;
-        continue;
-      }
-    }
+    if (p.orbitParentId !== null) continue;
 
     if (p.kind === 'orbiting') {
       if (p.orbitRadius > 0 && p.orbitSpeed !== 0) {
@@ -414,6 +410,19 @@ export function updatePlanets(
         p.x = p.baseX + Math.sin(t) * p.moveAmpX;
         p.y = p.baseY + Math.cos(t * 0.85) * p.moveAmpY;
       }
+    }
+  }
+
+  // Pass 2c: Orbiting satellite moons (after parents, track planets, and standalone revolving planets have updated)
+  for (const p of level.planets) {
+    if (p.trackPoints && p.trackPoints.length >= 2) continue;
+    if (p.orbitParentId === null) continue;
+
+    const parent = findPlanetById(level, p.orbitParentId);
+    if (parent) {
+      p.orbitAngle += p.orbitSpeed * dt * worldScale;
+      p.x = parent.x + Math.cos(p.orbitAngle) * p.orbitRadius;
+      p.y = parent.y + Math.sin(p.orbitAngle) * p.orbitRadius;
     }
   }
 
@@ -687,6 +696,7 @@ export function updatePlayerPhysics(
   level.nearbyPoi = closestPoi;
 
   // Sync wormhole portals & alive explosive barrels to their host planets
+  level.nearbyPortal = null;
   for (const portal of level.portals) {
     const host = findPlanetById(level, portal.planetId);
     if (host) {
@@ -790,7 +800,7 @@ export function updatePlayerPhysics(
   // Carry player with orbiting/track/rotating grounded planet
   let carryOrbVx = 0;
   let carryOrbVy = 0;
-  let groundedIsTrack = false;
+  let groundedIsMoving = false;
   const groundedPlanet = player.grounded ? findPlanetById(level, player.planetId) : undefined;
   if (groundedPlanet) {
     if (!isPlanetSolid(groundedPlanet)) {
@@ -802,12 +812,16 @@ export function updatePlayerPhysics(
       const dRot = groundedPlanet.rotation - groundedPlanet.prevRotation;
       player.x += dx;
       player.y += dy;
-      groundedIsTrack = Boolean(
+      const groundedIsTrack = Boolean(
         groundedPlanet.trackPoints && groundedPlanet.trackPoints.length >= 2
       );
+      groundedIsMoving =
+        groundedIsTrack ||
+        groundedPlanet.orbitParentId !== null ||
+        groundedPlanet.kind === 'orbiting';
       if (dt > 1e-5) {
-        if (groundedIsTrack) {
-          // Inherit a pleasant, natural fraction of rail velocity without flinging off-screen
+        if (groundedIsMoving) {
+          // Inherit a pleasant, natural fraction of moving planet velocity (tracks, moons & revolving planets)
           carryOrbVx = clamp((dx / dt) * 0.45, -115, 115);
           carryOrbVy = clamp((dy / dt) * 0.45, -115, 115);
         } else {
@@ -936,7 +950,7 @@ export function updatePlayerPhysics(
         player.slingshotTimer = Math.max(player.slingshotTimer, 0.55);
         let dashCarryVx = carryOrbVx;
         let dashCarryVy = carryOrbVy;
-        if (groundedIsTrack) {
+        if (groundedIsMoving) {
           const inwardCarry = dot(dashCarryVx, dashCarryVy, preSample.normal.x, preSample.normal.y);
           if (inwardCarry < 0) {
             dashCarryVx -= preSample.normal.x * inwardCarry;
@@ -1080,9 +1094,13 @@ export function updatePlayerPhysics(
                 -maxSpeed * 1.65,
                 maxSpeed * 1.65
               );
-              const pIsTrack = Boolean(p.trackPoints && p.trackPoints.length >= 2);
-              const bounceCarryVx = pIsTrack ? clamp(pOrbVx * 0.45, -115, 115) : pOrbVx;
-              const bounceCarryVy = pIsTrack ? clamp(pOrbVy * 0.45, -115, 115) : pOrbVy;
+              const pIsMoving = Boolean(
+                (p.trackPoints && p.trackPoints.length >= 2) ||
+                  p.orbitParentId !== null ||
+                  p.kind === 'orbiting'
+              );
+              const bounceCarryVx = pIsMoving ? clamp(pOrbVx * 0.45, -115, 115) : pOrbVx;
+              const bounceCarryVy = pIsMoving ? clamp(pOrbVy * 0.45, -115, 115) : pOrbVy;
               player.vx = sample.tangentCW.x * tanV + bounceCarryVx + sample.normal.x * (jumpForce * 1.26);
               player.vy = sample.tangentCW.y * tanV + bounceCarryVy + sample.normal.y * (jumpForce * 1.26);
               player.grounded = false;
@@ -1394,7 +1412,7 @@ export function updatePlayerPhysics(
 
       let jumpCarryVx = carryOrbVx;
       let jumpCarryVy = carryOrbVy;
-      if (groundedIsTrack) {
+      if (groundedIsMoving) {
         const inwardCarry = dot(jumpCarryVx, jumpCarryVy, nextSample.normal.x, nextSample.normal.y);
         if (inwardCarry < 0) {
           jumpCarryVx -= nextSample.normal.x * inwardCarry;
@@ -1689,9 +1707,13 @@ export function updatePlayerPhysics(
               -maxSpeed * 1.65,
               maxSpeed * 1.65
             );
-            const pIsTrack = Boolean(p.trackPoints && p.trackPoints.length >= 2);
-            const bounceCarryVx = pIsTrack ? clamp(pOrbVx * 0.45, -115, 115) : pOrbVx;
-            const bounceCarryVy = pIsTrack ? clamp(pOrbVy * 0.45, -115, 115) : pOrbVy;
+            const pIsMoving = Boolean(
+              (p.trackPoints && p.trackPoints.length >= 2) ||
+                p.orbitParentId !== null ||
+                p.kind === 'orbiting'
+            );
+            const bounceCarryVx = pIsMoving ? clamp(pOrbVx * 0.45, -115, 115) : pOrbVx;
+            const bounceCarryVy = pIsMoving ? clamp(pOrbVy * 0.45, -115, 115) : pOrbVy;
             player.vx = sample.tangentCW.x * tanV + bounceCarryVx + sample.normal.x * (jumpForce * 1.26);
             player.vy = sample.tangentCW.y * tanV + bounceCarryVy + sample.normal.y * (jumpForce * 1.26);
             player.grounded = false;
@@ -1794,67 +1816,6 @@ export function updatePlayerPhysics(
     }
   }
 
-  // Clear exit-portal re-entry lock only after player moves well clear of that portal
-  const blockedExitId = lastExitPortalByPlayer.get(player);
-  if (blockedExitId !== undefined) {
-    const blockedPortal = level.portals.find((p) => p.id === blockedExitId);
-    if (
-      !blockedPortal ||
-      Math.hypot(player.x - blockedPortal.x, player.y - blockedPortal.y) >=
-        blockedPortal.radius + player.radius + 22
-    ) {
-      lastExitPortalByPlayer.delete(player);
-    }
-  }
-
-  // Wormhole portal teleportation
-  if (!player.eaten && player.portalCooldown <= 0) {
-    const lockedPortalId = lastExitPortalByPlayer.get(player);
-    for (const portal of level.portals) {
-      if (portal.id === lockedPortalId) continue;
-      if (Math.hypot(player.x - portal.x, player.y - portal.y) < portal.radius + player.radius) {
-        const other = level.portals.find(
-          (p) => p.pairId === portal.pairId && p.id !== portal.id
-        );
-        if (other) {
-          const otherHost = findPlanetById(level, other.planetId);
-          const otherPt = otherHost
-            ? pointOnPlanetAtAngle(otherHost, other.angle + 0.42, other.altitude + 14)
-            : { x: other.x + 36, y: other.y - 14, nx: 0, ny: -1 };
-          const tanCwX = -otherPt.ny;
-          const tanCwY = otherPt.nx;
-
-          spawnParticles(level, portal.x, portal.y, 16, portal.color, 65, 220, 3, 7, 'diamond');
-
-          player.x = otherPt.x;
-          player.y = otherPt.y;
-          player.nx = otherPt.nx;
-          player.ny = otherPt.ny;
-          player.vx = otherPt.nx * 190 + tanCwX * 120;
-          player.vy = otherPt.ny * 190 + tanCwY * 120;
-          player.portalCooldown = 1.6;
-          lastExitPortalByPlayer.set(player, other.id);
-          player.grounded = false;
-          player.planetId = null;
-          player.springFlightTimer = 0;
-          player.dashTimer = 0;
-          player.dashMode = 'none';
-          player.dashGhosts.length = 0;
-          player.gravityPlanetId = otherHost ? otherHost.id : null;
-          player.airJumpsLeft = run.mods.extraJumps;
-          player.squashX = 0.7;
-          player.squashY = 1.38;
-          player.scarfTrail.length = 0;
-
-          sfx.orbitFlow();
-          spawnParticles(level, otherPt.x, otherPt.y, 18, other.color, 75, 240, 3, 7, 'diamond');
-          addFloatingText(level, otherPt.x, otherPt.y - 24, '虫洞跃迁!', other.color, 1.15);
-          break;
-        }
-      }
-    }
-  }
-
   // Deep-space rescue if player flies outside the star cluster bounds
   if (
     player.x < level.boundsMinX ||
@@ -1901,7 +1862,91 @@ export function updatePlayerPhysics(
     addFloatingText(level, player.x, player.y - 24, '引力拉回!', '#ffd166', 1.0);
   }
 
+  // Track closest paired wormhole portal for manual-confirm teleportation (never auto-teleports!)
+  level.nearbyPortal = null;
+  if (!player.eaten && player.portalCooldown <= 0) {
+    let closestPortal: WormholePortal | null = null;
+    let closestPortalDist = Infinity;
+    for (const portal of level.portals) {
+      const d = Math.hypot(player.x - portal.x, player.y - portal.y);
+      const maxRange = portal.radius + player.radius + 26;
+      if (d <= maxRange && d < closestPortalDist) {
+        const hasPartner = level.portals.some(
+          (p) => p.pairId === portal.pairId && p.id !== portal.id
+        );
+        if (hasPartner) {
+          closestPortalDist = d;
+          closestPortal = portal;
+        }
+      }
+    }
+    level.nearbyPortal = closestPortal;
+  }
+
   updateScarfTrail(player);
+}
+
+/**
+ * Manual-confirm wormhole portal jump triggered by interact key / touch interact button.
+ * Eliminates touch-oscillation by never auto-teleporting on proximity.
+ */
+export function useNearbyPortal(level: LevelState, player: PlayerState): boolean {
+  const entry = level.nearbyPortal;
+  if (!entry || player.portalCooldown > 0 || player.eaten) return false;
+
+  const exit = level.portals.find((p) => p.pairId === entry.pairId && p.id !== entry.id);
+  if (!exit) return false;
+
+  const exitHost = findPlanetById(level, exit.planetId);
+  let exitNx = player.nx;
+  let exitNy = player.ny;
+  if (exitHost) {
+    const exitSample = samplePlanetSurface(exitHost, exit.x, exit.y);
+    exitNx = exitSample.normal.x;
+    exitNy = exitSample.normal.y;
+  }
+
+  // Entry & exit bursts + SFX + floating text + micro screen shake
+  spawnParticles(level, entry.x, entry.y, 16, entry.color, 65, 220, 3, 7, 'diamond');
+  spawnParticles(level, exit.x, exit.y, 18, exit.color, 75, 240, 3, 7, 'diamond');
+  const sfxMaybePortal = sfx as typeof sfx & { portal?: () => void };
+  if (typeof sfxMaybePortal.portal === 'function') {
+    sfxMaybePortal.portal();
+  } else {
+    sfx.orbitFlow();
+  }
+  addFloatingText(level, exit.x, exit.y - 24, '跃迁!', exit.color, 1.15);
+  addScreenShake(level, 3.2, 0.12);
+
+  // Clean teleport to exit portal with gentle outward puff along host planet normal
+  player.x = exit.x;
+  player.y = exit.y;
+  player.nx = exitNx;
+  player.ny = exitNy;
+  player.grounded = false;
+  player.planetId = null;
+  player.gravityPlanetId = exitHost ? exitHost.id : null;
+  player.springFlightTimer = 0;
+  springTargetByPlayer.delete(player);
+  player.dashTimer = 0;
+  player.dashMode = 'none';
+  player.dashGhosts.length = 0;
+  player.scarfTrail.length = 0;
+  player.squashX = 0.72;
+  player.squashY = 1.34;
+
+  if (exitHost) {
+    player.vx = exitNx * 95;
+    player.vy = exitNy * 95;
+  } else {
+    player.vx = 0;
+    player.vy = -45;
+  }
+
+  player.portalCooldown = 0.6;
+  player.invulnTimer = Math.max(player.invulnTimer, 0.3);
+  level.nearbyPortal = null;
+  return true;
 }
 
 function performJump(
