@@ -1,4 +1,16 @@
-import type { BiomeId, BiomePalette } from '../types';
+import type { BiomeId, BiomePalette, GameDifficulty, MapComplexity } from '../types';
+
+export const DIFFICULTY_LABEL: Record<GameDifficulty, string> = {
+  easy: '简单',
+  normal: '普通',
+  hard: '困难',
+};
+
+export const MAP_COMPLEXITY_LABEL: Record<MapComplexity, string> = {
+  simple: '简单',
+  normal: '普通',
+  huge: '超大',
+};
 
 export const BIOME_PALETTES: BiomePalette[] = [
   {
@@ -489,7 +501,11 @@ const STAGE_DIFFICULTY_TABLE: StageDifficultyRow[][] = [
   ],
 ];
 
-export function getStageDifficulty(sectorIndex: number, stageIndex: number): StageDifficulty {
+export function getStageDifficulty(
+  sectorIndex: number,
+  stageIndex: number,
+  difficulty: GameDifficulty = 'normal'
+): StageDifficulty {
   const sIdx = Math.max(0, Math.min(STAGE_DIFFICULTY_TABLE.length - 1, Math.floor(sectorIndex)));
   const sectorRows = STAGE_DIFFICULTY_TABLE[sIdx];
   const stIdx = Math.max(0, Math.min(sectorRows.length - 1, Math.floor(stageIndex)));
@@ -498,13 +514,49 @@ export function getStageDifficulty(sectorIndex: number, stageIndex: number): Sta
   const totalStages = STAGE_DIFFICULTY_TABLE.length * sectorRows.length;
   const progress = totalStages > 1 ? (sIdx * sectorRows.length + stIdx) / (totalStages - 1) : 0;
 
-  return {
+  const base: StageDifficulty = {
     sectorIndex: sIdx,
     stageIndex: stIdx,
     progress,
     level: sectorInfo.level,
     label: `${sectorInfo.label} · ${sIdx + 1}-${stIdx + 1}`,
     ...row,
+  };
+
+  if (difficulty === 'normal') {
+    return base;
+  }
+
+  if (difficulty === 'easy') {
+    return {
+      ...base,
+      enemyHpMult: Number((base.enemyHpMult * 0.74).toFixed(2)),
+      bossHpMult: Number((base.bossHpMult * 0.78).toFixed(2)),
+      enemyFireRateMult: Number((base.enemyFireRateMult * 0.84).toFixed(2)),
+      enemyProjSpeedMult: Number((base.enemyProjSpeedMult * 0.88).toFixed(2)),
+      bulletDensityScale: Number((base.bulletDensityScale * 0.78).toFixed(2)),
+      enemyCountScale: Number((base.enemyCountScale * 0.8).toFixed(2)),
+      hazardScale: Number((base.hazardScale * 0.74).toFixed(2)),
+      allowElites: sIdx === 0 && stIdx < 3 ? false : base.allowElites,
+      lightDmg: 1,
+      mediumDmg: Math.max(1, base.mediumDmg - (sIdx >= 2 ? 1 : 0)),
+      heavyDmg: Math.max(1, base.heavyDmg - 1),
+    };
+  }
+
+  return {
+    ...base,
+    enemyHpMult: Number((base.enemyHpMult * 1.32).toFixed(2)),
+    bossHpMult: Number((base.bossHpMult * 1.3).toFixed(2)),
+    enemyFireRateMult: Number((base.enemyFireRateMult * 1.15).toFixed(2)),
+    enemyProjSpeedMult: Number((base.enemyProjSpeedMult * 1.1).toFixed(2)),
+    bulletDensityScale: Number((base.bulletDensityScale * 1.22).toFixed(2)),
+    enemyCountScale: Number((base.enemyCountScale * 1.18).toFixed(2)),
+    hazardScale: Number((base.hazardScale * 1.18).toFixed(2)),
+    allowElites: sIdx > 0 || stIdx >= 1,
+    lightDmg: base.lightDmg,
+    mediumDmg: base.mediumDmg + (sIdx >= 1 ? 1 : 0),
+    heavyDmg: base.heavyDmg + 1,
   };
 }
 

@@ -18,6 +18,9 @@ export type GameScreen =
   | 'VICTORY'
   | 'GAME_OVER';
 
+export type GameDifficulty = 'easy' | 'normal' | 'hard';
+export type MapComplexity = 'simple' | 'normal' | 'huge';
+
 export type CharacterId =
   | 'pulse'
   | 'blade'
@@ -873,6 +876,8 @@ export interface LevelState {
   biomeId: BiomeId;
   nodeKind: MapNodeKind;
   layoutName: string;
+  difficulty?: GameDifficulty;
+  mapComplexity?: MapComplexity;
   isTutorial?: boolean;
   tutorialBeacons?: TutorialBeacon[];
   planets: Planet[];
@@ -946,6 +951,8 @@ export interface RunState {
   relicCounts: Record<string, number>;
   mods: PlayerModifiers;
   shopRerollCost: number;
+  difficulty?: GameDifficulty;
+  mapComplexity?: MapComplexity;
   isTutorial?: boolean;
   saveSlotIndex?: number; // 0..2
   runElapsedSec?: number;
@@ -975,6 +982,8 @@ export interface ClearRecord {
   durationSec: number;
   weapons: ClearRecordWeapon[];
   talents: string[]; // relic IDs
+  difficulty?: GameDifficulty;
+  mapComplexity?: MapComplexity;
 }
 
 export interface ClearHistoryStats {

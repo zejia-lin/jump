@@ -3,6 +3,8 @@ import type {
   ClearHistoryStats,
   ClearRecord,
   ClearRecordWeapon,
+  GameDifficulty,
+  MapComplexity,
   PlayerModifiers,
   RunState,
   SaveSlotData,
@@ -12,9 +14,25 @@ import type {
 export const SAVE_SLOTS_KEY = 'fed_rogue_save_slots_v1';
 export const CLEAR_HISTORY_KEY = 'fed_rogue_clear_history_v1';
 export const TUTORIAL_DONE_KEY = 'fed_rogue_tutorial_done_v1';
+export const RUN_PREFS_KEY = 'fed_rogue_run_prefs_v1';
+
+export interface UserRunPrefs {
+  difficulty: GameDifficulty;
+  mapComplexity: MapComplexity;
+}
 
 export const SAVE_SLOT_COUNT = 3;
 export const MAX_CLEAR_HISTORY = 30;
+
+function normalizeDifficulty(val: unknown): GameDifficulty {
+  if (val === 'easy' || val === 'normal' || val === 'hard') return val;
+  return 'normal';
+}
+
+function normalizeMapComplexity(val: unknown): MapComplexity {
+  if (val === 'simple' || val === 'normal' || val === 'huge') return val;
+  return 'simple';
+}
 
 function getStorage(): Storage | null {
   try {
@@ -106,6 +124,8 @@ function normalizeRunState(rawRun: RunState, slotIndex: number): RunState {
   cloned.weapons = cloneWeapons(cloned.weapons);
   cloned.relicCounts = cloneRelicCounts(cloned.relicCounts);
   cloned.mods = mergeModifiers(cloned.mods);
+  cloned.difficulty = normalizeDifficulty(cloned.difficulty);
+  cloned.mapComplexity = normalizeMapComplexity(cloned.mapComplexity);
   if (typeof cloned.runElapsedSec !== 'number' || !Number.isFinite(cloned.runElapsedSec) || cloned.runElapsedSec < 0) {
     cloned.runElapsedSec = 0;
   }
@@ -250,6 +270,8 @@ function normalizeClearRecord(raw: unknown): ClearRecord | null {
         : 1,
     weapons,
     talents,
+    difficulty: normalizeDifficulty(r.difficulty),
+    mapComplexity: normalizeMapComplexity(r.mapComplexity),
   };
 }
 
@@ -289,6 +311,8 @@ export function recordClearRun(run: RunState, ending: 'main' | 'abyss'): ClearRe
     durationSec: Math.max(1, Math.round(run.runElapsedSec ?? 0)),
     weapons,
     talents,
+    difficulty: normalizeDifficulty(run.difficulty),
+    mapComplexity: normalizeMapComplexity(run.mapComplexity),
   };
 
   const history = [record, ...loadClearHistory()].slice(0, MAX_CLEAR_HISTORY);
@@ -315,6 +339,24 @@ export function getClearHistoryStats(records: ClearRecord[]): ClearHistoryStats 
     fastestSec,
     totalKills,
   };
+}
+
+export function loadUserRunPrefs(): UserRunPrefs {
+  const parsed = readJson<Partial<UserRunPrefs>>(RUN_PREFS_KEY);
+  if (!parsed || typeof parsed !== 'object') {
+    return { difficulty: 'normal', mapComplexity: 'simple' };
+  }
+  return {
+    difficulty: normalizeDifficulty(parsed.difficulty),
+    mapComplexity: normalizeMapComplexity(parsed.mapComplexity),
+  };
+}
+
+export function saveUserRunPrefs(prefs: UserRunPrefs): void {
+  writeJson(RUN_PREFS_KEY, {
+    difficulty: normalizeDifficulty(prefs.difficulty),
+    mapComplexity: normalizeMapComplexity(prefs.mapComplexity),
+  });
 }
 
 export function isTutorialCompleted(): boolean {

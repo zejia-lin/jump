@@ -555,7 +555,7 @@ function spawnEnemyProjectile(
   level: LevelState,
   base: Omit<Projectile, 'id' | 'fromPlayer' | 'pierce' | 'hitIds' | 'spin' | 'trail' | 'dead'>
 ): void {
-  const stageDiff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const stageDiff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const speedMult = level.isTutorial
     ? Math.min(stageDiff.enemyProjSpeedMult, 0.68)
     : stageDiff.enemyProjSpeedMult;
@@ -582,7 +582,7 @@ function spawnEnemyProjectile(
 function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: number): void {
   const host = findPlanetById(level, planetId);
   if (!host) return;
-  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const miniHp = Math.max(1, Math.round(35 * diff.enemyHpMult));
   const pt = pointOnPlanetAtAngle(host, angle, 12);
   level.enemies.push({
@@ -625,7 +625,7 @@ function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: numbe
 }
 
 function spawnRepairBeeForBoss(level: LevelState, x: number, y: number): void {
-  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const beeHp = Math.max(1, Math.round(46 * diff.enemyHpMult));
   level.enemies.push({
     id: nextCombatId(),
@@ -676,7 +676,7 @@ function updateEnemyAI(
   onAegisPop: () => void,
   onShieldBreak: () => void
 ): void {
-  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const densityScale = level.isTutorial
     ? Math.min(diff.bulletDensityScale, 0.52)
     : diff.bulletDensityScale;
@@ -1706,7 +1706,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
   const monsterPlanet = findPlanetById(level, m.planetId);
   if (!monsterPlanet) return;
 
-  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const densityScale = diff.bulletDensityScale;
   const isP2 = m.bossPhase === 2;
   const pattern = ((m.bossPatternIndex % 3) + 3) % 3;
@@ -2660,7 +2660,7 @@ export function updateCombatAndWorld(
   dt: number,
   worldScale: number
 ): void {
-  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const onAegisPop = () => triggerAegisEmp(level, player, run);
   const onShieldBreak = () => triggerChronoFold(level, player, run);
 

@@ -57,17 +57,21 @@ import {
   isTutorialCompleted,
   loadAllSaveSlots,
   loadClearHistory,
+  loadUserRunPrefs,
   markTutorialCompleted,
   pickDefaultSlotForNewRun,
   recordClearRun,
   SAVE_SLOT_COUNT,
   saveRunToSlot,
+  saveUserRunPrefs,
 } from './saveSystem';
 import type {
   BossId,
   CharacterId,
+  GameDifficulty,
   GameScreen,
   LevelState,
+  MapComplexity,
   PlayerState,
   RunState,
   SacrificeChoice,
@@ -177,6 +181,7 @@ export class GameEngine {
 
     const record = this.loadBestRecord();
     const saveSlots = loadAllSaveSlots();
+    const prefs = loadUserRunPrefs();
     this.ui = {
       selectedIndex: 0,
       hoveredId: null,
@@ -202,6 +207,8 @@ export class GameEngine {
       clearHistory: loadClearHistory(),
       historyPage: 0,
       tutorialCompleted: isTutorialCompleted(),
+      selectedDifficulty: prefs.difficulty,
+      selectedMapComplexity: prefs.mapComplexity,
     };
 
     this.handleResize();
@@ -342,7 +349,12 @@ export class GameEngine {
   private getTitleActionIds(): string[] {
     const fromUi = this.ui.clickRects
       .map((r) => r.id)
-      .filter((id) => id.startsWith('title:'));
+      .filter(
+        (id) =>
+          id.startsWith('title:') &&
+          !id.startsWith('title:diff:') &&
+          !id.startsWith('title:map:')
+      );
     if (fromUi.length > 0) return fromUi;
     const hasSave = getMostRecentSaveSlot(this.ui.saveSlots) !== null;
     return hasSave
@@ -421,28 +433,13 @@ export class GameEngine {
     } else if (this.screen === 'TUTORIAL_DONE') {
       if (id === 'tutorial:start_run') this.ui.selectedIndex = 0;
       else if (id === 'tutorial:title') this.ui.selectedIndex = 1;
-    } else if (this.screen === 'CHAR_SELECT' && id.startsWith('char:')) {
-      const idx = Number(id.slice(5));
-      if (Number.isInteger(idx) && idx >= 0 && idx < CHARACTERS.length) {
-        this.ui.selectedIndex = idx;
-      }
+    } else if (this.screen === 'CHAR_SELECT' || this.screen === 'SHOP') {
+      // Master-Detail screens: keep selectedIndex owned by clicks/taps & keyboard
+      // so moving the cursor toward right-side confirm/buy buttons never hijacks selection.
     } else if (this.screen === 'REWARD' && id.startsWith('reward:')) {
       const idx = Number(id.slice(7));
       if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.rewardChoices.length) {
         this.ui.selectedIndex = idx;
-      }
-    } else if (this.screen === 'SHOP') {
-      if (id.startsWith('shop_item:')) {
-        const idx = Number(id.slice(10));
-        if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.shopItems.length) {
-          this.ui.selectedIndex = idx;
-        }
-      } else if (id === 'shop_action:sell') {
-        this.ui.selectedIndex = this.ui.shopItems.length;
-      } else if (id === 'shop_action:reroll') {
-        this.ui.selectedIndex = this.ui.shopItems.length + 1;
-      } else if (id === 'shop_action:leave') {
-        this.ui.selectedIndex = this.ui.shopItems.length + 2;
       }
     } else if (this.screen === 'SACRIFICE') {
       if (id.startsWith('sacrifice:')) {
@@ -722,6 +719,28 @@ export class GameEngine {
           this.ui.clearHistory = loadClearHistory();
           this.ui.historyPage = 0;
           this.setScreen('HISTORY');
+        } else if (id.startsWith('title:diff:')) {
+          const raw = id.slice('title:diff:'.length);
+          if (raw === 'easy' || raw === 'normal' || raw === 'hard') {
+            const difficulty: GameDifficulty = raw;
+            this.ui.selectedDifficulty = difficulty;
+            saveUserRunPrefs({
+              difficulty: this.ui.selectedDifficulty,
+              mapComplexity: this.ui.selectedMapComplexity,
+            });
+            sfx.uiMove();
+          }
+        } else if (id.startsWith('title:map:')) {
+          const raw = id.slice('title:map:'.length);
+          if (raw === 'simple' || raw === 'normal' || raw === 'huge') {
+            const mapComplexity: MapComplexity = raw;
+            this.ui.selectedMapComplexity = mapComplexity;
+            saveUserRunPrefs({
+              difficulty: this.ui.selectedDifficulty,
+              mapComplexity: this.ui.selectedMapComplexity,
+            });
+            sfx.uiMove();
+          }
         }
         break;
       }
@@ -803,7 +822,7 @@ export class GameEngine {
       case 'CHAR_SELECT': {
         if (id === 'char:back') {
           this.handleMenuBack();
-        } else if (id === 'char:confirm') {
+        } else if (id === 'char:confirm' || id === 'char:start') {
           this.confirmMenuSelection();
         } else if (id.startsWith('char:')) {
           const idx = Number(id.slice(5));
@@ -844,18 +863,26 @@ export class GameEngine {
             this.run.activeWeaponIdx = slot;
             sfx.weaponSwap();
           }
-        } else if (id.startsWith('shop_item:')) {
-          const idx = Number(id.slice(10));
+        } else if (id === 'shop:buy' || id === 'shop_action:buy') {
+          const idx = this.ui.selectedIndex;
+          if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.shopItems.length) {
+            this.purchaseShopItem(idx);
+          } else {
+            sfx.hurt();
+          }
+        } else if (id === 'shop:sell' || id === 'shop_action:sell') {
+          this.sellActiveWeapon();
+        } else if (id === 'shop:reroll' || id === 'shop_action:reroll') {
+          this.rerollShop();
+        } else if (id === 'shop:leave' || id === 'shop_action:leave') {
+          this.leaveShop();
+        } else if (id.startsWith('shop:') || id.startsWith('shop_item:')) {
+          const rawIdx = id.startsWith('shop:') ? id.slice(5) : id.slice(10);
+          const idx = Number(rawIdx);
           if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.shopItems.length) {
             this.ui.selectedIndex = idx;
-            this.purchaseShopItem(idx);
+            sfx.uiMove();
           }
-        } else if (id === 'shop_action:sell') {
-          this.sellActiveWeapon();
-        } else if (id === 'shop_action:reroll') {
-          this.rerollShop();
-        } else if (id === 'shop_action:leave') {
-          this.leaveShop();
         }
         break;
       }
@@ -1013,7 +1040,7 @@ export class GameEngine {
       case 'REWARD':
         return Math.max(1, this.ui.rewardChoices.length);
       case 'SHOP':
-        return this.ui.shopItems.length + 3; // Sell, Reroll, Leave
+        return Math.max(1, this.ui.shopItems.length);
       case 'SACRIFICE':
         return this.ui.sacrificeChoices.length + 1; // 1 Sacrifice contract + Leave
       case 'SECTOR3_CHOICE':
@@ -1217,14 +1244,8 @@ export class GameEngine {
       case 'SHOP': {
         if (!this.run) return;
         const n = this.ui.shopItems.length;
-        if (this.ui.selectedIndex < n) {
+        if (this.ui.selectedIndex >= 0 && this.ui.selectedIndex < n) {
           this.purchaseShopItem(this.ui.selectedIndex);
-        } else if (this.ui.selectedIndex === n) {
-          this.sellActiveWeapon();
-        } else if (this.ui.selectedIndex === n + 1) {
-          this.rerollShop();
-        } else {
-          this.leaveShop();
         }
         break;
       }
@@ -1247,6 +1268,8 @@ export class GameEngine {
           this.ui.trueVictory = false;
           this.saveBestRecord(this.run);
           if (!this.run.isTutorial) {
+            this.run.difficulty = this.run.difficulty ?? 'normal';
+            this.run.mapComplexity = this.run.mapComplexity ?? 'simple';
             recordClearRun(this.run, 'main');
             this.ui.clearHistory = loadClearHistory();
             if (this.run.saveSlotIndex !== undefined) {
@@ -1421,6 +1444,8 @@ export class GameEngine {
       relicCounts: {},
       mods: createDefaultModifiers(),
       shopRerollCost: 4,
+      difficulty: 'normal',
+      mapComplexity: 'simple',
       isTutorial: true,
       saveSlotIndex: undefined,
       runElapsedSec: 0,
@@ -1465,6 +1490,18 @@ export class GameEngine {
     const clonedRun = JSON.parse(JSON.stringify(slot.run)) as RunState;
     clonedRun.saveSlotIndex = safeIdx;
     clonedRun.isTutorial = false;
+    clonedRun.difficulty =
+      clonedRun.difficulty === 'easy' ||
+      clonedRun.difficulty === 'normal' ||
+      clonedRun.difficulty === 'hard'
+        ? clonedRun.difficulty
+        : 'normal';
+    clonedRun.mapComplexity =
+      clonedRun.mapComplexity === 'simple' ||
+      clonedRun.mapComplexity === 'normal' ||
+      clonedRun.mapComplexity === 'huge'
+        ? clonedRun.mapComplexity
+        : 'simple';
     this.run = clonedRun;
     this.runSeed = slot.runSeed;
     this.ui.activeSaveSlot = safeIdx;
@@ -1522,6 +1559,8 @@ export class GameEngine {
       relicCounts: {},
       mods: createDefaultModifiers(),
       shopRerollCost: 4,
+      difficulty: this.ui.selectedDifficulty,
+      mapComplexity: this.ui.selectedMapComplexity,
       isTutorial: false,
       saveSlotIndex: slot,
       runElapsedSec: 0,
@@ -1633,6 +1672,8 @@ export class GameEngine {
     run.shopRerollCost = poi.shopRerollCost;
     sfx.uiConfirm();
     this.setScreen('SHOP');
+    const firstUnsold = poi.shopItems.findIndex((it) => !it.sold);
+    this.ui.selectedIndex = firstUnsold >= 0 ? firstUnsold : 0;
   }
 
   private leaveShop(): void {
@@ -1736,7 +1777,7 @@ export class GameEngine {
 
     return (
       table[`${costKind}__${rewardKind}`] ?? {
-        title: '暗星等价契约',
+        title: '暗星契约',
         icon: '✦',
         color: '#c77dff',
       }
@@ -1805,33 +1846,33 @@ export class GameEngine {
 
     const costText =
       costKind === 'hp_2'
-        ? '2 ♥ 生命'
+        ? '-2 生命'
         : costKind === 'max_hp_1'
-          ? '永久 -1 ♥ 生命上限'
+          ? '生命上限 -1'
           : costKind === 'max_shield_1'
-            ? '永久 -1 🛡 护盾上限'
+            ? '护盾上限 -1'
             : costKind === 'max_mp_25'
-              ? '永久 -25 💧 蓝量上限'
+              ? '蓝量上限 -25'
               : costKind === 'gold_cost'
-                ? `${costAmount} 🪙 金币`
-                : '焚毁副手武器';
+                ? `-${costAmount} 金币`
+                : '献祭副武器';
 
     const rewardText =
       rewardKind === 'star_core_mod'
-        ? '星核芯片 ×1'
+        ? '随机星核芯片'
         : rewardKind === 'talent_pick'
-          ? '星穹赐福'
+          ? '随机觉醒天赋'
           : rewardKind === 'upgrade_weapon'
             ? '主武器升阶'
             : rewardKind === 'forge_weapon'
-              ? '带核秘宝武器'
+              ? '高阶随机武器'
               : rewardKind === 'boost_shield_2'
-                ? '护盾上限 +2 并回满'
+                ? '护盾上限 +2'
                 : rewardKind === 'boost_hp_2'
-                  ? '生命上限 +2 并回 3 ♥'
+                  ? '生命上限 +2'
                   : rewardKind === 'boost_mp_45'
-                    ? '蓝量上限 +45 并满蓝'
-                    : `+${goldJackpotAmount} 🪙 金币`;
+                    ? '蓝量上限 +45'
+                    : `+${goldJackpotAmount} 金币`;
 
     const baseOffer: SacrificeChoice = {
       id: `sac_${costKind}__${rewardKind}__${goldJackpotAmount}`,
@@ -1865,7 +1906,7 @@ export class GameEngine {
       case 'hp_2':
         if (run.hp <= 2) {
           canAfford = false;
-          disabledReason = '生命不足（需要超过 2 ♥）';
+          disabledReason = '生命不足（需 >2）';
         }
         break;
       case 'max_hp_1':
@@ -1889,74 +1930,57 @@ export class GameEngine {
       case 'gold_cost':
         if (run.diamonds < offer.costAmount) {
           canAfford = false;
-          disabledReason = `金币不足（还差 ${offer.costAmount - run.diamonds} 🪙）`;
+          disabledReason = `金币不足（差 ${offer.costAmount - run.diamonds}）`;
         }
         break;
       case 'sacrifice_weapon':
         if (run.weapons.length < 2) {
           canAfford = false;
-          disabledReason = '需要持有两把武器';
+          disabledReason = '需持有两把武器';
         }
         break;
     }
 
     if (canAfford && offer.rewardKind === 'talent_pick' && unownedTalentCount === 0) {
       canAfford = false;
-      disabledReason = '已集齐全部天赋';
+      disabledReason = '天赋已集齐';
     }
 
-    const costClause =
-      offer.costKind === 'hp_2'
-        ? '献出 2 点生命'
-        : offer.costKind === 'max_hp_1'
-          ? '永久减少 1 点生命上限'
-          : offer.costKind === 'max_shield_1'
-            ? '永久减少 1 点护盾上限'
-            : offer.costKind === 'max_mp_25'
-              ? '永久减少 25 点蓝量上限'
-              : offer.costKind === 'gold_cost'
-                ? `献出 ${offer.costAmount} 枚金币`
-                : offDef
-                  ? `焚毁「${offDef.name}」`
-                  : '焚毁副手武器';
-
-    let rewardClause = '';
+    let shortDesc = '以代价换取强力增幅';
     switch (offer.rewardKind) {
       case 'star_core_mod':
-        rewardClause = activeDef
-          ? `为「${activeDef.name}」镶嵌一枚星核芯片`
-          : '随机镶嵌一枚星核芯片';
+        shortDesc = activeDef ? `为「${activeDef.name}」镶嵌星核` : '随机镶嵌星核芯片';
         break;
       case 'talent_pick':
-        rewardClause = '挑选一项星穹天赋';
+        shortDesc = '三选一项星穹天赋';
         break;
       case 'upgrade_weapon':
         if (activeWeapon && activeDef) {
           const curIdx = RARITY_ORDER.indexOf(activeWeapon.rarity);
           if (curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
             const nextLabel = RARITY_META[RARITY_ORDER[curIdx + 1]].label;
-            rewardClause = `将「${activeDef.name}」升阶为${nextLabel}`;
+            shortDesc = `「${activeDef.name}」升至${nextLabel}`;
           } else {
-            rewardClause = `为「${activeDef.name}」额外镶嵌一枚星核芯片`;
+            shortDesc = `为「${activeDef.name}」镶嵌星核`;
           }
         } else {
-          rewardClause = '主武器品质提升一阶';
+          shortDesc = '主武器品质升一阶';
         }
         break;
       case 'forge_weapon':
-        rewardClause = '锻造一把自带星核的高阶武器';
+        shortDesc = '铸造自带星核的高阶武器';
         break;
       case 'boost_shield_2':
-        rewardClause = '护盾上限 +2 并立即回满';
+        shortDesc = '护盾上限 +2 并补满';
         break;
       case 'boost_hp_2':
-        rewardClause = '生命上限 +2 并回复 3 点生命';
+        shortDesc = '生命上限 +2 并回 3 血';
         break;
       case 'boost_mp_45':
-        rewardClause = '蓝量上限 +45 并立即回满';
+        shortDesc = '蓝量上限 +45 并满蓝';
         break;
       case 'gold_jackpot':
-        rewardClause = `收获 ${offer.rewardText.replace(/[^0-9]/g, '')} 枚金币`;
+        shortDesc = '立即获得大量星币';
         break;
     }
 
@@ -1964,9 +1988,9 @@ export class GameEngine {
       ...offer,
       costText:
         offer.costKind === 'sacrifice_weapon' && offDef
-          ? `焚毁「${offDef.name}」`
+          ? `献祭「${offDef.name}」`
           : offer.costText,
-      desc: `${costClause}，换取${rewardClause}。`,
+      desc: shortDesc,
       canAfford,
       disabledReason,
     };
@@ -2299,8 +2323,8 @@ export class GameEngine {
         id: `shop_w_${inst.uid}`,
         shelf: 'weapon',
         name: def.name,
-        desc: `跳联: ${def.jumpSynergy}`,
-        subText: def.desc,
+        desc: def.desc,
+        subText: `跳联 · ${def.jumpSynergy}`,
         price,
         color: rar.color,
         icon: def.melee ? '⚔' : '🔫',
@@ -2310,8 +2334,6 @@ export class GameEngine {
       };
     };
 
-    const mpRefillAmount = Math.round(run.maxMp * 0.65);
-
     // Mixed cosmic merchant pool (NO Star Core Mods sold in shop!)
     const pool: (() => ShopItem)[] = [
       () => makeWeaponShopItem(false),
@@ -2319,65 +2341,65 @@ export class GameEngine {
       () => ({
         id: 'shop_supply_heal',
         shelf: 'supply',
-        name: '星蜜急救包',
-        desc: '回复 3 点生命，稳住状态继续前行。',
-        subText: `当前生命 ${run.hp}/${run.maxHp}`,
+        name: '星能急救包',
+        desc: '回复 3 点生命',
+        subText: `生命 ${run.hp}/${run.maxHp}`,
         price: 5 + run.sectorIndex,
         color: '#ff6b81',
         icon: '♥',
-        tag: '生命回复',
+        tag: '回复',
         sold: false,
         supplyKind: 'heal',
       }),
       () => ({
         id: 'shop_supply_mp_refill',
         shelf: 'supply',
-        name: '星能充能剂',
-        desc: `回复 ${mpRefillAmount} 点蓝量，火力全开。`,
-        subText: `当前蓝量 ${Math.floor(run.mp)}/${run.maxMp}`,
+        name: '聚能蓝瓶',
+        desc: '瞬间回满蓝量',
+        subText: `蓝量 ${Math.floor(run.mp)}/${run.maxMp}`,
         price: 4 + run.sectorIndex,
         color: '#5cf2ff',
         icon: '⚡',
-        tag: '蓝量回复',
+        tag: '回蓝',
         sold: false,
         supplyKind: 'mp_refill',
       }),
       () => ({
         id: 'shop_supply_shield',
         shelf: 'supply',
-        name: '星壳扩容核',
-        desc: '护盾上限 +1，并立刻充满。',
-        subText: `当前护盾上限 ${run.maxShield}`,
+        name: '护盾扩容',
+        desc: '护盾上限 +1 并补满',
+        subText: `护盾上限 ${run.maxShield}`,
         price: 9 + run.sectorIndex * 2,
         color: '#74f2ff',
         icon: '🛡',
-        tag: '护盾扩容',
+        tag: '扩容',
         sold: false,
         supplyKind: 'max_shield',
       }),
       () => ({
         id: 'shop_supply_mp',
         shelf: 'supply',
-        name: '星能储液罐',
-        desc: '蓝量上限 +30，同时回复 30 点蓝量。',
-        subText: `当前蓝量上限 ${run.maxMp}`,
+        name: '星能扩容',
+        desc: '蓝量上限 +30 并回蓝',
+        subText: `蓝量上限 ${run.maxMp}`,
         price: 7 + run.sectorIndex,
         color: '#54a0ff',
         icon: '💧',
-        tag: '蓝量扩容',
+        tag: '扩容',
         sold: false,
         supplyKind: 'max_mp',
       }),
       () => ({
         id: 'shop_supply_max_hp',
         shelf: 'supply',
-        name: '生命星果',
-        desc: '生命上限 +1，并回复 1 点生命。',
-        subText: `当前生命上限 ${run.maxHp}`,
+        name: '生命容器',
+        desc: '生命上限 +1 并回血',
+        subText: `生命上限 ${run.maxHp}`,
         price: 10 + run.sectorIndex * 2,
         color: '#2ed573',
         icon: '🍏',
-        tag: '生命扩容',
+        tag: '扩容',
         sold: false,
         supplyKind: 'max_hp',
       }),
@@ -2400,6 +2422,22 @@ export class GameEngine {
     return items;
   }
 
+  private selectNextUnsoldShopItem(preferredStart = 0): void {
+    const items = this.ui.shopItems;
+    if (items.length === 0) {
+      this.ui.selectedIndex = 0;
+      return;
+    }
+    for (let offset = 0; offset < items.length; offset++) {
+      const idx = (preferredStart + offset) % items.length;
+      if (!items[idx].sold) {
+        this.ui.selectedIndex = idx;
+        return;
+      }
+    }
+    this.ui.selectedIndex = clamp(this.ui.selectedIndex, 0, items.length - 1);
+  }
+
   private purchaseShopItem(index: number): void {
     if (!this.run) return;
     const item = this.ui.shopItems[index];
@@ -2419,6 +2457,7 @@ export class GameEngine {
         this.run.weapons[this.run.activeWeaponIdx] = item.weapon;
       }
       sfx.weaponPickup();
+      this.selectNextUnsoldShopItem(index + 1);
       return;
     }
 
@@ -2428,7 +2467,7 @@ export class GameEngine {
           this.run.hp = Math.min(this.run.maxHp, this.run.hp + 3);
           break;
         case 'mp_refill':
-          this.run.mp = Math.min(this.run.maxMp, this.run.mp + Math.round(this.run.maxMp * 0.65));
+          this.run.mp = this.run.maxMp;
           break;
         case 'max_shield':
           this.run.maxShield += 1;
@@ -2444,6 +2483,7 @@ export class GameEngine {
           break;
       }
       sfx.uiConfirm();
+      this.selectNextUnsoldShopItem(index + 1);
     }
   }
 
@@ -2470,6 +2510,7 @@ export class GameEngine {
     this.run.shopRerollCost += 3;
     const nextItems = this.generateShopItems(this.run);
     this.ui.shopItems = nextItems;
+    this.ui.selectedIndex = 0;
     if (this.activePoi && this.activePoi.kind === 'shop') {
       this.activePoi.shopItems = nextItems;
       this.activePoi.shopRerollCost = this.run.shopRerollCost;
@@ -2763,6 +2804,8 @@ export class GameEngine {
       // Sector 3 Boss (4-5: 「噬星古神」) -> True Ending Victory!
       if (run.sectorIndex >= 3) {
         this.ui.trueVictory = true;
+        run.difficulty = run.difficulty ?? 'normal';
+        run.mapComplexity = run.mapComplexity ?? 'simple';
         recordClearRun(run, 'abyss');
         this.ui.clearHistory = loadClearHistory();
         if (run.saveSlotIndex !== undefined) {

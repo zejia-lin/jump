@@ -36,8 +36,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.14,
     range: 76,
     color: '#5cf2ff',
-    desc: '零耗蓝高速弧斩，劈弹干净利落。',
-    jumpSynergy: '空中挥砍化为 360° 旋风斩',
+    desc: '零耗蓝高速弧斩，劈弹利落',
+    jumpSynergy: '空中化为360°旋风斩',
     earlyDropWeight: 1.35,
   },
   quake_hammer: {
@@ -53,8 +53,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.16,
     range: 82,
     color: '#74b9ff',
-    desc: '零耗蓝重挥，自带强击退，正面破盾又碎弹。',
-    jumpSynergy: '下落越高，落地首击沿星面掀起的双侧震波越猛',
+    desc: '零耗蓝重击，强击退可碎弹',
+    jumpSynergy: '高空落地首击掀星面震波',
     earlyDropWeight: 1.3,
   },
   cyclone_ring: {
@@ -71,8 +71,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.12,
     range: 68,
     color: '#00f5d4',
-    desc: '按住持续环身高速旋转，护体清弹两不误。',
-    jumpSynergy: '起跳瞬间转速翻倍，还能小幅缓降',
+    desc: '按住环身旋转，护体清弹',
+    jumpSynergy: '起跳转速翻倍并缓降',
   },
   recoil_shield_blade: {
     id: 'recoil_shield_blade',
@@ -87,8 +87,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.15,
     range: 82,
     color: '#74b9ff',
-    desc: '宽弧光盾重斩，劈中的敌弹直接弹回去伤敌。',
-    jumpSynergy: '空中劈碎弹幕时借力向上轻弹一下',
+    desc: '光盾宽斩，劈中敌弹反弹伤敌',
+    jumpSynergy: '空中劈弹可借力上弹',
   },
   star_katana: {
     id: 'star_katana',
@@ -103,8 +103,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.26,
     range: 90,
     color: '#48f5ff',
-    desc: '挥出远距穿透月牙剑气，一路劈开弹幕。',
-    jumpSynergy: '落上新星的首刀化为双倍宽苍蓝居合，必定暴击',
+    desc: '穿透月牙剑气，一路劈弹',
+    jumpSynergy: '换星首刀双倍宽必暴',
   },
 
   // ===== B. 速射 / 步枪与弓弩系 (5) =====
@@ -120,8 +120,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.1,
     range: 410,
     color: '#5cf2ff',
-    desc: '轻快均衡的连射光弹，微微顺着引力拐弯。',
-    jumpSynergy: '滞空时射速 +25%',
+    desc: '轻快连射光弹，微随引力拐弯',
+    jumpSynergy: '滞空射速 +25%',
   },
   twin_pulse_rifle: {
     id: 'twin_pulse_rifle',
@@ -135,8 +135,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.15,
     range: 420,
     color: '#00f5d4',
-    desc: '双管疾速连射，手感轻快利落。',
-    jumpSynergy: '滞空射击暴击率翻倍',
+    desc: '双管高速连射，手感轻快',
+    jumpSynergy: '滞空暴击率翻倍',
   },
   recoil_crossbow: {
     id: 'recoil_crossbow',
@@ -150,8 +150,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.28,
     range: 460,
     color: '#a8f9ff',
-    desc: '高速精准弩箭，暴击极高。',
-    jumpSynergy: '空中开火带来轻柔后坐力，方便微调落点',
+    desc: '高速精准弩箭，暴击极高',
+    jumpSynergy: '空中开火微后坐调落点',
   },
   stardust_gatling: {
     id: 'stardust_gatling',
@@ -165,8 +165,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.08,
     range: 420,
     color: '#81ecec',
-    desc: '按住越转越快，泼水般倾泻密集星尘弹。',
-    jumpSynergy: '起跳不断预热，空中扫射还能略微缓降',
+    desc: '按住越转越快，密集倾泻弹雨',
+    jumpSynergy: '起跳不断预热并缓降',
   },
   gravity_starbow: {
     id: 'gravity_starbow',
@@ -180,8 +180,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.25,
     range: 540,
     color: '#74b9ff',
-    desc: '强穿透星箭，借星球引力大弧度绕背串敌。',
-    jumpSynergy: '落上新星 1.5 秒内，射出的星箭分裂为 3 支追踪矢',
+    desc: '强穿透星箭，借引力绕背串敌',
+    jumpSynergy: '换星1.5秒内分裂3支追踪矢',
   },
 
   // ===== C. 散弹 / 爆破系 (4) =====
@@ -197,8 +197,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.12,
     range: 330,
     color: '#a8f9ff',
-    desc: '3 发扇形星尘弹，近中距离爆发十足。',
-    jumpSynergy: '空中开火后坐力十足，可借力飞越远星',
+    desc: '3发扇形霰弹，近中爆发高',
+    jumpSynergy: '空中开火强后坐飞跃远星',
   },
   firework_cannon: {
     id: 'firework_cannon',
@@ -212,8 +212,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.14,
     range: 440,
     color: '#48f5ff',
-    desc: '母弹绽放成 6 颗坠星子爆弹，顺着引力雨点般落下。',
-    jumpSynergy: '滞空越高，炸出的子爆弹越多，最多额外多出 4 颗',
+    desc: '母弹绽放6颗坠星子爆弹',
+    jumpSynergy: '滞空越高子爆弹越多',
   },
   core_flamethrower: {
     id: 'core_flamethrower',
@@ -228,8 +228,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.08,
     range: 235,
     color: '#00f5d4',
-    desc: '贴着星面翻涌的炽热星焰，持续灼烧敌群。',
-    jumpSynergy: '空中反方向喷火，化身喷气滑翔',
+    desc: '贴星翻涌炽焰，持续灼烧',
+    jumpSynergy: '空中反喷化身喷气滑翔',
   },
   pulse_rocket: {
     id: 'pulse_rocket',
@@ -243,8 +243,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.18,
     range: 500,
     color: '#74b9ff',
-    desc: '重磅范围爆破，炸裂的气浪顺带清碎弹幕。',
-    jumpSynergy: '空中开火触发强力火箭跳，一炮直冲高空',
+    desc: '大范围爆破，气浪可清弹',
+    jumpSynergy: '空中开火触发火箭跳',
   },
 
   // ===== D. 激光 / 电弧与轨炮系 (4) =====
@@ -260,8 +260,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.12,
     range: 300,
     color: '#74b9ff',
-    desc: '穿星锁敌闪电，在附近敌人间跳链 2 次。',
-    jumpSynergy: '落上新星的首击多跳链 1 次并短暂麻痹',
+    desc: '穿星锁敌闪电，跳链2次',
+    jumpSynergy: '换星首击多跳1次并麻痹',
   },
   prism_cannon: {
     id: 'prism_cannon',
@@ -275,8 +275,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.18,
     range: 440,
     color: '#a8f9ff',
-    desc: '瞬发棱镜光束，碰到星面会折反射 2 次。',
-    jumpSynergy: '滞空开火多折射 1 次',
+    desc: '瞬发光束，触星折射2次',
+    jumpSynergy: '滞空开火多折射1次',
   },
   plasma_beam: {
     id: 'plasma_beam',
@@ -291,8 +291,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.12,
     range: 410,
     color: '#81ecec',
-    desc: '持续锁定光束，紧盯同一目标伤害越烧越高。',
-    jumpSynergy: '持续换星落地不仅保住增伤层数，还会立刻升档',
+    desc: '持续锁敌光束，越烧越痛',
+    jumpSynergy: '换星保层数且立刻升档',
   },
   orbital_railgun: {
     id: 'orbital_railgun',
@@ -306,8 +306,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.2,
     range: 720,
     color: '#5cf2ff',
-    desc: '蓄力轰出重型轨炮，贯星而过并贯穿 2 名敌人。',
-    jumpSynergy: '滞空时蓄力时间减半',
+    desc: '蓄力贯星重炮，穿透2敌',
+    jumpSynergy: '滞空蓄力时间减半',
   },
 
   // ===== E. 引力 / 轨道特殊系 (6) =====
@@ -323,8 +323,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.14,
     range: 320,
     color: '#48f5ff',
-    desc: '贴星滑翔的强引力回旋飞刃，专切星球背面的敌人。',
-    jumpSynergy: '空中投掷多飞出 1 枚伴生小刃',
+    desc: '贴星回旋飞刃，专切星背敌人',
+    jumpSynergy: '空中投掷多1枚小刃',
   },
   orbit_rivet: {
     id: 'orbit_rivet',
@@ -338,8 +338,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.12,
     range: 310,
     color: '#74b9ff',
-    desc: '重引力磁钉，顺着星球弧面绕后追咬敌人。',
-    jumpSynergy: '起跳时在脚下留一颗减速磁雷',
+    desc: '重引力磁钉，沿星面绕后追敌',
+    jumpSynergy: '起跳脚下留减速磁雷',
   },
   stardust_staff: {
     id: 'stardust_staff',
@@ -353,8 +353,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.12,
     range: 340,
     color: '#a8f9ff',
-    desc: '弧线追敌的星辉法球，灵巧绕过星面边缘打击背面目标。',
-    jumpSynergy: '落上新星的首击分裂为 3 发法球',
+    desc: '弧线追踪法球，绕星打击背面',
+    jumpSynergy: '换星首击裂为3发法球',
   },
   satellite_gun: {
     id: 'satellite_gun',
@@ -368,8 +368,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.13,
     range: 310,
     color: '#5cf2ff',
-    desc: '放飞最多 6 颗公转卫星，自动点射敌人并挡弹撞怪。',
-    jumpSynergy: '跳往新星时，所有卫星呼啸追随并重新入轨',
+    desc: '放飞最多6颗卫星，点射挡弹',
+    jumpSynergy: '换星时卫星跟随重新入轨',
   },
   magnet_chain: {
     id: 'magnet_chain',
@@ -384,8 +384,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.14,
     range: 350,
     color: '#00f5d4',
-    desc: '磁能光链锁敌持续电击，顺带向近处溅射一道副电弧。',
-    jumpSynergy: '空中锁中远处敌人时借力牵引过去，轻松跨星',
+    desc: '磁链锁敌持续电击并溅射',
+    jumpSynergy: '空中锁敌可借力牵引跨星',
   },
   micro_blackhole: {
     id: 'micro_blackhole',
@@ -399,8 +399,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.2,
     range: 360,
     color: '#81ecec',
-    desc: '抛出微型奇点，吸拢周围敌人与弹幕后坍缩引爆。',
-    jumpSynergy: '落上新星时引爆场上黑洞，伤害飙升至 1.5 倍',
+    desc: '抛奇点吸怪吞弹，坍缩引爆',
+    jumpSynergy: '换星引爆黑洞，伤害1.5倍',
   },
 };
 
@@ -413,7 +413,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '💧',
     color: '#54a0ff',
     price: 7,
-    desc: '近战劈碎子弹或导弹时，每枚回 4 蓝。',
+    desc: '近战劈碎敌弹，每枚回4蓝',
   },
   orbit_wrap: {
     id: 'orbit_wrap',
@@ -421,7 +421,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '🪐',
     color: '#48dbfb',
     price: 8,
-    desc: '弹道末端转为绕最近星球公转 2 秒，织出护体弹环。',
+    desc: '弹道末端绕星公转2秒',
   },
   jet_recoil: {
     id: 'jet_recoil',
@@ -429,7 +429,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '🚀',
     color: '#ff9f43',
     price: 7,
-    desc: '让任意武器在空中开火自带后坐推力，轻松滞空跨星。',
+    desc: '空中开火自带后坐推力',
   },
   planet_overload: {
     id: 'planet_overload',
@@ -437,7 +437,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '⚡',
     color: '#ffd166',
     price: 9,
-    desc: '落上新星的首击伤害 +80% 且必定暴击。',
+    desc: '换星首击伤害+80%必暴',
   },
   split_stardust: {
     id: 'split_stardust',
@@ -445,7 +445,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '✦',
     color: '#ff9ff3',
     price: 9,
-    desc: '命中或消散时裂出 2 颗小型追踪星尘。',
+    desc: '命中或消散裂出2颗追踪星尘',
   },
   lightweight: {
     id: 'lightweight',
@@ -453,7 +453,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '🪶',
     color: '#55efc4',
     price: 8,
-    desc: '武器耗蓝 -1，攻速与挥速 +15%。',
+    desc: '耗蓝-1，攻速与挥速+15%',
   },
   pierce_prism: {
     id: 'pierce_prism',
@@ -461,7 +461,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '➤',
     color: '#ff6b81',
     price: 8,
-    desc: '弹道穿透 +1，近战则挥砍范围 +30%。',
+    desc: '弹道穿透+1，近战范围+30%',
   },
   ember_burn: {
     id: 'ember_burn',
@@ -469,7 +469,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '🔥',
     color: '#ff6348',
     price: 7,
-    desc: '攻击附带灼烧，让敌人持续掉血。',
+    desc: '攻击附带持续灼烧伤害',
   },
   rapid_shield: {
     id: 'rapid_shield',
@@ -477,7 +477,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '🛡️',
     color: '#74b9ff',
     price: 7,
-    desc: '击败敌人大幅缩短护盾回充等待。',
+    desc: '击杀大幅缩短回盾等待',
   },
   jump_pulse: {
     id: 'jump_pulse',
@@ -485,7 +485,7 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
     icon: '◎',
     color: '#00f5d4',
     price: 8,
-    desc: '每次起跳激起一圈微型震波，顺手清掉贴脸弹幕。',
+    desc: '起跳激起微型震波清贴脸弹',
   },
 };
 

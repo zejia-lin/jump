@@ -47,7 +47,7 @@ export const RELICS: RelicDef[] = [
     id: 'slingshot_ace',
     name: '引力弹弓手',
     tag: '引力机动',
-    desc: '弹弓起跳滞空更久，滞空首击化为穿星强弹，伤害 +50%、穿透 +1。',
+    desc: '弹弓滞空更久，首击伤+50%穿透+1',
     icon: '🪐',
     color: '#5cf2ff',
     apply: (run) => {
@@ -58,7 +58,7 @@ export const RELICS: RelicDef[] = [
     id: 'meteor_slam',
     name: '陨星震落',
     tag: '引力机动',
-    desc: '高空落地激起环形冲击波，震碎弹幕并震飞近身敌人。',
+    desc: '高空落地震波，清弹并震飞近敌',
     icon: '☄️',
     color: '#ff9f43',
     apply: (run) => {
@@ -69,7 +69,7 @@ export const RELICS: RelicDef[] = [
     id: 'double_jump',
     name: '羽翼星靴',
     tag: '引力机动',
-    desc: '可以在空中多跳一次。',
+    desc: '允许在空中额外多跳1次',
     icon: '🪽',
     color: '#74f2ff',
     apply: (run) => {
@@ -80,7 +80,7 @@ export const RELICS: RelicDef[] = [
     id: 'low_grav_glide',
     name: '低重滑翔',
     tag: '引力机动',
-    desc: '下落时自动轻盈缓降，从容穿过弹幕。',
+    desc: '下落自动缓降，从容穿弹',
     icon: '🪶',
     color: '#a8f9ff',
     apply: (run) => {
@@ -91,7 +91,7 @@ export const RELICS: RelicDef[] = [
     id: 'planet_hopper',
     name: '跨星余韵',
     tag: '引力机动',
-    desc: '落上新星球时回 5 蓝并短暂加速。',
+    desc: '落上新星回5蓝并短暂加速',
     icon: '✦',
     color: '#38ef7d',
     apply: (run) => {
@@ -104,7 +104,7 @@ export const RELICS: RelicDef[] = [
     id: 'blue_shield',
     name: '星盾缓冲',
     tag: '弹幕生存',
-    desc: '破盾那一击的溢出伤害不会伤血，护盾上限 +1。',
+    desc: '破盾溢出不伤血，护盾上限+1',
     icon: '🛡️',
     color: '#48dbfb',
     apply: (run) => {
@@ -117,7 +117,7 @@ export const RELICS: RelicDef[] = [
     id: 'graze_charge',
     name: '擦弹充能',
     tag: '弹幕生存',
-    desc: '与敌弹擦肩而过时回 4 蓝，并缩短技能冷却。',
+    desc: '擦弹回4蓝，并缩减技能冷却',
     icon: '⚡',
     color: '#ffeaa7',
     apply: (run) => {
@@ -128,7 +128,7 @@ export const RELICS: RelicDef[] = [
     id: 'parry_reflect',
     name: '折光反击',
     tag: '弹幕生存',
-    desc: '劈碎敌方子弹时将其反弹伤敌，同时回 4 蓝。',
+    desc: '劈碎敌弹反弹伤敌并回4蓝',
     icon: '⚔️',
     color: '#00f5d4',
     apply: (run) => {
@@ -139,7 +139,7 @@ export const RELICS: RelicDef[] = [
     id: 'shield_burst',
     name: '破盾震波',
     tag: '弹幕生存',
-    desc: '护盾碎裂瞬间震开周围弹幕与近身敌人。',
+    desc: '破盾瞬间震开周围弹幕与近敌',
     icon: '💥',
     color: '#74b9ff',
     apply: (run) => {
@@ -150,7 +150,7 @@ export const RELICS: RelicDef[] = [
     id: 'all_terrain',
     name: '全地形抓地',
     tag: '弹幕生存',
-    desc: '碎裂星延迟崩塌，冰面不打滑且免疫寒霜减速。',
+    desc: '碎裂星延迟塌，冰面不滑免减速',
     icon: '⛨',
     color: '#ffbe76',
     apply: (run) => {
@@ -164,7 +164,7 @@ export const RELICS: RelicDef[] = [
     id: 'air_overdrive',
     name: '滞空过载',
     tag: '运动联动',
-    desc: '滞空时攻速 +25%，暴击率 +20%。',
+    desc: '滞空攻速+25%，暴击率+20%',
     icon: '◈',
     color: '#fdcb6e',
     apply: (run) => {
@@ -175,7 +175,7 @@ export const RELICS: RelicDef[] = [
     id: 'gravity_curve',
     name: '引力弧线',
     tag: '运动联动',
-    desc: '普通弹道也会顺着星球引力优雅绕背，伤害 +12%。',
+    desc: '常规弹道随引力绕背，伤害+12%',
     icon: '◎',
     color: '#c77dff',
     apply: (run) => {
@@ -186,7 +186,7 @@ export const RELICS: RelicDef[] = [
     id: 'quick_swap',
     name: '快切连击',
     tag: '运动联动',
-    desc: '切换武器后 2.2 秒内，下一击不耗蓝且伤害 +40%。',
+    desc: '切武2.2秒内下击0蓝且伤+40%',
     icon: '⇄',
     color: '#ff6b81',
     apply: (run) => {
@@ -197,7 +197,7 @@ export const RELICS: RelicDef[] = [
     id: 'focused_lock',
     name: '精准锁敌',
     tag: '运动联动',
-    desc: '锁敌范围扩大，优先瞄准蓄力中的强敌。',
+    desc: '锁敌范围扩大，优先瞄蓄力强敌',
     icon: '⌖',
     color: '#81ecec',
     apply: (run) => {
@@ -211,7 +211,7 @@ export const RELICS: RelicDef[] = [
     id: 'skill_vault',
     name: '战技弹射',
     tag: '技能续航',
-    desc: '放技能立刻开始回盾，下一次跳跃更高。',
+    desc: '放技能立刻回盾，下次跳得更高',
     icon: '▲',
     color: '#a29bfe',
     apply: (run) => {
@@ -222,7 +222,7 @@ export const RELICS: RelicDef[] = [
     id: 'vampire_spice',
     name: '嗜血味蕾',
     tag: '技能续航',
-    desc: '每击败 8 名敌人回复 1 点生命。',
+    desc: '每击败8名敌人回复1点生命',
     icon: '🩸',
     color: '#e84393',
     apply: (run) => {

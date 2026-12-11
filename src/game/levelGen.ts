@@ -18,7 +18,9 @@ import type {
   EnemyKind,
   EnemyTier,
   ExplosiveBarrel,
+  GameDifficulty,
   LevelState,
+  MapComplexity,
   Monster,
   MonsterCore,
   Pickup,
@@ -113,15 +115,18 @@ export function generateLevel(
 ): LevelState {
   const clampedSector = Math.max(0, Math.min(3, sectorIndex));
   const clampedStage = Math.max(0, Math.min(4, stageIndex));
+  const difficulty: GameDifficulty = run.difficulty ?? 'normal';
+  const mapComplexity: MapComplexity = run.mapComplexity ?? 'simple';
   const nodeKind = getStageNodeKind(clampedStage);
   const stageCode = formatStageCode(clampedSector, clampedStage);
   const biomeId = getBiomeId(clampedSector);
   const biomeName = getBiomePalette(clampedSector).name;
-  const stageDiff = getStageDifficulty(clampedSector, clampedStage);
+  const stageDiff = getStageDifficulty(clampedSector, clampedStage, difficulty);
   const rng = createRng(seed);
   let nextId = 1;
 
   const planets: Planet[] = [];
+  const parentMoonSweptR = new Map<number, number>();
   const spikes: SpikeHazard[] = [];
   const portals: WormholePortal[] = [];
   const barrels: ExplosiveBarrel[] = [];
@@ -268,15 +273,11 @@ export function generateLevel(
     return pointToTrackSegmentsDist(px, py, segs);
   };
 
-  // Returns the maximum radius swept around a planet's center (accounting for any moons orbiting it)
+  // Returns the maximum radius swept around a planet's center (O(1) via parentMoonSweptR cache)
   const sweptRadiusForPlanet = (p: Planet): number => {
-    let maxR = planetOuterRadius(p) + Math.hypot(p.moveAmpX, p.moveAmpY);
-    for (const other of planets) {
-      if (other.orbitParentId === p.id) {
-        maxR = Math.max(maxR, other.orbitRadius + planetOuterRadius(other));
-      }
-    }
-    return maxR;
+    const baseR = planetOuterRadius(p) + Math.hypot(p.moveAmpX, p.moveAmpY);
+    const moonR = parentMoonSweptR.get(p.id) ?? 0;
+    return Math.max(baseR, moonR);
   };
 
   const overlapsExisting = (
@@ -317,9 +318,7 @@ export function generateLevel(
         const d = pointToPlanetTrackDist(host.baseX, host.baseY, q);
         if (d < moonSweptR + planetOuterRadius(q) + Math.max(minClearance, 180)) return false;
       } else if (q.orbitParentId !== null) {
-        const qp = planets.find((p) => p.id === q.orbitParentId);
-        if (!qp) continue;
-        const d = Math.hypot(host.baseX - qp.baseX, host.baseY - qp.baseY);
+        const d = Math.hypot(host.baseX - q.baseX, host.baseY - q.baseY);
         if (d < moonSweptR + q.orbitRadius + planetOuterRadius(q) + minClearance) return false;
       } else {
         const d = Math.hypot(host.baseX - q.baseX, host.baseY - q.baseY);
@@ -473,6 +472,8 @@ export function generateLevel(
     moon.orbitAngle = startAngle;
     moon.gravityRadius = Math.round(moonRadius + 195);
     moon.gravityStrength = 1180;
+    const prevSwept = parentMoonSweptR.get(parent.id) ?? 0;
+    parentMoonSweptR.set(parent.id, Math.max(prevSwept, orbitRadius + moonRadius));
     return moon;
   };
 
@@ -489,9 +490,7 @@ export function generateLevel(
         const d = pointToPlanetTrackDist(x, y, q);
         if (d < planetOuterRadius(q) + radius + margin) return false;
       } else if (q.orbitParentId !== null) {
-        const qp = planets.find((p) => p.id === q.orbitParentId);
-        if (!qp) continue;
-        const dParent = Math.hypot(x - qp.baseX, y - qp.baseY);
+        const dParent = Math.hypot(x - q.baseX, y - q.baseY);
         if (Math.abs(dParent - q.orbitRadius) < planetOuterRadius(q) + radius + margin) {
           return false;
         }
@@ -1442,7 +1441,18 @@ export function generateLevel(
     let nextTrackGroupId = 1;
     const pendingRailHoverEnemies: Array<{ x: number; y: number; kind: EnemyKind }> = [];
 
-    const maxBouncePlanets = clampedSector === 0 && clampedStage <= 1 ? 1 : 2;
+    const isHugeMap = mapComplexity === 'huge';
+    const isNormalMap = mapComplexity === 'normal';
+    const maxBouncePlanets = isHugeMap
+      ? clampedSector === 0 && clampedStage <= 1
+        ? 2
+        : 3
+      : isNormalMap
+        ? 2
+        : clampedSector === 0 && clampedStage <= 1
+          ? 1
+          : 2;
+    const wingStaticCap = isHugeMap ? 51 : isNormalMap ? 35 : 21;
     const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
 
     const countStaticPlanets = (): number =>
@@ -1744,9 +1754,7 @@ export function generateLevel(
               }
             }
           } else if (q.orbitParentId !== null) {
-            const qp = planets.find((p) => p.id === q.orbitParentId);
-            if (!qp) continue;
-            const dParent = pointToTrackSegmentsDist(qp.baseX, qp.baseY, tpSegs);
+            const dParent = pointToTrackSegmentsDist(q.baseX, q.baseY, tpSegs);
             if (dParent < q.orbitRadius + planetOuterRadius(q) + tp.radius + 175) {
               return false;
             }
@@ -2351,7 +2359,7 @@ export function generateLevel(
       // Gentle default curve opens clean direct flight lines for rare deep-frontier return springs
       const defaultCurve = config.curvePerStep ?? (rng() < 0.5 ? 1 : -1) * (0.14 + rng() * 0.08);
       for (let i = 0; i < length; i++) {
-        if (countStaticPlanets() >= 21) break;
+        if (countStaticPlanets() >= wingStaticCap) break;
         const isTip = i === length - 1;
         const makeMacro = !!config.endMacro && isTip;
         const calm = makeMacro || (!!config.preferCalmEnd && isTip);
@@ -2394,7 +2402,7 @@ export function generateLevel(
 
       for (let i = 0; i < length; i++) {
         const isLast = i === length - 1;
-        if (!config.endIsMonster && countStaticPlanets() >= 21) break;
+        if (!config.endIsMonster && countStaticPlanets() >= wingStaticCap) break;
         const isMacro = (!!config.endMacro && isLast) || config.midMacroIdx === i;
         let kind: PlanetKind;
         let lowGrav = false;
@@ -2698,18 +2706,8 @@ export function generateLevel(
 
     const endPlanet = mainRoute[mainRoute.length - 1];
 
-    // Safety guarantee: 100% of non-boss stages MUST have >= 1 Rail-Track Zone!
-    // Plus optional 2nd Mario Rail-Track Zone leading to a high-value branch (Shop / Sacrifice / Elite)!
-    const wantSecondRailZone =
-      usedRailKinds.length === 0
-        ? true
-        : clampedSector === 0 && clampedStage === 0
-          ? rng() < 0.28
-          : clampedSector === 0 && clampedStage === 1
-            ? rng() < 0.48
-            : rng() < 0.68;
-
-    if (wantSecondRailZone) {
+    // Helper: try placing a single branch Mario Rail-Track Zone into wide open cosmos
+    const tryPlaceBranchRailZone = (extendAfterExit: number): boolean => {
       const branchRailAnchors = planets.filter(
         (p) =>
           p.orbitParentId === null &&
@@ -2719,45 +2717,190 @@ export function generateLevel(
           !orbitingMoons.some((m) => m.orbitParentId === p.id)
       );
       shuffleInPlace(branchRailAnchors);
-      // Prefer outer wing tips or spacious main hubs so the 2nd rail leaps into wide open cosmos
+      // Prefer outer wing tips or spacious main hubs so branch rails leap into wide open cosmos
       branchRailAnchors.sort(
         (a, b) =>
           Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
           Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
       );
 
-      const secondKind = pickNextRailKind(false);
-      let placedSecondRail = false;
-      // Pass 1: try requested secondKind across candidate anchors first for balanced 4-kind representation!
+      const nextKind = pickNextRailKind(false);
+      // Pass 1: try requested nextKind across candidate anchors first for balanced 4-kind representation!
       for (const strictPass of [true, false]) {
-        if (placedSecondRail) break;
-        for (const anchor of branchRailAnchors.slice(0, 12)) {
+        for (const anchor of branchRailAnchors.slice(0, isHugeMap ? 18 : 14)) {
           const outwardDir =
             anchor.id === startPlanet.id
               ? compassHeading + Math.PI
               : Math.atan2(anchor.baseY - startPlanet.baseY, anchor.baseX - startPlanet.baseX);
-          const railBranch = buildRailTrackZone(anchor, outwardDir, secondKind, {
+          const railBranch = buildRailTrackZone(anchor, outwardDir, nextKind, {
             exitIsMacro: rng() < 0.55,
             isBranch: true,
             strictKind: strictPass,
           });
           if (railBranch) {
+            const wingPlanets: Planet[] = [...railBranch.trackPlanets, railBranch.exitAnchor];
+            if (extendAfterExit > 0) {
+              let cur = railBranch.exitAnchor;
+              let curDir = railBranch.exitDir;
+              for (let ex = 0; ex < extendAfterExit; ex++) {
+                if (countStaticPlanets() >= wingStaticCap) break;
+                const isTip = ex === extendAfterExit - 1;
+                const nextP = placeLinkedPlanet(cur, curDir, {
+                  kind: pickBiomePlanetKind(isTip, !isTip && rng() < 0.35, !isTip),
+                  sizeTier: isTip && rng() < 0.35 ? 'macro' : 'medium',
+                  forceCircle: isTip,
+                  isBranch: true,
+                  angleJitter: 0.42,
+                });
+                if (!nextP) break;
+                wingPlanets.push(nextP);
+                cur = nextP;
+                curDir += (rng() - 0.5) * 0.35;
+              }
+            }
             wings.push({
               direction: outwardDir,
               anchor,
-              planets: [...railBranch.trackPlanets, railBranch.exitAnchor],
+              planets: wingPlanets,
             });
-            placedSecondRail = true;
-            break;
+            return true;
           }
+        }
+      }
+      return false;
+    };
+
+    if (mapComplexity === 'simple') {
+      // Safety guarantee: 100% of non-boss stages MUST have >= 1 Rail-Track Zone!
+      // Plus optional 2nd Mario Rail-Track Zone leading to a high-value branch (Shop / Sacrifice / Elite)!
+      const wantSecondRailZone =
+        usedRailKinds.length === 0
+          ? true
+          : clampedSector === 0 && clampedStage === 0
+            ? rng() < 0.28
+            : clampedSector === 0 && clampedStage === 1
+              ? rng() < 0.48
+              : rng() < 0.68;
+
+      if (wantSecondRailZone) {
+        tryPlaceBranchRailZone(0);
+      }
+    } else {
+      // ===== NORMAL & HUGE MAP COMPLEXITY: MULTI-TIER BRANCHING + 2-4 MARIO RAIL-TRACK ZONES =====
+      // 1) Extra primary branches fanning out from main spine / start / rail exit into open cosmic bays
+      const extraPrimaryCount = isHugeMap ? (rng() < 0.5 ? 3 : 2) : rng() < 0.55 ? 2 : 1;
+      const spineAnchors = mainRoute.filter(
+        (p) =>
+          p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
+          p.id !== endPlanet.id &&
+          !railAnchorIds.has(p.id)
+      );
+      const extraAnchorPool = spineAnchors.length > 0 ? [...spineAnchors] : [startPlanet];
+      shuffleInPlace(extraAnchorPool);
+
+      for (let ep = 0; ep < extraPrimaryCount; ep++) {
+        if (countStaticPlanets() >= wingStaticCap - 3) break;
+        const anchor = extraAnchorPool[ep % extraAnchorPool.length];
+        // Pick an angular direction furthest from existing wings on this anchor
+        const existingDirs = wings
+          .filter((w) => w.anchor.id === anchor.id)
+          .map((w) => w.direction);
+        let bestDir = compassHeading + (ep % 2 === 0 ? 1 : -1) * (1.25 + ep * 0.45);
+        let bestSep = -1;
+        for (let k = 0; k < 12; k++) {
+          const candDir = (k / 12) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+          let minSep = Math.PI;
+          for (const ed of existingDirs) {
+            minSep = Math.min(minSep, Math.abs(angleDiff(candDir, ed)));
+          }
+          if (minSep > bestSep) {
+            bestSep = minSep;
+            bestDir = candDir;
+          }
+        }
+        const wingLen = isHugeMap ? 4 + (rng() < 0.4 ? 1 : 0) : 3 + (rng() < 0.5 ? 1 : 0);
+        buildWing(anchor, bestDir, wingLen, {
+          endMacro: ep === 0 && rng() < 0.65,
+          preferCalmEnd: true,
+          preferSlingshot: ep % 2 === 1 && rng() < 0.45,
+        });
+      }
+
+      // 2) Branch Mario Rail-Track Zones: 2-3 total on 'normal', 3-4 total on 'huge' (varied trackKinds!)
+      const targetRailZones = isHugeMap ? (rng() < 0.55 ? 4 : 3) : rng() < 0.55 ? 3 : 2;
+      let railAttempts = 0;
+      while (usedRailKinds.length < targetRailZones && railAttempts < targetRailZones + 2) {
+        railAttempts++;
+        const extendLen = isHugeMap ? (rng() < 0.6 ? 2 : 1) : rng() < 0.5 ? 2 : 1;
+        if (!tryPlaceBranchRailZone(extendLen)) break;
+      }
+
+      // 3) Secondary sub-forks branching perpendicularly off primary wings (depth 3-4 planets)
+      const primaryWingSnapshot = wings.slice();
+      shuffleInPlace(primaryWingSnapshot);
+      const targetSecondaryForks = isHugeMap ? (rng() < 0.5 ? 4 : 3) : rng() < 0.55 ? 3 : 2;
+      const secondaryWings: WingRecord[] = [];
+      let secSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
+
+      for (const pw of primaryWingSnapshot) {
+        if (secondaryWings.length >= targetSecondaryForks) break;
+        if (countStaticPlanets() >= wingStaticCap - 2) break;
+        const staticWingNodes = pw.planets.filter(
+          (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
+        );
+        if (staticWingNodes.length < 2) continue;
+        const forkAnchor = staticWingNodes[Math.min(1, staticWingNodes.length - 2)];
+        const forkDir = pw.direction + secSide * (1.15 + rng() * 0.35);
+        secSide = (secSide * -1) as 1 | -1;
+        const subLen = rng() < 0.55 ? 3 : 4;
+        const subWing = buildWing(forkAnchor, forkDir, subLen, {
+          endMacro: secondaryWings.length === 0 && rng() < 0.5,
+          preferCalmEnd: true,
+        });
+        if (subWing.planets.length > 0) {
+          secondaryWings.push(subWing);
+        }
+      }
+
+      // 4) Tertiary sub-forks on 'huge' maps for epic multi-tier galactic exploration
+      if (isHugeMap && countStaticPlanets() < wingStaticCap - 2) {
+        const tertiarySources = [
+          ...secondaryWings,
+          ...wings.filter((w) => w.planets.some((p) => isTrackPlanet(p))),
+        ];
+        shuffleInPlace(tertiarySources);
+        const targetTertiaryForks = rng() < 0.5 ? 3 : 2;
+        let tertiaryBuilt = 0;
+        let tertSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
+
+        for (const sw of tertiarySources) {
+          if (tertiaryBuilt >= targetTertiaryForks) break;
+          if (countStaticPlanets() >= wingStaticCap - 1) break;
+          const staticNodes = sw.planets.filter(
+            (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
+          );
+          if (staticNodes.length === 0) continue;
+          const anchor = staticNodes[Math.min(staticNodes.length - 1, 1)];
+          const forkDir = sw.direction + tertSide * (1.1 + rng() * 0.4);
+          tertSide = (tertSide * -1) as 1 | -1;
+          const tertLen = rng() < 0.55 ? 3 : 2;
+          const tw = buildWing(anchor, forkDir, tertLen, { preferCalmEnd: true });
+          if (tw.planets.length > 0) tertiaryBuilt++;
         }
       }
     }
 
-    // Gentle top-up to keep a clean, spacious 21..25 static planet cosmos (+ 2..8 moving rail planets)
-    const targetStaticCount = 21 + Math.floor(rng() * 5); // 21..25 static planets
+    // Gentle top-up to hit complexity-calibrated static planet target
+    // simple: 21..25 (~22-25) | normal: 34..38 (~33-39) | huge: 48..55 (~46-56)
+    const targetStaticCount = isHugeMap
+      ? 48 + Math.floor(rng() * 8)
+      : isNormalMap
+        ? 34 + Math.floor(rng() * 5)
+        : 21 + Math.floor(rng() * 5);
+    const maxTopUpTries = isHugeMap ? 140 : isNormalMap ? 96 : 72;
     let topUpGuard = 0;
-    while (countStaticPlanets() < targetStaticCount && topUpGuard < 72) {
+    while (countStaticPlanets() < targetStaticCount && topUpGuard < maxTopUpTries) {
       topUpGuard++;
       const hosts = planets.filter(
         (p) =>
@@ -2772,7 +2915,7 @@ export function generateLevel(
           Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
           Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
       );
-      const poolSize = Math.min(hosts.length, 8);
+      const poolSize = Math.min(hosts.length, isHugeMap ? 16 : isNormalMap ? 12 : 8);
       const host = hosts[Math.floor(rng() * poolSize)];
       if (!host) break;
       const outward = Math.atan2(host.baseY - startPlanet.baseY, host.baseX - startPlanet.baseX);
@@ -2806,7 +2949,7 @@ export function generateLevel(
     }
     let depthChanged = true;
     let depthPasses = 0;
-    while (depthChanged && depthPasses < 16) {
+    while (depthChanged && depthPasses < 20) {
       depthChanged = false;
       depthPasses++;
       for (const w of wings) {
@@ -2824,13 +2967,15 @@ export function generateLevel(
       }
     }
 
-    // Optional bonus orbiting moon on a spacious non-orbital-hub static planet for extra richness
-    if (orbitingMoons.length === 0) {
+    // Optional bonus orbiting moons on spacious non-orbital-hub static planets (1 simple, up to 2 normal, up to 3 huge)
+    const desiredOrbitalHubs = isHugeMap ? 3 : isNormalMap ? 2 : 1;
+    if (orbitalHubIds.size < desiredOrbitalHubs) {
       const moonHosts = planets.filter(
         (p) =>
           p.orbitParentId === null &&
           !isTrackPlanet(p) &&
           !railAnchorIds.has(p.id) &&
+          !orbitalHubIds.has(p.id) &&
           p.id !== startPlanet.id &&
           p.id !== endPlanet.id &&
           p.kind !== 'crumble' &&
@@ -2838,6 +2983,7 @@ export function generateLevel(
       );
       shuffleInPlace(moonHosts);
       for (const mh of moonHosts) {
+        if (orbitalHubIds.size >= desiredOrbitalHubs) break;
         const mR = 32 + Math.round(rng() * 6);
         const oR = Math.round(planetOuterRadius(mh) + mR + 84);
         if (canPlaceOrbitingMoon(mh, oR, mR, 82)) {
@@ -2847,7 +2993,6 @@ export function generateLevel(
           planets.push(m);
           orbitingMoons.push(m);
           orbitalHubIds.add(mh.id);
-          break;
         }
       }
     }
@@ -2922,9 +3067,10 @@ export function generateLevel(
       }
     };
 
-    // Guarantee at least 3 Macro Planets (radius >= 95px) on every large non-boss stage
+    // Guarantee enough Macro Planets (radius >= 95px): 3 on simple, 4 on normal, 6 on huge
+    const minMacroPlanets = isHugeMap ? 6 : isNormalMap ? 4 : 3;
     const existingMacros = staticNonStartEnd().filter((p) => p.radius >= 95);
-    if (existingMacros.length < 3) {
+    if (existingMacros.length < minMacroPlanets) {
       const promoCandidates = staticNonStartEnd().filter(
         (p) =>
           p.radius < 95 &&
@@ -2935,7 +3081,7 @@ export function generateLevel(
       shuffleInPlace(promoCandidates);
       let macroCount = existingMacros.length;
       for (const pc of promoCandidates) {
-        if (macroCount >= 3) break;
+        if (macroCount >= minMacroPlanets) break;
         promoteToMacro(pc);
         if (pc.radius >= 95) macroCount++;
       }
@@ -3024,7 +3170,7 @@ export function generateLevel(
     };
 
     // 1) Elite Stronghold POI (strictly disabled on 1-1 & 1-2 via stageDiff.allowElites; scales smoothly from 1-3 -> 4-4!)
-    const elitePoiChance = !stageDiff.allowElites
+    const baseElitePoiChance = !stageDiff.allowElites
       ? 0
       : clampedSector === 0
         ? clampedStage === 2
@@ -3035,8 +3181,15 @@ export function generateLevel(
           : clampedSector === 2
             ? 0.9
             : 0.95;
-    const spawnElitePoi = stageDiff.allowElites && rng() < elitePoiChance;
-    if (spawnElitePoi) {
+    const elitePoiChance = !stageDiff.allowElites
+      ? 0
+      : isHugeMap
+        ? 1.0
+        : isNormalMap
+          ? Math.min(0.95, baseElitePoiChance + 0.1)
+          : baseElitePoiChance;
+
+    const spawnOneEliteStronghold = (): boolean => {
       let eliteHost = pickPoiHost(true);
       if (!eliteHost) {
         const cand = pickPoiHost(false);
@@ -3045,73 +3198,82 @@ export function generateLevel(
           if (cand.radius >= 95) eliteHost = cand;
         }
       }
-      if (eliteHost) {
-        if (
-          eliteHost.kind === 'crumble' ||
-          eliteHost.kind === 'molten' ||
-          eliteHost.kind === 'phase'
-        ) {
-          makePlanetCalmStationary(eliteHost);
-        }
-        eliteHost.spinSpeed = 0;
-        const elitePoi = attachPoiToPlanet(eliteHost, 'elite', '精英据点');
-        elitePoiHostIds.add(eliteHost.id);
+      if (!eliteHost) return false;
+      if (
+        eliteHost.kind === 'crumble' ||
+        eliteHost.kind === 'molten' ||
+        eliteHost.kind === 'phase'
+      ) {
+        makePlanetCalmStationary(eliteHost);
+      }
+      eliteHost.spinSpeed = 0;
+      const elitePoi = attachPoiToPlanet(eliteHost, 'elite', '精英据点');
+      elitePoiHostIds.add(eliteHost.id);
 
-        const elitePool: EnemyKind[] =
-          clampedSector === 0
-            ? ['elite_slime']
-            : clampedSector === 1
-              ? ['elite_frost_tower', 'elite_shield_captain']
-              : clampedSector === 2
-                ? ['elite_roller_mech', 'elite_missile_carrier']
-                : ['elite_twin_oracle', 'elite_roller_mech'];
+      const elitePool: EnemyKind[] =
+        clampedSector === 0
+          ? ['elite_slime']
+          : clampedSector === 1
+            ? ['elite_frost_tower', 'elite_shield_captain']
+            : clampedSector === 2
+              ? ['elite_roller_mech', 'elite_missile_carrier']
+              : ['elite_twin_oracle', 'elite_roller_mech'];
 
-        const desiredElites =
-          clampedSector <= 1 ? 1 : clampedSector === 2 && clampedStage === 0 ? 1 : 2;
-        const placedEliteAngles: number[] = [elitePoi.angle];
-        let elitesSpawned = 0;
-        let poolIdx = Math.floor(rng() * elitePool.length);
+      const desiredElites =
+        clampedSector <= 1 ? 1 : clampedSector === 2 && clampedStage === 0 ? 1 : 2;
+      const placedEliteAngles: number[] = [elitePoi.angle];
+      let elitesSpawned = 0;
+      let poolIdx = Math.floor(rng() * elitePool.length);
 
-        while (elitesSpawned < desiredElites) {
-          const eKind = elitePool[poolIdx % elitePool.length];
-          poolIdx++;
-          if (eKind === 'elite_twin_oracle') {
-            const sharedPairId = nextId++;
-            const angA = elitePoi.angle + Math.PI * 0.65;
-            const angB = angA + Math.PI;
-            enemies.push(createEnemy(eliteHost, 'elite_twin_oracle', angA, 1, sharedPairId));
-            enemies.push(createEnemy(eliteHost, 'elite_twin_oracle', angB, 1, sharedPairId));
-            placedEliteAngles.push(angA, angB);
-            elitesSpawned += 2;
-          } else {
-            let ang =
-              elitePoi.angle +
-              (elitesSpawned === 0 ? Math.PI : Math.PI * 0.55) +
-              (rng() - 0.5) * 0.35;
-            // Keep hovering elite well away from monster planet
-            if (isHoverEnemyKind(eKind)) {
-              const ptTest = pointOnPlanetAtAngle(eliteHost, ang, 88);
-              if (
-                Math.hypot(ptTest.x - endPlanet.baseX, ptTest.y - endPlanet.baseY) <
-                planetOuterRadius(endPlanet) + 145
-              ) {
-                ang = Math.atan2(
-                  eliteHost.baseY - endPlanet.baseY,
-                  eliteHost.baseX - endPlanet.baseX
-                );
-              }
+      while (elitesSpawned < desiredElites) {
+        const eKind = elitePool[poolIdx % elitePool.length];
+        poolIdx++;
+        if (eKind === 'elite_twin_oracle') {
+          const sharedPairId = nextId++;
+          const angA = elitePoi.angle + Math.PI * 0.65;
+          const angB = angA + Math.PI;
+          enemies.push(createEnemy(eliteHost, 'elite_twin_oracle', angA, 1, sharedPairId));
+          enemies.push(createEnemy(eliteHost, 'elite_twin_oracle', angB, 1, sharedPairId));
+          placedEliteAngles.push(angA, angB);
+          elitesSpawned += 2;
+        } else {
+          let ang =
+            elitePoi.angle +
+            (elitesSpawned === 0 ? Math.PI : Math.PI * 0.55) +
+            (rng() - 0.5) * 0.35;
+          // Keep hovering elite well away from monster planet
+          if (isHoverEnemyKind(eKind)) {
+            const ptTest = pointOnPlanetAtAngle(eliteHost, ang, 88);
+            if (
+              Math.hypot(ptTest.x - endPlanet.baseX, ptTest.y - endPlanet.baseY) <
+              planetOuterRadius(endPlanet) + 145
+            ) {
+              ang = Math.atan2(
+                eliteHost.baseY - endPlanet.baseY,
+                eliteHost.baseX - endPlanet.baseX
+              );
             }
-            enemies.push(createEnemy(eliteHost, eKind, ang, 1));
-            placedEliteAngles.push(ang);
-            elitesSpawned += 1;
           }
+          enemies.push(createEnemy(eliteHost, eKind, ang, 1));
+          placedEliteAngles.push(ang);
+          elitesSpawned += 1;
         }
-        eliteAnglesByPlanetId.set(eliteHost.id, placedEliteAngles);
+      }
+      eliteAnglesByPlanetId.set(eliteHost.id, placedEliteAngles);
+      return true;
+    };
+
+    const spawnElitePoi = stageDiff.allowElites && rng() < elitePoiChance;
+    if (spawnElitePoi) {
+      spawnOneEliteStronghold();
+      // On huge maps, 55% chance for a 2nd Elite Stronghold on another deep wing!
+      if (isHugeMap && rng() < 0.55) {
+        spawnOneEliteStronghold();
       }
     }
 
-    // 2) Shop POI (~65% of non-boss stages; GUARANTEED on Stage X-4 i.e. stageIndex === 3!)
-    const spawnShop = clampedStage === 3 || rng() < 0.65;
+    // 2) Shop POI (simple: ~65% / guaranteed X-4; normal & huge: guaranteed 1st Shop + occasional 2nd Shop on a distant wing!)
+    const spawnShop = isNormalMap || isHugeMap || clampedStage === 3 || rng() < 0.65;
     if (spawnShop) {
       const shopHost = pickPoiHost(false);
       if (shopHost) {
@@ -3119,10 +3281,20 @@ export function generateLevel(
         attachPoiToPlanet(shopHost, 'shop', '星际商店');
         shopPlanetIds.add(shopHost.id);
       }
+      const secondShopChance = isHugeMap ? 0.38 : isNormalMap ? 0.24 : 0;
+      if (secondShopChance > 0 && rng() < secondShopChance) {
+        const secondShopHost = pickPoiHost(false);
+        if (secondShopHost) {
+          makePlanetCalmStationary(secondShopHost);
+          attachPoiToPlanet(secondShopHost, 'shop', '星际商店');
+          shopPlanetIds.add(secondShopHost.id);
+        }
+      }
     }
 
-    // 3) Sacrifice Altar POI (RARE random event: ~32% per non-boss stage, NOT guaranteed on X-2 / X-4!)
-    const spawnSacrifice = rng() < 0.32;
+    // 3) Sacrifice Altar POI (simple: ~32%, normal: ~40%, huge: ~48%)
+    const sacrificeChance = isHugeMap ? 0.48 : isNormalMap ? 0.4 : 0.32;
+    const spawnSacrifice = rng() < sacrificeChance;
     if (spawnSacrifice) {
       const sacHost = pickPoiHost(false);
       if (sacHost) {
@@ -3183,8 +3355,23 @@ export function generateLevel(
         return bDepth * 3 + bPoi - (aDepth * 3 + aPoi);
       });
 
-    const maxReturnSprings =
-      clampedSector === 0 && clampedStage <= 1 ? 1 : rng() < 0.45 ? 2 : 1;
+    const maxReturnSprings = isHugeMap
+      ? clampedSector === 0 && clampedStage <= 1
+        ? 3
+        : 4
+      : isNormalMap
+        ? clampedSector === 0 && clampedStage <= 1
+          ? 2
+          : 3
+        : clampedSector === 0 && clampedStage <= 1
+          ? 1
+          : rng() < 0.45
+            ? 2
+            : 1;
+    const springMinDist = isHugeMap ? 900 : 880;
+    const springMaxDist = isHugeMap ? 2850 : isNormalMap ? 2350 : 1850;
+    const maxJunctionDepth = isHugeMap || isNormalMap ? 2 : 1;
+
     for (const w of scoredDeepWings) {
       if (springs.length >= maxReturnSprings) break;
       const tip = w.planets[w.planets.length - 1];
@@ -3192,18 +3379,18 @@ export function generateLevel(
         makePlanetCalmStationary(tip);
       }
 
-      // Return candidates: unobstructed main-route/hub planet or shallow junction (depth <= 1) at >= 880px distance!
+      // Return candidates: unobstructed main-route/hub planet or shallow junction at >= springMinDist!
       const shallowJunctions = planets.filter(
         (p) =>
           p.orbitParentId === null &&
           !isTrackPlanet(p) &&
           p.id !== tip.id &&
           p.id !== endPlanet.id &&
-          (branchHopDepth.get(p.id) ?? 99) <= 1
+          (branchHopDepth.get(p.id) ?? 99) <= maxJunctionDepth
       );
       const candidates = [...returnTargets, w.anchor, ...shallowJunctions]
         .filter((t) => t.id !== tip.id && t.id !== endPlanet.id && !isTrackPlanet(t))
-        .filter((t) => Math.hypot(t.baseX - tip.baseX, t.baseY - tip.baseY) >= 880)
+        .filter((t) => Math.hypot(t.baseX - tip.baseX, t.baseY - tip.baseY) >= springMinDist)
         .filter((t, idx, arr) => arr.findIndex((q) => q.id === t.id) === idx)
         .sort((a, b) => {
           const aMain = mainRouteIds.has(a.id) ? 1 : 0;
@@ -3216,21 +3403,25 @@ export function generateLevel(
         });
 
       for (const target of candidates) {
-        if (tryAddSpringPad(tip, target, '#00f5d4', 880, 1850)) {
+        if (tryAddSpringPad(tip, target, '#00f5d4', springMinDist, springMaxDist)) {
           break;
         }
       }
     }
 
-    // ===== STRICT RARE WORMHOLE PORTALS (max 1 pair, ~28% chance, strictly eligible planets!) =====
-    if (rng() < 0.28) {
-      const eligible = planets.filter(
-        (p) =>
-          isPortalEligiblePlanet(p) &&
-          p.id !== startPlanet.id &&
-          p.id !== endPlanet.id
-      );
-      if (eligible.length >= 2) {
+    // ===== STRICT RARE WORMHOLE PORTALS (simple: ~28% 1 pair; normal: ~42% 1 pair; huge: ~65% 1 pair + ~25% 2nd pair) =====
+    const portalChance = isHugeMap ? 0.65 : isNormalMap ? 0.42 : 0.28;
+    if (rng() < portalChance) {
+      const usedPortalPlanetIds = new Set<number>();
+      const tryBestPortalPair = (pairId: number, color: string): boolean => {
+        const eligible = planets.filter(
+          (p) =>
+            isPortalEligiblePlanet(p) &&
+            p.id !== startPlanet.id &&
+            p.id !== endPlanet.id &&
+            !usedPortalPlanetIds.has(p.id)
+        );
+        if (eligible.length < 2) return false;
         let bestPair: [Planet, Planet] | null = null;
         let bestScore = -1;
         for (let i = 0; i < eligible.length; i++) {
@@ -3247,27 +3438,46 @@ export function generateLevel(
             }
           }
         }
-        if (bestPair) {
-          addPortalPair(bestPair[0], bestPair[1], 1, '#00f5d4');
+        if (bestPair && addPortalPair(bestPair[0], bestPair[1], pairId, color)) {
+          usedPortalPlanetIds.add(bestPair[0].id);
+          usedPortalPlanetIds.add(bestPair[1].id);
+          return true;
         }
+        return false;
+      };
+
+      if (tryBestPortalPair(1, '#00f5d4') && isHugeMap && rng() < 0.25) {
+        tryBestPortalPair(2, '#ff9ff3');
       }
     }
 
-    // ===== VERY RARE GROUND WEAPON DROPS (~15% chance per non-boss stage, max 1) =====
-    if (rng() < 0.15) {
-      const weaponHosts = staticNonStartEnd().filter(
-        (p) =>
-          !shopPlanetIds.has(p.id) &&
-          !sacrificePlanetIds.has(p.id) &&
-          (p.isBranch || elitePoiHostIds.has(p.id))
-      );
-      const targetP =
-        weaponHosts.length > 0
-          ? weaponHosts[Math.floor(rng() * weaponHosts.length)]
-          : staticNonStartEnd()[0];
-      if (targetP && !shopPlanetIds.has(targetP.id) && !sacrificePlanetIds.has(targetP.id)) {
-        const wAng = pickSurfaceSpotAngle(targetP, 20, 24, [], 0.7);
-        spawnDroppedWeapon(targetP, wAng, elitePoiHostIds.has(targetP.id) ? 0.12 : 0.05);
+    // ===== GROUND WEAPON DROPS (simple: ~15% max 1; normal: ~25% max 1; huge: ~45% 1 + ~22% 2nd in deep wing) =====
+    const weaponDropChance = isHugeMap ? 0.45 : isNormalMap ? 0.25 : 0.15;
+    if (rng() < weaponDropChance) {
+      const usedWeaponPlanetIds = new Set<number>();
+      const dropCount = isHugeMap && rng() < 0.22 ? 2 : 1;
+      for (let wd = 0; wd < dropCount; wd++) {
+        const weaponHosts = staticNonStartEnd().filter(
+          (p) =>
+            !shopPlanetIds.has(p.id) &&
+            !sacrificePlanetIds.has(p.id) &&
+            !usedWeaponPlanetIds.has(p.id) &&
+            (p.isBranch || elitePoiHostIds.has(p.id))
+        );
+        const targetP =
+          weaponHosts.length > 0
+            ? weaponHosts[Math.floor(rng() * weaponHosts.length)]
+            : staticNonStartEnd().find(
+                (p) =>
+                  !shopPlanetIds.has(p.id) &&
+                  !sacrificePlanetIds.has(p.id) &&
+                  !usedWeaponPlanetIds.has(p.id)
+              );
+        if (targetP) {
+          const wAng = pickSurfaceSpotAngle(targetP, 20, 24, [], 0.7);
+          spawnDroppedWeapon(targetP, wAng, elitePoiHostIds.has(targetP.id) ? 0.12 : 0.05);
+          usedWeaponPlanetIds.add(targetP.id);
+        }
       }
     }
 
@@ -3362,8 +3572,12 @@ export function generateLevel(
       return null;
     };
 
-    // ===== SCARCE NATURAL COINS (strictly 2-4 total across remote moons / branch tips!) =====
-    const targetCoins = 2 + Math.floor(rng() * 3); // 2, 3, or 4 total natural diamonds
+    // ===== SCARCE NATURAL COINS (simple: 2-4; normal: 4-6; huge: 7-10 across remote moons & deep dead-ends!) =====
+    const targetCoins = isHugeMap
+      ? 7 + Math.floor(rng() * 4)
+      : isNormalMap
+        ? 4 + Math.floor(rng() * 3)
+        : 2 + Math.floor(rng() * 3);
     const coinCandidates: Planet[] = [
       ...orbitingMoons,
       ...staticNonStartEnd()
@@ -3418,6 +3632,7 @@ export function generateLevel(
       }
     }
 
+    const maxMpOrbs = isHugeMap ? 18 : isNormalMap ? 13 : 9;
     let mpOrbsPlaced = 0;
     for (let i = 1; i < planets.length; i++) {
       const p = planets[i];
@@ -3428,8 +3643,8 @@ export function generateLevel(
       const isMoon = p.orbitParentId !== null;
       const isCalmPoiPlanet = shopPlanetIds.has(p.id) || sacrificePlanetIds.has(p.id);
 
-      // Generous scattered MP orbs (capped at 9 across larger maps, +14 MP each)
-      if (!isEnd && !isMoon && !isCalmPoiPlanet && mpOrbsPlaced < 9 && rng() < 0.28) {
+      // Generous scattered MP orbs (capped by mapComplexity: 9 simple, 13 normal, 18 huge; +14 MP each)
+      if (!isEnd && !isMoon && !isCalmPoiPlanet && mpOrbsPlaced < maxMpOrbs && rng() < 0.28) {
         const mang = pickSurfaceSpotAngle(p, 14, 25, [], 0.6);
         const pt = pointOnPlanetAtAngle(p, mang, 25);
         pickups.push({
@@ -3606,8 +3821,12 @@ export function generateLevel(
       }
     }
 
-    // ===== EXPLOSIVE PLASMA BARRELS (5-7 on enemy-populated planets, prioritizing Macro & Elite!) =====
-    const targetBarrels = 5 + Math.floor(rng() * 3); // 5..7
+    // ===== EXPLOSIVE PLASMA BARRELS (simple: 5-7, normal: 7-9, huge: 10-13, prioritizing Macro & Elite!) =====
+    const targetBarrels = isHugeMap
+      ? 10 + Math.floor(rng() * 4)
+      : isNormalMap
+        ? 7 + Math.floor(rng() * 3)
+        : 5 + Math.floor(rng() * 3);
     const hasEnemyOnOrNearPlanet = (p: Planet): boolean => {
       for (const e of enemies) {
         if (e.planetId === p.id) return true;
@@ -3673,6 +3892,8 @@ export function generateLevel(
     biomeId,
     nodeKind,
     layoutName,
+    difficulty,
+    mapComplexity,
     planets,
     spikes,
     portals,
@@ -4294,6 +4515,8 @@ export function generateTutorialLevel(run: RunState): LevelState {
     biomeId: 'candy_nebula',
     nodeKind: 'normal',
     layoutName: '启程星带',
+    difficulty: 'easy',
+    mapComplexity: 'simple',
     isTutorial: true,
     tutorialBeacons,
     planets,

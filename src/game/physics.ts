@@ -1214,7 +1214,7 @@ export function updatePlayerPhysics(
         run,
         activeGround.x,
         activeGround.y,
-        getStageDifficulty(level.sectorIndex, level.stageIndex).mediumDmg,
+        getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal').mediumDmg,
         hooks?.onAegisPop,
         hooks?.onShieldBreak
       );
@@ -1875,7 +1875,7 @@ export function updatePlayerPhysics(
       run,
       player.x,
       player.y,
-      getStageDifficulty(level.sectorIndex, level.stageIndex).lightDmg,
+      getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal').lightDmg,
       hooks?.onAegisPop,
       hooks?.onShieldBreak
     );

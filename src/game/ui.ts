@@ -1,4 +1,12 @@
-import type { ClearRecord, RelicDef, SacrificeChoice, SaveSlotData, ShopItem } from './types';
+import type {
+  ClearRecord,
+  GameDifficulty,
+  MapComplexity,
+  RelicDef,
+  SacrificeChoice,
+  SaveSlotData,
+  ShopItem,
+} from './types';
 
 export interface ClickRect {
   id: string;
@@ -36,6 +44,8 @@ export interface UiState {
   clearHistory: ClearRecord[];
   historyPage: number;
   tutorialCompleted: boolean;
+  selectedDifficulty: GameDifficulty;
+  selectedMapComplexity: MapComplexity;
 }
 
 export { renderHud } from './ui/hud';

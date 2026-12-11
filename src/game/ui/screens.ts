@@ -1,4 +1,4 @@
-import { getBiomePalette } from '../data/biomes';
+import { DIFFICULTY_LABEL, getBiomePalette, MAP_COMPLEXITY_LABEL } from '../data/biomes';
 import { CHARACTERS, getCharacter } from '../data/characters';
 import { getRelicById } from '../data/relics';
 import {
@@ -24,7 +24,9 @@ import type {
   BiomePalette,
   CharacterDef,
   ClearRecord,
+  GameDifficulty,
   GameScreen,
+  MapComplexity,
   RelicDef,
   RunState,
   SacrificeChoice,
@@ -35,6 +37,7 @@ import type {
 import type { ClickRect, UiState } from '../ui';
 import {
   CATEGORY_LABEL,
+  drawGoldCoinIcon,
   drawHeart,
   drawPanel,
   drawPill,
@@ -50,46 +53,183 @@ function pushRect(ui: UiState, rect: ClickRect): void {
   ui.clickRects.push(rect);
 }
 
-function drawGoldCoinIcon(
+/**
+ * Draw unified gold coin icon + value text (and optional leading label) cleanly aligned.
+ * Reuses `drawGoldCoinIcon` from `./hud` so HUD and all menu/shop screens match 100%.
+ */
+function drawCoinText(
   ctx: CanvasRenderingContext2D,
-  cx: number,
+  amountText: string,
+  x: number,
   cy: number,
-  size: number
-): void {
+  coinR: number,
+  textColor: string,
+  align: 'left' | 'center' | 'right' = 'left',
+  options?: {
+    prefix?: string;
+    prefixColor?: string;
+    suffix?: string;
+    suffixColor?: string;
+    gap?: number;
+    maxWidth?: number;
+  }
+): number {
+  const gap = options?.gap ?? Math.max(3, Math.round(coinR * 0.65));
+  const prefix = options?.prefix ?? '';
+  const suffix = options?.suffix ?? '';
+  const prefixW = prefix ? ctx.measureText(prefix).width : 0;
+  const prefixGap = prefix ? gap : 0;
+  const amtW = ctx.measureText(amountText).width;
+  const suffixW = suffix ? ctx.measureText(suffix).width : 0;
+  const suffixGap = suffix ? gap : 0;
+  const coinDiam = coinR * 2;
+  const rawTotal = prefixW + prefixGap + coinDiam + gap + amtW + suffixGap + suffixW;
+  const totalW = options?.maxWidth ? Math.min(rawTotal, options.maxWidth) : rawTotal;
+
+  let startX = x;
+  if (align === 'center') startX = x - totalW / 2;
+  else if (align === 'right') startX = x - totalW;
+
   ctx.save();
-  ctx.translate(cx, cy);
-  const r = size * 0.54;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
 
-  const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
-  grad.addColorStop(0, '#fff4b8');
-  grad.addColorStop(0.55, '#ffd166');
-  grad.addColorStop(1, '#d98a00');
+  let curX = startX;
+  if (prefix) {
+    ctx.fillStyle = options?.prefixColor ?? textColor;
+    ctx.fillText(prefix, curX, cy + 0.5);
+    curX += prefixW + prefixGap;
+  }
 
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.fillStyle = grad;
-  ctx.fill();
-  ctx.strokeStyle = '#fff1b8';
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
+  drawGoldCoinIcon(ctx, curX + coinR, cy, coinR);
+  curX += coinDiam + gap;
 
-  // Inner embossed ring
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.66, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(138, 76, 0, 0.55)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  ctx.fillStyle = textColor;
+  const amtMaxW = Math.max(12, startX + totalW - curX - (suffix ? suffixGap + suffixW : 0));
+  ctx.fillText(amountText, curX, cy + 0.5, amtMaxW);
+  curX += Math.min(amtW, amtMaxW);
 
-  // Center star emblem
-  ctx.fillStyle = '#fff9d6';
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 0.38);
-  ctx.lineTo(r * 0.18, 0);
-  ctx.lineTo(0, r * 0.38);
-  ctx.lineTo(-r * 0.18, 0);
-  ctx.closePath();
-  ctx.fill();
+  if (suffix && curX + suffixGap < startX + totalW) {
+    curX += suffixGap;
+    ctx.fillStyle = options?.suffixColor ?? textColor;
+    ctx.fillText(suffix, curX, cy + 0.5, Math.max(10, startX + totalW - curX));
+  }
   ctx.restore();
+  return totalW;
+}
+
+function formatModeTag(
+  difficulty?: GameDifficulty,
+  mapComplexity?: MapComplexity
+): string | null {
+  if (!difficulty && !mapComplexity) return null;
+  const d = DIFFICULTY_LABEL[difficulty ?? 'normal'];
+  const m = MAP_COMPLEXITY_LABEL[mapComplexity ?? 'simple'];
+  return `${d}·${m}图`;
+}
+
+const TITLE_DIFF_OPTIONS: Array<{ value: GameDifficulty; id: string; accent: string }> = [
+  { value: 'easy', id: 'title:diff:easy', accent: '#38ef7d' },
+  { value: 'normal', id: 'title:diff:normal', accent: '#5cf2ff' },
+  { value: 'hard', id: 'title:diff:hard', accent: '#ff6b81' },
+];
+
+const TITLE_MAP_OPTIONS: Array<{ value: MapComplexity; id: string; accent: string }> = [
+  { value: 'simple', id: 'title:map:simple', accent: '#38ef7d' },
+  { value: 'normal', id: 'title:map:normal', accent: '#ffd166' },
+  { value: 'huge', id: 'title:map:huge', accent: '#ff9f43' },
+];
+
+function drawTitleModeSelectors(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  rowH: number,
+  rowGap: number,
+  ui: UiState,
+  compact: boolean
+): void {
+  const padX = compact ? 6 : 10;
+  const padY = compact ? 5 : 7;
+  const totalH = rowH * 2 + rowGap + padY * 2;
+  drawPanel(
+    ctx,
+    x,
+    y,
+    w,
+    totalH,
+    compact ? 11 : 14,
+    'rgba(16, 10, 32, 0.86)',
+    'rgba(255, 255, 255, 0.22)',
+    1.3,
+    false
+  );
+
+  const labelW = compact ? 32 : 42;
+  const segGap = compact ? 4 : 6;
+  const segStartX = x + padX + labelW + (compact ? 4 : 6);
+  const segAvailW = w - padX * 2 - labelW - (compact ? 4 : 6);
+  const segW = Math.floor((segAvailW - segGap * 2) / 3);
+
+  const drawRow = <T extends string>(
+    rowY: number,
+    rowLabel: string,
+    selectedValue: T,
+    options: Array<{ value: T; id: string; accent: string }>,
+    labels: Record<T, string>
+  ) => {
+    ctx.font = `800 ${compact ? 10.5 : 12}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(225, 232, 255, 0.88)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(rowLabel, x + padX + labelW / 2, rowY + rowH / 2 + 0.5, labelW);
+
+    for (let i = 0; i < options.length; i++) {
+      const opt = options[i];
+      const sx = segStartX + i * (segW + segGap);
+      const sw = i === options.length - 1 ? x + w - padX - sx : segW;
+      const isSel = selectedValue === opt.value;
+      const isHov = ui.hoveredId === opt.id;
+
+      pushRect(ui, { id: opt.id, x: sx, y: rowY, w: sw, h: rowH });
+      drawPill(
+        ctx,
+        sx,
+        rowY,
+        sw,
+        rowH,
+        isSel
+          ? opt.accent
+          : isHov
+            ? `${opt.accent}30`
+            : 'rgba(255, 255, 255, 0.06)',
+        isSel ? '#ffffff' : isHov ? opt.accent : 'rgba(255, 255, 255, 0.18)',
+        isSel ? 1.8 : 1.1
+      );
+
+      ctx.font = `900 ${compact ? 10.5 : 12}px ${FONT_SANS}`;
+      ctx.fillStyle = isSel ? '#140c24' : isHov ? '#ffffff' : 'rgba(235, 235, 250, 0.84)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labels[opt.value], sx + sw / 2, rowY + rowH / 2 + 0.5, sw - 8);
+    }
+  };
+
+  drawRow(
+    y + padY,
+    '难度',
+    ui.selectedDifficulty,
+    TITLE_DIFF_OPTIONS,
+    DIFFICULTY_LABEL
+  );
+  drawRow(
+    y + padY + rowH + rowGap,
+    '地图',
+    ui.selectedMapComplexity,
+    TITLE_MAP_OPTIONS,
+    MAP_COMPLEXITY_LABEL
+  );
 }
 
 function drawMenuBackdrop(
@@ -674,7 +814,7 @@ function drawMiniTitleDiorama(
     const ox = Math.cos(a) * radius * 1.32;
     const oy = Math.sin(a) * radius * 1.32;
     if (i === 0) drawStarIcon(ctx, ox, oy, 7, 3.2, 5, '#ffd166');
-    else drawGoldCoinIcon(ctx, ox, oy, 11);
+    else drawGoldCoinIcon(ctx, ox, oy, 6);
   }
 
   // Main Planet silhouette
@@ -938,12 +1078,12 @@ function renderTitleScreen(
     const leftCx = padX + leftW * 0.5;
     const rightX = padX + leftW + colGap;
 
-    // Left Column: Bold Title + Tagline + Animated Planet Diorama + Best Record
+    // Left Column: Bold Title + 1-Line Tagline + Animated Planet Diorama + Mode Selectors
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const titleSize = clamp(leftW * 0.088, 18, 28);
-    const titleY = tiny ? 22 : 30;
+    const titleSize = clamp(leftW * 0.086, 17, 27);
+    const titleY = tiny ? 19 : 26;
     ctx.font = `900 ${titleSize}px ${FONT_DISPLAY}`;
     ctx.fillStyle = 'rgba(20, 12, 36, 0.72)';
     ctx.fillText('THEY NEED TO BE FED', leftCx + 2.5, titleY + 2.5, leftW - 4);
@@ -951,32 +1091,38 @@ function renderTitleScreen(
     ctx.fillText('THEY NEED TO BE FED', leftCx, titleY, leftW - 4);
 
     const tagline = '跃入引力海，喂饱星际巨兽';
-    ctx.font = `800 ${tiny ? 10.5 : 12}px ${FONT_SANS}`;
-    const tagH = tiny ? 20 : 24;
-    const tagY = titleY + (tiny ? 17 : 22);
-    const tagW = Math.min(leftW - 8, Math.max(166, ctx.measureText(tagline).width + 26));
+    ctx.font = `800 ${tiny ? 10 : 11.5}px ${FONT_SANS}`;
+    const tagH = tiny ? 19 : 22;
+    const tagY = titleY + (tiny ? 15 : 20);
+    const tagW = Math.min(leftW - 8, Math.max(156, ctx.measureText(tagline).width + 22));
     drawPill(ctx, leftCx - tagW / 2, tagY, tagW, tagH, 'rgba(20, 12, 36, 0.88)', '#5cf2ff', 1.5);
     ctx.fillStyle = '#5cf2ff';
-    ctx.fillText(tagline, leftCx, tagY + tagH / 2 + 0.5, tagW - 12);
+    ctx.fillText(tagline, leftCx, tagY + tagH / 2 + 0.5, tagW - 10);
     ctx.restore();
 
-    const bestH = ui.bestSector > 0 ? (tiny ? 22 : 24) : 0;
-    const bestY = height - botPad - bestH;
-    const dioTop = tagY + tagH + 6;
-    const dioBot = (bestH > 0 ? bestY - 6 : height - botPad) - 4;
-    const dioAvailH = Math.max(60, dioBot - dioTop);
-    const dioR = clamp(Math.min(dioAvailH / 3.4, leftW / 3.9), 24, 54);
+    const selRowH = tiny ? 26 : 28;
+    const selRowGap = tiny ? 4 : 5;
+    const selTotalH = selRowH * 2 + selRowGap + 10;
+    const selY = height - botPad - selTotalH;
+    drawTitleModeSelectors(ctx, padX, selY, leftW, selRowH, selRowGap, ui, true);
+
+    const bestH = ui.bestSector > 0 ? (tiny ? 18 : 20) : 0;
+    const bestY = selY - 5 - bestH;
+    const dioTop = tagY + tagH + 4;
+    const dioBot = (bestH > 0 ? bestY - 4 : selY - 5);
+    const dioAvailH = Math.max(52, dioBot - dioTop);
+    const dioR = clamp(Math.min(dioAvailH / 3.45, leftW / 4.0), 20, 48);
     drawMiniTitleDiorama(ctx, leftCx, dioTop + dioAvailH * 0.5, dioR, palette, time);
 
     if (ui.bestSector > 0) {
-      const recText = `最佳：第 ${ui.bestSector} 星域 · ${ui.bestStages} 关`;
-      ctx.font = `800 ${tiny ? 10.5 : 11.5}px ${FONT_SANS}`;
-      const rw = Math.min(leftW - 8, ctx.measureText(recText).width + 24);
-      drawPill(ctx, leftCx - rw / 2, bestY, rw, bestH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.4);
+      const recText = `最佳：星域 ${ui.bestSector} · ${ui.bestStages} 关`;
+      ctx.font = `800 ${tiny ? 9.5 : 10.5}px ${FONT_SANS}`;
+      const rw = Math.min(leftW - 8, ctx.measureText(recText).width + 20);
+      drawPill(ctx, leftCx - rw / 2, bestY, rw, bestH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.3);
       ctx.fillStyle = '#ffeaa7';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(recText, leftCx, bestY + bestH / 2 + 0.5, rw - 12);
+      ctx.fillText(recText, leftCx, bestY + bestH / 2 + 0.5, rw - 10);
     }
 
     // Right Column: Clean vertical stack of action buttons centered below mute pill
@@ -1102,31 +1248,37 @@ function renderTitleScreen(
     ctx.fillText(tagline, cx, tagY + tagH / 2 + 0.5, tagW - 14);
     ctx.restore();
 
-    const gapY = 12;
-    const priH = recentSave ? 54 : 56;
-    const subPriH = recentSave ? 44 : 0;
-    const secH = 42;
+    const gapY = 10;
+    const priH = recentSave ? 52 : 54;
+    const subPriH = recentSave ? 42 : 0;
+    const secH = 40;
     const buttonsTotalH =
       priH + (recentSave ? gapY + subPriH : 0) + gapY + secH + gapY + secH;
-    const buttonsTop = height - 24 - buttonsTotalH;
+    const buttonsTop = height - 20 - buttonsTotalH;
 
-    const bestH = ui.bestSector > 0 ? 26 : 0;
-    const bestY = buttonsTop - (bestH > 0 ? bestH + 14 : 0);
-    const dioTop = tagY + tagH + 14;
-    const dioBot = (bestH > 0 ? bestY - 12 : buttonsTop - 14);
-    const dioAvailH = Math.max(100, dioBot - dioTop);
-    const dioR = clamp(Math.min(dioAvailH / 3.5, innerW / 3.8), 36, 72);
+    const selRowH = 32;
+    const selRowGap = 6;
+    const selTotalH = selRowH * 2 + selRowGap + 14;
+    const selY = buttonsTop - 12 - selTotalH;
+    drawTitleModeSelectors(ctx, padX, selY, innerW, selRowH, selRowGap, ui, false);
+
+    const bestH = ui.bestSector > 0 ? 24 : 0;
+    const bestY = selY - (bestH > 0 ? bestH + 10 : 0);
+    const dioTop = tagY + tagH + 12;
+    const dioBot = (bestH > 0 ? bestY - 10 : selY - 12);
+    const dioAvailH = Math.max(90, dioBot - dioTop);
+    const dioR = clamp(Math.min(dioAvailH / 3.5, innerW / 3.9), 34, 68);
     drawMiniTitleDiorama(ctx, cx, dioTop + dioAvailH * 0.5, dioR, palette, time);
 
     if (ui.bestSector > 0) {
-      const recText = `最佳旅程：第 ${ui.bestSector} 星域 · 通关 ${ui.bestStages} 关`;
-      ctx.font = `800 12px ${FONT_SANS}`;
-      const rw = Math.min(innerW, ctx.measureText(recText).width + 28);
-      drawPill(ctx, cx - rw / 2, bestY, rw, bestH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.5);
+      const recText = `最佳：星域 ${ui.bestSector} · ${ui.bestStages} 关`;
+      ctx.font = `800 11.5px ${FONT_SANS}`;
+      const rw = Math.min(innerW, ctx.measureText(recText).width + 24);
+      drawPill(ctx, cx - rw / 2, bestY, rw, bestH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.4);
       ctx.fillStyle = '#ffeaa7';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(recText, cx, bestY + bestH / 2 + 0.5, rw - 16);
+      ctx.fillText(recText, cx, bestY + bestH / 2 + 0.5, rw - 14);
     }
 
     let curY = buttonsTop;
@@ -1231,40 +1383,46 @@ function renderTitleScreen(
   ctx.fillText(tagline, cx, tagY + tagH / 2 + 0.5);
   ctx.restore();
 
-  const showDesktopGuide = showKeyHints && height >= 560;
-  const bottomReserve = showDesktopGuide ? 92 : showKeyHints ? 42 : 24;
+  const bottomReserve = showKeyHints ? 46 : 22;
 
-  const secH = 42;
+  const secH = 40;
   const secGap = 14;
   const secBtnW = 162;
   const secTotalW = secBtnW * 3 + secGap * 2;
   const secStartX = Math.floor(cx - secTotalW / 2);
   const secY = Math.floor(height - bottomReserve - secH);
 
-  const rowGap = 14;
-  const priH = recentSave ? 58 : 54;
+  const rowGap = 12;
+  const priH = recentSave ? 56 : 52;
   const priY = secY - rowGap - priH;
 
-  const bestPillH = ui.bestSector > 0 ? 26 : 0;
-  const bestPillGap = bestPillH > 0 ? 12 : 0;
-  const availTop = tagY + tagH + 12;
-  const availBottom = priY - bestPillH - bestPillGap - 12;
-  const availH = Math.max(80, availBottom - availTop);
-  const dioramaR = clamp(availH / 3.35, 34, 78);
+  const selW = Math.min(width - 64, 420);
+  const selRowH = 30;
+  const selRowGap = 6;
+  const selTotalH = selRowH * 2 + selRowGap + 14;
+  const selY = priY - 14 - selTotalH;
+  drawTitleModeSelectors(ctx, Math.floor(cx - selW / 2), selY, selW, selRowH, selRowGap, ui, false);
+
+  const bestPillH = ui.bestSector > 0 ? 24 : 0;
+  const bestPillGap = bestPillH > 0 ? 10 : 0;
+  const availTop = tagY + tagH + 10;
+  const availBottom = selY - bestPillH - bestPillGap - 10;
+  const availH = Math.max(76, availBottom - availTop);
+  const dioramaR = clamp(availH / 3.4, 30, 72);
   const dioramaY = availTop + availH * 0.5;
 
   drawMiniTitleDiorama(ctx, cx, dioramaY, dioramaR, palette, time);
 
   if (ui.bestSector > 0) {
-    const recText = `最佳旅程：第 ${ui.bestSector} 星域 · 通关 ${ui.bestStages} 关`;
-    ctx.font = `800 12.5px ${FONT_SANS}`;
-    const rw = Math.min(width - 40, ctx.measureText(recText).width + 28);
-    const ry = priY - bestPillGap - bestPillH;
-    drawPill(ctx, cx - rw / 2, ry, rw, bestPillH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.5);
+    const recText = `最佳：星域 ${ui.bestSector} · ${ui.bestStages} 关`;
+    ctx.font = `800 12px ${FONT_SANS}`;
+    const rw = Math.min(width - 40, ctx.measureText(recText).width + 26);
+    const ry = selY - bestPillGap - bestPillH;
+    drawPill(ctx, cx - rw / 2, ry, rw, bestPillH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.4);
     ctx.fillStyle = '#ffeaa7';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(recText, cx, ry + bestPillH / 2 + 0.5, rw - 16);
+    ctx.fillText(recText, cx, ry + bestPillH / 2 + 0.5, rw - 14);
   }
 
   if (recentSave) {
@@ -1349,39 +1507,12 @@ function renderTitleScreen(
   }
 
   if (showKeyHints) {
-    if (showDesktopGuide) {
-      const refW = Math.min(width - 40, 760);
-      const refH = 42;
-      const refX = cx - refW / 2;
-      const refY = height - refH - 42;
-      drawPanel(
-        ctx,
-        refX,
-        refY,
-        refW,
-        refH,
-        13,
-        'rgba(14, 8, 28, 0.78)',
-        'rgba(255, 255, 255, 0.16)',
-        1.2,
-        false
-      );
-      ctx.font = `700 11px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(195, 232, 255, 0.88)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('自动锁敌 · 专心跳跃与走位', cx, refY + 13);
-      ctx.font = `700 10.5px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(245, 239, 250, 0.82)';
-      ctx.fillText(
-        'A/D 移动  ·  Space 跳跃  ·  左键/J 攻击  ·  右键/K 技能  ·  Shift/Q 切武  ·  E 交互',
-        cx,
-        refY + 30,
-        refW - 24
-      );
-    }
-
-    drawFooterHint(ctx, width, height, 'Space / Enter 开始 · M 静音');
+    drawFooterHint(
+      ctx,
+      width,
+      height,
+      'A/D 移动 · Space 跳跃 · J 攻击 · K 技能 · Q 切武 · Enter 开始 · M 静音'
+    );
   }
 }
 
@@ -1582,14 +1713,16 @@ function renderSavesScreen(
     ctx.fillText(ch.name, infoX, y + (mobile ? 8 : 14), infoW);
 
     const stageLabel = `第 ${formatStageCode(slot.run.sectorIndex, slot.run.stageIndex)} 关`;
+    const modeTag = formatModeTag(slot.run.difficulty, slot.run.mapComplexity);
+    const fullStageLabel = modeTag ? `${stageLabel} · ${modeTag}` : stageLabel;
     const stPillH = mobile ? 15 : 22;
     ctx.font = `800 ${mobile ? 9 : 11}px ${FONT_SANS}`;
-    const stPillW = Math.min(infoW, ctx.measureText(stageLabel).width + (mobile ? 12 : 18));
+    const stPillW = Math.min(infoW, ctx.measureText(fullStageLabel).width + (mobile ? 12 : 18));
     const stPillY = y + (mobile ? 17 : 30);
     drawPill(ctx, infoX, stPillY, stPillW, stPillH, `${pal.accent}24`, pal.accent, 1.1);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
-    ctx.fillText(stageLabel, infoX + stPillW / 2, stPillY + stPillH / 2 + 0.5, stPillW - 6);
+    ctx.fillText(fullStageLabel, infoX + stPillW / 2, stPillY + stPillH / 2 + 0.5, stPillW - 6);
 
     y += portraitR * 2 + (mobile ? 5 : 12);
 
@@ -1604,18 +1737,24 @@ function renderSavesScreen(
       ctx.stroke();
 
       const vitals = [
-        { text: `♥${slot.run.hp}/${slot.run.maxHp}`, color: '#ff6b81' },
-        { text: `🛡${slot.run.shield}/${slot.run.maxShield}`, color: '#74f2ff' },
-        { text: `💧${Math.floor(slot.run.mp)}`, color: '#70a1ff' },
-        { text: `🪙${slot.run.diamonds}`, color: '#ffd166' },
+        { text: `♥${slot.run.hp}/${slot.run.maxHp}`, color: '#ff6b81', isCoin: false },
+        { text: `◈${slot.run.shield}/${slot.run.maxShield}`, color: '#74f2ff', isCoin: false },
+        { text: `✦${Math.floor(slot.run.mp)}`, color: '#70a1ff', isCoin: false },
+        { text: `${slot.run.diamonds}`, color: '#ffd166', isCoin: true },
       ];
       const segW = (actionAreaW - 4) / 4;
       ctx.font = `800 ${mobile ? 8.8 : 11}px ${FONT_DISPLAY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (let v = 0; v < vitals.length; v++) {
-        ctx.fillStyle = vitals[v].color;
-        ctx.fillText(vitals[v].text, x + pad + 2 + segW * (v + 0.5), y + vitalsH / 2 + 0.5, segW - 2);
+        const vCx = x + pad + 2 + segW * (v + 0.5);
+        const vCy = y + vitalsH / 2;
+        if (vitals[v].isCoin) {
+          drawCoinText(ctx, vitals[v].text, vCx, vCy, mobile ? 4.2 : 5.4, vitals[v].color, 'center', { maxWidth: segW - 2 });
+        } else {
+          ctx.fillStyle = vitals[v].color;
+          ctx.fillText(vitals[v].text, vCx, vCy + 0.5, segW - 2);
+        }
       }
       y += vitalsH + (mobile ? 4 : 10);
     }
@@ -2005,22 +2144,34 @@ function renderHistoryScreen(
         curX += ctx.measureText(ch.name).width + 6;
 
         const endLabel = isAbyss ? '深渊' : '通关';
+        const modeTag = formatModeTag(rec.difficulty, rec.mapComplexity);
+        const endFull = modeTag ? `${endLabel}·${modeTag}` : endLabel;
         ctx.font = `900 9px ${FONT_SANS}`;
-        const endW = ctx.measureText(endLabel).width + 10;
+        const endW = ctx.measureText(endFull).width + 10;
         drawPill(ctx, curX, midY - 7.5, endW, 15, isAbyss ? 'rgba(217, 70, 239, 0.24)' : 'rgba(92, 242, 255, 0.2)', isAbyss ? '#ffd166' : endBorder, 1.1);
         ctx.fillStyle = isAbyss ? '#ffe4ff' : '#d8fbff';
         ctx.textAlign = 'center';
-        ctx.fillText(endLabel, curX + endW / 2, midY + 0.5);
+        ctx.fillText(endFull, curX + endW / 2, midY + 0.5);
         curX += endW + 8;
 
-        // Right-aligned stats + date
-        const rightStr = `${formatDuration(rec.durationSec)} · 击杀${rec.totalKills} · 🪙${rec.diamonds} · ${dateStr}`;
+        // Right-aligned stats + unified coin icon + date
         ctx.font = `800 10px ${FONT_SANS}`;
-        ctx.fillStyle = '#ffeaa7';
-        ctx.textAlign = 'right';
-        ctx.fillText(rightStr, contentX + contentW - 10, midY, Math.max(110, contentX + contentW - 10 - curX));
-
-        const rightW = Math.min(contentW * 0.48, ctx.measureText(rightStr).width + 12);
+        const rightW = drawCoinText(
+          ctx,
+          `${rec.diamonds}`,
+          contentX + contentW - 10,
+          midY,
+          4.4,
+          '#ffeaa7',
+          'right',
+          {
+            prefix: `${formatDuration(rec.durationSec)} · 杀${rec.totalKills} ·`,
+            prefixColor: '#ffeaa7',
+            suffix: `· ${dateStr}`,
+            suffixColor: 'rgba(218, 214, 245, 0.72)',
+            maxWidth: Math.max(110, contentX + contentW - 10 - curX),
+          }
+        ) + 10;
         const weapMaxX = contentX + contentW - 10 - rightW;
         ctx.font = `800 9.5px ${FONT_SANS}`;
         for (const w of rec.weapons.slice(0, 2)) {
@@ -2059,13 +2210,15 @@ function renderHistoryScreen(
         curX += ctx.measureText(ch.name).width + (mobile ? 7 : 12);
 
         const endLabel = isAbyss ? '深渊征服' : '星域通关';
+        const modeTag = formatModeTag(rec.difficulty, rec.mapComplexity);
+        const endFull = modeTag ? `${endLabel} · ${modeTag}` : endLabel;
         ctx.font = `900 ${mobile ? 9 : 10.5}px ${FONT_SANS}`;
-        const endW = ctx.measureText(endLabel).width + (mobile ? 10 : 16);
+        const endW = ctx.measureText(endFull).width + (mobile ? 10 : 16);
         const endH = mobile ? 15 : 20;
         drawPill(ctx, curX, topRowY - endH / 2, endW, endH, isAbyss ? 'rgba(217, 70, 239, 0.24)' : 'rgba(92, 242, 255, 0.2)', isAbyss ? '#ffd166' : endBorder, 1.1);
         ctx.fillStyle = isAbyss ? '#ffe4ff' : '#d8fbff';
         ctx.textAlign = 'center';
-        ctx.fillText(endLabel, curX + endW / 2, topRowY + 0.5);
+        ctx.fillText(endFull, curX + endW / 2, topRowY + 0.5);
         curX += endW + (mobile ? 8 : 16);
 
         ctx.font = `700 ${mobile ? 9.5 : 11.5}px ${FONT_SANS}`;
@@ -2075,12 +2228,13 @@ function renderHistoryScreen(
         const dateReserve = ctx.measureText(dateStr).width + (mobile ? 14 : 28);
 
         if (!portrait) {
-          const statsStr = `用时 ${formatDuration(rec.durationSec)} · 击败 ${rec.totalKills} · 🪙 ${rec.diamonds}`;
           ctx.font = `800 ${mobile ? 10 : 12.5}px ${FONT_SANS}`;
-          ctx.fillStyle = '#ffeaa7';
-          ctx.textAlign = 'left';
           const maxStatsW = Math.max(60, contentX + contentW - dateReserve - curX);
-          ctx.fillText(statsStr, curX, topRowY, maxStatsW);
+          drawCoinText(ctx, `${rec.diamonds}`, curX, topRowY, mobile ? 4.5 : 5.5, '#ffeaa7', 'left', {
+            prefix: `${formatDuration(rec.durationSec)} · 杀 ${rec.totalKills} ·`,
+            prefixColor: '#ffeaa7',
+            maxWidth: maxStatsW,
+          });
         }
 
         // Bottom Row
@@ -2289,7 +2443,7 @@ function renderTutorialDoneScreen(
   ctx.fillText('启航准备就绪', cx, titleY, cardW - 32);
 
   // Subtitle
-  const subText = '你已掌握星海引力与战斗节奏，正式冒险随时启程';
+  const subText = '操作已掌握，随时启程！';
   ctx.font = `700 ${mobile ? 11.5 : 14.5}px ${FONT_SANS}`;
   ctx.fillStyle = '#cceeff';
   drawWrappedText(
@@ -2355,7 +2509,7 @@ function renderTutorialDoneScreen(
 }
 
 // ============================================================================
-// Screen 2: CHAR_SELECT (7 Characters Responsive 4+3 Grid)
+// Screen 2: CHAR_SELECT (Master-Detail: Left Roster + Right Focused Detail)
 // ============================================================================
 
 function renderCharSelectScreen(
@@ -2368,572 +2522,411 @@ function renderCharSelectScreen(
   const palette = getBiomePalette(0);
   const { portrait, mobile, tiny, showKeyHints } = getViewportMode(width, height, ui);
   drawMenuBackdrop(ctx, width, height, palette, time, 'normal');
+
+  const backRect = drawTopBackPill(ctx, ui, 'char:back', mobile, '← 返回');
   const muteRect = drawGlobalMutePill(ctx, width, ui, mobile);
 
   const cx = width / 2;
   const focusedIdx = clamp(ui.selectedIndex, 0, CHARACTERS.length - 1);
   const focusedChar = CHARACTERS[focusedIdx];
-  const starterInst: WeaponInstance = {
-    uid: 0,
-    weaponId: focusedChar.weaponId,
-    rarity: 'common',
-    mods: [],
-  };
   const starterDef = getWeaponDef(focusedChar.weaponId);
-  const sDmg = getWeaponDamage(starterInst);
-  const sRate = getWeaponFireRate(starterInst);
-  const sCrit = Math.round(getWeaponCritChance(starterInst) * 100);
-  const sMp = getEffectiveMpCost(starterInst);
 
-  // =========================================================================
-  // MOBILE LANDSCAPE: Top Bar + 7-Hero Avatar Strip + 2-Column Detail Panel
-  // =========================================================================
-  if (mobile && !portrait) {
-    drawTopBackPill(ctx, ui, 'char:back', true);
-    ctx.save();
+  // Top Bar: Title + compact Mode Badge Pill (难度 · 地图)
+  const topMidY = muteRect.y + muteRect.h / 2;
+  const modeLabel = `${DIFFICULTY_LABEL[ui.selectedDifficulty]} · ${MAP_COMPLEXITY_LABEL[ui.selectedMapComplexity]}图`;
+  const modeAccent =
+    ui.selectedDifficulty === 'hard' || ui.selectedMapComplexity === 'huge'
+      ? '#ff9f43'
+      : ui.selectedDifficulty === 'easy' && ui.selectedMapComplexity === 'simple'
+        ? '#38ef7d'
+        : '#5cf2ff';
+
+  const centerLeftBound = backRect.x + backRect.w + 8;
+  const centerRightBound = muteRect.x - 8;
+  const centerAvailW = Math.max(120, centerRightBound - centerLeftBound);
+
+  ctx.save();
+  ctx.font = `900 ${mobile ? (tiny ? 15 : 17) : 22}px ${FONT_SANS}`;
+  const titleTxt = '选择角色';
+  const titleW = ctx.measureText(titleTxt).width;
+  ctx.font = `800 ${mobile ? 10 : 11.5}px ${FONT_SANS}`;
+  const modePillW = Math.min(130, ctx.measureText(modeLabel).width + (mobile ? 14 : 20));
+  const modePillH = mobile ? 20 : 24;
+  const headGap = mobile ? 8 : 12;
+  const showModeInline = titleW + headGap + modePillW <= centerAvailW;
+
+  if (showModeInline) {
+    const groupW = titleW + headGap + modePillW;
+    const gx = cx - groupW / 2;
+    ctx.font = `900 ${mobile ? (tiny ? 15 : 17) : 22}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(titleTxt, gx, topMidY + 0.5);
+
+    const mpX = gx + titleW + headGap;
+    drawPill(ctx, mpX, topMidY - modePillH / 2, modePillW, modePillH, `${modeAccent}24`, modeAccent, 1.2);
+    ctx.font = `800 ${mobile ? 10 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(modeLabel, mpX + modePillW / 2, topMidY + 0.5, modePillW - 8);
+  } else {
+    ctx.font = `900 ${mobile ? 16 : 22}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${tiny ? 15.5 : 18}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('选择星际旅人', cx, muteRect.y + muteRect.h / 2 + 0.5, width - 170);
-    ctx.restore();
+    ctx.fillText(titleTxt, cx, topMidY + 0.5, centerAvailW);
+  }
+  ctx.restore();
 
-    const padX = 8;
-    const stripY = muteRect.y + muteRect.h + 5;
-    const stripH = tiny ? 52 : 60;
-    const stripGap = tiny ? 5 : 7;
-    const availW = width - padX * 2;
-    const pillW = Math.floor((availW - stripGap * (CHARACTERS.length - 1)) / CHARACTERS.length);
-    const totalStripW = pillW * CHARACTERS.length + stripGap * (CHARACTERS.length - 1);
-    const stripStartX = Math.floor(cx - totalStripW / 2);
-
-    for (let i = 0; i < CHARACTERS.length; i++) {
-      const ch = CHARACTERS[i];
-      const px = stripStartX + i * (pillW + stripGap);
-      const id = `char:${i}`;
-      pushRect(ui, { id, x: px, y: stripY, w: pillW, h: stripH });
-
-      const isSel = i === focusedIdx;
-      const isHov = ui.hoveredId === id;
-      const active = isSel || isHov;
-
-      drawPanel(
-        ctx,
-        px,
-        stripY,
-        pillW,
-        stripH,
-        11,
-        isSel ? 'rgba(32, 18, 60, 0.96)' : 'rgba(16, 10, 30, 0.84)',
-        active ? ch.accentColor : 'rgba(255, 255, 255, 0.18)',
-        isSel ? 2.6 : isHov ? 1.9 : 1.2,
-        isSel
-      );
-
-      drawCharacterPortrait(
-        ctx,
-        ch,
-        px + pillW * 0.5,
-        stripY + stripH * 0.38,
-        tiny ? 0.44 : 0.5,
-        time,
-        active
-      );
-
-      ctx.font = `800 ${tiny ? 10 : 11}px ${FONT_SANS}`;
-      ctx.fillStyle = isSel ? ch.accentColor : '#eef2ff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(ch.name, px + pillW * 0.5, stripY + stripH - (tiny ? 9 : 10), pillW - 6);
-    }
-
-    // 2-Column Detail Panel below avatar strip
-    const panelY = stripY + stripH + 6;
-    const panelH = Math.max(160, height - panelY - 8);
-    const panelW = availW;
-
+  // Shared Detail Pane Renderer (only the currently selected hero!)
+  const drawHeroDetailPane = (
+    px: number,
+    py: number,
+    pw: number,
+    ph: number,
+    compactPane: boolean
+  ) => {
     drawPanel(
       ctx,
-      padX,
-      panelY,
-      panelW,
-      panelH,
-      14,
+      px,
+      py,
+      pw,
+      ph,
+      compactPane ? 14 : 18,
       'rgba(18, 11, 36, 0.94)',
       focusedChar.accentColor,
       2,
       true
     );
 
-    const innerPad = tiny ? 8 : 12;
-    const colGap = tiny ? 10 : 14;
-    const innerW = panelW - innerPad * 2;
-    const leftW = Math.floor((innerW - colGap) * 0.37);
-    const rightW = innerW - colGap - leftW;
-    const leftX = padX + innerPad;
-    const rightX = leftX + leftW + colGap;
+    const pad = compactPane ? (tiny ? 9 : 12) : 20;
+    const innerW = pw - pad * 2;
+    const ix = px + pad;
+    let cy = py + pad;
 
-    // Vertical subtle divider
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(rightX - colGap / 2, panelY + 10);
-    ctx.lineTo(rightX - colGap / 2, panelY + panelH - 10);
-    ctx.stroke();
+    // 1. Header: Portrait + Name + Short Title + 3 Compact Stat Badges
+    const portR = compactPane ? (tiny ? 20 : 24) : 34;
+    const portScale = compactPane ? (tiny ? 0.68 : 0.8) : 1.1;
+    drawCharacterPortrait(ctx, focusedChar, ix + portR + 2, cy + portR + 2, portScale, time, true);
 
-    // LEFT COLUMN: Portrait + Name + Title + 3 Stat Pills + Starting Weapon Badge
-    let ly = panelY + innerPad;
-    const portR = tiny ? 22 : 28;
-    drawCharacterPortrait(
-      ctx,
-      focusedChar,
-      leftX + portR + 2,
-      ly + portR + 2,
-      tiny ? 0.76 : 0.94,
-      time,
-      true
-    );
+    const infoX = ix + portR * 2 + (compactPane ? 10 : 16);
+    const infoW = Math.max(80, px + pw - pad - infoX);
 
-    const idInfoX = leftX + portR * 2 + 10;
-    const idInfoW = Math.max(60, leftX + leftW - idInfoX);
-    ctx.font = `900 ${tiny ? 16 : 19}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(focusedChar.name, idInfoX, ly + 2, idInfoW);
-
-    ctx.font = `800 ${tiny ? 10 : 11}px ${FONT_SANS}`;
-    const titlePillW = Math.min(idInfoW, ctx.measureText(focusedChar.title).width + 14);
-    const titlePillH = tiny ? 17 : 20;
-    drawPill(ctx, idInfoX, ly + (tiny ? 24 : 28), titlePillW, titlePillH, `${focusedChar.accentColor}26`, focusedChar.accentColor, 1.1);
-    ctx.fillStyle = focusedChar.accentColor;
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(focusedChar.title, idInfoX + titlePillW / 2, ly + (tiny ? 24 : 28) + titlePillH / 2 + 0.5, titlePillW - 6);
+    const nameRowY = cy + (compactPane ? 11 : 16);
+    ctx.font = `900 ${compactPane ? (tiny ? 16 : 18) : 24}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(focusedChar.name, infoX, nameRowY, infoW * 0.56);
+    const nameW = Math.min(infoW * 0.56, ctx.measureText(focusedChar.name).width);
 
-    ly += portR * 2 + (tiny ? 10 : 14);
+    ctx.font = `800 ${compactPane ? 10 : 12}px ${FONT_SANS}`;
+    const titlePillW = Math.min(infoW - nameW - 8, ctx.measureText(focusedChar.title).width + 14);
+    const titlePillH = compactPane ? 18 : 22;
+    const tpX = infoX + nameW + 8;
+    if (titlePillW >= 34) {
+      drawPill(ctx, tpX, nameRowY - titlePillH / 2, titlePillW, titlePillH, `${focusedChar.accentColor}26`, focusedChar.accentColor, 1.1);
+      ctx.fillStyle = focusedChar.accentColor;
+      ctx.textAlign = 'center';
+      ctx.fillText(focusedChar.title, tpX + titlePillW / 2, nameRowY + 0.5, titlePillW - 6);
+    }
 
-    // 3 Compact Stat Pills (HP / Shield / MP)
-    const statH = tiny ? 22 : 26;
-    const statGap = 5;
-    const statPillW = Math.floor((leftW - statGap * 2) / 3);
-    const statList = [
+    // Stat Badges Row (♥ HP / ◈ 护盾 / ✦ 蓝量)
+    const statY = cy + (compactPane ? (tiny ? 25 : 29) : 40);
+    const statH = compactPane ? (tiny ? 19 : 22) : 26;
+    const statGap = compactPane ? 5 : 8;
+    const statItems = [
       { label: `♥ ${focusedChar.maxHp}`, color: '#ff6b81' },
-      { label: `🛡 ${focusedChar.maxShield}`, color: '#74f2ff' },
-      { label: `💧 ${focusedChar.maxMp}`, color: '#70a1ff' },
+      { label: `◈ ${focusedChar.maxShield}`, color: '#74f2ff' },
+      { label: `✦ ${focusedChar.maxMp}`, color: '#70a1ff' },
     ];
-    for (let s = 0; s < statList.length; s++) {
-      const sx = leftX + s * (statPillW + statGap);
-      drawPill(ctx, sx, ly, statPillW, statH, 'rgba(255, 255, 255, 0.08)', statList[s].color, 1.1);
-      ctx.font = `800 ${tiny ? 10.5 : 11.5}px ${FONT_DISPLAY}`;
+    const statW = Math.floor((infoW - statGap * 2) / 3);
+    for (let s = 0; s < statItems.length; s++) {
+      const sx = infoX + s * (statW + statGap);
+      drawPill(ctx, sx, statY, statW, statH, 'rgba(255, 255, 255, 0.08)', statItems[s].color, 1.1);
+      ctx.font = `800 ${compactPane ? (tiny ? 10 : 11) : 12.5}px ${FONT_DISPLAY}`;
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(statList[s].label, sx + statPillW / 2, ly + statH / 2 + 0.5, statPillW - 6);
-    }
-    ly += statH + (tiny ? 8 : 10);
-
-    // Starting Weapon Badge Card
-    const weapBoxH = Math.max(44, panelY + panelH - innerPad - ly);
-    roundRectPath(ctx, leftX, ly, leftW, weapBoxH, 10);
-    ctx.fillStyle = 'rgba(255, 209, 102, 0.1)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 209, 102, 0.45)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 ${tiny ? 11 : 12.5}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffd166';
-    ctx.fillText(`⚔ 初武 · ${starterDef.name}`, leftX + 8, ly + (tiny ? 6 : 8), leftW - 16);
-
-    ctx.font = `800 ${tiny ? 9.5 : 11}px ${FONT_SANS}`;
-    ctx.fillStyle = '#f5effa';
-    const mpTxt = sMp === 0 ? '0蓝' : `${sMp}蓝`;
-    ctx.fillText(`攻${sDmg} · 速${sRate.toFixed(1)}/s · 暴${sCrit}% · ${mpTxt}`, leftX + 8, ly + (tiny ? 23 : 27), leftW - 16);
-
-    if (weapBoxH >= 60) {
-      ctx.font = `700 ${tiny ? 9.5 : 10.5}px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(255, 234, 167, 0.85)';
-      drawWrappedText(ctx, `跳联: ${starterDef.jumpSynergy}`, leftX + 8, ly + (tiny ? 38 : 45), leftW - 16, tiny ? 12 : 14, 'left', weapBoxH >= 78 ? 2 : 1);
+      ctx.fillText(statItems[s].label, sx + statW / 2, statY + statH / 2 + 0.5, statW - 6);
     }
 
-    // RIGHT COLUMN: Active Skill + Passive Skill + Prominent 出发启航 Button
-    const confirmH = tiny ? 38 : 44;
-    const confirmY = panelY + panelH - innerPad - confirmH;
-    const skillsAvailH = Math.max(96, confirmY - (panelY + innerPad) - (tiny ? 7 : 10));
-    const skillGap = tiny ? 6 : 8;
-    const activeBoxH = Math.floor((skillsAvailH - skillGap) * 0.52);
-    const passiveBoxH = skillsAvailH - skillGap - activeBoxH;
+    cy += portR * 2 + (compactPane ? (tiny ? 8 : 11) : 18);
 
-    // Active Skill Block
-    const actY = panelY + innerPad;
-    roundRectPath(ctx, rightX, actY, rightW, activeBoxH, 10);
-    ctx.fillStyle = `${focusedChar.accentColor}16`;
-    ctx.fill();
-    ctx.strokeStyle = `${focusedChar.accentColor}66`;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 ${tiny ? 11.5 : 13}px ${FONT_SANS}`;
-    ctx.fillStyle = focusedChar.accentColor;
-    ctx.fillText(
-      `✦ 主动技能 · ${focusedChar.tacticalSkillName} (CD ${focusedChar.tacticalSkillCooldown}s)`,
-      rightX + 10,
-      actY + (tiny ? 6 : 8),
-      rightW - 20
-    );
-    ctx.font = `700 ${tiny ? 10.5 : 12}px ${FONT_SANS}`;
-    ctx.fillStyle = '#f2edff';
-    const actDescY = actY + (tiny ? 22 : 27);
-    const actLH = tiny ? 14 : 16;
-    const actMaxLines = Math.max(1, Math.min(3, Math.floor((actY + activeBoxH - actDescY - 4) / actLH)));
-    drawWrappedText(ctx, focusedChar.tacticalSkillDesc, rightX + 10, actDescY, rightW - 20, actLH, 'left', actMaxLines);
-
-    // Passive Skill Block
-    const pasY = actY + activeBoxH + skillGap;
-    roundRectPath(ctx, rightX, pasY, rightW, passiveBoxH, 10);
-    ctx.fillStyle = 'rgba(255, 209, 102, 0.08)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 209, 102, 0.38)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.font = `900 ${tiny ? 11.5 : 13}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffd166';
-    ctx.fillText(`◈ 被动特性 · ${focusedChar.passiveName}`, rightX + 10, pasY + (tiny ? 6 : 8), rightW - 20);
-    ctx.font = `700 ${tiny ? 10.5 : 12}px ${FONT_SANS}`;
-    ctx.fillStyle = '#fff5d8';
-    const pasDescY = pasY + (tiny ? 22 : 27);
-    const pasLH = tiny ? 14 : 16;
-    const pasMaxLines = Math.max(1, Math.min(3, Math.floor((pasY + passiveBoxH - pasDescY - 4) / pasLH)));
-    drawWrappedText(ctx, focusedChar.passiveDesc, rightX + 10, pasDescY, rightW - 20, pasLH, 'left', pasMaxLines);
-
-    // Prominent Confirm Button at Bottom-Right
-    const cHov = ui.hoveredId === 'char:confirm';
-    pushRect(ui, { id: 'char:confirm', x: rightX, y: confirmY, w: rightW, h: confirmH });
+    // Reserve Bottom Prominent CTA Button: 出发启航 (`char:start`)
+    const ctaH = compactPane ? (tiny ? 36 : 40) : 50;
+    const ctaY = py + ph - pad - ctaH;
+    const cHov = ui.hoveredId === 'char:start';
+    pushRect(ui, { id: 'char:start', x: ix, y: ctaY, w: innerW, h: ctaH });
     drawPanel(
       ctx,
-      rightX,
-      confirmY,
-      rightW,
-      confirmH,
-      confirmH / 2,
+      ix,
+      ctaY,
+      innerW,
+      ctaH,
+      ctaH / 2,
       cHov ? '#ffffff' : focusedChar.accentColor,
       '#ffffff',
       cHov ? 2.6 : 1.8,
       true
     );
-    ctx.font = `900 ${tiny ? 15 : 16.5}px ${FONT_SANS}`;
+    ctx.font = `900 ${compactPane ? (tiny ? 14.5 : 16) : 18}px ${FONT_SANS}`;
     ctx.fillStyle = '#140d21';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('出发启航', rightX + rightW / 2, confirmY + confirmH / 2 + 0.5);
-    return;
-  }
+    ctx.fillText('出发启航', ix + innerW / 2, ctaY + ctaH / 2 + 0.5);
+
+    // 2. Starting Weapon Row (1 clean compact card)
+    const blockGap = compactPane ? (tiny ? 6 : 8) : 12;
+    const bodyAvailH = Math.max(92, ctaY - blockGap - cy);
+    const weapH = compactPane
+      ? clamp(Math.floor(bodyAvailH * 0.28), 30, 44)
+      : clamp(Math.floor(bodyAvailH * 0.25), 50, 64);
+
+    roundRectPath(ctx, ix, cy, innerW, weapH, compactPane ? 9 : 12);
+    ctx.fillStyle = 'rgba(255, 209, 102, 0.1)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.42)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const wPadX = compactPane ? 9 : 14;
+    if (weapH < 40) {
+      // Ultra-compact single-row weapon pill
+      const midY = cy + weapH / 2;
+      const wLabel = `初始武器 · ${starterDef.name}`;
+      ctx.font = `900 ${tiny ? 10.5 : 11.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(wLabel, ix + wPadX, midY + 0.5, innerW * 0.48);
+      const wlw = Math.min(innerW * 0.48, ctx.measureText(wLabel).width);
+
+      ctx.font = `700 ${tiny ? 10 : 11}px ${FONT_SANS}`;
+      ctx.fillStyle = '#fff3cf';
+      ctx.fillText(starterDef.desc, ix + wPadX + wlw + 8, midY + 0.5, Math.max(40, innerW - wPadX * 2 - wlw - 8));
+    } else {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `900 ${compactPane ? 11.5 : 14}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText(`初始武器 · ${starterDef.name}`, ix + wPadX, cy + (compactPane ? 6 : 10), innerW - wPadX * 2);
+
+      ctx.font = `700 ${compactPane ? 10.5 : 13}px ${FONT_SANS}`;
+      ctx.fillStyle = '#fff5d8';
+      ctx.fillText(starterDef.desc, ix + wPadX, cy + (compactPane ? 22 : 33), innerW - wPadX * 2);
+    }
+
+    cy += weapH + blockGap;
+
+    // 3. Skills Block (Active Skill + Passive — crisp & minimal words)
+    const skillsAvailH = Math.max(58, ctaY - blockGap - cy);
+    const skillGap = compactPane ? (tiny ? 5 : 7) : 12;
+    const skillH = Math.floor((skillsAvailH - skillGap) / 2);
+
+    const drawSkillBox = (
+      sy: number,
+      sh: number,
+      title: string,
+      desc: string,
+      accent: string,
+      bg: string,
+      descColor: string
+    ) => {
+      roundRectPath(ctx, ix, sy, innerW, sh, compactPane ? 9 : 12);
+      ctx.fillStyle = bg;
+      ctx.fill();
+      ctx.strokeStyle = `${accent}66`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      const sx = ix + (compactPane ? 9 : 14);
+      const sw = innerW - (compactPane ? 18 : 28);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `900 ${compactPane ? (tiny ? 11 : 12.5) : 14.5}px ${FONT_SANS}`;
+      ctx.fillStyle = accent;
+      ctx.fillText(title, sx, sy + (compactPane ? (tiny ? 5 : 7) : 12), sw);
+
+      const dY = sy + (compactPane ? (tiny ? 20 : 25) : 36);
+      const lh = compactPane ? (tiny ? 13 : 15) : 20;
+      const maxL = Math.max(1, Math.min(2, Math.floor((sy + sh - dY - 3) / lh)));
+      ctx.font = `700 ${compactPane ? (tiny ? 10 : 11.5) : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = descColor;
+      drawWrappedText(ctx, desc, sx, dY, sw, lh, 'left', maxL);
+    };
+
+    drawSkillBox(
+      cy,
+      skillH,
+      `技能 · ${focusedChar.tacticalSkillName} (${focusedChar.tacticalSkillCooldown}s)`,
+      focusedChar.tacticalSkillDesc,
+      focusedChar.accentColor,
+      `${focusedChar.accentColor}16`,
+      '#f2edff'
+    );
+
+    drawSkillBox(
+      cy + skillH + skillGap,
+      skillsAvailH - skillGap - skillH,
+      `被动 · ${focusedChar.passiveName}`,
+      focusedChar.passiveDesc,
+      '#ffd166',
+      'rgba(255, 209, 102, 0.08)',
+      '#fff5d8'
+    );
+  };
 
   // =========================================================================
-  // MOBILE PORTRAIT: Top Bar + 4+3 Avatar Grid + Detail Card + Bottom CTA
+  // PORTRAIT: Top 4+3 Clean Roster Grid + Bottom Focused Detail Pane
   // =========================================================================
   if (portrait) {
-    drawTopBackPill(ctx, ui, 'char:back', true);
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 18px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('选择星际旅人', cx, muteRect.y + muteRect.h / 2 + 0.5, width - 164);
-    ctx.restore();
-
     const padX = 12;
     const availW = width - padX * 2;
+    let topCursorY = muteRect.y + muteRect.h + 8;
+
+    if (!showModeInline) {
+      drawPill(ctx, cx - modePillW / 2, topCursorY, modePillW, modePillH, `${modeAccent}24`, modeAccent, 1.2);
+      ctx.font = `800 10.5px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(modeLabel, cx, topCursorY + modePillH / 2 + 0.5, modePillW - 8);
+      topCursorY += modePillH + 8;
+    }
+
     const gap = 8;
-    const pillW = Math.floor((availW - gap * 3) / 4);
-    const pillH = 68;
-    const row1Y = muteRect.y + muteRect.h + 10;
-    const row2Y = row1Y + pillH + gap;
+    const tileW = Math.floor((availW - gap * 3) / 4);
+    const tileH = 66;
+    const row1Y = topCursorY;
+    const row2Y = row1Y + tileH + gap;
 
     for (let i = 0; i < CHARACTERS.length; i++) {
       const ch = CHARACTERS[i];
       const inRow1 = i < 4;
       const countInRow = inRow1 ? 4 : 3;
       const col = inRow1 ? i : i - 4;
-      const rowTotalW = pillW * countInRow + gap * (countInRow - 1);
-      const px = Math.floor(cx - rowTotalW / 2) + col * (pillW + gap);
+      const rowTotalW = tileW * countInRow + gap * (countInRow - 1);
+      const px = Math.floor(cx - rowTotalW / 2) + col * (tileW + gap);
       const py = inRow1 ? row1Y : row2Y;
       const id = `char:${i}`;
-      pushRect(ui, { id, x: px, y: py, w: pillW, h: pillH });
+      pushRect(ui, { id, x: px, y: py, w: tileW, h: tileH });
 
       const isSel = i === focusedIdx;
       const active = isSel || ui.hoveredId === id;
-      drawPanel(ctx, px, py, pillW, pillH, 12, isSel ? 'rgba(32, 18, 60, 0.96)' : 'rgba(16, 10, 30, 0.84)', active ? ch.accentColor : 'rgba(255, 255, 255, 0.2)', isSel ? 2.6 : 1.3, isSel);
-      drawCharacterPortrait(ctx, ch, px + pillW / 2, py + 26, 0.52, time, active);
+      drawPanel(
+        ctx,
+        px,
+        py,
+        tileW,
+        tileH,
+        12,
+        isSel ? 'rgba(32, 18, 60, 0.96)' : 'rgba(16, 10, 30, 0.84)',
+        active ? ch.accentColor : 'rgba(255, 255, 255, 0.2)',
+        isSel ? 2.6 : 1.3,
+        isSel
+      );
+      drawCharacterPortrait(ctx, ch, px + tileW / 2, py + 25, 0.5, time, active);
       ctx.font = `800 11px ${FONT_SANS}`;
       ctx.fillStyle = isSel ? ch.accentColor : '#eef2ff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(ch.name, px + pillW / 2, py + pillH - 12, pillW - 8);
+      ctx.fillText(ch.name, px + tileW / 2, py + tileH - 12, tileW - 8);
+
+      if (isSel) {
+        ctx.fillStyle = ch.accentColor;
+        ctx.beginPath();
+        ctx.arc(px + tileW - 8, py + 8, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    const confirmH = 48;
-    const confirmY = height - 16 - confirmH;
-    const panelY = row2Y + pillH + 12;
-    const panelH = Math.max(180, confirmY - panelY - 12);
-
-    drawPanel(ctx, padX, panelY, availW, panelH, 16, 'rgba(18, 11, 36, 0.94)', focusedChar.accentColor, 2, true);
-    let y = panelY + 14;
-    drawCharacterPortrait(ctx, focusedChar, padX + 42, y + 28, 0.92, time, true);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 20px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(`${focusedChar.name} · ${focusedChar.title}`, padX + 84, y + 4, availW - 96);
-
-    const stats = [
-      { label: `♥ ${focusedChar.maxHp}`, color: '#ff6b81' },
-      { label: `🛡 ${focusedChar.maxShield}`, color: '#74f2ff' },
-      { label: `💧 ${focusedChar.maxMp}`, color: '#70a1ff' },
-    ];
-    let sx = padX + 84;
-    for (const st of stats) {
-      ctx.font = `800 11.5px ${FONT_DISPLAY}`;
-      const sw = ctx.measureText(st.label).width + 14;
-      drawPill(ctx, sx, y + 32, sw, 22, 'rgba(255, 255, 255, 0.08)', st.color, 1.1);
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(st.label, sx + sw / 2, y + 43.5);
-      sx += sw + 6;
-    }
-
-    y += 72;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 13px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffd166';
-    const mpTxt = sMp === 0 ? '0蓝' : `${sMp}蓝`;
-    ctx.fillText(`⚔ 初武「${starterDef.name}」 攻${sDmg} · 速${sRate.toFixed(1)}/s · 暴${sCrit}% · ${mpTxt}`, padX + 14, y, availW - 28);
-    y += 26;
-
-    ctx.font = `900 13px ${FONT_SANS}`;
-    ctx.fillStyle = focusedChar.accentColor;
-    ctx.fillText(`✦ 主动 · ${focusedChar.tacticalSkillName} (CD ${focusedChar.tacticalSkillCooldown}s)`, padX + 14, y, availW - 28);
-    y += 20;
-    ctx.font = `700 12px ${FONT_SANS}`;
-    ctx.fillStyle = '#f2edff';
-    y += drawWrappedText(ctx, focusedChar.tacticalSkillDesc, padX + 14, y, availW - 28, 17, 'left', 3) + 12;
-
-    ctx.font = `900 13px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffd166';
-    ctx.fillText(`◈ 被动 · ${focusedChar.passiveName}`, padX + 14, y, availW - 28);
-    y += 20;
-    ctx.font = `700 12px ${FONT_SANS}`;
-    ctx.fillStyle = '#fff5d8';
-    drawWrappedText(ctx, focusedChar.passiveDesc, padX + 14, y, availW - 28, 17, 'left', 3);
-
-    const cHov = ui.hoveredId === 'char:confirm';
-    pushRect(ui, { id: 'char:confirm', x: padX, y: confirmY, w: availW, h: confirmH });
-    drawPanel(ctx, padX, confirmY, availW, confirmH, confirmH / 2, cHov ? '#ffffff' : focusedChar.accentColor, '#ffffff', 2, true);
-    ctx.font = `900 17px ${FONT_SANS}`;
-    ctx.fillStyle = '#140d21';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('出发启航', cx, confirmY + confirmH / 2 + 0.5);
+    const detailY = row2Y + tileH + 12;
+    const detailH = Math.max(240, height - detailY - 14);
+    drawHeroDetailPane(padX, detailY, availW, detailH, true);
     return;
   }
 
   // =========================================================================
-  // DESKTOP: Responsive 4 + 3 Character Grid + Focused Detail & Confirm Bar
+  // LANDSCAPE & DESKTOP: Clean Master-Detail (Left 2×4 Roster | Right Detail)
   // =========================================================================
-  ctx.font = `900 26px ${FONT_SANS}`;
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('选择冒险者', cx, 32);
+  const containerW = mobile ? width - 16 : Math.min(width - 56, 1060);
+  const containerX = Math.floor(cx - containerW / 2);
+  const topY = muteRect.y + muteRect.h + (mobile ? 6 : 16);
+  const botReserve = showKeyHints ? 46 : mobile ? 8 : 22;
+  const maxContentH = mobile ? height - topY - botReserve : Math.min(540, height - topY - botReserve);
+  const contentH = Math.max(200, maxContentH);
+  const contentY = mobile ? topY : Math.floor(topY + (height - topY - botReserve - contentH) * 0.5);
 
-  ctx.font = `700 12px ${FONT_SANS}`;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fillText('挑一位顺手的伙伴，踏入第一片星域', cx, 55);
+  const colGap = mobile ? (tiny ? 8 : 12) : 20;
+  const leftW = Math.floor((containerW - colGap) * (mobile ? 0.43 : 0.42));
+  const rightW = containerW - colGap - leftW;
+  const leftX = containerX;
+  const rightX = leftX + leftW + colGap;
 
-  drawTopBackPill(ctx, ui, 'char:back', false);
-
-  const gapX = 14;
-  const gapY = 12;
-  const maxCardW = 278;
-  const cardW = clamp(Math.floor((width - 64 - gapX * 3) / 4), 196, maxCardW);
-  const availH = height - 74 - 140;
-  const cardH = clamp(Math.floor((availH - gapY) / 2), 164, 220);
-
-  const row1Y = 74;
-  const row2Y = row1Y + cardH + gapY;
-
-  const row1TotalW = cardW * 4 + gapX * 3;
-  const row1StartX = (width - row1TotalW) / 2;
-
-  const row2TotalW = cardW * 3 + gapX * 2;
-  const row2StartX = (width - row2TotalW) / 2;
+  // Left Pane: 2-Column × 4-Row Clean Roster Tiles (ONLY portrait + short name + accent dot)
+  const cols = 2;
+  const rows = Math.ceil(CHARACTERS.length / cols); // 4
+  const tileGapX = mobile ? (tiny ? 5 : 7) : 12;
+  const tileGapY = mobile ? (tiny ? 5 : 7) : 12;
+  const tileW = Math.floor((leftW - tileGapX * (cols - 1)) / cols);
+  const tileH = Math.floor((contentH - tileGapY * (rows - 1)) / rows);
 
   for (let i = 0; i < CHARACTERS.length; i++) {
     const ch = CHARACTERS[i];
-    const inRow1 = i < 4;
-    const col = inRow1 ? i : i - 4;
-    const x = (inRow1 ? row1StartX : row2StartX) + col * (cardW + gapX);
-    const y = inRow1 ? row1Y : row2Y;
-    const rectId = `char:${i}`;
-    pushRect(ui, { id: rectId, x, y, w: cardW, h: cardH });
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const tx = leftX + col * (tileW + tileGapX);
+    const ty = contentY + row * (tileH + tileGapY);
+    const id = `char:${i}`;
+    pushRect(ui, { id, x: tx, y: ty, w: tileW, h: tileH });
 
-    const isSelected = i === focusedIdx;
-    const isHovered = ui.hoveredId === rectId;
-    const active = isSelected || isHovered;
-    const wDef = getWeaponDef(ch.weaponId);
+    const isSel = i === focusedIdx;
+    const isHov = ui.hoveredId === id;
+    const active = isSel || isHov;
 
     drawPanel(
       ctx,
-      x,
-      y - (isSelected ? 4 : 0),
-      cardW,
-      cardH,
-      15,
-      isSelected ? 'rgba(26, 15, 48, 0.96)' : 'rgba(16, 10, 30, 0.84)',
-      active ? ch.accentColor : 'rgba(255, 255, 255, 0.2)',
-      isSelected ? 3 : isHovered ? 2.2 : 1.4,
-      isSelected
+      tx,
+      ty,
+      tileW,
+      tileH,
+      mobile ? 11 : 14,
+      isSel ? 'rgba(32, 18, 60, 0.96)' : 'rgba(16, 10, 30, 0.86)',
+      active ? ch.accentColor : 'rgba(255, 255, 255, 0.18)',
+      isSel ? 2.6 : isHov ? 1.9 : 1.2,
+      isSel
     );
 
-    const cardTop = y - (isSelected ? 4 : 0);
-    const portraitScale = cardH < 190 ? 0.8 : 0.92;
-    drawCharacterPortrait(ctx, ch, x + 42, cardTop + 44, portraitScale, time, active);
-
-    const infoX = x + 82;
-    const infoW = cardW - 92;
-
-    ctx.font = `900 16px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(ch.name, infoX, cardTop + 12, infoW);
-
-    ctx.font = `800 10.5px ${FONT_SANS}`;
-    const titleW = Math.min(infoW, ctx.measureText(ch.title).width + 14);
-    drawPill(ctx, infoX, cardTop + 34, titleW, 18, `${ch.accentColor}28`, ch.accentColor, 1.1);
-    ctx.fillStyle = ch.accentColor;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(ch.title, infoX + titleW / 2, cardTop + 43.5);
-
-    const statY = cardTop + 58;
-    const stats = [
-      { label: `♥${ch.maxHp}`, color: '#ff6b81' },
-      { label: `🛡${ch.maxShield}`, color: '#74f2ff' },
-      { label: `💧${ch.maxMp}`, color: '#70a1ff' },
-    ];
-    let sx = infoX;
-    for (const st of stats) {
-      ctx.font = `800 10.5px ${FONT_SANS}`;
-      const sw = ctx.measureText(st.label).width + 10;
-      drawPill(ctx, sx, statY, sw, 18, 'rgba(255, 255, 255, 0.08)', st.color, 1);
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(st.label, sx + sw / 2, statY + 9.5);
-      sx += sw + 4;
-    }
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 1;
+    // Subtle accent dot on top-right
+    ctx.save();
+    ctx.fillStyle = isSel ? ch.accentColor : `${ch.accentColor}66`;
     ctx.beginPath();
-    ctx.moveTo(x + 12, cardTop + 84);
-    ctx.lineTo(x + cardW - 12, cardTop + 84);
-    ctx.stroke();
+    ctx.arc(tx + tileW - (mobile ? 9 : 13), ty + (mobile ? 9 : 13), isSel ? (mobile ? 3.5 : 4.5) : 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
+    // Mini portrait on left, short hero name cleanly centered on right
+    const pScale = mobile ? clamp(tileH / 108, 0.44, 0.62) : clamp(tileH / 128, 0.65, 0.88);
+    const pCx = tx + (mobile ? 26 : 42);
+    const pCy = ty + tileH / 2;
+    drawCharacterPortrait(ctx, ch, pCx, pCy, pScale, time, active);
+
+    const nameX = tx + (mobile ? 52 : 82);
+    const nameMaxW = Math.max(40, tx + tileW - nameX - (mobile ? 10 : 14));
+    ctx.font = `900 ${mobile ? (tiny ? 12.5 : 14) : 17}px ${FONT_SANS}`;
+    ctx.fillStyle = isSel ? ch.accentColor : '#ffffff';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    let ty = cardTop + 91;
-
-    ctx.font = `800 11px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffeaa7';
-    const mpLabel = wDef.mpCost === 0 ? '0蓝' : `${wDef.mpCost}蓝`;
-    ctx.fillText(`初武: ${wDef.name} (${mpLabel})`, x + 12, ty, cardW - 24);
-    ty += 16;
-
-    ctx.font = `700 10px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 234, 167, 0.8)';
-    ty += drawWrappedText(ctx, `跳联: ${wDef.jumpSynergy}`, x + 12, ty, cardW - 24, 13, 'left', 2) + 4;
-
-    ctx.font = `800 11px ${FONT_SANS}`;
-    ctx.fillStyle = ch.accentColor;
-    ctx.fillText(`技能: ${ch.tacticalSkillName} (${ch.tacticalSkillCooldown}s)`, x + 12, ty, cardW - 24);
-    ty += 16;
-
-    ctx.font = `700 10.5px ${FONT_SANS}`;
-    ctx.fillStyle = '#dfe6e9';
-    ctx.fillText(`被动: ${ch.passiveName}`, x + 12, ty, cardW - 24);
-
-    if (isSelected) {
-      drawPill(ctx, x + cardW - 56, cardTop + 10, 46, 18, ch.accentColor, '#ffffff', 1);
-      ctx.font = `900 10px ${FONT_SANS}`;
-      ctx.fillStyle = '#140d21';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('已选中', x + cardW - 33, cardTop + 19.5);
-    }
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ch.name, nameX, ty + tileH / 2 + 0.5, nameMaxW);
   }
 
-  const barW = Math.min(width - 36, row1TotalW);
-  const barH = 82;
-  const barX = (width - barW) / 2;
-  const barY = height - barH - 42;
-
-  drawPanel(ctx, barX, barY, barW, barH, 14, 'rgba(16, 10, 32, 0.92)', focusedChar.accentColor, 2, true);
-
-  const confirmW = 196;
-  const detailW = barW - confirmW - 34;
-
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `800 12px ${FONT_SANS}`;
-  ctx.fillStyle = focusedChar.accentColor;
-  const heroTitleTxt = `【${focusedChar.name} · ${focusedChar.tacticalSkillName}】`;
-  ctx.fillText(heroTitleTxt, barX + 14, barY + 10);
-
-  const heroTitleW = ctx.measureText(heroTitleTxt).width;
-  const starterStatsTxt = `⚔ 初武「${starterDef.name}」 攻 ${sDmg} · 速 ${sRate.toFixed(1)}/s · 暴 ${sCrit}% · ${sMp === 0 ? '0蓝' : `${sMp}蓝`}`;
-  ctx.font = `800 11px ${FONT_SANS}`;
-  const pillAvailW = Math.max(120, detailW - heroTitleW - 12);
-  const pillW = Math.min(pillAvailW, ctx.measureText(starterStatsTxt).width + 18);
-  const pillX = barX + 14 + heroTitleW + 10;
-  drawPill(ctx, pillX, barY + 7, pillW, 20, 'rgba(255, 209, 102, 0.14)', '#ffd166', 1.1);
-  ctx.fillStyle = '#ffeaa7';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(starterStatsTxt, pillX + pillW / 2, barY + 17.5, pillW - 12);
-
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `700 11.5px ${FONT_SANS}`;
-  ctx.fillStyle = '#f5effa';
-  ctx.fillText(focusedChar.tacticalSkillDesc, barX + 14, barY + 34, detailW);
-
-  ctx.fillStyle = '#ffeaa7';
-  ctx.fillText(`被动「${focusedChar.passiveName}」：${focusedChar.passiveDesc}`, barX + 14, barY + 55, detailW);
-
-  const cBtnX = barX + barW - confirmW - 12;
-  const cBtnY = barY + 18;
-  const cBtnH = barH - 36;
-  const cHov = ui.hoveredId === 'char:confirm';
-  pushRect(ui, { id: 'char:confirm', x: cBtnX, y: cBtnY, w: confirmW, h: cBtnH });
-  drawPanel(ctx, cBtnX, cBtnY, confirmW, cBtnH, 23, cHov ? '#ffffff' : focusedChar.accentColor, '#ffffff', 2, false);
-  ctx.font = `900 16px ${FONT_SANS}`;
-  ctx.fillStyle = '#140d21';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('出发', cBtnX + confirmW / 2, cBtnY + cBtnH / 2 + 0.5);
+  // Right Pane: Focused Hero Details + Prominent 出发启航 CTA
+  drawHeroDetailPane(rightX, contentY, rightW, contentH, mobile);
 
   if (showKeyHints) {
-    drawFooterHint(ctx, width, height, '方向键选择 · Space / Enter 出发 · Esc 返回');
+    drawFooterHint(ctx, width, height, '方向键选择 · Enter 出发 · Esc 返回');
   }
 }
 
@@ -2983,8 +2976,13 @@ function renderRewardScreen(
       if (showLoot && ui.lastStageSummary) {
         const sum = ui.lastStageSummary;
         ctx.font = `800 10.5px ${FONT_SANS}`;
-        ctx.fillStyle = '#ffeaa7';
-        ctx.fillText(`本关收获 +${sum.diamondsEarned} 🪙 · 击杀 ${sum.kills}`, headerX + headerW / 2, headerY + 54, headerW - 20);
+        drawCoinText(ctx, `+${sum.diamondsEarned}`, headerX + headerW / 2, headerY + 54, 4.8, '#ffeaa7', 'center', {
+          prefix: '本关',
+          prefixColor: '#ffeaa7',
+          suffix: `· 击杀 ${sum.kills}`,
+          suffixColor: '#ffeaa7',
+          maxWidth: headerW - 20,
+        });
       }
     } else {
       const midY = headerY + headerH / 2;
@@ -3003,15 +3001,18 @@ function renderRewardScreen(
 
       if (showLoot && ui.lastStageSummary) {
         const sum = ui.lastStageSummary;
-        const pillText = `+${sum.diamondsEarned} 🪙 · 击杀 ${sum.kills}`;
+        const coinR = 4.8;
         ctx.font = `800 ${tiny ? 10 : 11}px ${FONT_SANS}`;
-        const pillW = Math.min(lootReserve - 8, ctx.measureText(pillText).width + 20);
+        const pillTextEst = ctx.measureText(`+${sum.diamondsEarned} · 击杀 ${sum.kills}`).width + coinR * 2 + 28;
+        const pillW = Math.min(lootReserve - 8, pillTextEst);
         const pillH = 22;
         const pillX = headerX + headerW - pillW - 8;
         drawPill(ctx, pillX, midY - pillH / 2, pillW, pillH, 'rgba(255, 209, 102, 0.16)', '#ffd166', 1.1);
-        ctx.fillStyle = '#ffeaa7';
-        ctx.textAlign = 'center';
-        ctx.fillText(pillText, pillX + pillW / 2, midY + 0.5, pillW - 10);
+        drawCoinText(ctx, `+${sum.diamondsEarned}`, pillX + pillW / 2, midY, coinR, '#ffeaa7', 'center', {
+          suffix: `· 击杀 ${sum.kills}`,
+          suffixColor: '#ffeaa7',
+          maxWidth: pillW - 10,
+        });
       }
     }
     headerBottomY = headerY + headerH;
@@ -3040,15 +3041,21 @@ function renderRewardScreen(
 
     if (showLoot && ui.lastStageSummary) {
       const sum = ui.lastStageSummary;
-      const pillText = `本关收获 +${sum.diamondsEarned} 🪙  ·  击杀 ${sum.kills}`;
+      const coinR = 5.6;
       ctx.font = `800 12px ${FONT_SANS}`;
-      const pillW = Math.min(headerW - 48, Math.max(220, ctx.measureText(pillText).width + 36));
+      const pillEst = ctx.measureText(`本关收获 +${sum.diamondsEarned}  ·  击杀 ${sum.kills}`).width + coinR * 2 + 44;
+      const pillW = Math.min(headerW - 48, Math.max(220, pillEst));
       const pillH = 24;
       const pillX = cx - pillW / 2;
       const pillY = headerY + 78;
       drawPill(ctx, pillX, pillY, pillW, pillH, 'rgba(255, 209, 102, 0.16)', '#ffd166', 1.3);
-      ctx.fillStyle = '#ffeaa7';
-      ctx.fillText(pillText, cx, pillY + pillH / 2 + 0.5, pillW - 16);
+      drawCoinText(ctx, `+${sum.diamondsEarned}`, cx, pillY + pillH / 2, coinR, '#ffeaa7', 'center', {
+        prefix: '本关收获',
+        prefixColor: '#ffeaa7',
+        suffix: `·  击杀 ${sum.kills}`,
+        suffixColor: '#ffeaa7',
+        maxWidth: pillW - 16,
+      });
     }
     headerBottomY = headerY + headerH;
   }
@@ -3303,63 +3310,59 @@ function renderSacrificeScreen(
   const cx = width / 2;
   const choice: SacrificeChoice | undefined = ui.sacrificeChoices[0];
 
-  const vitalsCompact = `♥${run.hp}/${run.maxHp}  🛡${run.shield}/${run.maxShield}  💧${Math.floor(run.mp)}/${run.maxMp}  🪙${run.diamonds}  ⚔${run.weapons.length}/2`;
+  const vitalsPrefix = `♥${run.hp}/${run.maxHp}  ◈${run.shield}/${run.maxShield}  ✦${Math.floor(run.mp)}  `;
 
   let headerBottomY = 0;
-  if (mobile) {
+  if (portrait) {
     const hx = 8;
     const hy = 6;
     const hw = muteRect.x - 14;
-    const hh = portrait ? 56 : tiny ? 34 : 40;
+    const hh = 52;
     drawPanel(ctx, hx, hy, hw, hh, 12, 'rgba(28, 8, 34, 0.94)', '#ff4757', 1.8, false);
 
-    if (portrait) {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `900 17px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('星界献祭坛', hx + hw / 2, hy + 18, hw - 16);
-      ctx.font = `800 10.5px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffeef4';
-      ctx.fillText(vitalsCompact, hx + hw / 2, hy + 40, hw - 16);
-    } else {
-      const midY = hy + hh / 2;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `900 ${tiny ? 14.5 : 16.5}px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('星界献祭坛', hx + 12, midY);
-
-      ctx.font = `800 ${tiny ? 10 : 11.5}px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffeef4';
-      ctx.textAlign = 'right';
-      ctx.fillText(vitalsCompact, hx + hw - 10, midY, Math.max(120, hw - 118));
-    }
-    headerBottomY = hy + hh;
-  } else {
-    const headerW = Math.min(width - 48, 780);
-    const headerH = 98;
-    const headerX = cx - headerW / 2;
-    const headerY = 20;
-
-    drawPanel(ctx, headerX, headerY, headerW, headerH, 18, 'rgba(28, 8, 34, 0.94)', '#ff4757', 2.2, true);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 23px ${FONT_SANS}`;
+    ctx.font = `900 16px ${FONT_SANS}`;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('暗星祭坛', cx, headerY + 27);
+    ctx.fillText('星界献祭坛', hx + hw / 2, hy + 16, hw - 16);
 
-    ctx.font = `700 12px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffb8d0';
-    ctx.fillText('付出一点代价，换取虚空的馈赠', cx, headerY + 51, headerW - 36);
+    ctx.font = `800 10.5px ${FONT_DISPLAY}`;
+    drawCoinText(ctx, `${run.diamonds}`, hx + hw / 2, hy + 37, 4.8, '#ffeaa7', 'center', {
+      prefix: vitalsPrefix,
+      prefixColor: '#ffeef4',
+      maxWidth: hw - 16,
+    });
+    headerBottomY = hy + hh;
+  } else {
+    const hx = mobile ? 8 : Math.max(18, Math.floor(cx - 380));
+    const hy = mobile ? 6 : 14;
+    const hw = mobile ? muteRect.x - 14 : Math.min(760, muteRect.x - hx - 12);
+    const hh = mobile ? (tiny ? 34 : 38) : 48;
+    drawPanel(ctx, hx, hy, hw, hh, mobile ? 11 : 14, 'rgba(28, 8, 34, 0.94)', '#ff4757', 1.8, false);
 
-    const vitalsText = `第 ${formatStageCode(run.sectorIndex, run.stageIndex)} 关  ·  ♥ ${run.hp}/${run.maxHp}  ·  🛡 ${run.shield}/${run.maxShield}  ·  💧 ${Math.floor(run.mp)}/${run.maxMp}  ·  🪙 ${run.diamonds}  ·  持械 ${run.weapons.length}/2`;
-    ctx.font = `800 11.5px ${FONT_SANS}`;
-    const vPillW = Math.min(headerW - 36, Math.max(380, ctx.measureText(vitalsText).width + 30));
-    drawPill(ctx, cx - vPillW / 2, headerY + 66, vPillW, 24, 'rgba(255, 71, 87, 0.14)', 'rgba(255, 159, 243, 0.52)', 1.2);
-    ctx.fillStyle = '#ffeef4';
-    ctx.fillText(vitalsText, cx, headerY + 78.5, vPillW - 14);
-    headerBottomY = headerY + headerH;
+    const midY = hy + hh / 2;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${mobile ? (tiny ? 14 : 16) : 19}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('星界献祭坛', hx + (mobile ? 12 : 18), midY + 0.5);
+
+    ctx.font = `800 ${mobile ? (tiny ? 10 : 11) : 12.5}px ${FONT_DISPLAY}`;
+    drawCoinText(
+      ctx,
+      `${run.diamonds}`,
+      hx + hw - (mobile ? 10 : 18),
+      midY,
+      mobile ? 5 : 6,
+      '#ffeaa7',
+      'right',
+      {
+        prefix: vitalsPrefix,
+        prefixColor: '#ffeef4',
+        maxWidth: Math.max(120, hw - 130),
+      }
+    );
+    headerBottomY = Math.max(hy + hh, muteRect.y + muteRect.h);
   }
 
   // Footer Action Buttons Geometry
@@ -3373,10 +3376,10 @@ function renderSacrificeScreen(
   const availCardH = Math.max(150, btnY - cardBotGap - (headerBottomY + cardTopGap));
   const cardW = mobile
     ? Math.min(width - 20, 680)
-    : clamp(width - 96, 480, 740);
+    : clamp(width - 96, 480, 720);
   const cardH = mobile
-    ? Math.min(availCardH, portrait ? 380 : 272)
-    : clamp(availCardH, 240, 352);
+    ? Math.min(availCardH, portrait ? 340 : 256)
+    : clamp(availCardH, 230, 326);
   const cardX = Math.floor(cx - cardW / 2);
   const cardY = Math.floor(headerBottomY + cardTopGap + (availCardH - cardH) * 0.5);
 
@@ -3527,30 +3530,36 @@ function renderSacrificeScreen(
     ctx.fillText(choice.rewardText, rewardBoxX + halfBoxW / 2, bannerY + bannerH * 0.68, halfBoxW - 14);
 
     // Unaffordable Warning Banner (reserved at card bottom if needed)
-    const warnH = !choice.canAfford ? (mobile ? 24 : 30) : 0;
-    const warnY = cardY + cardH - warnH - (mobile ? 10 : 16);
+    const warnH = !choice.canAfford ? (mobile ? 22 : 28) : 0;
+    const warnY = cardY + cardH - warnH - (mobile ? 10 : 14);
     if (!choice.canAfford) {
-      const warnW = Math.min(cardW - 36, 460);
+      const warnW = Math.min(cardW - 36, 380);
       drawPill(ctx, cx - warnW / 2, warnY, warnW, warnH, 'rgba(255, 56, 86, 0.24)', '#ff6b81', 1.3);
       ctx.font = `800 ${mobile ? 10.5 : 12}px ${FONT_SANS}`;
       ctx.fillStyle = '#ffb8c6';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(choice.disabledReason ?? '条件不足，稍后再来', cx, warnY + warnH / 2 + 0.5, warnW - 16);
+      ctx.fillText(choice.disabledReason ?? '条件不足', cx, warnY + warnH / 2 + 0.5, warnW - 16);
     }
 
-    // Description safely fitted between banner and bottom/warning
-    const descY = bannerY + bannerH + (mobile ? 8 : 18);
+    // Concise 1-line description cleanly fitted between banner and bottom/warning
+    const descY = bannerY + bannerH + (mobile ? 10 : 18);
     const descBottomLimit = !choice.canAfford ? warnY - 5 : cardY + cardH - (mobile ? 10 : 16);
-    const descAvailH = Math.max(16, descBottomLimit - descY);
-    const descLH = mobile ? (tiny ? 15 : 17) : 21;
-    const descMaxLines = Math.max(1, Math.min(3, Math.floor(descAvailH / descLH)));
-    ctx.font = `700 ${mobile ? (tiny ? 11 : 12) : 13.5}px ${FONT_SANS}`;
-    ctx.fillStyle = choice.canAfford ? '#f2e8fc' : 'rgba(242, 232, 252, 0.56)';
-    drawWrappedText(ctx, choice.desc, cx, descY, cardW - (mobile ? 32 : 68), descLH, 'center', descMaxLines);
+    if (descBottomLimit - descY >= 14) {
+      ctx.font = `700 ${mobile ? (tiny ? 11 : 12) : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = choice.canAfford ? '#f2e8fc' : 'rgba(242, 232, 252, 0.56)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        choice.desc,
+        cx,
+        descY + (descBottomLimit - descY) * 0.45,
+        cardW - (mobile ? 32 : 68)
+      );
+    }
   }
 
-  // Two Side-by-Side Action Buttons: [接受献祭] & [转身离开]
+  // Two Side-by-Side Action Buttons: [接受献祭] & [离开]
   const btnGap = mobile ? 12 : 22;
   const btnW = mobile
     ? Math.floor((cardW - btnGap) / 2)
@@ -3613,7 +3622,7 @@ function renderSacrificeScreen(
   );
   ctx.font = `900 ${mobile ? 13.5 : 15}px ${FONT_SANS}`;
   ctx.fillStyle = leaveActive ? '#140d21' : '#ffffff';
-  ctx.fillText('转身离开', leaveX + btnW / 2, btnY + btnH / 2 + 0.5);
+  ctx.fillText('离开', leaveX + btnW / 2, btnY + btnH / 2 + 0.5);
 
   if (showKeyHints) {
     drawFooterHint(ctx, width, height, '← / → 切换 · Enter 确认 · Esc 离开');
@@ -3621,323 +3630,8 @@ function renderSacrificeScreen(
 }
 
 // ============================================================================
-// Screen 5: SHOP (Finite Randomized Interstellar Merchant — NO Star Core Mods)
+// Screen 5: SHOP (Master-Detail: Left Shelf + Right Detail & Dedicated Buy CTA)
 // ============================================================================
-
-function drawShopItemCard(
-  ctx: CanvasRenderingContext2D,
-  item: ShopItem,
-  itemIdx: number,
-  run: RunState,
-  ui: UiState,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  compact = false
-): void {
-  const id = `shop_item:${itemIdx}`;
-  pushRect(ui, { id, x, y, w, h });
-
-  const isSelected = ui.selectedIndex === itemIdx;
-  const isHovered = ui.hoveredId === id;
-  const active = isSelected || isHovered;
-  const canAfford = run.diamonds >= item.price;
-  const activeWeapon = run.weapons[run.activeWeaponIdx];
-  const buyable = !item.sold && canAfford;
-  const yOff = active && !item.sold ? (compact ? -2 : -6) : 0;
-  const top = y + yOff;
-  const pad = compact ? 8 : 14;
-
-  drawPanel(
-    ctx,
-    x,
-    top,
-    w,
-    h,
-    compact ? 12 : 16,
-    item.sold
-      ? 'rgba(14, 10, 24, 0.52)'
-      : active
-        ? 'rgba(30, 18, 56, 0.97)'
-        : 'rgba(18, 11, 34, 0.9)',
-    item.sold
-      ? 'rgba(255, 255, 255, 0.12)'
-      : active
-        ? '#ffffff'
-        : item.color,
-    active ? 2.5 : 1.5,
-    active && !item.sold
-  );
-
-  // Sold overlay badge
-  if (item.sold) {
-    ctx.font = `900 ${compact ? 15 : 18}px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('已售罄', x + w / 2, top + h / 2);
-    return;
-  }
-
-  // Top row: Tag pill + Price pill
-  const topPillH = compact ? 18 : 22;
-  const priceTxt = `🪙${item.price}`;
-  ctx.font = `900 ${compact ? 10.5 : 13}px ${FONT_DISPLAY}`;
-  const priceW = Math.min(w * 0.44, Math.max(compact ? 44 : 62, ctx.measureText(priceTxt).width + (compact ? 10 : 16)));
-  drawPill(
-    ctx,
-    x + w - priceW - pad,
-    top + pad,
-    priceW,
-    topPillH,
-    canAfford ? 'rgba(255, 209, 102, 0.2)' : 'rgba(255, 71, 87, 0.24)',
-    canAfford ? '#ffd166' : '#ff4757',
-    1.2
-  );
-  ctx.fillStyle = canAfford ? '#ffeaa7' : '#ff9eb5';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(priceTxt, x + w - priceW / 2 - pad, top + pad + topPillH / 2 + 0.5, priceW - 6);
-
-  ctx.font = `800 ${compact ? 9 : 10.5}px ${FONT_SANS}`;
-  const tagLabel =
-    item.shelf === 'weapon' && item.weapon
-      ? compact
-        ? `${item.tag}`
-        : `${item.tag}·${CATEGORY_LABEL[getWeaponDef(item.weapon.weaponId).category]}`
-      : item.tag;
-  const maxTagW = Math.max(38, w - pad * 2 - priceW - 6);
-  const tagW = Math.min(maxTagW, Math.max(compact ? 38 : 54, ctx.measureText(tagLabel).width + (compact ? 10 : 16)));
-  drawPill(ctx, x + pad, top + pad, tagW, topPillH, `${item.color}26`, item.color, 1.1);
-  ctx.fillStyle = item.color;
-  ctx.fillText(tagLabel, x + pad + tagW / 2, top + pad + topPillH / 2 + 0.5, tagW - 6);
-
-  // Reserve bottom CTA pill first so body text never collides with it
-  const ctaH = compact ? 24 : 26;
-  const ctaY = top + h - ctaH - (compact ? 7 : 12);
-  drawPill(
-    ctx,
-    x + pad + 2,
-    ctaY,
-    w - (pad + 2) * 2,
-    ctaH,
-    !buyable
-      ? 'rgba(255, 71, 87, 0.16)'
-      : active
-        ? item.color
-        : `${item.color}26`,
-    !buyable ? 'rgba(255, 107, 129, 0.45)' : active ? '#ffffff' : item.color,
-    1.25
-  );
-  ctx.font = `900 ${compact ? 11 : 11.5}px ${FONT_SANS}`;
-  ctx.fillStyle = !buyable ? '#ff9eb5' : active ? '#140d21' : '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(buyable ? '购买' : '金币不足', x + w / 2, ctaY + ctaH / 2 + 0.5);
-
-  let bodyY = top + pad + topPillH + (compact ? 6 : 12);
-
-  if (item.shelf === 'weapon' && item.weapon) {
-    // Weapon Title
-    ctx.font = `900 ${compact ? 13 : 17}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(`${item.icon} ${item.name}`, x + pad, bodyY, w - pad * 2);
-    bodyY += compact ? 20 : 28;
-
-    const wd = getWeaponDef(item.weapon.weaponId);
-    const dmg = getWeaponDamage(item.weapon);
-    const rate = getWeaponFireRate(item.weapon, run);
-    const critPct = Math.round(getWeaponCritChance(item.weapon, run) * 100);
-    const mp = getEffectiveMpCost(item.weapon);
-
-    const currDmg = activeWeapon ? getWeaponDamage(activeWeapon) : dmg;
-    const currRate = activeWeapon ? getWeaponFireRate(activeWeapon, run) : rate;
-    const currCritPct = activeWeapon
-      ? Math.round(getWeaponCritChance(activeWeapon, run) * 100)
-      : critPct;
-    const currMp = activeWeapon ? getEffectiveMpCost(activeWeapon) : mp;
-
-    const dmgDiff = dmg - currDmg;
-    const rateDiff = Number((rate - currRate).toFixed(1));
-    const critDiff = critPct - currCritPct;
-    const mpDiff = mp - currMp;
-
-    const boxX = x + pad;
-    const boxW = w - pad * 2;
-    const boxH = compact ? 38 : 48;
-    roundRectPath(ctx, boxX, bodyY, boxW, boxH, 8);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    const halfW = boxW / 2;
-    const drawStatCell = (
-      cellX: number,
-      cellY: number,
-      maxW: number,
-      baseText: string,
-      baseColor: string,
-      deltaText: string,
-      deltaColor: string
-    ) => {
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `800 ${compact ? 9.5 : 11.5}px ${FONT_SANS}`;
-      ctx.fillStyle = baseColor;
-      const showDelta = deltaText && (!compact || maxW >= 68);
-      ctx.fillText(baseText, cellX, cellY, showDelta ? maxW - (compact ? 24 : 40) : maxW);
-      if (showDelta) {
-        const bw = Math.min(ctx.measureText(baseText).width, maxW - (compact ? 24 : 40));
-        ctx.font = `800 ${compact ? 8.5 : 10}px ${FONT_SANS}`;
-        ctx.fillStyle = deltaColor;
-        ctx.fillText(deltaText, cellX + bw + 3, cellY, Math.max(20, maxW - bw - 3));
-      }
-    };
-
-    const row1Y = bodyY + boxH * 0.29;
-    const row2Y = bodyY + boxH * 0.72;
-    const cellPad = compact ? 5 : 8;
-    const cellW = halfW - cellPad * 1.4;
-
-    drawStatCell(
-      boxX + cellPad,
-      row1Y,
-      cellW,
-      `攻${dmg}`,
-      '#ffffff',
-      dmgDiff !== 0 ? (dmgDiff > 0 ? `▲+${dmgDiff}` : `▼${dmgDiff}`) : '',
-      dmgDiff > 0 ? '#2ed573' : '#ff6b81'
-    );
-    drawStatCell(
-      boxX + halfW + 2,
-      row1Y,
-      cellW,
-      `速${rate.toFixed(1)}`,
-      '#e8f7ff',
-      Math.abs(rateDiff) >= 0.05
-        ? rateDiff > 0
-          ? `▲+${rateDiff.toFixed(1)}`
-          : `▼${rateDiff.toFixed(1)}`
-        : '',
-      rateDiff > 0 ? '#2ed573' : '#ff6b81'
-    );
-    drawStatCell(
-      boxX + cellPad,
-      row2Y,
-      cellW,
-      `暴${critPct}%`,
-      '#ffeaa7',
-      critDiff !== 0 ? (critDiff > 0 ? `▲+${critDiff}%` : `▼${critDiff}%`) : '',
-      critDiff > 0 ? '#2ed573' : '#ff6b81'
-    );
-    const mpLabel = mp === 0 ? '0蓝' : wd.continuous ? `${mp}蓝/s` : `${mp}蓝`;
-    drawStatCell(
-      boxX + halfW + 2,
-      row2Y,
-      cellW,
-      mpLabel,
-      mp === 0 ? '#7bed9f' : '#74f2ff',
-      mpDiff !== 0 ? (mpDiff < 0 ? `▼${mpDiff}` : `▲+${mpDiff}`) : '',
-      mpDiff < 0 ? '#2ed573' : '#ff6b81'
-    );
-
-    bodyY += boxH + (compact ? 6 : 10);
-
-    if (item.weapon.mods.length > 0 && bodyY + 14 < ctaY - 4) {
-      ctx.font = `800 ${compact ? 9.5 : 11}px ${FONT_SANS}`;
-      ctx.fillStyle = '#a8f9ff';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      const modTxt = item.weapon.mods
-        .map((m) => `${STAR_CORE_MODS[m].icon}${STAR_CORE_MODS[m].name}`)
-        .join(' ');
-      ctx.fillText(`星核: ${modTxt}`, x + pad, bodyY, w - pad * 2);
-      bodyY += compact ? 14 : 18;
-    }
-
-    const remainH = ctaY - 5 - bodyY;
-    if (remainH >= 13) {
-      const lh = compact ? 13.5 : 16;
-      const maxL = Math.max(1, Math.min(compact ? 3 : 2, Math.floor(remainH / lh)));
-      ctx.font = `700 ${compact ? 10 : 11.5}px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffeaa7';
-      const synH = drawWrappedText(ctx, item.desc, x + pad, bodyY, w - pad * 2, lh, 'left', maxL);
-      bodyY += synH + 4;
-
-      if (item.subText && ctaY - 5 - bodyY >= 14) {
-        const subMaxL = Math.max(1, Math.min(2, Math.floor((ctaY - 5 - bodyY) / (compact ? 13 : 15))));
-        ctx.font = `700 ${compact ? 9.5 : 11}px ${FONT_SANS}`;
-        ctx.fillStyle = '#d8d0ee';
-        drawWrappedText(ctx, item.subText, x + pad, bodyY, w - pad * 2, compact ? 13 : 15, 'left', subMaxL);
-      }
-    }
-  } else {
-    // Supply Card
-    const iconR = compact ? Math.min(21, Math.max(15, h * 0.095)) : 30;
-    const iconCy = bodyY + iconR + (compact ? 4 : 12);
-    ctx.beginPath();
-    ctx.arc(x + w / 2, iconCy, iconR, 0, Math.PI * 2);
-    ctx.fillStyle = `${item.color}22`;
-    ctx.fill();
-    ctx.strokeStyle = item.color;
-    ctx.lineWidth = compact ? 1.8 : 2.2;
-    ctx.stroke();
-
-    ctx.font = `900 ${compact ? Math.round(iconR * 0.95) : 28}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(item.icon, x + w / 2, iconCy + 1);
-
-    const nameY = iconCy + iconR + (compact ? 14 : 20);
-    ctx.font = `900 ${compact ? 13.5 : 18}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(item.name, x + w / 2, nameY, w - pad * 2);
-
-    const divY = nameY + (compact ? 12 : 18);
-    ctx.strokeStyle = `${item.color}44`;
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(x + pad + 8, divY);
-    ctx.lineTo(x + w - pad - 8, divY);
-    ctx.stroke();
-
-    const liveSubText =
-      item.supplyKind === 'heal'
-        ? `生命 ${run.hp}/${run.maxHp}`
-        : item.supplyKind === 'mp_refill'
-          ? `蓝量 ${Math.floor(run.mp)}/${run.maxMp}`
-          : item.supplyKind === 'max_shield'
-            ? `护盾上限 ${run.maxShield}`
-            : item.supplyKind === 'max_mp'
-              ? `蓝量上限 ${run.maxMp}`
-              : item.supplyKind === 'max_hp'
-                ? `生命上限 ${run.maxHp}`
-                : item.subText ?? '';
-
-    const subReserve = liveSubText ? (compact ? 16 : 22) : 0;
-    if (liveSubText) {
-      ctx.font = `800 ${compact ? 10 : 11.5}px ${FONT_SANS}`;
-      ctx.fillStyle = item.color;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(liveSubText, x + w / 2, ctaY - 5, w - pad * 2);
-    }
-
-    const descY = divY + (compact ? 6 : 12);
-    const descAvailH = Math.max(14, ctaY - subReserve - 6 - descY);
-    const lh = compact ? 14 : 18;
-    const maxL = Math.max(1, Math.min(3, Math.floor(descAvailH / lh)));
-    ctx.font = `700 ${compact ? 10.5 : 12.5}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ebe4f7';
-    drawWrappedText(ctx, item.desc, x + pad + 2, descY, w - (pad + 2) * 2, lh, 'left', maxL);
-  }
-}
 
 function renderShopScreen(
   ctx: CanvasRenderingContext2D,
@@ -3950,43 +3644,58 @@ function renderShopScreen(
   const { portrait, mobile, tiny, showKeyHints } = getViewportMode(width, height, ui);
 
   // Translucent dark cosmic scrim over the live planetary stage behind
-  ctx.fillStyle = 'rgba(10, 6, 26, 0.86)';
+  ctx.fillStyle = 'rgba(10, 6, 26, 0.88)';
   ctx.fillRect(0, 0, width, height);
   const muteRect = drawGlobalMutePill(ctx, width, ui, mobile);
 
   const margin = mobile ? 8 : 18;
-  const contentW = width - margin * 2;
   const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+  const itemCount = ui.shopItems.length;
+  const selIdx = itemCount > 0 ? clamp(ui.selectedIndex, 0, itemCount - 1) : 0;
+  const selectedItem: ShopItem | undefined = ui.shopItems[selIdx];
 
-  let showcaseTopY = 0;
+  // Top-right Leave button (`shop:leave`) right next to Mute pill
+  const leaveW = mobile ? 56 : 78;
+  const leaveH = muteRect.h;
+  const leaveX = muteRect.x - leaveW - (mobile ? 6 : 8);
+  const leaveY = muteRect.y;
+  const leaveHov = ui.hoveredId === 'shop:leave';
+  pushRect(ui, { id: 'shop:leave', x: leaveX, y: leaveY, w: leaveW, h: leaveH });
+  drawPill(
+    ctx,
+    leaveX,
+    leaveY,
+    leaveW,
+    leaveH,
+    leaveHov ? '#2ed573' : 'rgba(46, 213, 115, 0.2)',
+    leaveHov ? '#ffffff' : '#2ed573',
+    leaveHov ? 2 : 1.4
+  );
+  ctx.font = `900 ${mobile ? 11.5 : 12.5}px ${FONT_SANS}`;
+  ctx.fillStyle = leaveHov ? '#140d21' : '#d8ffec';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('离开', leaveX + leaveW / 2, leaveY + leaveH / 2 + 0.5);
 
-  if (mobile && !portrait) {
-    // =======================================================================
-    // MOBILE LANDSCAPE TOP BAR: Title + Gold + Vitals + Equipped Pills + Swap
-    // =======================================================================
-    const topBarY = 6;
-    const topBarH = tiny ? 36 : 40;
-    const topBarW = muteRect.x - margin - 6;
-    drawPanel(ctx, margin, topBarY, topBarW, topBarH, 11, 'rgba(16, 10, 32, 0.94)', '#55efc4', 1.6, false);
-
-    const midY = topBarY + topBarH / 2;
-    const pillH = Math.min(topBarH - 8, 28);
-    const pillY = topBarY + (topBarH - pillH) / 2;
-
-    // Right side inside top bar: Weapon Slot Pills + Swap button
-    const swapW = 34;
-    const swapX = margin + topBarW - swapW - 5;
-    const slotW = clamp(Math.floor((topBarW * 0.46 - swapW - 14) / 2), 78, 146);
-    const slotGap = 4;
-    const slotsStartX = swapX - slotW * 2 - slotGap - 5;
+  // Helper: render equipped weapon slots + swap pill inside a given horizontal strip
+  const drawEquippedWeaponStrip = (
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    compactStrip: boolean
+  ) => {
+    const swapW = compactStrip ? 28 : 42;
+    const gap = compactStrip ? 4 : 6;
+    const slotW = Math.max(48, Math.floor((sw - swapW - gap * 2) / 2));
 
     for (let i = 0; i < 2; i++) {
-      const wx = slotsStartX + i * (slotW + slotGap);
+      const wx = sx + i * (slotW + gap);
       const inst = run.weapons[i];
       const isAct = i === run.activeWeaponIdx && inst !== undefined;
       const slotId = `shop_weapon_slot:${i}`;
       if (inst) {
-        pushRect(ui, { id: slotId, x: wx, y: pillY, w: slotW, h: pillH });
+        pushRect(ui, { id: slotId, x: wx, y: sy, w: slotW, h: sh });
       }
       const hov = ui.hoveredId === slotId;
 
@@ -3996,36 +3705,38 @@ function renderShopScreen(
         drawPill(
           ctx,
           wx,
-          pillY,
+          sy,
           slotW,
-          pillH,
+          sh,
           isAct ? `${rar.color}2e` : 'rgba(255, 255, 255, 0.06)',
           isAct ? rar.color : hov ? '#ffffff' : 'rgba(255, 255, 255, 0.22)',
           isAct ? 1.8 : 1.1
         );
-        ctx.font = `800 ${tiny ? 9.5 : 10.5}px ${FONT_SANS}`;
+        ctx.font = `800 ${compactStrip ? (tiny ? 9.5 : 10.5) : 11.5}px ${FONT_SANS}`;
         ctx.fillStyle = isAct ? '#ffffff' : rar.color;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(isAct ? `★${wd.name}` : wd.name, wx + slotW / 2, midY + 0.5, slotW - 8);
+        ctx.fillText(isAct ? `★${wd.name}` : wd.name, wx + slotW / 2, sy + sh / 2 + 0.5, slotW - 8);
       } else {
-        drawPill(ctx, wx, pillY, slotW, pillH, 'rgba(16, 10, 30, 0.45)', 'rgba(255, 255, 255, 0.14)', 1);
-        ctx.font = `700 9.5px ${FONT_SANS}`;
+        drawPill(ctx, wx, sy, slotW, sh, 'rgba(16, 10, 30, 0.45)', 'rgba(255, 255, 255, 0.14)', 1);
+        ctx.font = `700 ${compactStrip ? 9.5 : 10.5}px ${FONT_SANS}`;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('空槽', wx + slotW / 2, midY + 0.5);
+        ctx.fillText('空槽', wx + slotW / 2, sy + sh / 2 + 0.5);
       }
     }
 
-    pushRect(ui, { id: 'shop_swap_weapon', x: swapX, y: pillY, w: swapW, h: pillH });
+    const swapX = sx + slotW * 2 + gap * 2;
+    const actualSwapW = Math.max(26, sx + sw - swapX);
+    pushRect(ui, { id: 'shop_swap_weapon', x: swapX, y: sy, w: actualSwapW, h: sh });
     const swapHov = ui.hoveredId === 'shop_swap_weapon';
     drawPill(
       ctx,
       swapX,
-      pillY,
-      swapW,
-      pillH,
+      sy,
+      actualSwapW,
+      sh,
       run.weapons.length > 1
         ? swapHov
           ? 'rgba(255, 209, 102, 0.34)'
@@ -4034,411 +3745,727 @@ function renderShopScreen(
       run.weapons.length > 1 ? '#ffd166' : 'rgba(255, 255, 255, 0.18)',
       1.3
     );
-    ctx.font = `900 13px ${FONT_SANS}`;
+    ctx.font = `900 ${compactStrip ? 12 : 13.5}px ${FONT_SANS}`;
     ctx.fillStyle = run.weapons.length > 1 ? '#ffd166' : 'rgba(255, 255, 255, 0.35)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('⇄', swapX + swapW / 2, midY + 0.5);
+    ctx.fillText('⇄', swapX + actualSwapW / 2, sy + sh / 2 + 0.5);
+  };
 
-    // Left side inside top bar: Title + Gold Coin Pill + Compact Vitals
-    let lx = margin + 9;
-    const leftLimit = slotsStartX - 6;
-    ctx.font = `900 ${tiny ? 13.5 : 15}px ${FONT_SANS}`;
-    ctx.fillStyle = '#55efc4';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const shopTitle = '星际商船';
-    ctx.fillText(shopTitle, lx, midY + 0.5);
-    lx += ctx.measureText(shopTitle).width + 8;
-
-    // Gold pill
-    const goldTxt = `🪙 ${run.diamonds}`;
-    ctx.font = `900 ${tiny ? 11.5 : 12.5}px ${FONT_DISPLAY}`;
-    const goldW = Math.max(48, ctx.measureText(goldTxt).width + 14);
-    drawPill(ctx, lx, midY - 11, goldW, 22, 'rgba(255, 209, 102, 0.18)', '#ffd166', 1.2);
-    ctx.fillStyle = '#ffeaa7';
-    ctx.textAlign = 'center';
-    ctx.fillText(goldTxt, lx + goldW / 2, midY + 0.5);
-    lx += goldW + 8;
-
-    if (leftLimit - lx >= 64) {
-      ctx.font = `800 ${tiny ? 9.5 : 10.5}px ${FONT_DISPLAY}`;
-      ctx.fillStyle = '#dfe6ff';
-      ctx.textAlign = 'left';
-      ctx.fillText(`♥${run.hp}/${run.maxHp} 🛡${run.shield}/${run.maxShield} 💧${Math.floor(run.mp)}`, lx, midY + 0.5, leftLimit - lx);
-    }
-
-    showcaseTopY = topBarY + topBarH + 6;
-  } else if (portrait) {
-    // Portrait phone: Two-row top header
+  // =========================================================================
+  // SLIM TOP BAR (Title + Unified Gold Coin + Compact Vitals + Weapon Strip)
+  // =========================================================================
+  let bodyTopY = 0;
+  if (portrait) {
     const row1Y = 6;
-    const row1H = 34;
-    const row1W = muteRect.x - margin - 6;
+    const row1H = 28;
+    const row1W = leaveX - margin - 6;
     drawPanel(ctx, margin, row1Y, row1W, row1H, 10, 'rgba(16, 10, 32, 0.94)', '#55efc4', 1.5, false);
-    ctx.font = `900 15px ${FONT_SANS}`;
+
+    const midY = row1Y + row1H / 2;
+    ctx.font = `900 13px ${FONT_SANS}`;
     ctx.fillStyle = '#55efc4';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('星际商船', margin + 10, row1Y + row1H / 2 + 0.5);
+    ctx.fillText('星际商船', margin + 9, midY + 0.5);
 
     ctx.font = `900 12px ${FONT_DISPLAY}`;
-    ctx.fillStyle = '#ffd166';
-    ctx.textAlign = 'right';
-    ctx.fillText(`🪙${run.diamonds}  ♥${run.hp}/${run.maxHp}  🛡${run.shield}/${run.maxShield}`, margin + row1W - 10, row1Y + row1H / 2 + 0.5, row1W - 84);
+    const goldEndX = margin + row1W - 8;
+    drawCoinText(ctx, `${run.diamonds}`, goldEndX, midY, 5.8, '#ffeaa7', 'right');
 
-    // Row 2: Equipped Weapon Slots + Swap button
     const row2Y = row1Y + row1H + 6;
-    const row2H = 34;
-    const swapW = 54;
-    const slotW = Math.floor((contentW - swapW - 12) / 2);
-    for (let i = 0; i < 2; i++) {
-      const wx = margin + i * (slotW + 6);
-      const inst = run.weapons[i];
-      const isAct = i === run.activeWeaponIdx && inst !== undefined;
-      const slotId = `shop_weapon_slot:${i}`;
-      if (inst) pushRect(ui, { id: slotId, x: wx, y: row2Y, w: slotW, h: row2H });
-      if (inst) {
-        const wd = getWeaponDef(inst.weaponId);
-        const rar = RARITY_META[inst.rarity];
-        drawPanel(ctx, wx, row2Y, slotW, row2H, 9, isAct ? `${rar.color}28` : 'rgba(20, 14, 38, 0.8)', isAct ? rar.color : 'rgba(255,255,255,0.2)', isAct ? 1.8 : 1.1, false);
-        ctx.font = `800 11px ${FONT_SANS}`;
-        ctx.fillStyle = isAct ? '#ffffff' : rar.color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(isAct ? `★ ${wd.name}` : wd.name, wx + slotW / 2, row2Y + row2H / 2 + 0.5, slotW - 10);
-      } else {
-        drawPanel(ctx, wx, row2Y, slotW, row2H, 9, 'rgba(16, 10, 30, 0.5)', 'rgba(255,255,255,0.14)', 1, false);
-        ctx.font = `700 10.5px ${FONT_SANS}`;
-        ctx.fillStyle = 'rgba(255,255,255,0.36)';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('空武器槽', wx + slotW / 2, row2Y + row2H / 2 + 0.5);
-      }
-    }
-    const swapX = margin + contentW - swapW;
-    pushRect(ui, { id: 'shop_swap_weapon', x: swapX, y: row2Y, w: swapW, h: row2H });
-    drawPanel(ctx, swapX, row2Y, swapW, row2H, 9, run.weapons.length > 1 ? 'rgba(255,209,102,0.18)' : 'rgba(255,255,255,0.06)', run.weapons.length > 1 ? '#ffd166' : 'rgba(255,255,255,0.18)', 1.3, false);
-    ctx.font = `900 12px ${FONT_SANS}`;
-    ctx.fillStyle = run.weapons.length > 1 ? '#ffd166' : 'rgba(255,255,255,0.35)';
+    const row2H = 30;
+    const vitalsW = 112;
+    const vitalsStr = `♥${run.hp}/${run.maxHp} ◈${run.shield}/${run.maxShield}`;
+    drawPill(ctx, margin, row2Y, vitalsW, row2H, 'rgba(20, 12, 36, 0.88)', 'rgba(255, 255, 255, 0.18)', 1.1);
+    ctx.font = `800 10.5px ${FONT_DISPLAY}`;
+    ctx.fillStyle = '#dfe6ff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('⇄ 切换', swapX + swapW / 2, row2Y + row2H / 2 + 0.5);
+    ctx.fillText(vitalsStr, margin + vitalsW / 2, row2Y + row2H / 2 + 0.5, vitalsW - 8);
 
-    showcaseTopY = row2Y + row2H + 8;
+    drawEquippedWeaponStrip(
+      margin + vitalsW + 6,
+      row2Y,
+      width - margin * 2 - vitalsW - 6,
+      row2H,
+      true
+    );
+    bodyTopY = row2Y + row2H + 8;
   } else {
-    // =======================================================================
-    // DESKTOP TOP BAR
-    // =======================================================================
-    const topH = 78;
-    drawPanel(ctx, margin, 12, contentW - 106, topH, 14, 'rgba(16, 10, 32, 0.92)', '#55efc4', 1.8, true);
-
-    const swapBtnW = 114;
-    const slotW = clamp((contentW - 106 - 370 - swapBtnW) / 2, 148, 220);
-    const swapBtnX = margin + contentW - 106 - swapBtnW - 10;
-    const slotsStartX = swapBtnX - slotW * 2 - 16;
-    const leftMaxW = Math.max(200, slotsStartX - margin - 24);
-
-    ctx.font = `900 18px ${FONT_SANS}`;
-    ctx.fillStyle = '#55efc4';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText('星际商船', margin + 14, 18);
-
-    ctx.font = `700 11px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(255, 234, 167, 0.88)';
-    ctx.fillText('顺路挑点趁手的补给与武装', margin + 14, 40, leftMaxW);
-
-    let sx = margin + 14;
-    const svY = 67;
-    ctx.font = `900 13px ${FONT_DISPLAY}`;
-    ctx.textBaseline = 'middle';
-    drawGoldCoinIcon(ctx, sx + 7, svY, 14);
-    ctx.fillStyle = '#ffd166';
-    ctx.fillText(`${run.diamonds}`, sx + 20, svY);
-    sx += 68;
-
-    drawHeart(ctx, sx, svY, 13, true);
-    ctx.fillStyle = '#ffb8c2';
-    ctx.fillText(`${run.hp}/${run.maxHp}`, sx + 11, svY);
-    sx += 60;
-
-    drawShieldIcon(ctx, sx, svY, 12, '#74f2ff', true);
-    ctx.fillStyle = '#9ceeff';
-    ctx.fillText(`${run.shield}/${run.maxShield}`, sx + 11, svY);
-    sx += 60;
-
-    ctx.fillStyle = '#70a1ff';
-    ctx.fillText(`💧${Math.floor(run.mp)}/${run.maxMp}`, sx, svY);
-
-    for (let i = 0; i < 2; i++) {
-      const wx = slotsStartX + i * (slotW + 8);
-      const wy = 19;
-      const wh = 64;
-      const inst = run.weapons[i];
-      const isAct = i === run.activeWeaponIdx && inst !== undefined;
-      const slotId = `shop_weapon_slot:${i}`;
-      if (inst) pushRect(ui, { id: slotId, x: wx, y: wy, w: slotW, h: wh });
-      const hov = ui.hoveredId === slotId;
-
-      if (inst) {
-        const wd = getWeaponDef(inst.weaponId);
-        const rar = RARITY_META[inst.rarity];
-        const dmg = getWeaponDamage(inst);
-        const rate = getWeaponFireRate(inst, run);
-        const critPct = Math.round(getWeaponCritChance(inst, run) * 100);
-        const mp = getEffectiveMpCost(inst);
-
-        drawPanel(ctx, wx, wy, slotW, wh, 10, isAct ? 'rgba(34, 22, 62, 0.98)' : 'rgba(20, 14, 38, 0.72)', isAct ? rar.color : hov ? '#ffffff' : 'rgba(255, 255, 255, 0.22)', isAct ? 2.4 : 1.3, false);
-        ctx.font = `900 11.5px ${FONT_SANS}`;
-        ctx.fillStyle = rar.color;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(wd.name, wx + 8, wy + 6, slotW - (isAct ? 44 : 16));
-
-        if (isAct) {
-          drawPill(ctx, wx + slotW - 38, wy + 5, 32, 15, rar.color);
-          ctx.font = `900 9px ${FONT_SANS}`;
-          ctx.fillStyle = '#140d21';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('手持', wx + slotW - 22, wy + 13);
-        }
-
-        ctx.font = `800 10px ${FONT_SANS}`;
-        ctx.fillStyle = '#f5f8ff';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(`攻${dmg} · 速${rate.toFixed(1)}/s · 暴${critPct}%`, wx + 8, wy + 24, slotW - 16);
-
-        ctx.font = `700 9.5px ${FONT_SANS}`;
-        ctx.fillStyle = '#c8d6e5';
-        const modStr = inst.mods.length > 0 ? inst.mods.map((m) => STAR_CORE_MODS[m].icon).join('') : '空';
-        const mpTxt = mp === 0 ? '0蓝' : `${mp}蓝`;
-        ctx.fillText(`${rar.label} · ${mpTxt} · 核${inst.mods.length}/2(${modStr})`, wx + 8, wy + 42, slotW - 16);
-      } else {
-        drawPanel(ctx, wx, wy, slotW, wh, 10, 'rgba(16, 10, 30, 0.45)', 'rgba(255, 255, 255, 0.16)', 1.1, false);
-        ctx.font = `700 11px ${FONT_SANS}`;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('空武器槽', wx + slotW / 2, wy + wh / 2);
-      }
-    }
-
-    pushRect(ui, { id: 'shop_swap_weapon', x: swapBtnX, y: 22, w: swapBtnW, h: 58 });
-    const swapHov = ui.hoveredId === 'shop_swap_weapon';
+    const topBarY = mobile ? 6 : 10;
+    const topBarH = mobile ? (tiny ? 32 : 36) : 44;
+    const topBarW = leaveX - margin - (mobile ? 6 : 10);
     drawPanel(
       ctx,
-      swapBtnX,
-      22,
-      swapBtnW,
-      58,
-      10,
-      run.weapons.length > 1
-        ? swapHov
-          ? 'rgba(255, 209, 102, 0.28)'
-          : 'rgba(255, 209, 102, 0.14)'
-        : 'rgba(255, 255, 255, 0.05)',
-      run.weapons.length > 1 ? '#ffd166' : 'rgba(255, 255, 255, 0.18)',
-      1.5,
+      margin,
+      topBarY,
+      topBarW,
+      topBarH,
+      mobile ? 11 : 14,
+      'rgba(16, 10, 32, 0.94)',
+      '#55efc4',
+      1.6,
       false
     );
-    ctx.font = `900 12px ${FONT_SANS}`;
-    ctx.fillStyle = run.weapons.length > 1 ? '#ffd166' : 'rgba(255, 255, 255, 0.35)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    if (showKeyHints) {
-      ctx.fillText('⇄ 切换武器', swapBtnX + swapBtnW / 2, 42);
-      ctx.font = `700 10px ${FONT_SANS}`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.fillText('Shift / Q', swapBtnX + swapBtnW / 2, 60);
-    } else {
-      ctx.fillText('⇄ 切换武器', swapBtnX + swapBtnW / 2, 51);
-    }
 
-    showcaseTopY = 104;
-  }
+    const midY = topBarY + topBarH / 2;
+    const pillH = Math.max(24, Math.min(topBarH - 8, mobile ? 26 : 30));
+    const pillY = Math.floor(topBarY + (topBarH - pillH) / 2);
 
-  // =========================================================================
-  // Action Footer Geometry (Computed First so Showcase Fits Cleanly Above It)
-  // =========================================================================
-  const actH = mobile ? (tiny ? 36 : 40) : 52;
-  const botReserve = showKeyHints ? 46 : mobile ? 8 : 20;
-  const footerY = Math.floor(height - botReserve - actH);
-  const showcaseH = Math.max(120, footerY - showcaseTopY - (mobile ? 6 : 14));
+    // Weapon strip on right side of top bar
+    const stripW = mobile
+      ? clamp(Math.floor(topBarW * 0.4), 166, 250)
+      : clamp(Math.floor(topBarW * 0.36), 240, 340);
+    const stripX = margin + topBarW - stripW - 6;
+    drawEquippedWeaponStrip(stripX, pillY, stripW, pillH, mobile);
 
-  // =========================================================================
-  // Merchant Item Showcase
-  // =========================================================================
-  const count = ui.shopItems.length;
-  if (portrait) {
-    // Portrait phone: 2-column grid
-    const cols = 2;
-    const rows = Math.max(1, Math.ceil(count / cols));
-    const gap = 8;
-    const cardW = Math.floor((contentW - gap) / cols);
-    const cardH = Math.min(280, Math.floor((showcaseH - gap * (rows - 1)) / rows));
-    const totalGridH = cardH * rows + gap * (rows - 1);
-    const startY = showcaseTopY + Math.max(0, Math.floor((showcaseH - totalGridH) / 2));
-
-    for (let i = 0; i < count; i++) {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      drawShopItemCard(
-        ctx,
-        ui.shopItems[i],
-        i,
-        run,
-        ui,
-        margin + col * (cardW + gap),
-        startY + row * (cardH + gap),
-        cardW,
-        cardH,
-        true
-      );
-    }
-  } else if (mobile) {
-    // Mobile landscape: Full-width single-row cards directly in middle band
-    if (count > 0) {
-      const cardGap = tiny ? 6 : 10;
-      const cardW = Math.floor((contentW - cardGap * (count - 1)) / count);
-      const cardH = Math.min(showcaseH, 266);
-      const totalRowW = cardW * count + cardGap * (count - 1);
-      const startX = Math.floor(width / 2 - totalRowW / 2);
-      const cardY = Math.floor(showcaseTopY + (showcaseH - cardH) * 0.5);
-
-      for (let i = 0; i < count; i++) {
-        drawShopItemCard(
-          ctx,
-          ui.shopItems[i],
-          i,
-          run,
-          ui,
-          startX + i * (cardW + cardGap),
-          cardY,
-          cardW,
-          cardH,
-          true
-        );
-      }
-    }
-  } else {
-    // Desktop framed showcase
-    drawPanel(ctx, margin, showcaseTopY, contentW, showcaseH, 18, 'rgba(14, 8, 28, 0.76)', 'rgba(85, 239, 196, 0.32)', 1.5, false);
-    ctx.font = `900 14px ${FONT_SANS}`;
+    // Left side: Title + Unified Gold Coin Pill + Compact Vitals
+    let lx = margin + (mobile ? 10 : 14);
+    const leftLimit = stripX - 8;
+    ctx.font = `900 ${mobile ? (tiny ? 13 : 14.5) : 17}px ${FONT_SANS}`;
     ctx.fillStyle = '#55efc4';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('今日货架', margin + 18, showcaseTopY + 24);
+    const titleStr = '星际商船';
+    ctx.fillText(titleStr, lx, midY + 0.5);
+    lx += ctx.measureText(titleStr).width + (mobile ? 8 : 12);
 
-    if (count > 0) {
-      const innerPadX = 24;
-      const cardGap = 18;
-      const availW = contentW - innerPadX * 2;
-      const cardW = clamp(Math.floor((availW - cardGap * (count - 1)) / count), 206, 290);
-      const cardH = clamp(showcaseH - 64, 240, 340);
-      const totalRowW = cardW * count + cardGap * (count - 1);
-      const startX = width / 2 - totalRowW / 2;
-      const cardY = showcaseTopY + 46 + Math.max(0, (showcaseH - 58 - cardH) / 2);
+    // Unified Gold Coin Pill
+    const coinR = mobile ? 5.6 : 6.8;
+    const goldNumStr = `${run.diamonds}`;
+    ctx.font = `900 ${mobile ? (tiny ? 11.5 : 12.5) : 14}px ${FONT_DISPLAY}`;
+    const goldW = Math.max(mobile ? 48 : 58, ctx.measureText(goldNumStr).width + coinR * 2 + 20);
+    const gPillH = mobile ? 22 : 26;
+    drawPill(ctx, lx, midY - gPillH / 2, goldW, gPillH, 'rgba(255, 209, 102, 0.18)', '#ffd166', 1.2);
+    drawCoinText(ctx, goldNumStr, lx + goldW / 2, midY, coinR, '#ffeaa7', 'center');
+    lx += goldW + (mobile ? 8 : 12);
 
-      for (let i = 0; i < count; i++) {
-        drawShopItemCard(
-          ctx,
-          ui.shopItems[i],
-          i,
-          run,
-          ui,
-          startX + i * (cardW + cardGap),
-          cardY,
-          cardW,
-          cardH,
-          false
-        );
-      }
+    if (leftLimit - lx >= 68) {
+      ctx.font = `800 ${mobile ? (tiny ? 9.5 : 10.5) : 12}px ${FONT_DISPLAY}`;
+      ctx.fillStyle = '#dfe6ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        `♥${run.hp}/${run.maxHp}  ◈${run.shield}/${run.maxShield}  ✦${Math.floor(run.mp)}`,
+        lx,
+        midY + 0.5,
+        leftLimit - lx
+      );
     }
+
+    bodyTopY = Math.max(topBarY + topBarH, muteRect.y + muteRect.h) + (mobile ? 6 : 12);
   }
 
   // =========================================================================
-  // Action Footer Bar: Sell / Reroll / Leave (3 Action Buttons)
+  // Shared Helpers: Left Item Shelf & Right Detail + Buy/Reroll/Sell Pane
   // =========================================================================
-  const actionBaseIdx = ui.shopItems.length;
-  const sellPrice = activeWeapon ? getWeaponSellPrice(activeWeapon) : 0;
-  const canSell = run.weapons.length > 1 && activeWeapon !== undefined;
-  const rerollCost = run.shopRerollCost;
-  const canReroll = run.diamonds >= rerollCost;
+  const drawShelfList = (sx: number, sy: number, sw: number, sh: number, compactList: boolean) => {
+    if (itemCount === 0) {
+      drawPanel(ctx, sx, sy, sw, sh, 14, 'rgba(18, 11, 34, 0.86)', 'rgba(255, 255, 255, 0.16)', 1.3, false);
+      ctx.font = `800 14px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('货架已空', sx + sw / 2, sy + sh / 2);
+      return;
+    }
 
-  const actions = [
-    {
-      id: 'shop_action:sell',
-      idx: actionBaseIdx,
-      label: canSell ? `卖出 (+${sellPrice}🪙)` : '卖出武器',
-      sub: canSell ? '回收当前手持武器' : '需持有两把武器',
-      enabled: canSell,
-      accent: '#ff9f43',
-    },
-    {
-      id: 'shop_action:reroll',
-      idx: actionBaseIdx + 1,
-      label: `刷新 (${rerollCost}🪙)`,
-      sub: '换一批货品',
-      enabled: canReroll,
-      accent: '#ffd166',
-    },
-    {
-      id: 'shop_action:leave',
-      idx: actionBaseIdx + 2,
-      label: '离开商船',
-      sub: '回到当前星域',
-      enabled: true,
-      accent: '#2ed573',
-    },
-  ];
+    const rowGap = compactList ? (tiny ? 5 : 6) : 10;
+    const rowH = Math.max(
+      34,
+      Math.min(compactList ? 76 : 108, Math.floor((sh - rowGap * (itemCount - 1)) / itemCount))
+    );
+    const totalListH = rowH * itemCount + rowGap * (itemCount - 1);
+    const startY = sy + Math.max(0, Math.floor((sh - totalListH) / 2));
 
-  const actGap = mobile ? 8 : 14;
-  const actW = Math.floor((contentW - actGap * 2) / 3);
-  const twoLineFooter = actH >= 46;
+    for (let i = 0; i < itemCount; i++) {
+      const item = ui.shopItems[i];
+      const ry = startY + i * (rowH + rowGap);
+      const id = `shop:${i}`;
+      pushRect(ui, { id, x: sx, y: ry, w: sw, h: rowH });
 
-  for (let i = 0; i < actions.length; i++) {
-    const a = actions[i];
-    const ax = margin + i * (actW + actGap);
-    pushRect(ui, { id: a.id, x: ax, y: footerY, w: actW, h: actH });
-    const active = (showKeyHints && ui.selectedIndex === a.idx) || ui.hoveredId === a.id;
+      const isSel = i === selIdx;
+      const isHov = ui.hoveredId === id;
+      const active = isSel || isHov;
+      const canAfford = run.diamonds >= item.price;
+
+      drawPanel(
+        ctx,
+        sx,
+        ry,
+        sw,
+        rowH,
+        compactList ? 11 : 14,
+        item.sold
+          ? 'rgba(14, 10, 24, 0.56)'
+          : isSel
+            ? 'rgba(34, 20, 62, 0.97)'
+            : 'rgba(18, 11, 34, 0.88)',
+        item.sold
+          ? isSel
+            ? 'rgba(255, 255, 255, 0.45)'
+            : 'rgba(255, 255, 255, 0.12)'
+          : isSel
+            ? '#ffffff'
+            : active
+              ? item.color
+              : `${item.color}66`,
+        isSel ? 2.5 : isHov ? 1.8 : 1.2,
+        isSel && !item.sold
+      );
+
+      // Left rarity/accent stripe
+      ctx.save();
+      roundRectPath(ctx, sx + 4, ry + 6, 3.5, rowH - 12, 2);
+      ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.2)' : item.color;
+      ctx.fill();
+      ctx.restore();
+
+      const midY = ry + rowH / 2;
+      const iconR = compactList ? Math.min(16, Math.max(12, rowH * 0.28)) : 22;
+      const iconCx = sx + 14 + iconR;
+
+      ctx.beginPath();
+      ctx.arc(iconCx, midY, iconR, 0, Math.PI * 2);
+      ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.05)' : `${item.color}24`;
+      ctx.fill();
+      ctx.strokeStyle = item.sold ? 'rgba(255, 255, 255, 0.16)' : item.color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.font = `900 ${Math.round(iconR * 1.05)}px ${FONT_SANS}`;
+      ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.35)' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.icon, iconCx, midY + 0.5);
+
+      // Right price pill (with unified drawGoldCoinIcon) or 已售罄 + selection chevron
+      const chevReserve = isSel ? (compactList ? 14 : 18) : 0;
+      const rightPad = compactList ? 8 : 12;
+      const pricePillH = compactList ? 22 : 26;
+      const coinR = compactList ? 5.2 : 6.2;
+
+      let priceW = compactList ? 54 : 68;
+      if (item.sold) {
+        ctx.font = `800 ${compactList ? 10 : 11.5}px ${FONT_SANS}`;
+        priceW = Math.max(46, ctx.measureText('已售罄').width + 12);
+      } else {
+        ctx.font = `900 ${compactList ? 11 : 13}px ${FONT_DISPLAY}`;
+        priceW = Math.max(compactList ? 50 : 62, ctx.measureText(`${item.price}`).width + coinR * 2 + 18);
+      }
+      const priceX = sx + sw - rightPad - chevReserve - priceW;
+
+      if (item.sold) {
+        drawPill(ctx, priceX, midY - pricePillH / 2, priceW, pricePillH, 'rgba(255, 255, 255, 0.06)', 'rgba(255, 255, 255, 0.18)', 1);
+        ctx.font = `800 ${compactList ? 10 : 11.5}px ${FONT_SANS}`;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('已售罄', priceX + priceW / 2, midY + 0.5);
+      } else {
+        drawPill(
+          ctx,
+          priceX,
+          midY - pricePillH / 2,
+          priceW,
+          pricePillH,
+          canAfford ? 'rgba(255, 209, 102, 0.18)' : 'rgba(255, 71, 87, 0.2)',
+          canAfford ? '#ffd166' : '#ff6b81',
+          1.2
+        );
+        ctx.font = `900 ${compactList ? 11 : 13}px ${FONT_DISPLAY}`;
+        drawCoinText(
+          ctx,
+          `${item.price}`,
+          priceX + priceW / 2,
+          midY,
+          coinR,
+          canAfford ? '#ffeaa7' : '#ff9eb5',
+          'center'
+        );
+      }
+
+      if (isSel) {
+        ctx.font = `900 ${compactList ? 12 : 15}px ${FONT_SANS}`;
+        ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.55)' : '#ffffff';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('▸', sx + sw - (compactList ? 6 : 9), midY + 0.5);
+      }
+
+      // Middle: Short item name + tiny type/rarity tag (ZERO descriptions!)
+      const textX = iconCx + iconR + (compactList ? 8 : 12);
+      const textMaxW = Math.max(48, priceX - textX - 8);
+      const typeTag = item.shelf === 'weapon' ? (item.tag || '武器') : '补给';
+
+      if (rowH >= 52) {
+        ctx.font = `900 ${compactList ? (tiny ? 12.5 : 13.5) : 16}px ${FONT_SANS}`;
+        ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.4)' : '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.name, textX, ry + rowH * 0.35, textMaxW);
+
+        ctx.font = `800 ${compactList ? 9 : 10.5}px ${FONT_SANS}`;
+        const tW = Math.min(textMaxW, ctx.measureText(typeTag).width + 12);
+        const tH = compactList ? 15 : 18;
+        drawPill(
+          ctx,
+          textX,
+          ry + rowH * 0.72 - tH / 2,
+          tW,
+          tH,
+          item.sold ? 'rgba(255, 255, 255, 0.06)' : `${item.color}24`,
+          item.sold ? 'rgba(255, 255, 255, 0.2)' : item.color,
+          1
+        );
+        ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.4)' : item.color;
+        ctx.textAlign = 'center';
+        ctx.fillText(typeTag, textX + tW / 2, ry + rowH * 0.72 + 0.5, tW - 6);
+      } else {
+        // Ultra-compact single row
+        ctx.font = `900 ${tiny ? 11.5 : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.4)' : '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.name, textX, midY + 0.5, textMaxW);
+      }
+    }
+  };
+
+  const drawDetailPane = (dx: number, dy: number, dw: number, dh: number, compactPane: boolean) => {
+    const borderCol = selectedItem && !selectedItem.sold ? selectedItem.color : 'rgba(85, 239, 196, 0.5)';
+    drawPanel(
+      ctx,
+      dx,
+      dy,
+      dw,
+      dh,
+      compactPane ? 14 : 18,
+      'rgba(18, 11, 36, 0.95)',
+      borderCol,
+      2,
+      true
+    );
+
+    const pad = compactPane ? (tiny ? 9 : 12) : 20;
+    const innerW = dw - pad * 2;
+    const ix = dx + pad;
+
+    // Bottom Action Zone (Anchored cleanly at bottom of right pane)
+    const secH = compactPane ? (tiny ? 30 : 34) : 40;
+    const buyH = compactPane ? (tiny ? 36 : 42) : 50;
+    const btnGap = compactPane ? 6 : 10;
+    const secY = dy + dh - pad - secH;
+    const buyY = secY - btnGap - buyH;
+
+    // Secondary Action Row: 刷新 (`shop:reroll`) & 卖出武器 (`shop:sell`)
+    const sellPrice = activeWeapon ? getWeaponSellPrice(activeWeapon) : 0;
+    const canSell = run.weapons.length > 1 && activeWeapon !== undefined;
+    const rerollCost = run.shopRerollCost;
+    const canReroll = run.diamonds >= rerollCost;
+
+    const halfGap = compactPane ? 6 : 10;
+    const rerollW = Math.floor((innerW - halfGap) * 0.48);
+    const sellW = innerW - halfGap - rerollW;
+    const rerollX = ix;
+    const sellX = ix + rerollW + halfGap;
+
+    // Reroll button (`shop:reroll`)
+    pushRect(ui, { id: 'shop:reroll', x: rerollX, y: secY, w: rerollW, h: secH });
+    const rerollHov = ui.hoveredId === 'shop:reroll';
+    drawPanel(
+      ctx,
+      rerollX,
+      secY,
+      rerollW,
+      secH,
+      secH / 2,
+      !canReroll
+        ? 'rgba(18, 12, 30, 0.55)'
+        : rerollHov
+          ? '#ffd166'
+          : 'rgba(255, 209, 102, 0.14)',
+      !canReroll ? 'rgba(255, 255, 255, 0.16)' : rerollHov ? '#ffffff' : '#ffd166',
+      rerollHov ? 2 : 1.3,
+      false
+    );
+    ctx.font = `900 ${compactPane ? (tiny ? 11 : 12) : 13.5}px ${FONT_SANS}`;
+    drawCoinText(
+      ctx,
+      `${rerollCost}`,
+      rerollX + rerollW / 2,
+      secY + secH / 2,
+      compactPane ? 5 : 6,
+      !canReroll ? 'rgba(255, 255, 255, 0.36)' : rerollHov ? '#140d21' : '#ffeaa7',
+      'center',
+      {
+        prefix: '刷新',
+        prefixColor: !canReroll ? 'rgba(255, 255, 255, 0.36)' : rerollHov ? '#140d21' : '#ffffff',
+        maxWidth: rerollW - 12,
+      }
+    );
+
+    // Sell active weapon button (`shop:sell`)
+    pushRect(ui, { id: 'shop:sell', x: sellX, y: secY, w: sellW, h: secH });
+    const sellHov = ui.hoveredId === 'shop:sell';
+    drawPanel(
+      ctx,
+      sellX,
+      secY,
+      sellW,
+      secH,
+      secH / 2,
+      !canSell
+        ? 'rgba(18, 12, 30, 0.55)'
+        : sellHov
+          ? '#ff9f43'
+          : 'rgba(255, 159, 67, 0.14)',
+      !canSell ? 'rgba(255, 255, 255, 0.16)' : sellHov ? '#ffffff' : '#ff9f43',
+      sellHov ? 2 : 1.3,
+      false
+    );
+    ctx.font = `900 ${compactPane ? (tiny ? 11 : 12) : 13.5}px ${FONT_SANS}`;
+    if (canSell) {
+      drawCoinText(
+        ctx,
+        `+${sellPrice}`,
+        sellX + sellW / 2,
+        secY + secH / 2,
+        compactPane ? 5 : 6,
+        sellHov ? '#140d21' : '#ffd166',
+        'center',
+        {
+          prefix: compactPane ? '卖出' : '卖出当前武器',
+          prefixColor: sellHov ? '#140d21' : '#ffffff',
+          maxWidth: sellW - 12,
+        }
+      );
+    } else {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(compactPane ? '卖出武器' : '卖出当前武器', sellX + sellW / 2, secY + secH / 2 + 0.5, sellW - 12);
+    }
+
+    // Dedicated Prominent Buy/Confirm Button (`shop:buy`)
+    pushRect(ui, { id: 'shop:buy', x: ix, y: buyY, w: innerW, h: buyH });
+    const buyHov = ui.hoveredId === 'shop:buy';
+    const isSold = !selectedItem || selectedItem.sold;
+    const canAfford = Boolean(selectedItem && !selectedItem.sold && run.diamonds >= selectedItem.price);
+    const buyAccent = selectedItem?.color ?? '#55efc4';
 
     drawPanel(
       ctx,
-      ax,
-      footerY,
-      actW,
-      actH,
-      mobile ? actH / 2 : 12,
-      !a.enabled
-        ? 'rgba(18, 12, 30, 0.58)'
-        : active
-          ? a.accent
-          : 'rgba(20, 12, 38, 0.92)',
-      !a.enabled ? 'rgba(255, 255, 255, 0.16)' : active ? '#ffffff' : a.accent,
-      active ? 2.4 : 1.5,
-      active && a.enabled
+      ix,
+      buyY,
+      innerW,
+      buyH,
+      buyH / 2,
+      isSold
+        ? 'rgba(255, 255, 255, 0.06)'
+        : !canAfford
+          ? 'rgba(255, 71, 87, 0.18)'
+          : buyHov
+            ? '#ffffff'
+            : buyAccent,
+      isSold
+        ? 'rgba(255, 255, 255, 0.16)'
+        : !canAfford
+          ? '#ff6b81'
+          : '#ffffff',
+      buyHov && canAfford ? 2.6 : 1.7,
+      canAfford
     );
 
+    ctx.font = `900 ${compactPane ? (tiny ? 14 : 15.5) : 17.5}px ${FONT_SANS}`;
+    if (isSold) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('已售罄', ix + innerW / 2, buyY + buyH / 2 + 0.5);
+    } else if (!canAfford && selectedItem) {
+      drawCoinText(
+        ctx,
+        `${selectedItem.price}`,
+        ix + innerW / 2,
+        buyY + buyH / 2,
+        compactPane ? 6 : 7.5,
+        '#ff9eb5',
+        'center',
+        { prefix: '金币不足', prefixColor: '#ffb8c4', gap: 6, maxWidth: innerW - 20 }
+      );
+    } else if (selectedItem) {
+      drawCoinText(
+        ctx,
+        `${selectedItem.price}`,
+        ix + innerW / 2,
+        buyY + buyH / 2,
+        compactPane ? 6 : 7.5,
+        '#140d21',
+        'center',
+        { prefix: '确认购买', prefixColor: '#140d21', gap: 6, maxWidth: innerW - 20 }
+      );
+    }
+
+    // Selected Item Body (Strictly above `buyY - btnGap`)
+    const bodyLimitY = buyY - (compactPane ? 7 : 12);
+    if (!selectedItem) return;
+
+    let cy = dy + pad;
+
+    // Header: Icon Circle + Name + Rarity/Category Pill
+    const iconR = compactPane ? (tiny ? 18 : 22) : 28;
+    const iconCx = ix + iconR;
+    const iconCy = cy + iconR;
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.06)' : `${selectedItem.color}24`;
+    ctx.fill();
+    ctx.strokeStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.2)' : selectedItem.color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.font = `900 ${Math.round(iconR * 1.05)}px ${FONT_SANS}`;
+    ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.4)' : '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (twoLineFooter) {
-      ctx.font = `900 13px ${FONT_SANS}`;
-      ctx.fillStyle = !a.enabled ? 'rgba(255, 255, 255, 0.36)' : active ? '#140d21' : '#ffffff';
-      ctx.fillText(a.label, ax + actW / 2, footerY + 18, actW - 14);
-      ctx.font = `700 10.5px ${FONT_SANS}`;
-      ctx.fillStyle = !a.enabled ? 'rgba(255, 255, 255, 0.28)' : active ? '#201233' : a.accent;
-      ctx.fillText(a.sub, ax + actW / 2, footerY + 37, actW - 14);
+    ctx.fillText(selectedItem.icon, iconCx, iconCy + 1);
+
+    const hInfoX = ix + iconR * 2 + (compactPane ? 10 : 14);
+    const hInfoW = Math.max(70, ix + innerW - hInfoX);
+    ctx.font = `900 ${compactPane ? (tiny ? 15 : 17) : 22}px ${FONT_SANS}`;
+    ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.5)' : '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(selectedItem.name, hInfoX, cy + 1, hInfoW);
+
+    const catTag =
+      selectedItem.shelf === 'weapon' && selectedItem.weapon
+        ? `${selectedItem.tag} · ${CATEGORY_LABEL[getWeaponDef(selectedItem.weapon.weaponId).category]}`
+        : selectedItem.tag;
+    ctx.font = `800 ${compactPane ? 10 : 11.5}px ${FONT_SANS}`;
+    const catW = Math.min(hInfoW, ctx.measureText(catTag).width + 16);
+    const catH = compactPane ? 18 : 22;
+    const catY = cy + (compactPane ? (tiny ? 21 : 24) : 31);
+    drawPill(ctx, hInfoX, catY, catW, catH, `${selectedItem.color}26`, selectedItem.color, 1.1);
+    ctx.fillStyle = selectedItem.color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(catTag, hInfoX + catW / 2, catY + catH / 2 + 0.5, catW - 8);
+
+    cy += iconR * 2 + (compactPane ? (tiny ? 8 : 11) : 18);
+
+    if (selectedItem.shelf === 'weapon' && selectedItem.weapon) {
+      // Crisp 2x2 Stat Comparison Grid (攻, 速, 暴, 蓝 with ▲/▼ diff vs activeWeapon)
+      const wd = getWeaponDef(selectedItem.weapon.weaponId);
+      const dmg = getWeaponDamage(selectedItem.weapon);
+      const rate = getWeaponFireRate(selectedItem.weapon, run);
+      const critPct = Math.round(getWeaponCritChance(selectedItem.weapon, run) * 100);
+      const mp = getEffectiveMpCost(selectedItem.weapon);
+
+      const currDmg = activeWeapon ? getWeaponDamage(activeWeapon) : dmg;
+      const currRate = activeWeapon ? getWeaponFireRate(activeWeapon, run) : rate;
+      const currCritPct = activeWeapon
+        ? Math.round(getWeaponCritChance(activeWeapon, run) * 100)
+        : critPct;
+      const currMp = activeWeapon ? getEffectiveMpCost(activeWeapon) : mp;
+
+      const dmgDiff = dmg - currDmg;
+      const rateDiff = Number((rate - currRate).toFixed(1));
+      const critDiff = critPct - currCritPct;
+      const mpDiff = mp - currMp;
+
+      const gridH = compactPane ? (tiny ? 48 : 54) : 74;
+      roundRectPath(ctx, ix, cy, innerW, gridH, compactPane ? 9 : 12);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      // Subtle center dividers
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(ix + innerW / 2, cy + 6);
+      ctx.lineTo(ix + innerW / 2, cy + gridH - 6);
+      ctx.moveTo(ix + 8, cy + gridH / 2);
+      ctx.lineTo(ix + innerW - 8, cy + gridH / 2);
+      ctx.stroke();
+
+      const drawCell = (
+        cxCell: number,
+        cyCell: number,
+        cellW: number,
+        base: string,
+        baseCol: string,
+        delta: string,
+        deltaCol: string
+      ) => {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = `800 ${compactPane ? (tiny ? 10.5 : 11.5) : 14}px ${FONT_SANS}`;
+        ctx.fillStyle = baseCol;
+        const maxBaseW = delta ? cellW - (compactPane ? 38 : 54) : cellW;
+        ctx.fillText(base, cxCell, cyCell, maxBaseW);
+        if (delta) {
+          const bw = Math.min(ctx.measureText(base).width, maxBaseW);
+          ctx.font = `800 ${compactPane ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_SANS}`;
+          ctx.fillStyle = deltaCol;
+          ctx.fillText(delta, cxCell + bw + 5, cyCell, Math.max(24, cellW - bw - 5));
+        }
+      };
+
+      const halfW = innerW / 2;
+      const cellPad = compactPane ? 8 : 14;
+      const cellW = halfW - cellPad * 1.5;
+      const r1Y = cy + gridH * 0.27;
+      const r2Y = cy + gridH * 0.74;
+
+      drawCell(
+        ix + cellPad,
+        r1Y,
+        cellW,
+        `攻 ${dmg}`,
+        '#ffffff',
+        dmgDiff !== 0 ? (dmgDiff > 0 ? `▲+${dmgDiff}` : `▼${dmgDiff}`) : '',
+        dmgDiff > 0 ? '#2ed573' : '#ff6b81'
+      );
+      drawCell(
+        ix + halfW + cellPad,
+        r1Y,
+        cellW,
+        `速 ${rate.toFixed(1)}`,
+        '#e8f7ff',
+        Math.abs(rateDiff) >= 0.05
+          ? rateDiff > 0
+            ? `▲+${rateDiff.toFixed(1)}`
+            : `▼${rateDiff.toFixed(1)}`
+          : '',
+        rateDiff > 0 ? '#2ed573' : '#ff6b81'
+      );
+      drawCell(
+        ix + cellPad,
+        r2Y,
+        cellW,
+        `暴 ${critPct}%`,
+        '#ffeaa7',
+        critDiff !== 0 ? (critDiff > 0 ? `▲+${critDiff}%` : `▼${critDiff}%`) : '',
+        critDiff > 0 ? '#2ed573' : '#ff6b81'
+      );
+      const mpLabel = mp === 0 ? '0蓝' : wd.continuous ? `${mp}蓝/s` : `${mp}蓝`;
+      drawCell(
+        ix + halfW + cellPad,
+        r2Y,
+        cellW,
+        mpLabel,
+        mp === 0 ? '#7bed9f' : '#74f2ff',
+        mpDiff !== 0 ? (mpDiff < 0 ? `▼${mpDiff}` : `▲+${mpDiff}`) : '',
+        mpDiff < 0 ? '#2ed573' : '#ff6b81'
+      );
+
+      cy += gridH + (compactPane ? 7 : 12);
+
+      // Optional compact Star Core line if present
+      if (selectedItem.weapon.mods.length > 0 && cy + 16 <= bodyLimitY) {
+        ctx.font = `800 ${compactPane ? 10.5 : 12.5}px ${FONT_SANS}`;
+        ctx.fillStyle = '#a8f9ff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        const modStr = selectedItem.weapon.mods
+          .map((m) => `${STAR_CORE_MODS[m].icon}${STAR_CORE_MODS[m].name}`)
+          .join('  ');
+        ctx.fillText(`星核 · ${modStr}`, ix + 2, cy, innerW - 4);
+        cy += compactPane ? 16 : 22;
+      }
+
+      // 1 ultra-short description line
+      if (cy + 14 <= bodyLimitY) {
+        const lh = compactPane ? 15 : 20;
+        const maxL = Math.max(1, Math.min(2, Math.floor((bodyLimitY - cy) / lh)));
+        ctx.font = `700 ${compactPane ? (tiny ? 10.5 : 11.5) : 14}px ${FONT_SANS}`;
+        ctx.fillStyle = '#ffeaa7';
+        drawWrappedText(ctx, wd.desc || selectedItem.desc, ix + 2, cy, innerW - 4, lh, 'left', maxL);
+      }
     } else {
-      ctx.font = `900 ${tiny ? 12 : 13}px ${FONT_SANS}`;
-      ctx.fillStyle = !a.enabled ? 'rgba(255, 255, 255, 0.36)' : active ? '#140d21' : '#ffffff';
-      ctx.fillText(a.label, ax + actW / 2, footerY + actH / 2 + 0.5, actW - 12);
+      // Supply item: 1 crisp effect card + compact live status
+      const liveStatus =
+        selectedItem.supplyKind === 'heal'
+          ? `当前生命 ${run.hp}/${run.maxHp}`
+          : selectedItem.supplyKind === 'mp_refill'
+            ? `当前蓝量 ${Math.floor(run.mp)}/${run.maxMp}`
+            : selectedItem.supplyKind === 'max_shield'
+              ? `护盾上限 ${run.maxShield}`
+              : selectedItem.supplyKind === 'max_mp'
+                ? `蓝量上限 ${run.maxMp}`
+                : selectedItem.supplyKind === 'max_hp'
+                  ? `生命上限 ${run.maxHp}`
+                  : '';
+
+      const boxH = Math.min(compactPane ? 74 : 112, Math.max(44, bodyLimitY - cy));
+      roundRectPath(ctx, ix, cy, innerW, boxH, compactPane ? 10 : 14);
+      ctx.fillStyle = `${selectedItem.color}14`;
+      ctx.fill();
+      ctx.strokeStyle = `${selectedItem.color}55`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.font = `800 ${compactPane ? (tiny ? 12.5 : 14) : 17}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        selectedItem.desc,
+        ix + (compactPane ? 12 : 16),
+        cy + (liveStatus ? boxH * 0.36 : boxH * 0.5),
+        innerW - (compactPane ? 24 : 32)
+      );
+
+      if (liveStatus) {
+        ctx.font = `800 ${compactPane ? 11 : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = selectedItem.color;
+        ctx.fillText(
+          liveStatus,
+          ix + (compactPane ? 12 : 16),
+          cy + boxH * 0.72,
+          innerW - (compactPane ? 24 : 32)
+        );
+      }
     }
+  };
+
+  // =========================================================================
+  // BODY LAYOUT: Portrait (Top Shelf + Bottom Detail) | Landscape/Desktop (Left/Right)
+  // =========================================================================
+  if (portrait) {
+    const contentW = width - margin * 2;
+    const availH = height - bodyTopY - 10;
+    const gapY = 10;
+    const shelfH = Math.floor((availH - gapY) * 0.46);
+    const detailH = availH - gapY - shelfH;
+
+    drawShelfList(margin, bodyTopY, contentW, shelfH, true);
+    drawDetailPane(margin, bodyTopY + shelfH + gapY, contentW, detailH, true);
+    return;
   }
 
+  const botReserve = showKeyHints ? 44 : mobile ? 8 : 20;
+  const containerW = mobile ? width - margin * 2 : Math.min(width - margin * 2, 1080);
+  const containerX = Math.floor((width - containerW) / 2);
+  const availH = Math.max(180, height - bodyTopY - botReserve);
+  const contentH = mobile ? availH : Math.min(availH, 520);
+  const contentY = mobile ? bodyTopY : Math.floor(bodyTopY + (availH - contentH) * 0.5);
+
+  const colGap = mobile ? (tiny ? 8 : 12) : 20;
+  const leftW = Math.floor((containerW - colGap) * (mobile ? 0.47 : 0.46));
+  const rightW = containerW - colGap - leftW;
+
+  drawShelfList(containerX, contentY, leftW, contentH, mobile);
+  drawDetailPane(containerX + leftW + colGap, contentY, rightW, contentH, mobile);
+
   if (showKeyHints) {
-    drawFooterHint(ctx, width, height, '方向键选择 · Space 购买 · Shift / Q 切武 · Esc 离开');
+    drawFooterHint(ctx, width, height, '↑ / ↓ 选货 · Enter 购买 · Q 切武 · Esc 离开');
   }
 }
 
@@ -4471,8 +4498,8 @@ function renderSector3ChoiceScreen(
       idx: 0,
       badge: '凯旋结局',
       title: '荣耀凯旋',
-      desc: '满载星辉与战利品归航，为这场旅途画上句号。',
-      bullets: ['• 结算本局战绩与星域纪录', '• 带着满舱收获安心收官'],
+      desc: '结算本局战绩，满载归航。',
+      bullets: ['• 记录本次通关成就'],
       accent: '#ffd166',
       bg: 'rgba(38, 26, 18, 0.92)',
     },
@@ -4481,8 +4508,8 @@ function renderSector3ChoiceScreen(
       idx: 1,
       badge: '真结局挑战',
       title: '跃入虚空深渊',
-      desc: '穿越相位星与引力奇点，直面沉睡深空的「噬星古神」。',
-      bullets: ['• 护盾重蓄，先带走一项星穹赐福', '• 闯过第 4 星域，解锁真结局'],
+      desc: '迎战第 4 星域「噬星古神」。',
+      bullets: ['• 护盾重蓄，先领一项赐福'],
       accent: '#ff3ea5',
       bg: 'rgba(34, 10, 46, 0.94)',
     },
@@ -4534,20 +4561,26 @@ function renderSector3ChoiceScreen(
     ctx.textBaseline = 'middle';
     if (portrait) {
       ctx.font = `800 11px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffeaa7';
-      ctx.fillText(`${char.name} | ♥${run.hp}/${run.maxHp} 🛡${run.shield}/${run.maxShield} 🪙${run.diamonds} | 击杀${run.totalKills}`, cx, sumY + 14, sumW - 16);
+      drawCoinText(ctx, `${run.diamonds}`, cx, sumY + 14, 4.6, '#ffeaa7', 'center', {
+        prefix: `${char.name} · ♥${run.hp}/${run.maxHp} ◈${run.shield}/${run.maxShield}`,
+        prefixColor: '#ffeaa7',
+        suffix: `· 击杀${run.totalKills}`,
+        suffixColor: '#ffeaa7',
+        maxWidth: sumW - 16,
+      });
       ctx.font = `700 10.5px ${FONT_SANS}`;
       ctx.fillStyle = '#9ceeff';
+      ctx.textAlign = 'center';
       ctx.fillText(`武装：${weaponsText}`, cx, sumY + 32, sumW - 16);
     } else {
       ctx.font = `800 ${tiny ? 10 : 11}px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffeaa7';
-      ctx.fillText(
-        `${char.name} · ♥${run.hp}/${run.maxHp} 🛡${run.shield}/${run.maxShield} 🪙${run.diamonds} · 击杀${run.totalKills} · 武装：${weaponsText}`,
-        cx,
-        sumY + sumH / 2 + 0.5,
-        sumW - 16
-      );
+      drawCoinText(ctx, `${run.diamonds}`, cx, sumY + sumH / 2, 4.6, '#ffeaa7', 'center', {
+        prefix: `${char.name} · ♥${run.hp}/${run.maxHp} ◈${run.shield}/${run.maxShield}`,
+        prefixColor: '#ffeaa7',
+        suffix: `· 击杀${run.totalKills} · ${weaponsText}`,
+        suffixColor: '#ffeaa7',
+        maxWidth: sumW - 16,
+      });
     }
     cardsTopY = sumY + sumH + 8;
   } else {
@@ -4564,21 +4597,22 @@ function renderSector3ChoiceScreen(
 
     ctx.font = `700 13.5px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(245, 239, 250, 0.85)';
-    ctx.fillText('就此凯旋，或跃入更深处的星海迎接「噬星古神」', cx, 134);
+    ctx.fillText('选择凯旋归航，或深入虚空', cx, 134);
 
     const sumW = Math.min(width - 80, 680);
     drawPanel(ctx, cx - sumW / 2, 158, sumW, 54, 14, 'rgba(16, 10, 32, 0.86)', 'rgba(255, 255, 255, 0.22)', 1.4, false);
     ctx.font = `800 12.5px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffeaa7';
-    ctx.fillText(
-      `${char.name}  |  ♥ ${run.hp}/${run.maxHp}  🛡 ${run.shield}/${run.maxShield}  💧 ${Math.floor(run.mp)}/${run.maxMp}  🪙 ${run.diamonds}  |  击杀 ${run.totalKills}`,
-      cx,
-      176,
-      sumW - 24
-    );
+    drawCoinText(ctx, `${run.diamonds}`, cx, 176, 5.4, '#ffeaa7', 'center', {
+      prefix: `${char.name} · ♥${run.hp}/${run.maxHp}  ◈${run.shield}/${run.maxShield}  ✦${Math.floor(run.mp)}`,
+      prefixColor: '#ffeaa7',
+      suffix: `· 击杀 ${run.totalKills}`,
+      suffixColor: '#ffeaa7',
+      maxWidth: sumW - 24,
+    });
     ctx.font = `700 11.5px ${FONT_SANS}`;
     ctx.fillStyle = '#9ceeff';
-    ctx.fillText(`当前武装：${weaponsText}`, cx, 198, sumW - 24);
+    ctx.textAlign = 'center';
+    ctx.fillText(`武装：${weaponsText}`, cx, 198, sumW - 24);
     cardsTopY = 232;
   }
 
@@ -4762,10 +4796,13 @@ function renderPausedOverlay(
 
   if (run) {
     const pal = getBiomePalette(run.sectorIndex);
-    const stageText = `第 ${formatStageCode(run.sectorIndex, run.stageIndex)} 关 · ${pal.name}`;
+    const modeTag = formatModeTag(run.difficulty, run.mapComplexity);
+    const stageText = modeTag
+      ? `第 ${formatStageCode(run.sectorIndex, run.stageIndex)} 关 · ${modeTag}`
+      : `第 ${formatStageCode(run.sectorIndex, run.stageIndex)} 关 · ${pal.name}`;
     const titleW = ctx.measureText(titleLabel).width;
     ctx.font = `800 ${mobile ? 9.5 : 11.5}px ${FONT_SANS}`;
-    const pillW = Math.min(mobile ? 136 : 180, ctx.measureText(stageText).width + 14);
+    const pillW = Math.min(mobile ? 148 : 200, ctx.measureText(stageText).width + 14);
     const pillH = mobile ? 18 : 22;
     const pillX = boxX + headPadX + titleW + 8;
     const pillY = boxY + (headerH - pillH) / 2;
@@ -4777,8 +4814,8 @@ function renderPausedOverlay(
       ctx.fillText(stageText, pillX + pillW / 2, pillY + pillH / 2 + 0.5, pillW - 8);
 
       if (!run.isTutorial) {
-        const slotText = `槽位 ${(run.saveSlotIndex ?? ui.activeSaveSlot) + 1}`;
-        const slotW = Math.min(64, ctx.measureText(slotText).width + 12);
+        const slotText = `槽${(run.saveSlotIndex ?? ui.activeSaveSlot) + 1}`;
+        const slotW = Math.min(54, ctx.measureText(slotText).width + 12);
         const slotX = pillX + pillW + 6;
         if (slotX + slotW < rightGuard) {
           drawPill(ctx, slotX, pillY, slotW, pillH, 'rgba(56, 239, 125, 0.16)', '#38ef7d', 1.1);
@@ -4788,16 +4825,22 @@ function renderPausedOverlay(
       }
     }
 
-    // On mobile, show compact live vitals right in the header!
+    // On mobile, show compact live vitals right in the header with unified gold coin!
     if (mobile) {
       ctx.font = `800 ${tiny ? 9.5 : 10.5}px ${FONT_DISPLAY}`;
-      ctx.fillStyle = '#ffeaa7';
-      ctx.textAlign = 'right';
-      ctx.fillText(
-        `♥${run.hp}/${run.maxHp}  🛡${run.shield}/${run.maxShield}  💧${Math.floor(run.mp)}  🪙${run.diamonds}`,
+      drawCoinText(
+        ctx,
+        `${run.diamonds}`,
         boxX + boxW - headPadX,
-        boxY + headerH / 2 + 0.5,
-        Math.min(200, boxW * 0.45)
+        boxY + headerH / 2,
+        4.4,
+        '#ffeaa7',
+        'right',
+        {
+          prefix: `♥${run.hp}/${run.maxHp} ◈${run.shield}/${run.maxShield} ✦${Math.floor(run.mp)}`,
+          prefixColor: '#ffeaa7',
+          maxWidth: Math.min(210, boxW * 0.46),
+        }
       );
     }
   }
@@ -4860,7 +4903,7 @@ function renderPausedOverlay(
     ctx.fillStyle = '#5cf2ff';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('持有武器（点击切换手持）', bodyX + 2, weaponsY);
+    ctx.fillText('武器（点击切换）', bodyX + 2, weaponsY);
 
     const wGap = mobile ? 6 : 12;
     const wCardW = Math.floor((leftW - wGap) / 2);
@@ -5342,15 +5385,21 @@ function renderPausedOverlay(
       const rowY = rightY + 49;
       const segW = (rightW - 12) / 4;
       const vitals = [
-        { label: `♥${run.hp}/${run.maxHp}`, color: '#ff6b81' },
-        { label: `🛡${run.shield}/${run.maxShield}`, color: '#74f2ff' },
-        { label: `💧${Math.floor(run.mp)}`, color: '#70a1ff' },
-        { label: `🪙${run.diamonds}`, color: '#ffd166' },
+        { label: `♥${run.hp}/${run.maxHp}`, color: '#ff6b81', isCoin: false },
+        { label: `◈${run.shield}/${run.maxShield}`, color: '#74f2ff', isCoin: false },
+        { label: `✦${Math.floor(run.mp)}`, color: '#70a1ff', isCoin: false },
+        { label: `${run.diamonds}`, color: '#ffd166', isCoin: true },
       ];
       ctx.font = `800 12px ${FONT_DISPLAY}`;
       for (let i = 0; i < vitals.length; i++) {
-        ctx.fillStyle = vitals[i].color;
-        ctx.fillText(vitals[i].label, rightX + 6 + segW * (i + 0.5), rowY, segW - 2);
+        const vx = rightX + 6 + segW * (i + 0.5);
+        if (vitals[i].isCoin) {
+          drawCoinText(ctx, vitals[i].label, vx, rowY, 5.2, vitals[i].color, 'center', { maxWidth: segW - 2 });
+        } else {
+          ctx.fillStyle = vitals[i].color;
+          ctx.textAlign = 'center';
+          ctx.fillText(vitals[i].label, vx, rowY, segW - 2);
+        }
       }
     } else {
       ctx.font = `800 12px ${FONT_SANS}`;
@@ -5512,10 +5561,10 @@ function renderEndScreen(
   const accent = isTrue ? '#ff3ea5' : victory ? '#ffd166' : '#ff6b81';
   const badgeText = isTrue ? '真结局 · 虚空深渊' : victory ? '凯旋通关' : '旅途暂歇';
   const headlineText = isTrue
-    ? '噬星古神已被喂饱，群星归于安宁'
+    ? '噬星古神已被喂饱！'
     : victory
-      ? '巨兽心满意足，星海为你闪耀'
-      : '巨兽还在等下一顿星际大餐';
+      ? '星海巨兽心满意足！'
+      : '旅途暂歇，再战星海';
 
   const btns = victory
     ? [
@@ -5598,10 +5647,11 @@ function renderEndScreen(
       ctx.font = `900 ${tiny ? 14.5 : 17}px ${FONT_SANS}`;
       ctx.fillStyle = '#ffffff';
       ctx.fillText(`${ch.name} · ${ch.title}`, idX, cardY + cp + 2, idW);
+      const modeTag = formatModeTag(run.difficulty, run.mapComplexity);
       ctx.font = `700 ${tiny ? 10 : 11.5}px ${FONT_SANS}`;
       ctx.fillStyle = accent;
       ctx.fillText(
-        `第 ${run.sectorIndex + 1} 星域 ${formatStageCode(run.sectorIndex, run.stageIndex)} · ${getBiomePalette(run.sectorIndex).name}`,
+        `星域 ${run.sectorIndex + 1} · ${formatStageCode(run.sectorIndex, run.stageIndex)}${modeTag ? ` · ${modeTag}` : ''}`,
         idX,
         cardY + cp + (tiny ? 22 : 26),
         idW
@@ -5609,10 +5659,10 @@ function renderEndScreen(
 
       const relicTotal = Object.values(run.relicCounts).reduce((a, b) => a + b, 0);
       const statItems = [
-        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff' },
-        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81' },
-        { label: '结余金币', value: `🪙 ${run.diamonds}`, color: '#ffd166' },
-        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe' },
+        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false },
+        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false },
+        { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true },
+        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false },
       ];
       const statsTop = cardY + cp + portR * 2 + (tiny ? 8 : 12);
       const statsAvailH = Math.max(72, cardY + cardH - cp - statsTop);
@@ -5631,8 +5681,12 @@ function renderEndScreen(
         ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
         ctx.fillText(st.label, sx + sCellW / 2, sy + sCellH * 0.3);
         ctx.font = `900 ${tiny ? 14 : 16.5}px ${FONT_DISPLAY}`;
-        ctx.fillStyle = st.color;
-        ctx.fillText(st.value, sx + sCellW / 2, sy + sCellH * 0.7, sCellW - 8);
+        if (st.isCoin) {
+          drawCoinText(ctx, st.value, sx + sCellW / 2, sy + sCellH * 0.7, tiny ? 5.2 : 6, st.color, 'center', { maxWidth: sCellW - 8 });
+        } else {
+          ctx.fillStyle = st.color;
+          ctx.fillText(st.value, sx + sCellW / 2, sy + sCellH * 0.7, sCellW - 8);
+        }
       }
 
       // RIGHT: Final Weapons + Talents Recap + Best Record Footer
@@ -5757,16 +5811,22 @@ function renderEndScreen(
       ctx.font = `900 18px ${FONT_SANS}`;
       ctx.fillStyle = '#ffffff';
       ctx.fillText(`${ch.name} · ${ch.title}`, padX + 82, cardY + 18, innerW - 94);
+      const modeTag = formatModeTag(run.difficulty, run.mapComplexity);
       ctx.font = `700 12px ${FONT_SANS}`;
       ctx.fillStyle = accent;
-      ctx.fillText(`第 ${run.sectorIndex + 1} 星域 ${formatStageCode(run.sectorIndex, run.stageIndex)}`, padX + 82, cardY + 46, innerW - 94);
+      ctx.fillText(
+        `星域 ${run.sectorIndex + 1} · ${formatStageCode(run.sectorIndex, run.stageIndex)}${modeTag ? ` · ${modeTag}` : ''}`,
+        padX + 82,
+        cardY + 46,
+        innerW - 94
+      );
 
       const relicTotal = Object.values(run.relicCounts).reduce((a, b) => a + b, 0);
       const statItems = [
-        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff' },
-        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81' },
-        { label: '结余金币', value: `🪙 ${run.diamonds}`, color: '#ffd166' },
-        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe' },
+        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false },
+        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false },
+        { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true },
+        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false },
       ];
       const sGap = 8;
       const sW = Math.floor((innerW - 28 - sGap) / 2);
@@ -5782,8 +5842,12 @@ function renderEndScreen(
         ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
         ctx.fillText(st.label, sx + sW / 2, sy + 16);
         ctx.font = `900 18px ${FONT_DISPLAY}`;
-        ctx.fillStyle = st.color;
-        ctx.fillText(st.value, sx + sW / 2, sy + 38);
+        if (st.isCoin) {
+          drawCoinText(ctx, st.value, sx + sW / 2, sy + 38, 6.5, st.color, 'center', { maxWidth: sW - 10 });
+        } else {
+          ctx.fillStyle = st.color;
+          ctx.fillText(st.value, sx + sW / 2, sy + 38);
+        }
       }
 
       let wy = cardY + 216;
@@ -5861,10 +5925,11 @@ function renderEndScreen(
     ctx.fillStyle = '#ffffff';
     ctx.fillText(`${ch.name} · ${ch.title}`, cardX + 138, cardY + 34, cardW - 156);
 
+    const modeTag = formatModeTag(run.difficulty, run.mapComplexity);
     ctx.font = `700 13px ${FONT_SANS}`;
     ctx.fillStyle = accent;
     ctx.fillText(
-      `到达进度：第 ${run.sectorIndex + 1} 星域 ${formatStageCode(run.sectorIndex, run.stageIndex)} (${getBiomePalette(run.sectorIndex).name})`,
+      `第 ${run.sectorIndex + 1} 星域 ${formatStageCode(run.sectorIndex, run.stageIndex)} · ${getBiomePalette(run.sectorIndex).name}${modeTag ? ` · ${modeTag}` : ''}`,
       cardX + 138,
       cardY + 66,
       cardW - 156
@@ -5872,10 +5937,10 @@ function renderEndScreen(
 
     const relicTotal = Object.values(run.relicCounts).reduce((a, b) => a + b, 0);
     const statItems = [
-      { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff' },
-      { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81' },
-      { label: '结余金币', value: `🪙 ${run.diamonds}`, color: '#ffd166' },
-      { label: '天赋', value: `${relicTotal}`, color: '#a29bfe' },
+      { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false },
+      { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false },
+      { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true },
+      { label: '天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false },
     ];
 
     const statW = (cardW - 48 - 30) / 4;
@@ -5890,8 +5955,12 @@ function renderEndScreen(
       ctx.textBaseline = 'top';
       ctx.fillText(st.label, sx + statW / 2, sy + 12);
       ctx.font = `900 20px ${FONT_DISPLAY}`;
-      ctx.fillStyle = st.color;
-      ctx.fillText(st.value, sx + statW / 2, sy + 32);
+      if (st.isCoin) {
+        drawCoinText(ctx, st.value, sx + statW / 2, sy + 44, 7.2, st.color, 'center', { maxWidth: statW - 10 });
+      } else {
+        ctx.fillStyle = st.color;
+        ctx.fillText(st.value, sx + statW / 2, sy + 32);
+      }
     }
 
     ctx.textAlign = 'left';
