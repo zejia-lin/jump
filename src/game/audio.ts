@@ -109,6 +109,44 @@ class SoundEngine {
     this.playTone(420, 720, 0.1, 'sine', 0.09);
   }
 
+  public playDash(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+
+    // Crisp swept bandpass noise whoosh
+    const now = ctx.currentTime;
+    const dur = 0.13;
+    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(1.4, now);
+    filter.frequency.setValueAtTime(2400, now);
+    filter.frequency.exponentialRampToValueAtTime(620, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.13, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+
+    // Quick upward/downward synth zip for kinetic punch
+    this.playTone(280, 720, 0.055, 'triangle', 0.095);
+    this.playTone(680, 210, 0.09, 'sine', 0.075, 0.032);
+  }
+
   public shoot(kind: 'pulse' | 'glaive' | 'scatter' | 'arc' | 'melee' | 'heavy' | 'laser' | 'blackhole'): void {
     switch (kind) {
       case 'pulse':

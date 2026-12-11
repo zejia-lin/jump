@@ -1,4 +1,4 @@
-import { getBiomeId, getBiomePalette, getSectorDifficulty } from './data/biomes';
+import { getBiomeId, getBiomePalette, getStageDifficulty } from './data/biomes';
 import { rollWeaponInstance } from './data/weapons';
 import { formatStageCode, getStageNodeKind } from './mapGen';
 import {
@@ -40,8 +40,6 @@ interface BossConfig {
   coreCount: number;
   baseCoreHp: number;
 }
-
-const SECTOR_BOSS_MULTS = [1.0, 1.48, 2.05, 2.85] as const;
 
 const BOSS_CONFIGS: BossConfig[] = [
   { id: 'glutton_prime', name: '贪食原初巨兽', baseHp: 450, coreCount: 3, baseCoreHp: 115 },
@@ -118,7 +116,7 @@ export function generateLevel(
   const stageCode = formatStageCode(clampedSector, clampedStage);
   const biomeId = getBiomeId(clampedSector);
   const biomeName = getBiomePalette(clampedSector).name;
-  const diff = getSectorDifficulty(clampedSector);
+  const stageDiff = getStageDifficulty(clampedSector, clampedStage);
   const rng = createRng(seed);
   let nextId = 1;
 
@@ -497,7 +495,7 @@ export function generateLevel(
 
   const tryAddBarrelOnPlanet = (p: Planet, forbiddenAngles: number[] = []): boolean => {
     const barrelRadius = 13;
-    const barrelHp = Math.max(1, Math.round(20 * diff.enemyHpMult));
+    const barrelHp = Math.max(1, Math.round(20 * stageDiff.enemyHpMult));
     const surfaceEnemyAngles = enemies.filter((e) => e.planetId === p.id).map((e) => e.angle);
     const blockedAngles = [
       ...forbiddenAngles,
@@ -686,7 +684,14 @@ export function generateLevel(
     kind === 'elite_twin_oracle';
 
   const scaleFireInterval = (base: number): number =>
-    Math.max(1.85, base / diff.enemyFireRateMult);
+    clamp(base / stageDiff.enemyFireRateMult, 1.55, 5.2);
+
+  const earlyMoveMult =
+    clampedSector === 0 && clampedStage === 0
+      ? 0.78
+      : clampedSector === 0 && clampedStage === 1
+        ? 0.88
+        : 1.0;
 
   const createEnemy = (
     p: Planet,
@@ -702,7 +707,7 @@ export function generateLevel(
     let altitude = 14;
     let speed = 0;
     let dir = 0;
-    let baseHp = 58 * diff.enemyHpMult * eliteNodeMult;
+    let baseHp = 58 * stageDiff.enemyHpMult * eliteNodeMult;
     let shieldHp = 0;
     let fireTimer = 1.4 + rng() * 1.4;
     let fireInterval = scaleFireInterval(3.0);
@@ -712,7 +717,7 @@ export function generateLevel(
       case 'crystal':
         radius = 16;
         altitude = 15;
-        baseHp = 68 * diff.enemyHpMult;
+        baseHp = 68 * stageDiff.enemyHpMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 2;
@@ -721,8 +726,8 @@ export function generateLevel(
         radius = 13;
         altitude = 13;
         dir = rng() < 0.5 ? 1 : -1;
-        speed = 0.85 + rng() * 0.3 + clampedSector * 0.1;
-        baseHp = 58 * diff.enemyHpMult * eliteNodeMult;
+        speed = (0.85 + rng() * 0.3 + clampedSector * 0.1) * earlyMoveMult;
+        baseHp = 58 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 1;
@@ -730,14 +735,14 @@ export function generateLevel(
       case 'spitter':
         radius = 14;
         altitude = 14;
-        baseHp = 64 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 64 * stageDiff.enemyHpMult * eliteNodeMult;
         fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 1;
         break;
       case 'laser_tower':
         radius = 15;
         altitude = 15;
-        baseHp = 78 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 78 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.7 + rng() * 1.4;
         fireInterval = scaleFireInterval(3.9);
         rewardDiamonds = 1;
@@ -745,7 +750,7 @@ export function generateLevel(
       case 'sniper_bee':
         radius = 13;
         altitude = 76;
-        baseHp = 52 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 52 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
         fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 1;
@@ -755,7 +760,7 @@ export function generateLevel(
         altitude = 15;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.65 + clampedSector * 0.08;
-        baseHp = 82 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 82 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 1;
@@ -763,21 +768,21 @@ export function generateLevel(
       case 'frost_cannon':
         radius = 15;
         altitude = 15;
-        baseHp = 72 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 72 * stageDiff.enemyHpMult * eliteNodeMult;
         fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 1;
         break;
       case 'bomber':
         radius = 15;
         altitude = 15;
-        baseHp = 74 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 74 * stageDiff.enemyHpMult * eliteNodeMult;
         fireInterval = scaleFireInterval(3.3);
         rewardDiamonds = 1;
         break;
       case 'gravity_jelly':
         radius = 16;
         altitude = 82;
-        baseHp = 70 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 70 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = scaleFireInterval(3.4);
         rewardDiamonds = 1;
@@ -787,7 +792,7 @@ export function generateLevel(
         altitude = 13;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 1.05 + clampedSector * 0.1;
-        baseHp = 48 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 48 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 99;
         fireInterval = 99;
         rewardDiamonds = 1;
@@ -795,7 +800,7 @@ export function generateLevel(
       case 'turret':
         radius = 15;
         altitude = 15;
-        baseHp = 76 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 76 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.3;
         fireInterval = scaleFireInterval(3.5);
         rewardDiamonds = 1;
@@ -803,7 +808,7 @@ export function generateLevel(
       case 'repair_bee':
         radius = 13;
         altitude = 78;
-        baseHp = 56 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 56 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.5 + rng() * 1.0;
         fireInterval = scaleFireInterval(2.6);
         rewardDiamonds = 1;
@@ -813,7 +818,7 @@ export function generateLevel(
         altitude = 15;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.78;
-        baseHp = 80 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 80 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.8 + rng() * 1.2;
         fireInterval = scaleFireInterval(3.0);
         rewardDiamonds = 1;
@@ -821,7 +826,7 @@ export function generateLevel(
       case 'shadow_blink':
         radius = 14;
         altitude = 14;
-        baseHp = 72 * diff.enemyHpMult * eliteNodeMult;
+        baseHp = 72 * stageDiff.enemyHpMult * eliteNodeMult;
         fireTimer = 1.6 + rng() * 1.2;
         fireInterval = scaleFireInterval(2.7);
         rewardDiamonds = 1;
@@ -831,7 +836,7 @@ export function generateLevel(
         altitude = 21;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.92;
-        baseHp = 205 * diff.enemyHpMult;
+        baseHp = 205 * stageDiff.enemyHpMult;
         fireTimer = 1.6;
         fireInterval = scaleFireInterval(2.7);
         rewardDiamonds = 3;
@@ -839,7 +844,7 @@ export function generateLevel(
       case 'elite_frost_tower':
         radius = 22;
         altitude = 22;
-        baseHp = 225 * diff.enemyHpMult;
+        baseHp = 225 * stageDiff.enemyHpMult;
         fireTimer = 1.9;
         fireInterval = scaleFireInterval(4.2);
         rewardDiamonds = 3;
@@ -849,8 +854,8 @@ export function generateLevel(
         altitude = 22;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 0.76;
-        baseHp = 235 * diff.enemyHpMult;
-        shieldHp = Math.round(55 * diff.enemyHpMult);
+        baseHp = 235 * stageDiff.enemyHpMult;
+        shieldHp = Math.round(55 * stageDiff.enemyHpMult);
         fireTimer = 1.8;
         fireInterval = scaleFireInterval(3.1);
         rewardDiamonds = 4;
@@ -860,7 +865,7 @@ export function generateLevel(
         altitude = 22;
         dir = rng() < 0.5 ? 1 : -1;
         speed = 1.1;
-        baseHp = 245 * diff.enemyHpMult;
+        baseHp = 245 * stageDiff.enemyHpMult;
         fireTimer = 2.0;
         fireInterval = scaleFireInterval(3.4);
         rewardDiamonds = 4;
@@ -868,8 +873,8 @@ export function generateLevel(
       case 'elite_missile_carrier':
         radius = 23;
         altitude = 88;
-        baseHp = 240 * diff.enemyHpMult;
-        shieldHp = Math.round(55 * diff.enemyHpMult);
+        baseHp = 240 * stageDiff.enemyHpMult;
+        shieldHp = Math.round(55 * stageDiff.enemyHpMult);
         fireTimer = 1.8;
         fireInterval = scaleFireInterval(3.2);
         rewardDiamonds = 4;
@@ -879,7 +884,7 @@ export function generateLevel(
         altitude = 20;
         dir = 1;
         speed = 0.78;
-        baseHp = 200 * diff.enemyHpMult;
+        baseHp = 200 * stageDiff.enemyHpMult;
         fireTimer = 2.0;
         fireInterval = scaleFireInterval(3.2);
         rewardDiamonds = 3;
@@ -939,7 +944,7 @@ export function generateLevel(
   if (nodeKind === 'boss') {
     // ===== 6 GRAND BESPOKE BOSS ARENAS (with Macro cover planets + 2 wide-orbit moons) =====
     const cfg = selectBossConfig(clampedSector, rng, forcedBossId);
-    const sectorMult = SECTOR_BOSS_MULTS[clampedSector];
+    const bossHpMult = stageDiff.bossHpMult;
     const bossPlanet = makePlanet(0, 0, 'monster', true, 'macro');
     bossPlanet.radius = 100;
     bossPlanet.halfW = 100;
@@ -1065,10 +1070,14 @@ export function generateLevel(
       }
     }
 
-    // Spawn 4-5 biome support enemies ONLY on outer ring planets (NEVER on start planet OR central bossPlanet!)
+    // Spawn progressive biome support enemies ONLY on outer ring planets (NEVER on start planet OR central bossPlanet!)
     const supportCandidates = ringPlanets.slice(1);
     shuffleInPlace(supportCandidates);
-    const supportCount = clampedSector >= 2 ? 5 : rng() < 0.5 ? 5 : 4;
+    const supportCount = clamp(
+      Math.round((3.4 + clampedSector * 0.7) * stageDiff.enemyCountScale),
+      2,
+      6
+    );
     const firstBossSupportAngleByPlanet = new Map<number, number>();
     const firstBossSupportKindByPlanet = new Map<number, EnemyKind>();
     for (let s = 0; s < supportCount; s++) {
@@ -1081,7 +1090,7 @@ export function generateLevel(
       let sKind: EnemyKind;
       let spawnAng: number;
       if (existingAng !== undefined && existingKind !== undefined) {
-        sKind = pickComplementaryEnemy(clampedSector, existingKind, unstableSurface, rng);
+        sKind = pickComplementaryEnemy(clampedSector, clampedStage, existingKind, unstableSurface, rng);
         // Keep second enemy on the outer hemisphere away from bossPlanet
         spawnAng = outwardAng + (angleDiff(outwardAng, existingAng) >= 0 ? -1 : 1) * (0.95 + rng() * 0.35);
       } else {
@@ -1089,7 +1098,7 @@ export function generateLevel(
           ? clampedSector === 3
             ? 'phase_worm'
             : 'crawler'
-          : pickBiomeNormalEnemy(clampedSector, true, rng);
+          : pickBiomeNormalEnemy(clampedSector, clampedStage, true, rng);
         spawnAng = outwardAng + (rng() - 0.5) * 0.7;
         firstBossSupportAngleByPlanet.set(rp.id, spawnAng);
         firstBossSupportKindByPlanet.set(rp.id, sKind);
@@ -1143,12 +1152,12 @@ export function generateLevel(
       }
     }
 
-    // Boss Parasitic Cores (scaled by sectorMult)
+    // Boss Parasitic Cores (scaled by stageDiff.bossHpMult)
     const cores: MonsterCore[] = [];
     for (let c = 0; c < cfg.coreCount; c++) {
       const ca = (c / cfg.coreCount) * Math.PI * 2;
       const dist = bossPlanet.radius + 48;
-      const cHp = scaleHp(cfg.baseCoreHp * sectorMult);
+      const cHp = scaleHp(cfg.baseCoreHp * bossHpMult);
       cores.push({
         id: nextId++,
         orbitAngle: ca,
@@ -1163,7 +1172,7 @@ export function generateLevel(
       });
     }
 
-    const bossMaxHp = scaleHp(cfg.baseHp * sectorMult);
+    const bossMaxHp = scaleHp(cfg.baseHp * bossHpMult);
     const bossPt = pointOnPlanetAtAngle(bossPlanet, -Math.PI / 2, 22);
     monster = {
       planetId: bossPlanet.id,
@@ -1243,30 +1252,47 @@ export function generateLevel(
 
       const roll = rng();
       if (clampedSector === 0) {
+        // Gentle terrain ramp in Sector 1: 1-1 & 1-2 favor friendly normal/bounce/rotating planets
+        if (clampedStage === 0) {
+          if (roll < 0.26) return 'bounce';
+          if (roll < 0.44) return 'rotating';
+          if (allowUnstable && roll < 0.48) return 'crumble';
+          return 'normal';
+        }
+        if (clampedStage === 1) {
+          if (roll < 0.24) return 'bounce';
+          if (roll < 0.42) return 'rotating';
+          if (roll < 0.54) return 'conveyor';
+          if (allowUnstable && roll < 0.62) return 'crumble';
+          return 'normal';
+        }
         if (roll < 0.22) return 'bounce';
-        if (allowUnstable && roll < 0.38) return 'crumble';
-        if (roll < 0.56) return 'rotating';
-        if (roll < 0.74) return 'conveyor';
+        if (allowUnstable && roll < 0.36) return 'crumble';
+        if (roll < 0.55) return 'rotating';
+        if (roll < 0.73) return 'conveyor';
         return 'normal';
       }
       if (clampedSector === 1) {
+        const crumbleCutoff = clampedStage === 0 ? 0.38 : 0.48;
         if (roll < 0.28) return 'ice';
-        if (allowUnstable && roll < 0.48) return 'crumble';
+        if (allowUnstable && roll < crumbleCutoff) return 'crumble';
         if (roll < 0.65) return 'conveyor';
         if (roll < 0.78) return 'rotating';
         if (roll < 0.88) return 'bounce';
         return 'normal';
       }
       if (clampedSector === 2) {
+        const moltenCutoff = clampedStage === 0 ? 0.42 : 0.5;
         if (roll < 0.28) return 'rotating';
-        if (allowUnstable && roll < 0.5) return 'molten';
+        if (allowUnstable && roll < moltenCutoff) return 'molten';
         if (roll < 0.68) return 'conveyor';
         if (allowUnstable && roll < 0.8) return 'crumble';
         if (roll < 0.9) return 'bounce';
         return 'normal';
       }
       // Sector 3: Void Abyss
-      if (allowUnstable && roll < 0.24) return 'phase';
+      const phaseCutoff = clampedStage === 0 ? 0.18 : 0.24;
+      if (allowUnstable && roll < phaseCutoff) return 'phase';
       if (roll < 0.48) return 'singularity';
       if (roll < 0.64) return 'conveyor';
       if (roll < 0.78) return 'rotating';
@@ -2064,8 +2090,19 @@ export function generateLevel(
       return poi;
     };
 
-    // 1) Elite Stronghold POI (~80% of non-boss stages, always on a LARGE macro planet radius >= 95px!)
-    const spawnElitePoi = rng() < 0.8;
+    // 1) Elite Stronghold POI (strictly disabled on 1-1 & 1-2 via stageDiff.allowElites; scales smoothly from 1-3 -> 4-4!)
+    const elitePoiChance = !stageDiff.allowElites
+      ? 0
+      : clampedSector === 0
+        ? clampedStage === 2
+          ? 0.6
+          : 0.8
+        : clampedSector === 1
+          ? 0.85
+          : clampedSector === 2
+            ? 0.9
+            : 0.95;
+    const spawnElitePoi = stageDiff.allowElites && rng() < elitePoiChance;
     if (spawnElitePoi) {
       let eliteHost = pickPoiHost(true);
       if (!eliteHost) {
@@ -2096,7 +2133,8 @@ export function generateLevel(
                 ? ['elite_roller_mech', 'elite_missile_carrier']
                 : ['elite_twin_oracle', 'elite_roller_mech'];
 
-        const desiredElites = clampedSector >= 2 ? 2 : 1;
+        const desiredElites =
+          clampedSector <= 1 ? 1 : clampedSector === 2 && clampedStage === 0 ? 1 : 2;
         const placedEliteAngles: number[] = [elitePoi.angle];
         let elitesSpawned = 0;
         let poolIdx = Math.floor(rng() * elitePool.length);
@@ -2465,19 +2503,33 @@ export function generateLevel(
       // STRICT RULE: ZERO enemies and ZERO spikes on the Monster Planet!
       if (isEnd) continue;
 
-      // Rare compact 2-spike patch ONLY on plain non-POI 'normal' planets
-      if (p.kind === 'normal' && !elitePoiHostIds.has(p.id)) {
-        const spikeChance = 0.07 + clampedSector * 0.03;
+      // Progressive spike patches scaled by stageDiff.hazardScale (very sparse on 1-1/1-2, denser in deeper sectors)
+      const spikeEligiblePlanet =
+        !elitePoiHostIds.has(p.id) &&
+        (p.kind === 'normal' ||
+          (clampedSector >= 1 && p.kind === 'ice') ||
+          (clampedSector >= 2 && p.kind === 'conveyor') ||
+          (clampedSector >= 3 && p.kind === 'singularity'));
+      if (spikeEligiblePlanet) {
+        const baseSpikeChance =
+          clampedSector === 0 && clampedStage === 0
+            ? 0.028
+            : clampedSector === 0 && clampedStage === 1
+              ? 0.055
+              : 0.095 * stageDiff.hazardScale + clampedSector * 0.025;
+        const spikeChance = clamp(baseSpikeChance, 0.025, 0.28);
         if (rng() < spikeChance) {
           for (let tries = 0; tries < 10; tries++) {
             const sAng = rng() * Math.PI * 2 - Math.PI;
             if (isAngleSafeFrom(p.id, sAng, 0.85)) {
+              const spikeCount =
+                clampedSector >= 2 && rng() < 0.35 * stageDiff.hazardScale ? 3 : 2;
               spikes.push({
                 id: nextId++,
                 planetId: p.id,
                 angle: sAng,
-                widthAngle: 0.24,
-                count: 2,
+                widthAngle: spikeCount === 3 ? 0.32 : 0.24,
+                count: spikeCount,
                 destructible: false,
                 hp: 999,
                 dead: false,
@@ -2492,26 +2544,36 @@ export function generateLevel(
       const unstableSurface = p.kind === 'crumble' || p.kind === 'phase';
       const isMacro = p.radius >= 95;
       const isCorridorPlanet = corridorPlanetIds.has(p.id);
+      const countScale = stageDiff.enemyCountScale;
 
-      // Elite Stronghold Macro Planet: already has 1-2 Elites; add 1-2 biome support enemies!
+      // Elite Stronghold Macro Planet: already has 1-2 Elites; add stage-scaled biome support enemies!
       if (elitePoiHostIds.has(p.id)) {
         const avoid = [...(eliteAnglesByPlanetId.get(p.id) ?? [])];
-        const supportCount = rng() < 0.65 ? 2 : 1;
+        const supportCount = clamp(
+          Math.round((1.4 + clampedSector * 0.25) * countScale),
+          1,
+          3
+        );
         for (let s = 0; s < supportCount; s++) {
           const supKind =
             s === 0
-              ? pickBiomeNormalEnemy(clampedSector, true, rng)
-              : pickThirdEnemy(clampedSector, unstableSurface, rng);
+              ? pickBiomeNormalEnemy(clampedSector, clampedStage, true, rng)
+              : pickThirdEnemy(clampedSector, clampedStage, unstableSurface, rng);
           const sAng = spawnBiomeEnemyOnPlanet(p, supKind, 1, avoid, 1.05);
           if (sAng !== null) avoid.push(sAng);
         }
         continue;
       }
 
-      // Standard, Corridor & Macro combat planets (corridor planets slightly airier for joyful zero-G flow)
-      const primaryChance = isMacro ? 1.0 : isCorridorPlanet ? 0.66 : 0.78;
+      // Standard, Corridor & Macro combat planets scaled smoothly by stageDiff.enemyCountScale
+      const primaryChance = isMacro
+        ? clamp(0.76 + (countScale - 0.5) * 0.52, 0.74, 1.0)
+        : isCorridorPlanet
+          ? clamp(0.56 * countScale, 0.28, 0.86)
+          : clamp(0.72 * countScale, 0.36, 0.94);
       if (rng() < primaryChance) {
         const mainIdx = mainRoute.indexOf(p);
+        const isFirstHop = mainIdx === 1;
         const isLatePlanet = mainIdx >= Math.max(3, mainRoute.length - 3) || !!p.isBranch;
 
         let primaryKind: EnemyKind;
@@ -2520,18 +2582,28 @@ export function generateLevel(
         } else if (unstableSurface) {
           primaryKind = clampedSector === 3 ? 'phase_worm' : 'crawler';
         } else {
-          primaryKind = pickBiomeNormalEnemy(clampedSector, isLatePlanet, rng);
+          primaryKind = pickBiomeNormalEnemy(clampedSector, clampedStage, isLatePlanet, rng);
         }
 
         const placedAngles: number[] = [];
         const primaryAng = spawnBiomeEnemyOnPlanet(p, primaryKind, 1, placedAngles, 1.3);
         if (primaryAng !== null) placedAngles.push(primaryAng);
 
-        // 2nd complementary enemy (guaranteed on macro planets, lighter on corridor planets)
-        const secondaryChance = isMacro ? 0.95 : isCorridorPlanet ? 0.42 : 0.56;
+        // Keep the very first planet off start gentle on 1-1 (max 1 enemy)
+        const skipExtraOnIntroFirstHop = clampedSector === 0 && clampedStage === 0 && isFirstHop;
+
+        // 2nd complementary enemy (scaled cleanly by stageDiff.enemyCountScale)
+        const secondaryChance = skipExtraOnIntroFirstHop
+          ? 0
+          : isMacro
+            ? clamp(0.78 * countScale, 0.38, 0.98)
+            : isCorridorPlanet
+              ? clamp(0.35 * countScale, 0.12, 0.62)
+              : clamp(0.5 * countScale, 0.16, 0.8);
         if (primaryAng !== null && rng() < secondaryChance) {
           const secondKind = pickComplementaryEnemy(
             clampedSector,
+            clampedStage,
             primaryKind,
             unstableSurface,
             rng
@@ -2540,17 +2612,40 @@ export function generateLevel(
           if (secondAng !== null) placedAngles.push(secondAng);
         }
 
-        // 3rd enemy on spacious macro planets or occasional late battlegrounds
-        const thirdChance = isMacro ? 0.62 : isCorridorPlanet ? 0.12 : 0.18;
+        // 3rd enemy on spacious macro planets or deeper stages (disabled on 1-1!)
+        const thirdChance =
+          clampedSector === 0 && clampedStage === 0
+            ? 0
+            : clampedSector === 0 && clampedStage === 1
+              ? isMacro
+                ? 0.16
+                : 0
+              : isMacro
+                ? clamp(0.52 * countScale, 0.25, 0.88)
+                : isCorridorPlanet
+                  ? clamp(0.1 * countScale, 0.04, 0.24)
+                  : clamp(0.18 * countScale, 0.06, 0.38);
         if (primaryAng !== null && rng() < thirdChance) {
-          const thirdKind = pickThirdEnemy(clampedSector, unstableSurface, rng);
+          const thirdKind = pickThirdEnemy(clampedSector, clampedStage, unstableSurface, rng);
           const thirdAng = spawnBiomeEnemyOnPlanet(p, thirdKind, 1, placedAngles, 1.15);
           if (thirdAng !== null) placedAngles.push(thirdAng);
         }
 
-        // Orbital Hubs get an aerial sentinel patrolling their open airspace
-        if (orbitalHubIds.has(p.id)) {
-          const aerialKind = pickHoverThreat(clampedSector, rng);
+        // 4th enemy on spacious macro battlegrounds in deep Sectors 3-4
+        if (
+          primaryAng !== null &&
+          isMacro &&
+          countScale >= 1.15 &&
+          rng() < clamp((countScale - 1.1) * 1.6, 0, 0.45)
+        ) {
+          const fourthKind = pickThirdEnemy(clampedSector, clampedStage, unstableSurface, rng);
+          const fourthAng = spawnBiomeEnemyOnPlanet(p, fourthKind, 1, placedAngles, 1.05);
+          if (fourthAng !== null) placedAngles.push(fourthAng);
+        }
+
+        // Orbital Hubs get an aerial sentinel from Stage 1-2 onward (keep 1-1 extra clean!)
+        if (orbitalHubIds.has(p.id) && !(clampedSector === 0 && clampedStage === 0)) {
+          const aerialKind = pickHoverThreat(clampedSector, clampedStage, rng);
           spawnBiomeEnemyOnPlanet(p, aerialKind, 1, placedAngles, 1.1);
         }
       }
@@ -2661,14 +2756,29 @@ export function generateLevel(
 
 function pickBiomeNormalEnemy(
   sectorIndex: number,
+  stageIndex: number,
   isLatePlanet: boolean,
   rng: () => number
 ): EnemyKind {
   const r = rng();
   if (sectorIndex === 0) {
+    // Stage 1-1: welcoming early enemies ONLY (crawler & spitter; NO laser_tower, NO sniper_bee)
+    if (stageIndex === 0) {
+      return r < 0.6 ? 'crawler' : 'spitter';
+    }
+    // Stage 1-2: gently introduce sniper_bee on late/branch planets (still NO laser_tower)
+    if (stageIndex === 1) {
+      if (!isLatePlanet) {
+        return r < 0.5 ? 'crawler' : 'spitter';
+      }
+      if (r < 0.42) return 'crawler';
+      if (r < 0.82) return 'spitter';
+      return 'sniper_bee';
+    }
+    // Stage 1-3+: unlock laser_tower alongside full Sector 1 cast
     if (!isLatePlanet) {
-      if (r < 0.34) return 'crawler';
-      if (r < 0.68) return 'spitter';
+      if (r < 0.36) return 'crawler';
+      if (r < 0.7) return 'spitter';
       if (r < 0.88) return 'laser_tower';
       return 'sniper_bee';
     }
@@ -2678,6 +2788,13 @@ function pickBiomeNormalEnemy(
     return 'crawler';
   }
   if (sectorIndex === 1) {
+    // Stage 2-1: gently ease into Cryo enemies before full mortar/jelly pressure
+    if (stageIndex === 0) {
+      if (r < 0.36) return 'ice_beetle';
+      if (r < 0.7) return 'frost_cannon';
+      if (r < 0.86) return 'gravity_jelly';
+      return 'bomber';
+    }
     if (r < 0.28) return 'ice_beetle';
     if (r < 0.56) return 'frost_cannon';
     if (r < 0.8) return 'bomber';
@@ -2698,6 +2815,7 @@ function pickBiomeNormalEnemy(
 
 function pickComplementaryEnemy(
   sectorIndex: number,
+  stageIndex: number,
   primaryKind: EnemyKind,
   unstableSurface: boolean,
   rng: () => number
@@ -2712,7 +2830,7 @@ function pickComplementaryEnemy(
   const r = rng();
 
   if (unstableSurface) {
-    if (sectorIndex === 0) return 'sniper_bee';
+    if (sectorIndex === 0) return stageIndex === 0 ? 'crawler' : 'sniper_bee';
     if (sectorIndex === 1) return 'gravity_jelly';
     if (sectorIndex === 2) return 'repair_bee';
     return r < 0.5 ? 'gravity_jelly' : 'sniper_bee';
@@ -2720,11 +2838,18 @@ function pickComplementaryEnemy(
 
   if (isPrimarySurface) {
     if (sectorIndex === 0) {
+      if (stageIndex === 0) return 'spitter';
+      if (stageIndex === 1) return r < 0.72 ? 'spitter' : 'sniper_bee';
       if (r < 0.42) return 'spitter';
       if (r < 0.74) return 'laser_tower';
       return 'sniper_bee';
     }
     if (sectorIndex === 1) {
+      if (stageIndex === 0) {
+        if (r < 0.48) return 'frost_cannon';
+        if (r < 0.78) return 'gravity_jelly';
+        return 'bomber';
+      }
       if (r < 0.36) return 'frost_cannon';
       if (r < 0.68) return 'bomber';
       return 'gravity_jelly';
@@ -2741,7 +2866,8 @@ function pickComplementaryEnemy(
   }
 
   if (sectorIndex === 0) {
-    return primaryKind !== 'sniper_bee' && r < 0.32 ? 'sniper_bee' : 'crawler';
+    if (stageIndex === 0) return 'crawler';
+    return primaryKind !== 'sniper_bee' && r < 0.28 ? 'sniper_bee' : 'crawler';
   }
   if (sectorIndex === 1) {
     return primaryKind !== 'gravity_jelly' && r < 0.32 ? 'gravity_jelly' : 'ice_beetle';
@@ -2752,8 +2878,8 @@ function pickComplementaryEnemy(
   return primaryKind !== 'shadow_blink' && r < 0.35 ? 'shadow_blink' : 'phase_worm';
 }
 
-function pickHoverThreat(sectorIndex: number, rng: () => number): EnemyKind {
-  if (sectorIndex === 0) return 'sniper_bee';
+function pickHoverThreat(sectorIndex: number, stageIndex: number, rng: () => number): EnemyKind {
+  if (sectorIndex === 0) return stageIndex === 0 ? 'spitter' : 'sniper_bee';
   if (sectorIndex === 1) return 'gravity_jelly';
   if (sectorIndex === 2) return 'repair_bee';
   return rng() < 0.5 ? 'gravity_jelly' : 'sniper_bee';
@@ -2761,11 +2887,12 @@ function pickHoverThreat(sectorIndex: number, rng: () => number): EnemyKind {
 
 function pickThirdEnemy(
   sectorIndex: number,
+  stageIndex: number,
   unstableSurface: boolean,
   rng: () => number
 ): EnemyKind {
   if (unstableSurface || rng() < 0.56) {
-    return pickHoverThreat(sectorIndex, rng);
+    return pickHoverThreat(sectorIndex, stageIndex, rng);
   }
   if (sectorIndex === 0) return 'crawler';
   if (sectorIndex === 1) return 'ice_beetle';

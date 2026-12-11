@@ -84,19 +84,177 @@ function stopBubble(target: HTMLElement): void {
     'click',
     'dblclick',
     'contextmenu',
-    'wheel',
   ];
   for (const evt of blockEvents) {
     target.addEventListener(evt, (e) => {
       e.stopPropagation();
     });
   }
+  const passiveEvents: ReadonlyArray<string> = ['wheel', 'touchstart', 'touchmove'];
+  for (const evt of passiveEvents) {
+    target.addEventListener(
+      evt,
+      (e) => {
+        e.stopPropagation();
+      },
+      { passive: true }
+    );
+  }
+}
+
+const DEV_PANEL_MOBILE_STYLE_ID = 'dev-panel-mobile-fit';
+
+function ensureDevPanelResponsiveStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(DEV_PANEL_MOBILE_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = DEV_PANEL_MOBILE_STYLE_ID;
+  style.textContent = `
+body aside.dev-panel,
+body.has-touch-controls aside.dev-panel {
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  bottom: auto;
+  z-index: 1100;
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+aside.dev-panel .dev-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  flex-shrink: 0;
+  background: rgba(18, 17, 32, 0.96);
+}
+
+aside.dev-panel .dev-summary,
+aside.dev-panel .dev-toast {
+  flex-shrink: 0;
+}
+
+aside.dev-panel .dev-body {
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+@media (max-height: 540px), (max-width: 900px) {
+  body aside.dev-panel,
+  body.has-touch-controls aside.dev-panel {
+    width: min(312px, calc(100vw - 16px));
+    font-size: 11px;
+    border-radius: 10px;
+  }
+
+  aside.dev-panel .dev-header {
+    padding: 6px 10px;
+  }
+
+  aside.dev-panel .dev-title {
+    font-size: 10.5px;
+    letter-spacing: 0.6px;
+  }
+
+  aside.dev-panel .dev-badge {
+    padding: 1px 5px;
+    font-size: 9.5px;
+  }
+
+  aside.dev-panel .dev-close-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 17px;
+    flex-shrink: 0;
+  }
+
+  aside.dev-panel .dev-summary {
+    padding: 4px 10px;
+    font-size: 10.5px;
+  }
+
+  aside.dev-panel .dev-body {
+    padding: 7px 9px 10px;
+    gap: 7px;
+  }
+
+  aside.dev-panel .dev-section {
+    padding: 7px 8px;
+    gap: 5px;
+    border-radius: 8px;
+  }
+
+  aside.dev-panel .dev-section-title {
+    font-size: 10.5px;
+  }
+
+  aside.dev-panel .dev-field-row {
+    gap: 6px;
+  }
+
+  aside.dev-panel .dev-label {
+    flex: 0 0 64px;
+    font-size: 10.5px;
+  }
+
+  aside.dev-panel .dev-input,
+  aside.dev-panel .dev-select {
+    height: 24px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+
+  aside.dev-panel .dev-toggle-row {
+    gap: 6px 10px;
+  }
+
+  aside.dev-panel .dev-toggle-item {
+    font-size: 10.5px;
+    gap: 5px;
+  }
+
+  aside.dev-panel .dev-btn {
+    height: 25px;
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
+
+  aside.dev-panel .dev-boss-row {
+    gap: 4px;
+  }
+
+  aside.dev-panel .dev-boss-row .dev-btn {
+    padding: 0 3px;
+    font-size: 10px;
+  }
+
+  aside.dev-panel .dev-toast.is-visible {
+    padding: 5px 10px;
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 420px) {
+  aside.dev-panel .dev-boss-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+`;
+  document.head.appendChild(style);
 }
 
 export class DevCheatPanel {
   private readonly engine: GameEngine;
   private readonly touchControls: TouchControls | null;
-  private readonly panel: HTMLDivElement;
+  private readonly panel: HTMLElement;
+  private readonly bodyEl: HTMLDivElement;
 
   private isOpen = false;
   private syncTimerId: number | null = null;
@@ -135,6 +293,7 @@ export class DevCheatPanel {
   constructor(engine: GameEngine, touchControls?: TouchControls) {
     this.engine = engine;
     this.touchControls = touchControls ?? null;
+    ensureDevPanelResponsiveStyles();
     const root = document.querySelector<HTMLElement>('#app') ?? document.body;
 
     // Drawer Panel (opened from Pause menu or desktop ` / F2 shortcut)
@@ -156,6 +315,7 @@ export class DevCheatPanel {
     const closeBtn = el('button', 'dev-close-btn', '×');
     closeBtn.type = 'button';
     closeBtn.title = '收起 (` / F2)';
+    closeBtn.setAttribute('aria-label', '关闭开发者面板');
     closeBtn.addEventListener('click', () => this.setOpen(false));
     header.append(titleWrap, closeBtn);
 
@@ -437,10 +597,10 @@ export class DevCheatPanel {
 
     sec4.append(debugBtnRow, poiBtn);
 
-    const body = el('div', 'dev-body');
-    body.append(sec1, sec2, sec3, sec4);
+    this.bodyEl = el('div', 'dev-body');
+    this.bodyEl.append(sec1, sec2, sec3, sec4);
 
-    this.panel.append(header, this.statusSummary, body, this.toastLine);
+    this.panel.append(header, this.statusSummary, this.bodyEl, this.toastLine);
     root.append(this.panel);
 
     window.addEventListener('keydown', this.handleGlobalKeyDown);
@@ -476,6 +636,8 @@ export class DevCheatPanel {
     this.isOpen = open;
     this.panel.classList.toggle('is-hidden', !open);
     if (open) {
+      this.panel.scrollTop = 0;
+      this.bodyEl.scrollTop = 0;
       this.syncFromEngine(true);
       this.startSyncTimer();
     } else {

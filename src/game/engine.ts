@@ -148,6 +148,7 @@ export class GameEngine {
   private mouseLeftDown = false;
   private jumpJustPressed = false;
   private jumpJustReleased = false;
+  private dashJustPressed = false;
   private tacticalJustPressed = false;
   private swapWeaponJustPressed = false;
   private pickupJustPressed = false;
@@ -205,6 +206,8 @@ export class GameEngine {
 
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('pointerup', this.handlePointerUp);
@@ -245,6 +248,8 @@ export class GameEngine {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('pointerup', this.handlePointerUp);
@@ -256,9 +261,17 @@ export class GameEngine {
   }
 
   private readonly handleResize = (): void => {
-    this.width = Math.max(320, this.canvas.clientWidth || window.innerWidth);
-    this.height = Math.max(240, this.canvas.clientHeight || window.innerHeight);
+    const parentW = this.canvas.parentElement?.clientWidth || window.innerWidth;
+    const parentH = this.canvas.parentElement?.clientHeight || window.innerHeight;
+    const vv = window.visualViewport;
+    const useVisualVp = Boolean(vv && Math.abs(vv.scale - 1) < 0.02);
+    const rawW = useVisualVp && vv ? Math.min(parentW, vv.width) : parentW;
+    const rawH = useVisualVp && vv ? Math.min(parentH, vv.height) : parentH;
+    this.width = Math.max(320, Math.round(rawW));
+    this.height = Math.max(240, Math.round(rawH));
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.style.width = `${this.width}px`;
+    this.canvas.style.height = `${this.height}px`;
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
   };
@@ -539,6 +552,7 @@ export class GameEngine {
   private clearTransientInputs(): void {
     this.jumpJustPressed = false;
     this.jumpJustReleased = false;
+    this.dashJustPressed = false;
     this.tacticalJustPressed = false;
     this.swapWeaponJustPressed = false;
     this.pickupJustPressed = false;
@@ -602,10 +616,18 @@ export class GameEngine {
         } else if (
           e.code === 'ShiftLeft' ||
           e.code === 'ShiftRight' ||
-          e.code === 'KeyQ' ||
-          e.code === 'Tab'
+          e.code === 'KeyL' ||
+          e.code === 'KeyC'
         ) {
+          this.dashJustPressed = true;
+        } else if (e.code === 'KeyQ' || e.code === 'Tab') {
           this.swapWeaponJustPressed = true;
+        } else if (e.code === 'Digit1') {
+          this.pendingSelectWeaponSlot = 0;
+        } else if (e.code === 'Digit2') {
+          if (this.run && this.run.weapons.length >= 2) {
+            this.pendingSelectWeaponSlot = 1;
+          }
         } else if (e.code === 'KeyE' || e.code === 'KeyF') {
           this.pickupJustPressed = true;
         }
@@ -2534,6 +2556,7 @@ export class GameEngine {
       jumpJustPressed: this.jumpJustPressed,
       jumpHeld: this.isJumpDown() || this.touchJumpHeld,
       jumpJustReleased: this.jumpJustReleased,
+      dashJustPressed: this.dashJustPressed,
     };
 
     const wantTactical = this.tacticalJustPressed;
@@ -2652,11 +2675,12 @@ export class GameEngine {
   }
 
   private computeTargetZoom(level: LevelState, player: PlayerState): number {
-    const viewportScale = clamp(
-      Math.min(this.width / 1120, this.height / 680),
-      0.74,
-      1.0
-    );
+    const baseScale = Math.min(this.width / 1120, this.height / 680);
+    // Smoothly widen cosmic field-of-view on compact landscape mobile screens (height < 520)
+    // while keeping characters, bullets, and springs crisp and legible.
+    const compactFactor = clamp((520 - this.height) / 180, 0, 1);
+    const minScale = lerp(0.74, 0.66, compactFactor);
+    const viewportScale = clamp(baseScale, minScale, 1.0);
     let zoom = level.nodeKind === 'boss' ? 0.84 : 1.0;
     if (!player.grounded && !player.eaten) {
       zoom -= 0.06;
@@ -2992,6 +3016,7 @@ export class GameEngine {
     run.mp = run.maxMp;
     if (this.player) {
       this.player.tacticalCooldown = 0;
+      this.player.dashCooldown = 0;
       this.player.fireCooldown = 0;
       this.player.chillTimer = 0;
     }
@@ -3266,6 +3291,13 @@ export class GameEngine {
     }
   }
 
+  public triggerTouchDash(): void {
+    sfx.unlock();
+    if (this.screen === 'PLAYING') {
+      this.dashJustPressed = true;
+    }
+  }
+
   public triggerTouchSkill(): void {
     sfx.unlock();
     this.tacticalJustPressed = true;
@@ -3301,6 +3333,8 @@ export class GameEngine {
     inPlaying: boolean;
     tacticalCd: number;
     tacticalMaxCd: number;
+    dashCooldown: number;
+    dashMaxCooldown: number;
     hasTwoWeapons: boolean;
     hasSecondWeapon: boolean;
     activeWeaponIdx: number;
@@ -3355,6 +3389,8 @@ export class GameEngine {
       inPlaying: activePlay,
       tacticalCd: this.player?.tacticalCooldown ?? 0,
       tacticalMaxCd: this.player?.tacticalMaxCooldown ?? 1,
+      dashCooldown: this.player?.dashCooldown ?? 0,
+      dashMaxCooldown: this.player?.dashMaxCooldown ?? 1.1,
       hasTwoWeapons: hasSecondWeapon,
       hasSecondWeapon,
       activeWeaponIdx: this.run?.activeWeaponIdx ?? 0,

@@ -1,5 +1,5 @@
 import { sfx } from './audio';
-import { getSectorDifficulty } from './data/biomes';
+import { getStageDifficulty } from './data/biomes';
 import { getWeaponCritChance, getWeaponDef, RARITY_META } from './data/weapons';
 import {
   angleDiff,
@@ -70,6 +70,15 @@ const ENEMY_DANGER_RED = '#ff2442';
 const ENEMY_HAZARD_ORANGE = '#ff5722';
 const satFireCooldowns = new WeakMap<OrbitSatellite, number>();
 
+function scaleBulletCount(
+  baseCount: number,
+  densityScale: number,
+  minCount = 2,
+  maxCount = 24
+): number {
+  return clamp(Math.round(baseCount * densityScale), minCount, maxCount);
+}
+
 function closestPointOnSegment(
   px: number,
   py: number,
@@ -113,7 +122,12 @@ function detonateMortar(
   });
   sfx.mortarPop();
   spawnParticles(level, x, y, 12, ENEMY_HAZARD_ORANGE, 45, 165, 3, 6, 'circle');
-  if (!player.eaten && Math.hypot(player.x - x, player.y - y) <= blastRadius) {
+  if (
+    !player.eaten &&
+    player.dashTimer <= 0 &&
+    player.invulnTimer <= 0 &&
+    Math.hypot(player.x - x, player.y - y) <= blastRadius
+  ) {
     damagePlayer(level, player, run, x, y, damage, onAegisPop, onShieldBreak);
   }
 }
@@ -541,7 +555,10 @@ function spawnEnemyProjectile(
   level: LevelState,
   base: Omit<Projectile, 'id' | 'fromPlayer' | 'pierce' | 'hitIds' | 'spin' | 'trail' | 'dead'>
 ): void {
-  const speedMult = getSectorDifficulty(level.sectorIndex).enemyProjSpeedMult;
+  const stageDiff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const speedMult = level.isTutorial
+    ? Math.min(stageDiff.enemyProjSpeedMult, 0.68)
+    : stageDiff.enemyProjSpeedMult;
   const scaledVx = base.vx * speedMult;
   const scaledVy = base.vy * speedMult;
   const rawSpd = Math.hypot(scaledVx, scaledVy);
@@ -565,8 +582,8 @@ function spawnEnemyProjectile(
 function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: number): void {
   const host = findPlanetById(level, planetId);
   if (!host) return;
-  const diff = getSectorDifficulty(level.sectorIndex);
-  const miniHp = Math.round(35 * diff.enemyHpMult);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const miniHp = Math.max(1, Math.round(35 * diff.enemyHpMult));
   const pt = pointOnPlanetAtAngle(host, angle, 12);
   level.enemies.push({
     id: nextCombatId(),
@@ -608,8 +625,8 @@ function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: numbe
 }
 
 function spawnRepairBeeForBoss(level: LevelState, x: number, y: number): void {
-  const diff = getSectorDifficulty(level.sectorIndex);
-  const beeHp = Math.round(46 * diff.enemyHpMult);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const beeHp = Math.max(1, Math.round(46 * diff.enemyHpMult));
   level.enemies.push({
     id: nextCombatId(),
     kind: 'repair_bee',
@@ -631,7 +648,7 @@ function spawnRepairBeeForBoss(level: LevelState, x: number, y: number): void {
     maxHp: beeHp,
     shieldHp: 12,
     fireTimer: 1.2,
-    fireInterval: 2.8,
+    fireInterval: clamp(2.8 / diff.enemyFireRateMult, 1.6, 4.5),
     chargeProgress: 0,
     aimAngle: 0,
     aiState: 'idle',
@@ -659,7 +676,10 @@ function updateEnemyAI(
   onAegisPop: () => void,
   onShieldBreak: () => void
 ): void {
-  const diff = getSectorDifficulty(level.sectorIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const densityScale = level.isTutorial
+    ? Math.min(diff.bulletDensityScale, 0.52)
+    : diff.bulletDensityScale;
   const distPlayer = Math.hypot(player.x - e.x, player.y - e.y);
 
   // Free-hovering space enemies (planetId === -1)
@@ -691,10 +711,11 @@ function updateEnemyAI(
           e.chargeProgress = 0;
           const baseAim = Math.atan2(player.y - e.y, player.x - e.x);
           e.aimAngle = baseAim;
-          // 3 staggered accelerating lance shots (hover briefly then zip forward!)
-          const offsets = [-0.14, 0, 0.14];
-          for (let i = 0; i < offsets.length; i++) {
-            const a = baseAim + offsets[i];
+          // Staggered accelerating lance shots scaled by bulletDensityScale!
+          const shotCount = scaleBulletCount(3, densityScale, 2, 5);
+          for (let i = 0; i < shotCount; i++) {
+            const offset = shotCount === 1 ? 0 : (i - (shotCount - 1) / 2) * 0.14;
+            const a = baseAim + offset;
             spawnEnemyProjectile(level, {
               kind: 'sniper_shot',
               x: e.x + Math.cos(a) * 14,
@@ -743,7 +764,7 @@ function updateEnemyAI(
           color: pushSign > 0 ? ENEMY_HAZARD_ORANGE : '#c77dff',
           kind: 'nova',
         });
-        if (!player.grounded && distPlayer < 240) {
+        if (!player.grounded && player.dashTimer <= 0 && distPlayer < 240) {
           const dir = normalize(player.x - e.x, player.y - e.y);
           player.vx += dir.x * 155 * pushSign;
           player.vy += dir.y * 155 * pushSign;
@@ -757,10 +778,11 @@ function updateEnemyAI(
             p.vy += dir.y * 120 * pushSign;
           }
         }
-        // 4-petal rotating spiral pinwheel around the jelly!
+        // Rotating spiral pinwheel around the jelly scaled by bulletDensityScale!
         const baseA = Math.atan2(player.y - e.y, player.x - e.x);
-        for (let k = 0; k < 4; k++) {
-          const a = baseA + (k * Math.PI) / 2;
+        const petals = scaleBulletCount(4, densityScale, 3, 6);
+        for (let k = 0; k < petals; k++) {
+          const a = baseA + (k / petals) * Math.PI * 2;
           spawnEnemyProjectile(level, {
             kind: 'spread_orb',
             x: e.x + Math.cos(a) * 16,
@@ -828,8 +850,10 @@ function updateEnemyAI(
           e.fireTimer = e.fireInterval;
           e.chargeProgress = 0;
           const baseAim = Math.atan2(player.y - e.y, player.x - e.x);
-          // 4 homing missiles + 2 flank spread orbs (super satisfying to melee parry!)
-          for (const offset of [-0.55, -0.2, 0.2, 0.55]) {
+          // Homing missiles + flank spread orbs scaled by bulletDensityScale!
+          const missileCount = scaleBulletCount(4, densityScale, 3, 6);
+          for (let i = 0; i < missileCount; i++) {
+            const offset = (i - (missileCount - 1) / 2) * (1.1 / Math.max(1, missileCount - 1));
             const a = baseAim + offset;
             spawnEnemyProjectile(level, {
               kind: 'missile',
@@ -917,8 +941,11 @@ function updateEnemyAI(
         const useDnaWave = e.dir >= 0;
         e.dir = useDnaWave ? -1 : 1;
         if (useDnaWave) {
-          // Dual anti-phase DNA sine wave!
-          for (const [idx, ph] of [0, Math.PI].entries()) {
+          // Anti-phase DNA sine wave (2 strands early, 3 strands in late sectors)!
+          const strandCount = densityScale >= 1.18 ? 3 : 2;
+          const waveAmp = densityScale < 0.6 ? 105 : 135;
+          for (let idx = 0; idx < strandCount; idx++) {
+            const ph = (idx / strandCount) * Math.PI * 2;
             spawnEnemyProjectile(level, {
               kind: 'spread_orb',
               x: sx,
@@ -935,15 +962,20 @@ function updateEnemyAI(
               parryable: true,
               pattern: 'sine',
               patternFreq: 6.5,
-              patternAmp: 135,
+              patternAmp: waveAmp,
               patternPhase: ph,
               baseAngle: baseAim,
               baseSpeed: 182,
             });
           }
         } else {
-          // 3-orb curved arc volley!
-          for (const offset of [-0.32, 0, 0.32]) {
+          // Curved arc volley scaled cleanly by bulletDensityScale (2 orbs on 1-1/1-2 -> 3..4 later)!
+          const arcCount = scaleBulletCount(3, densityScale, 2, 5);
+          for (let i = 0; i < arcCount; i++) {
+            const offset =
+              arcCount === 1
+                ? 0
+                : (i - (arcCount - 1) / 2) * (arcCount === 2 ? 0.34 : 0.32);
             const a = baseAim + offset;
             spawnEnemyProjectile(level, {
               kind: 'spread_orb',
@@ -959,8 +991,8 @@ function updateEnemyAI(
               homing: 0,
               color: ENEMY_HAZARD_ORANGE,
               parryable: true,
-              pattern: offset === 0 ? undefined : 'curve',
-              patternAmp: offset === 0 ? 0 : offset > 0 ? -1.05 : 1.05,
+              pattern: Math.abs(offset) < 0.01 ? undefined : 'curve',
+              patternAmp: Math.abs(offset) < 0.01 ? 0 : offset > 0 ? -1.05 : 1.05,
               patternFreq: 1.35,
               patternPhase: 0,
               baseAngle: a,
@@ -992,10 +1024,14 @@ function updateEnemyAI(
         const sy = e.y + e.ny * 10;
         const baseAim = Math.atan2(player.y - sy, player.x - sx);
         e.aimAngle = baseAim;
-        // 5-shard breathing cosine fan!
-        const fanOffsets = [-0.54, -0.27, 0, 0.27, 0.54];
-        for (let k = 0; k < fanOffsets.length; k++) {
-          const a = baseAim + fanOffsets[k];
+        // Breathing cosine fan scaled by bulletDensityScale!
+        const shardCount = scaleBulletCount(5, densityScale, 3, 7);
+        for (let k = 0; k < shardCount; k++) {
+          const offset =
+            shardCount === 1
+              ? 0
+              : (k - (shardCount - 1) / 2) * (1.08 / Math.max(1, shardCount - 1));
+          const a = baseAim + offset;
           spawnEnemyProjectile(level, {
             kind: 'frost_shard',
             x: sx,
@@ -1084,8 +1120,9 @@ function updateEnemyAI(
             parryable: true,
           });
         } else {
-          // 3-shot staggered sine stream!
-          for (let k = 0; k < 3; k++) {
+          // Staggered sine stream scaled by bulletDensityScale!
+          const streamCount = scaleBulletCount(3, densityScale, 2, 5);
+          for (let k = 0; k < streamCount; k++) {
             const spd = 165 + k * 24;
             spawnEnemyProjectile(level, {
               kind: 'spread_orb',
@@ -1104,7 +1141,7 @@ function updateEnemyAI(
               pattern: 'sine',
               patternFreq: 6.0,
               patternAmp: 112,
-              patternPhase: (k * Math.PI * 2) / 3,
+              patternPhase: (k * Math.PI * 2) / streamCount,
               baseAngle: baseAim,
               baseSpeed: spd,
             });
@@ -1219,8 +1256,9 @@ function updateEnemyAI(
   } else if (e.kind === 'spark_bug') {
     const emitRoseBurst = (bx: number, by: number): void => {
       const phaseOffset = level.timeElapsed * 0.9;
-      for (let k = 0; k < 5; k++) {
-        const a = phaseOffset + (k / 5) * Math.PI * 2;
+      const petals = scaleBulletCount(5, densityScale, 3, 7);
+      for (let k = 0; k < petals; k++) {
+        const a = phaseOffset + (k / petals) * Math.PI * 2;
         spawnEnemyProjectile(level, {
           kind: 'spread_orb',
           x: bx + Math.cos(a) * 10,
@@ -1236,7 +1274,7 @@ function updateEnemyAI(
           color: k % 2 === 0 ? ENEMY_HAZARD_ORANGE : ENEMY_DANGER_RED,
           parryable: true,
           pattern: 'flower',
-          patternFreq: 5,
+          patternFreq: petals,
           patternAmp: 0.42,
           patternPhase: phaseOffset,
           baseAngle: a,
@@ -1247,7 +1285,7 @@ function updateEnemyAI(
     };
 
     if (e.fireInterval > 20) {
-      e.fireInterval = 3.2;
+      e.fireInterval = clamp(3.2 / diff.enemyFireRateMult, 1.6, 5.0);
       e.fireTimer = 1.4 + (e.id % 5) * 0.3;
     }
 
@@ -1386,8 +1424,9 @@ function updateEnemyAI(
         const sx = e.x + e.nx * 14;
         const sy = e.y + e.ny * 14;
         const baseA = Math.atan2(e.ny, e.nx);
-        for (let i = 0; i < 6; i++) {
-          const spread = (i - 2.5) * 0.42;
+        const orbCount = scaleBulletCount(6, densityScale, 4, 8);
+        for (let i = 0; i < orbCount; i++) {
+          const spread = (i - (orbCount - 1) / 2) * (2.1 / Math.max(1, orbCount - 1));
           const a = baseA + spread;
           spawnEnemyProjectile(level, {
             kind: 'spread_orb',
@@ -1537,6 +1576,8 @@ function updateEnemyAI(
               });
               if (
                 !player.eaten &&
+                player.dashTimer <= 0 &&
+                player.invulnTimer <= 0 &&
                 (e.contactCooldown ?? 0) <= 0 &&
                 pointToSegmentDist(player.x, player.y, e.x, e.y, twin.x, twin.y) < player.radius + 5
               ) {
@@ -1568,6 +1609,8 @@ function updateEnemyAI(
               }
               if (
                 !player.eaten &&
+                player.dashTimer <= 0 &&
+                player.invulnTimer <= 0 &&
                 (e.contactCooldown ?? 0) <= 0 &&
                 pointToSegmentDist(player.x, player.y, e.x, e.y, hitA.point.x, hitA.point.y) < player.radius + 5
               ) {
@@ -1600,6 +1643,8 @@ function updateEnemyAI(
                 }
                 if (
                   !player.eaten &&
+                  player.dashTimer <= 0 &&
+                  player.invulnTimer <= 0 &&
                   (twin.contactCooldown ?? 0) <= 0 &&
                   pointToSegmentDist(player.x, player.y, twin.x, twin.y, hitB.point.x, hitB.point.y) < player.radius + 5
                 ) {
@@ -1661,7 +1706,8 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
   const monsterPlanet = findPlanetById(level, m.planetId);
   if (!monsterPlanet) return;
 
-  const diff = getSectorDifficulty(level.sectorIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
+  const densityScale = diff.bulletDensityScale;
   const isP2 = m.bossPhase === 2;
   const pattern = ((m.bossPatternIndex % 3) + 3) % 3;
   const aimToPlayer = Math.atan2(player.y - monsterPlanet.y, player.x - monsterPlanet.x);
@@ -1725,7 +1771,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       });
       addFloatingText(level, m.x, m.y - 46, isInhale ? '引力吞噬!' : '重力反吐!', vortexColor, 1.25);
 
-      const orbCount = isP2 ? 8 : 6;
+      const orbCount = scaleBulletCount(isP2 ? 8 : 6, densityScale, 4, 12);
       for (let i = 0; i < orbCount; i++) {
         const oa = m.bossPhaseAngle + (i / orbCount) * Math.PI * 2;
         const spinSign = isP2 ? (i % 2 === 0 ? 1 : -1) : 1;
@@ -1787,8 +1833,8 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       sfx.enemySpread();
       m.bossFireTimer = isP2 ? 2.05 : 2.55;
     } else if (pattern === 1) {
-      // Pattern 1: Double-Helix DNA Sine Barrage (6-8 paired sine waves fanning outward!)
-      const pairCount = isP2 ? 4 : 3;
+      // Pattern 1: Double-Helix DNA Sine Barrage (scaled cleanly by bulletDensityScale!)
+      const pairCount = scaleBulletCount(isP2 ? 4 : 3, densityScale, 2, 6);
       for (let i = 0; i < pairCount; i++) {
         const offset = (i - (pairCount - 1) / 2) * 0.42;
         const oa = aimToPlayer + offset;
@@ -1820,7 +1866,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       m.bossFireTimer = isP2 ? 1.85 : 2.35;
     } else {
       // Pattern 2: Acid Mortar Volleys (P2: Acid Rain!)
-      const count = isP2 ? 6 : 4;
+      const count = scaleBulletCount(isP2 ? 6 : 4, densityScale, 3, 8);
       for (let i = 0; i < count; i++) {
         const offset = (i - (count - 1) / 2) * (isP2 ? 0.36 : 0.44);
         const oa = aimToPlayer + offset;
@@ -1866,7 +1912,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     } else if (pattern === 1) {
       // Pattern 1: Cosine Petal Ice Ring (P2: Dense Counter-Rotating Spiral Ice Petals!)
       if (!isP2) {
-        const count = 10;
+        const count = scaleBulletCount(10, densityScale, 7, 14);
         for (let i = 0; i < count; i++) {
           const oa = m.bossPhaseAngle + (i / count) * Math.PI * 2;
           spawnEnemyProjectile(level, {
@@ -1892,7 +1938,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           });
         }
       } else {
-        const count = 12;
+        const count = scaleBulletCount(12, densityScale, 8, 16);
         for (let i = 0; i < count; i++) {
           const oa = m.bossPhaseAngle + (i / count) * Math.PI * 2;
           const spinSign = i % 2 === 0 ? 1 : -1;
@@ -1932,7 +1978,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
         targetPl.frozenOverlayTimer = Math.max(targetPl.frozenOverlayTimer, isP2 ? 5.5 : 4.2);
         spawnParticles(level, targetPl.x, targetPl.y, 12, '#74f2ff', 50, 175, 3, 6, 'diamond');
       }
-      const crescentCount = isP2 ? 8 : 6;
+      const crescentCount = scaleBulletCount(isP2 ? 8 : 6, densityScale, 4, 11);
       for (let i = 0; i < crescentCount; i++) {
         const side = i % 2 === 0 ? 1 : -1;
         const spread = (i - (crescentCount - 1) / 2) * 0.28;
@@ -1968,9 +2014,10 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     if (pattern === 0) {
       // Pattern 0: P1 Solar Pinwheel (3-arm spiral fire wheel, 9 orbs) / P2 4-arm Rotating Fire Laser Pinwheel!
       if (!isP2) {
+        const tierCount = scaleBulletCount(3, densityScale, 2, 4);
         for (let arm = 0; arm < 3; arm++) {
           const armAngle = m.bossPhaseAngle + (arm / 3) * Math.PI * 2;
-          for (let tier = 0; tier < 3; tier++) {
+          for (let tier = 0; tier < tierCount; tier++) {
             const oa = armAngle + tier * 0.14;
             const spd = 138 + tier * 30;
             spawnEnemyProjectile(level, {
@@ -2042,7 +2089,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       }
       addFloatingText(level, m.x, m.y - 44, '地核喷发!', '#ff6348', 1.2);
 
-      const lanceCount = isP2 ? 8 : 6;
+      const lanceCount = scaleBulletCount(isP2 ? 8 : 6, densityScale, 5, 11);
       for (let i = 0; i < lanceCount; i++) {
         const spread = (i - (lanceCount - 1) / 2) * 0.28;
         const oa = aimToPlayer + spread;
@@ -2143,12 +2190,13 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     const lunarY = monsterPlanet.y + Math.sin(sub + Math.PI) * twinOrbitR;
 
     const emitTwinFlowers = (petals: number): void => {
+      const scaledPetals = scaleBulletCount(petals, densityScale, 4, 8);
       for (const [tIdx, em] of [
         { x: solarX, y: solarY, col: '#ff9f43' },
         { x: lunarX, y: lunarY, col: '#c77dff' },
       ].entries()) {
-        for (let i = 0; i < petals; i++) {
-          const oa = sub + tIdx * 0.5 + (i / petals) * Math.PI * 2;
+        for (let i = 0; i < scaledPetals; i++) {
+          const oa = sub + tIdx * 0.5 + (i / scaledPetals) * Math.PI * 2;
           spawnEnemyProjectile(level, {
             kind: 'boss_orb',
             x: em.x + Math.cos(oa) * 14,
@@ -2164,7 +2212,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
             color: em.col,
             parryable: true,
             pattern: 'flower',
-            patternFreq: petals,
+            patternFreq: scaledPetals,
             patternAmp: 0.42,
             patternPhase: sub + tIdx * 0.5,
             baseAngle: oa,
@@ -2185,7 +2233,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       m.bossFireTimer = isP2 ? 2.55 : 2.85;
     } else if (pattern === 1) {
       // Pattern 1: Counter-Spiral Twin Barrage (Solar CW amber + Lunar CCW cyan-violet!)
-      const count = isP2 ? 6 : 5;
+      const count = scaleBulletCount(isP2 ? 6 : 5, densityScale, 4, 9);
       for (let i = 0; i < count; i++) {
         const oaS = sub + (i / count) * Math.PI * 2;
         spawnEnemyProjectile(level, {
@@ -2295,7 +2343,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       // Pattern 0: Rose-Curve Geometric Bloom (P1: cos(3θ)/cos(4θ); P2: cos(5θ)!)
       m.bossTideSign = m.bossTideSign >= 0 ? -1 : 1;
       const petals = isP2 ? 5 : m.bossTideSign > 0 ? 3 : 4;
-      const count = isP2 ? 18 : 15;
+      const count = scaleBulletCount(isP2 ? 18 : 15, densityScale, 10, 24);
       for (let i = 0; i < count; i++) {
         const oa = sub + (i / count) * Math.PI * 2;
         spawnEnemyProjectile(level, {
@@ -2331,7 +2379,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       }
       if (isP2) {
         // Breathing pulse curtain woven through the lattice!
-        const curtainCount = 8;
+        const curtainCount = scaleBulletCount(8, densityScale, 6, 12);
         for (let i = 0; i < curtainCount; i++) {
           const oa = sub + ((i + 0.5) / curtainCount) * Math.PI * 2;
           spawnEnemyProjectile(level, {
@@ -2359,7 +2407,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       m.bossFireTimer = isP2 ? 2.45 : 2.8;
     } else {
       // Pattern 2: Staggered Accel Starburst (octagon of hovering prism spikes that pause then lance!)
-      const count = isP2 ? 10 : 8;
+      const count = scaleBulletCount(isP2 ? 10 : 8, densityScale, 6, 14);
       const ringR = spawnR + 54;
       for (let i = 0; i < count; i++) {
         const vertexAngle = sub + (i / count) * Math.PI * 2;
@@ -2389,7 +2437,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
         });
       }
       if (isP2) {
-        const pulseCount = 10;
+        const pulseCount = scaleBulletCount(10, densityScale, 7, 14);
         for (let i = 0; i < pulseCount; i++) {
           const oa = sub + (i / pulseCount) * Math.PI * 2;
           spawnEnemyProjectile(level, {
@@ -2422,9 +2470,10 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     if (pattern === 0) {
       // Pattern 0: Archimedean Void Spiral (P1: 2-arm galactic spiral; P2: dual spiral + Rose-Curve Void Bloom!)
       if (!isP2) {
+        const stepCount = scaleBulletCount(4, densityScale, 3, 6);
         for (let arm = 0; arm < 2; arm++) {
           const armA = m.bossPhaseAngle + arm * Math.PI;
-          for (let step = 0; step < 4; step++) {
+          for (let step = 0; step < stepCount; step++) {
             const oa = armA + step * 0.16;
             const spd = 132 + step * 24;
             spawnEnemyProjectile(level, {
@@ -2452,8 +2501,9 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
         }
       } else {
         // Dual counter-rotating spiral + Rose-Curve Void Bloom!
-        for (let i = 0; i < 8; i++) {
-          const oa = m.bossPhaseAngle + (i / 8) * Math.PI * 2;
+        const spiralCount = scaleBulletCount(8, densityScale, 6, 12);
+        for (let i = 0; i < spiralCount; i++) {
+          const oa = m.bossPhaseAngle + (i / spiralCount) * Math.PI * 2;
           const spinSign = i % 2 === 0 ? 1 : -1;
           spawnEnemyProjectile(level, {
             kind: 'boss_orb',
@@ -2477,7 +2527,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
             baseSpeed: 165,
           });
         }
-        const flowerCount = 10;
+        const flowerCount = scaleBulletCount(10, densityScale, 8, 16);
         for (let i = 0; i < flowerCount; i++) {
           const oa = m.bossPhaseAngle + (i / flowerCount) * Math.PI * 2;
           spawnEnemyProjectile(level, {
@@ -2523,7 +2573,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
         overloaded: false,
         dead: false,
       });
-      const scytheCount = isP2 ? 6 : 4;
+      const scytheCount = scaleBulletCount(isP2 ? 6 : 4, densityScale, 4, 9);
       for (let i = 0; i < scytheCount; i++) {
         const side = i % 2 === 0 ? 1 : -1;
         const spread = (i - (scytheCount - 1) / 2) * 0.34;
@@ -2566,8 +2616,9 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
         );
       }
       if (isP2) {
-        for (let i = 0; i < 6; i++) {
-          const oa = m.bossPhaseAngle + (i / 6) * Math.PI * 2;
+        const haloCount = scaleBulletCount(6, densityScale, 5, 10);
+        for (let i = 0; i < haloCount; i++) {
+          const oa = m.bossPhaseAngle + (i / haloCount) * Math.PI * 2;
           spawnEnemyProjectile(level, {
             kind: 'boss_orb',
             x: monsterPlanet.x + Math.cos(oa) * spawnR,
@@ -2595,7 +2646,9 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
     }
   }
 
-  m.bossFireTimer *= 1.15;
+  // Scale boss attack cadence smoothly by stageDiff.enemyFireRateMult
+  // (Sector 1 Boss gives fair breathing room; Sector 3/4 Bosses escalate sharply!)
+  m.bossFireTimer = (m.bossFireTimer * 1.12) / clamp(diff.enemyFireRateMult, 0.72, 1.32);
   m.bossPatternIndex = (pattern + 1) % 3;
   m.bossTelegraph = 0;
 }
@@ -2607,7 +2660,7 @@ export function updateCombatAndWorld(
   dt: number,
   worldScale: number
 ): void {
-  const diff = getSectorDifficulty(level.sectorIndex);
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex);
   const onAegisPop = () => triggerAegisEmp(level, player, run);
   const onShieldBreak = () => triggerChronoFold(level, player, run);
 
@@ -2710,8 +2763,15 @@ export function updateCombatAndWorld(
 
     if (e.dead) continue;
 
-    // Contact damage with player (crystals & phased enemies don't hurt)
-    if (e.kind !== 'crystal' && e.aiState !== 'phased' && !player.eaten && (e.contactCooldown ?? 0) <= 0) {
+    // Contact damage with player (crystals & phased enemies don't hurt; strictly respects dash/invuln)
+    if (
+      e.kind !== 'crystal' &&
+      e.aiState !== 'phased' &&
+      !player.eaten &&
+      player.dashTimer <= 0 &&
+      player.invulnTimer <= 0 &&
+      (e.contactCooldown ?? 0) <= 0
+    ) {
       const dist = Math.hypot(player.x - e.x, player.y - e.y);
       if (dist < player.radius + e.radius - 3) {
         const contactDmg = e.tier === 'elite' ? diff.heavyDmg : diff.lightDmg;
@@ -2730,7 +2790,7 @@ export function updateCombatAndWorld(
   }
 
   // ===== 4. UPDATE SPIKES =====
-  if (!player.eaten && player.hazardTickTimer <= 0) {
+  if (!player.eaten && player.hazardTickTimer <= 0 && player.dashTimer <= 0 && player.invulnTimer <= 0) {
     let hitSpike = false;
     for (const s of level.spikes) {
       if (s.dead) continue;
@@ -2775,6 +2835,8 @@ export function updateCombatAndWorld(
         if (
           !player.eaten &&
           player.hazardTickTimer <= 0 &&
+          player.dashTimer <= 0 &&
+          player.invulnTimer <= 0 &&
           Math.hypot(player.x - c.x, player.y - c.y) < player.radius + c.radius - 2
         ) {
           damagePlayer(level, player, run, c.x, c.y, diff.heavyDmg, onAegisPop, onShieldBreak);
@@ -2795,7 +2857,7 @@ export function updateCombatAndWorld(
         if (m.bossId === 'glutton_prime' && (m.bossSubAngle ?? 0) > 0) {
           m.bossSubAngle = Math.max(0, (m.bossSubAngle ?? 0) - dt * worldScale);
           const tideDir = m.bossTideSign >= 0 ? 1 : -1;
-          if (!player.grounded && !player.eaten) {
+          if (!player.grounded && !player.eaten && player.dashTimer <= 0) {
             const toBoss = normalize(monsterPlanet.x - player.x, monsterPlanet.y - player.y);
             const pullStrength = m.bossPhase === 2 ? 175 : 145;
             player.vx += toBoss.x * pullStrength * tideDir * dt * worldScale;
@@ -2863,7 +2925,7 @@ export function updateCombatAndWorld(
               1.15
             );
           }
-          if (!player.grounded && !player.eaten) {
+          if (!player.grounded && !player.eaten && player.dashTimer <= 0) {
             const toCenter = normalize(monsterPlanet.x - player.x, monsterPlanet.y - player.y);
             player.vx += toCenter.x * 115 * m.bossTideSign * dt * worldScale;
             player.vy += toCenter.y * 115 * m.bossTideSign * dt * worldScale;
@@ -2987,7 +3049,12 @@ export function updateCombatAndWorld(
       if (coverHit && Math.random() < dt * 20) {
         spawnParticles(level, coverHit.point.x, coverHit.point.y, 1, beam.color, 35, 115, 2, 4, 'diamond');
       }
-      if (!player.eaten && (beam.hitCooldown ?? 0) <= 0) {
+      if (
+        !player.eaten &&
+        player.dashTimer <= 0 &&
+        player.invulnTimer <= 0 &&
+        (beam.hitCooldown ?? 0) <= 0
+      ) {
         const endX = beam.x + cosA * beam.actualLength;
         const endY = beam.y + sinA * beam.actualLength;
         const hit = closestPointOnSegment(player.x, player.y, beam.x, beam.y, endX, endY);
@@ -3072,7 +3139,12 @@ export function updateCombatAndWorld(
         }
       }
       destroyEnemyProjectilesInRadius(level, player, run, pt.x, pt.y, w.radius + 6, w.color, true, true);
-    } else if (!player.eaten && !w.hitIds.has(-999)) {
+    } else if (
+      !player.eaten &&
+      player.dashTimer <= 0 &&
+      player.invulnTimer <= 0 &&
+      !w.hitIds.has(-999)
+    ) {
       if (Math.hypot(player.x - pt.x, player.y - pt.y) <= w.radius + player.radius - 4) {
         w.hitIds.add(-999);
         damagePlayer(level, player, run, pt.x, pt.y, w.damage, onAegisPop, onShieldBreak);
@@ -3355,7 +3427,7 @@ export function updateCombatAndWorld(
           'diamond'
         );
       }
-      if (!player.eaten && !player.grounded) {
+      if (!player.eaten && !player.grounded && player.dashTimer <= 0) {
         const d = Math.hypot(player.x - bh.x, player.y - bh.y);
         if (d < bh.pullRadius && d > 18) {
           const pull = normalize(bh.x - player.x, bh.y - player.y);
@@ -3945,9 +4017,13 @@ export function updateCombatAndWorld(
         }
       }
     } else if (!player.eaten) {
-      // Enemy projectile hits player (or triggers grazeCharge on near miss!)
+      // Enemy projectile hits player (strictly respects dash/invuln so dashing slices cleanly through bullets!)
       const distToPlayer = Math.hypot(p.x - player.x, p.y - player.y);
-      if (distToPlayer <= p.radius + player.radius - 2) {
+      if (
+        player.dashTimer <= 0 &&
+        player.invulnTimer <= 0 &&
+        distToPlayer <= p.radius + player.radius - 2
+      ) {
         p.dead = true;
         if (p.chill) {
           if (run.mods.allTerrain) {

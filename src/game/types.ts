@@ -820,6 +820,23 @@ export interface PlayerState {
   aegisShieldHp: number; // extra temporary shield from Volt active skill
   aegisTimer: number;
 
+  // Dash (冲刺 + 短暂无敌)
+  dashTimer: number; // >0 while actively dashing
+  dashCooldown: number; // remaining cooldown seconds
+  dashMaxCooldown: number; // total cooldown seconds for HUD/button ring
+  dashMode: 'none' | 'ground' | 'air';
+  dashDirX: number; // unit direction X for air dash
+  dashDirY: number; // unit direction Y for air dash
+  dashGroundDir: 1 | -1; // +1 CW, -1 CCW for planet-surface dash
+  dashGhosts: Array<{
+    x: number;
+    y: number;
+    nx: number;
+    ny: number;
+    facing: number;
+    alpha: number;
+  }>;
+
   // Animation
   runCycle: number;
   squashX: number;

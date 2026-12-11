@@ -12,6 +12,8 @@ export interface TouchHudState {
   tacticalMaxCooldown?: number;
   tacticalCd?: number;
   tacticalMaxCd?: number;
+  dashCooldown?: number;
+  dashMaxCooldown?: number;
   hasNearbyWeapon: boolean;
   hasNearbyInteractable?: boolean;
   interactLabel?: string;
@@ -34,8 +36,9 @@ export type TouchWidgetId =
   | 'cw'
   | 'weaponA'
   | 'weaponB'
-  | 'jump'
   | 'skill'
+  | 'jump'
+  | 'dash'
   | 'pickup';
 
 export interface TouchWidgetLayout {
@@ -59,7 +62,7 @@ interface WidgetMeta {
   hitHeight: number;
 }
 
-const LAYOUT_STORAGE_KEY = 'fed_rogue_touch_layout_v3';
+const LAYOUT_STORAGE_KEY = 'fed_rogue_touch_layout_v4';
 const MIN_X_PCT = 5;
 const MAX_X_PCT = 95;
 const MIN_Y_PCT = 12;
@@ -73,32 +76,36 @@ const WIDGET_IDS: readonly TouchWidgetId[] = [
   'cw',
   'weaponA',
   'weaponB',
-  'jump',
   'skill',
+  'jump',
+  'dash',
   'pickup',
 ];
 
-// Visual face sizes (baseWidth/baseHeight) vs outer invisible hit targets (hitWidth/hitHeight)
+// Visual face sizes (46-50px compact) vs generous invisible outer hit targets (+18-20px)
 const WIDGET_META: Record<TouchWidgetId, WidgetMeta> = {
-  ccw: { displayName: '逆时针', baseWidth: 54, baseHeight: 48, hitWidth: 72, hitHeight: 66 },
-  cw: { displayName: '顺时针', baseWidth: 54, baseHeight: 48, hitWidth: 72, hitHeight: 66 },
-  weaponA: { displayName: '上武器', baseWidth: 48, baseHeight: 48, hitWidth: 68, hitHeight: 68 },
-  weaponB: { displayName: '下武器', baseWidth: 48, baseHeight: 48, hitWidth: 68, hitHeight: 68 },
-  jump: { displayName: '跳跃', baseWidth: 52, baseHeight: 52, hitWidth: 72, hitHeight: 72 },
+  ccw: { displayName: '逆时针', baseWidth: 50, baseHeight: 46, hitWidth: 68, hitHeight: 64 },
+  cw: { displayName: '顺时针', baseWidth: 50, baseHeight: 46, hitWidth: 68, hitHeight: 64 },
+  weaponA: { displayName: '武器1', baseWidth: 46, baseHeight: 46, hitWidth: 66, hitHeight: 66 },
+  weaponB: { displayName: '武器2', baseWidth: 46, baseHeight: 46, hitWidth: 66, hitHeight: 66 },
   skill: { displayName: '技能', baseWidth: 46, baseHeight: 46, hitWidth: 66, hitHeight: 66 },
+  jump: { displayName: '跳跃', baseWidth: 50, baseHeight: 50, hitWidth: 70, hitHeight: 70 },
+  dash: { displayName: '冲刺', baseWidth: 48, baseHeight: 48, hitWidth: 68, hitHeight: 68 },
   pickup: { displayName: '交互', baseWidth: 46, baseHeight: 46, hitWidth: 66, hitHeight: 66 },
 };
 
-// Dead Cells (重生细胞) ergonomic right-hand 4-point parallelogram default layout
+// Dead Cells (重生细胞) mobile default layout:
+// Right vertical column (Jump bottom, Dash directly above) + Left smooth arc (Weapon1 -> Weapon2 -> Skill)
 function createDefaultLayout(): TouchLayoutMap {
   return {
-    ccw: { xPct: 9.5, yPct: 82, scale: 1.0 },
-    cw: { xPct: 19.5, yPct: 82, scale: 1.0 },
-    weaponA: { xPct: 80.5, yPct: 54, scale: 1.0 },
-    weaponB: { xPct: 80.5, yPct: 76, scale: 1.0 },
-    jump: { xPct: 91, yPct: 84, scale: 1.0 },
-    skill: { xPct: 91, yPct: 62, scale: 1.0 },
-    pickup: { xPct: 69.5, yPct: 80, scale: 1.0 },
+    ccw: { xPct: 8.5, yPct: 83, scale: 1.0 },
+    cw: { xPct: 19.0, yPct: 83, scale: 1.0 },
+    jump: { xPct: 91.5, yPct: 84, scale: 1.0 },
+    dash: { xPct: 91.5, yPct: 60, scale: 1.0 },
+    weaponA: { xPct: 79.5, yPct: 85, scale: 1.0 },
+    weaponB: { xPct: 74.8, yPct: 63, scale: 1.0 },
+    skill: { xPct: 80.5, yPct: 42, scale: 1.0 },
+    pickup: { xPct: 65.5, yPct: 84, scale: 1.0 },
   };
 }
 
@@ -132,6 +139,16 @@ const ACTION_ICON_JUMP = wrapSvg(`
   <path d="M20 11.5L26.5 19H22.2V28.2H17.8V19H13.5Z" fill="#55efc4"/>
   <path d="M11.5 34.8Q20 31.2 28.5 34.8" stroke="#140c24" stroke-width="4.8" stroke-linecap="round"/>
   <path d="M11.5 34.8Q20 31.2 28.5 34.8" stroke="#ffeaa7" stroke-width="2.2" stroke-linecap="round"/>
+`);
+
+const ACTION_ICON_DASH = wrapSvg(`
+  <path d="M5.5 14H15.5M4.5 20H13.5M7 26H15.5" stroke="#140c24" stroke-width="5.2" stroke-linecap="round"/>
+  <path d="M5.5 14H15.5" stroke="#ffd166" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M4.5 20H13.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M7 26H15.5" stroke="#7ef9ff" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M16.5 9.5L26.2 20L16.5 30.5L21.4 20Z" fill="#ffd166" stroke="#140c24" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M23.2 8L35 20L23.2 32L27.4 20Z" fill="#fff8d6" stroke="#140c24" stroke-width="2.7" stroke-linejoin="round"/>
+  <path d="M26.4 13.4L32.2 20L26.4 26.6L28.8 20Z" fill="#5cf2ff"/>
 `);
 
 const ACTION_ICON_SKILL = wrapSvg(`
@@ -413,12 +430,15 @@ export class TouchControls {
   private readonly ccwBtn: HTMLButtonElement;
   private readonly cwBtn: HTMLButtonElement;
 
-  // Right-hand combat & interaction controls (Dead Cells 4-point parallelogram + pickup)
+  // Right-hand combat & interaction controls (Dead Cells Jump/Dash column + Weapon1/Weapon2/Skill arc + pickup)
   private readonly weaponABtn: HTMLButtonElement;
   private readonly weaponAIconWrap: HTMLSpanElement;
   private readonly weaponBBtn: HTMLButtonElement;
   private readonly weaponBIconWrap: HTMLSpanElement;
   private readonly jumpBtn: HTMLButtonElement;
+  private readonly dashBtn: HTMLButtonElement;
+  private readonly dashCdOverlay: HTMLDivElement;
+  private readonly dashCdText: HTMLSpanElement;
   private readonly skillBtn: HTMLButtonElement;
   private readonly skillCdOverlay: HTMLDivElement;
   private readonly skillCdText: HTMLSpanElement;
@@ -435,6 +455,8 @@ export class TouchControls {
   private weapon1Rarity: WeaponRarity | null = null;
   private activeWeaponIdx: 0 | 1 = 0;
   private hasSyncedWeapons = false;
+  private wasDashOnCooldown = false;
+  private dashReadyPopTimerId: number | null = null;
 
   // Layout editor elements
   private readonly editorBackdrop: HTMLDivElement;
@@ -460,7 +482,6 @@ export class TouchControls {
   private editorOpen = false;
   private editorOnClose: (() => void) | null = null;
   private selectedWidgetId: TouchWidgetId = 'weaponA';
-  private nextRightAlignMode: 'parallelogram' | 'grid' = 'parallelogram';
   private dragWidgetId: TouchWidgetId | null = null;
   private dragPointerId: number | null = null;
   private dragOffsetX = 0;
@@ -473,10 +494,16 @@ export class TouchControls {
   private leftCaptureEl: HTMLElement | null = null;
   private leftActiveDir: -1 | 0 | 1 = 0;
   private weaponAPointerId: number | null = null;
+  private weaponAActiveWidget: 'weaponA' | 'weaponB' | null = null;
   private weaponAFiringSlot: 0 | 1 | null = null;
   private weaponBPointerId: number | null = null;
+  private weaponBActiveWidget: 'weaponA' | 'weaponB' | null = null;
   private weaponBFiringSlot: 0 | 1 | null = null;
+  private engineWeaponFire0 = false;
+  private engineWeaponFire1 = false;
   private jumpPointerId: number | null = null;
+  private jumpSlidToDash = false;
+  private dashPointerId: number | null = null;
   private skillPointerId: number | null = null;
   private pickupPointerId: number | null = null;
 
@@ -518,11 +545,11 @@ export class TouchControls {
     this.alignGuideH = el('div', 'touch-align-guide-h is-hidden');
     this.alignGuideV = el('div', 'touch-align-guide-v is-hidden');
 
-    // 3. Create all 7 independent icon-only cartoon touch widgets
+    // 3. Create all 8 independent icon-only cartoon touch widgets
     //    Each <button class="touch-btn"> is the larger invisible hit target;
-    //    inner <span class="touch-btn-face"> renders the smaller visible button.
+    //    inner <span class="touch-btn-face"> renders the compact visible button.
 
-    // 3a. CCW (hit: 72x66, visual face: 54x48)
+    // 3a. CCW (hit: 68x64, visual face: 50x46)
     this.ccwBtn = el('button', 'touch-btn touch-dir-btn touch-dir-left');
     this.ccwBtn.type = 'button';
     this.ccwBtn.dataset.dir = '-1';
@@ -534,7 +561,7 @@ export class TouchControls {
     this.ccwBtn.append(ccwFace);
     this.bindLeftDirButton(this.ccwBtn, -1);
 
-    // 3b. CW (hit: 72x66, visual face: 54x48)
+    // 3b. CW (hit: 68x64, visual face: 50x46)
     this.cwBtn = el('button', 'touch-btn touch-dir-btn touch-dir-right');
     this.cwBtn.type = 'button';
     this.cwBtn.dataset.dir = '1';
@@ -546,10 +573,10 @@ export class TouchControls {
     this.cwBtn.append(cwFace);
     this.bindLeftDirButton(this.cwBtn, 1);
 
-    // 3c. Upper Weapon Button - weaponA (hit: 68x68, visual face: 48x48)
+    // 3c. Bottom of Arc: Weapon 1 - weaponA (hit: 66x66, visual face: 46x46)
     this.weaponABtn = el('button', 'touch-btn touch-weapon-btn touch-weapon-a is-empty-slot');
     this.weaponABtn.type = 'button';
-    this.weaponABtn.setAttribute('aria-label', '上武器');
+    this.weaponABtn.setAttribute('aria-label', '武器1');
     const weaponAFace = el('span', 'touch-btn-face touch-weapon-face');
     this.weaponAIconWrap = el('span', 'touch-btn-svg touch-weapon-svg');
     this.weaponAIconWrap.innerHTML = EMPTY_WEAPON_SLOT_SVG;
@@ -563,16 +590,22 @@ export class TouchControls {
       (id) => {
         this.weaponAPointerId = id;
       },
+      () => this.weaponAActiveWidget,
+      (w) => {
+        this.weaponAActiveWidget = w;
+      },
       () => this.weaponAFiringSlot,
       (slot) => {
         this.weaponAFiringSlot = slot;
-      }
+      },
+      () => this.weaponBPointerId,
+      () => this.weaponBActiveWidget
     );
 
-    // 3d. Lower Weapon Button - weaponB (hit: 68x68, visual face: 48x48)
+    // 3d. Middle of Arc: Weapon 2 - weaponB (hit: 66x66, visual face: 46x46)
     this.weaponBBtn = el('button', 'touch-btn touch-weapon-btn touch-weapon-b is-empty-slot');
     this.weaponBBtn.type = 'button';
-    this.weaponBBtn.setAttribute('aria-label', '下武器');
+    this.weaponBBtn.setAttribute('aria-label', '武器2');
     const weaponBFace = el('span', 'touch-btn-face touch-weapon-face');
     this.weaponBIconWrap = el('span', 'touch-btn-svg touch-weapon-svg');
     this.weaponBIconWrap.innerHTML = EMPTY_WEAPON_SLOT_SVG;
@@ -586,14 +619,20 @@ export class TouchControls {
       (id) => {
         this.weaponBPointerId = id;
       },
+      () => this.weaponBActiveWidget,
+      (w) => {
+        this.weaponBActiveWidget = w;
+      },
       () => this.weaponBFiringSlot,
       (slot) => {
         this.weaponBFiringSlot = slot;
-      }
+      },
+      () => this.weaponAPointerId,
+      () => this.weaponAActiveWidget
     );
 
-    // 3e. Jump (hit: 72x72, visual face: 52x52)
-    this.jumpBtn = el('button', 'touch-btn touch-jump-btn');
+    // 3e. Jump - Right Column Bottom (hit: 70x70, visual face: 50x50)
+    this.jumpBtn = el('button', 'touch-btn touch-btn-jump touch-jump-btn');
     this.jumpBtn.type = 'button';
     this.jumpBtn.setAttribute('aria-label', '跳跃');
     const jumpFace = el('span', 'touch-btn-face touch-jump-face');
@@ -601,21 +640,34 @@ export class TouchControls {
     jumpIcon.innerHTML = ACTION_ICON_JUMP;
     jumpFace.append(jumpIcon);
     this.jumpBtn.append(jumpFace);
-    this.bindHoldButton(
-      this.jumpBtn,
-      () => this.jumpPointerId,
+    this.bindJumpButton();
+
+    // 3f. Dash - Right Column Above Jump (hit: 68x68, visual face: 48x48; radial cooldown + ready pop)
+    this.dashBtn = el('button', 'touch-btn touch-btn-dash touch-dash-btn is-ready');
+    this.dashBtn.type = 'button';
+    this.dashBtn.setAttribute('aria-label', '冲刺');
+    const dashFace = el('span', 'touch-btn-face touch-dash-face');
+    const dashIcon = el('span', 'touch-btn-svg touch-dash-svg');
+    dashIcon.innerHTML = ACTION_ICON_DASH;
+    this.dashCdOverlay = el('div', 'touch-dash-cd-overlay');
+    this.dashCdText = el('span', 'touch-dash-cd-text', '');
+    dashFace.append(dashIcon, this.dashCdOverlay, this.dashCdText);
+    this.dashBtn.append(dashFace);
+    this.bindOneShotButton(
+      this.dashBtn,
+      () => this.dashPointerId,
       (id) => {
-        this.jumpPointerId = id;
+        this.dashPointerId = id;
       },
-      (down) => {
-        this.engine.setTouchJump(down);
+      () => {
+        this.engine.triggerTouchDash();
       }
     );
 
-    // 3f. Tactical Skill (hit: 66x66, visual face: 46x46; numeric countdown ONLY while cooling down)
-    this.skillBtn = el('button', 'touch-btn touch-skill-btn is-ready');
+    // 3g. Tactical Skill - Top of Arc (hit: 66x66, visual face: 46x46; numeric countdown ONLY while cooling down)
+    this.skillBtn = el('button', 'touch-btn touch-btn-skill touch-skill-btn is-ready');
     this.skillBtn.type = 'button';
-    this.skillBtn.setAttribute('aria-label', '战术技能');
+    this.skillBtn.setAttribute('aria-label', '技能');
     const skillFace = el('span', 'touch-btn-face touch-skill-face');
     const skillIcon = el('span', 'touch-btn-svg touch-skill-svg');
     skillIcon.innerHTML = ACTION_ICON_SKILL;
@@ -634,7 +686,7 @@ export class TouchControls {
       }
     );
 
-    // 3g. Contextual Interact Icon Button (hit: 66x66, visual face: 46x46)
+    // 3h. Contextual Interact Icon Button (hit: 66x66, visual face: 46x46)
     this.pickupBtn = el('button', 'touch-btn touch-pickup-btn is-poi-pickup is-hidden');
     this.pickupBtn.type = 'button';
     this.pickupBtn.setAttribute('aria-label', '交互');
@@ -661,12 +713,13 @@ export class TouchControls {
       cw: this.createWidgetWrap('cw', this.cwBtn),
       weaponA: this.createWidgetWrap('weaponA', this.weaponABtn),
       weaponB: this.createWidgetWrap('weaponB', this.weaponBBtn),
-      jump: this.createWidgetWrap('jump', this.jumpBtn),
       skill: this.createWidgetWrap('skill', this.skillBtn),
+      jump: this.createWidgetWrap('jump', this.jumpBtn),
+      dash: this.createWidgetWrap('dash', this.dashBtn),
       pickup: this.createWidgetWrap('pickup', this.pickupBtn),
     };
 
-    // 4. Floating Top Editor Toolbar
+    // 4. Floating Top Editor Toolbar (compact single-row fit for small mobile landscape screens)
     this.editorToolbar = el('div', 'touch-editor-toolbar is-hidden');
     this.editorToolbar.addEventListener('pointerdown', (e: PointerEvent) => {
       e.stopPropagation();
@@ -674,13 +727,13 @@ export class TouchControls {
 
     const toolbarRow = el('div', 'touch-editor-toolbar-row');
 
-    const alignLeftBtn = el('button', 'touch-editor-btn', '左区水平对齐');
+    const alignLeftBtn = el('button', 'touch-editor-btn', '左区对齐');
     alignLeftBtn.type = 'button';
     alignLeftBtn.addEventListener('click', () => {
       this.alignLeftHorizontal();
     });
 
-    const alignRightBtn = el('button', 'touch-editor-btn', '右区对齐');
+    const alignRightBtn = el('button', 'touch-editor-btn', '弧形对齐');
     alignRightBtn.type = 'button';
     alignRightBtn.addEventListener('click', () => {
       this.alignRightCluster();
@@ -690,11 +743,11 @@ export class TouchControls {
     swapWeaponsBtn.type = 'button';
     swapWeaponsBtn.addEventListener('click', () => {
       this.toggleWeaponSlotsSwapped();
-      this.showEditorToast('已互换上下武器位置');
+      this.showEditorToast('已互换武器1与武器2槽位');
     });
 
     const scaleGroup = el('div', 'touch-editor-scale-group');
-    this.scaleLabel = el('span', 'touch-editor-scale-label', '当前：上武器(1) 100%');
+    this.scaleLabel = el('span', 'touch-editor-scale-label', '武器1 100%');
     this.scaleSlider = el('input', 'touch-editor-scale-slider');
     this.scaleSlider.type = 'range';
     this.scaleSlider.min = String(Math.round(MIN_SCALE * 100));
@@ -742,6 +795,7 @@ export class TouchControls {
       this.widgetWraps.weaponA,
       this.widgetWraps.weaponB,
       this.widgetWraps.skill,
+      this.widgetWraps.dash,
       this.widgetWraps.jump,
       this.editorToolbar,
       this.editorToast
@@ -815,7 +869,7 @@ export class TouchControls {
     const latestHud = this.engine.getTouchHudState();
     this.syncWeaponStateFromHud(latestHud);
 
-    // Ensure overlay and all 7 widgets are visible during editing (even on desktop / paused)
+    // Ensure overlay and all 8 widgets are visible during editing (even on desktop / paused)
     this.overlay.classList.remove('is-hidden');
     this.overlay.classList.add('is-visible', 'is-editing');
     this.editorBackdrop.classList.remove('is-hidden');
@@ -869,7 +923,6 @@ export class TouchControls {
   public resetLayoutToDefault(): void {
     this.layout = createDefaultLayout();
     this.swapWeaponSlots = false;
-    this.nextRightAlignMode = 'parallelogram';
     this.applyAllWidgetLayouts();
     this.refreshWeaponButtonsVisuals();
     this.saveLayout();
@@ -892,6 +945,10 @@ export class TouchControls {
     if (this.toastTimerId !== null) {
       window.clearTimeout(this.toastTimerId);
       this.toastTimerId = null;
+    }
+    if (this.dashReadyPopTimerId !== null) {
+      window.clearTimeout(this.dashReadyPopTimerId);
+      this.dashReadyPopTimerId = null;
     }
     window.removeEventListener('blur', this.handleWindowBlur);
     window.removeEventListener('resize', this.handleWindowResize);
@@ -1036,10 +1093,10 @@ export class TouchControls {
 
   private getWidgetDisplayName(id: TouchWidgetId): string {
     if (id === 'weaponA') {
-      return this.swapWeaponSlots ? '上武器(2)' : '上武器(1)';
+      return this.swapWeaponSlots ? '武器1(槽2)' : '武器1';
     }
     if (id === 'weaponB') {
-      return this.swapWeaponSlots ? '下武器(1)' : '下武器(2)';
+      return this.swapWeaponSlots ? '武器2(槽1)' : '武器2';
     }
     return WIDGET_META[id].displayName;
   }
@@ -1075,7 +1132,7 @@ export class TouchControls {
     const id = this.selectedWidgetId;
     const pct = Math.round(this.layout[id].scale * 100);
     this.scaleSlider.value = String(pct);
-    this.scaleLabel.textContent = `当前：${this.getWidgetDisplayName(id)} ${pct}%`;
+    this.scaleLabel.textContent = `${this.getWidgetDisplayName(id)} ${pct}%`;
   }
 
   private readonly handleScaleInput = (): void => {
@@ -1083,7 +1140,7 @@ export class TouchControls {
     const id = this.selectedWidgetId;
     this.layout[id].scale = round2(pct / 100);
     this.applyWidgetLayout(id);
-    this.scaleLabel.textContent = `当前：${this.getWidgetDisplayName(id)} ${Math.round(pct)}%`;
+    this.scaleLabel.textContent = `${this.getWidgetDisplayName(id)} ${Math.round(pct)}%`;
   };
 
   private readonly handleScaleCommit = (): void => {
@@ -1330,103 +1387,97 @@ export class TouchControls {
 
   private alignRightCluster(): void {
     const { vw, vh } = this.getViewportSize();
-    const mode = this.nextRightAlignMode;
-    this.nextRightAlignMode = mode === 'parallelogram' ? 'grid' : 'parallelogram';
 
     const hitWA = this.getWidgetHitPixelSize('weaponA');
     const hitWB = this.getWidgetHitPixelSize('weaponB');
-    const hitJmp = this.getWidgetHitPixelSize('jump');
     const hitSkl = this.getWidgetHitPixelSize('skill');
+    const hitJmp = this.getWidgetHitPixelSize('jump');
+    const hitDash = this.getWidgetHitPixelSize('dash');
     const hitPkp = this.getWidgetHitPixelSize('pickup');
-
     const visJmp = this.getWidgetPixelSize('jump');
-    const visSkl = this.getWidgetPixelSize('skill');
+    const visDash = this.getWidgetPixelSize('dash');
 
-    const marginR = Math.max(18, Math.round(vw * 0.04));
-    const marginB = Math.max(16, Math.round(vh * 0.06));
-    const minHitGap = 8;
-
-    const colRightHalfHitW = Math.max(hitJmp.w, hitSkl.w) * 0.5;
-    const colRightHalfVisW = Math.max(visJmp.w, visSkl.w) * 0.5;
-    const colLeftHalfHitW = Math.max(hitWA.w, hitWB.w) * 0.5;
-
-    const minColDx = colRightHalfHitW + colLeftHalfHitW + minHitGap;
-    const colDx = Math.max(minColDx, Math.round(vw * 0.105));
-
-    const minRightDy = hitJmp.h * 0.5 + hitSkl.h * 0.5 + minHitGap;
-    const minLeftDy = hitWB.h * 0.5 + hitWA.h * 0.5 + minHitGap;
-    const rowDy = Math.max(minRightDy, minLeftDy, Math.round(vh * 0.22));
-
-    const xRightPx = vw - marginR - Math.max(colRightHalfVisW + 10, colRightHalfHitW);
-    const xLeftPx = xRightPx - colDx;
-    const yBottomPx = vh - marginB - Math.max(visJmp.h * 0.5 + 10, hitJmp.h * 0.5);
-    const pickupDx = Math.max(
-      colLeftHalfHitW + hitPkp.w * 0.5 + minHitGap,
+    const minHitGap = 6;
+    const rightColDy = Math.max(
+      hitJmp.h * 0.5 + hitDash.h * 0.5 + minHitGap,
+      Math.round(vh * 0.24)
+    );
+    const arcStepY = Math.max(
+      Math.max(hitWA.h, hitWB.h, hitSkl.h) * 0.5 + hitWB.h * 0.5 + minHitGap,
+      Math.round(vh * 0.215)
+    );
+    const arcNearDx = Math.max(
+      hitJmp.w * 0.5 + hitWA.w * 0.5 + minHitGap,
+      Math.round(vw * 0.12)
+    );
+    const arcTopDx = Math.max(
+      hitDash.w * 0.5 + hitSkl.w * 0.5 + minHitGap,
       Math.round(vw * 0.11)
     );
-    const xPickupPx = xLeftPx - pickupDx;
+    const arcMidDx = Math.max(
+      Math.max(arcNearDx, arcTopDx) + Math.round(vw * 0.045),
+      Math.round(vw * 0.167)
+    );
+    const pickupDx = Math.max(
+      arcNearDx + hitWA.w * 0.5 + hitPkp.w * 0.5 + minHitGap + 2,
+      Math.round(vw * 0.26)
+    );
+
+    const minRightSafeX = Math.max(
+      (MIN_X_PCT / 100) * vw + arcMidDx + hitWB.w * 0.5,
+      vw * 0.66
+    );
+    const maxRightSafeX = Math.min(
+      (MAX_X_PCT / 100) * vw,
+      vw - Math.max(14, Math.max(visJmp.w, visDash.w) * 0.5 + 10)
+    );
+    const minJumpSafeY =
+      (MIN_Y_PCT / 100) * vh + Math.max(rightColDy, arcStepY * 2) + 8;
+    const maxJumpSafeY = Math.min(
+      (MAX_Y_PCT / 100) * vh,
+      vh - Math.max(14, visJmp.h * 0.5 + 8)
+    );
+
+    const anchorJumpX = clamp(
+      (this.layout.jump.xPct / 100) * vw,
+      minRightSafeX,
+      Math.max(minRightSafeX, maxRightSafeX)
+    );
+    const anchorJumpY = clamp(
+      (this.layout.jump.yPct / 100) * vh,
+      minJumpSafeY,
+      Math.max(minJumpSafeY, maxJumpSafeY)
+    );
 
     const toPctX = (px: number): number => round2(clamp((px / vw) * 100, MIN_X_PCT, MAX_X_PCT));
     const toPctY = (py: number): number => round2(clamp((py / vh) * 100, MIN_Y_PCT, MAX_Y_PCT));
 
-    if (mode === 'parallelogram') {
-      // Dead Cells (重生细胞) 4-point parallelogram:
-      // right column (skill above jump), left column (weaponA above weaponB) shifted up by slantDy
-      const minTopSafeY = (MIN_Y_PCT / 100) * vh + hitWA.h * 0.5 + 6;
-      const desiredSlantDy = Math.max(Math.round(vh * 0.08), Math.round(rowDy * 0.34));
-      const maxSlantDy = Math.max(12, yBottomPx - rowDy - minTopSafeY);
-      const slantDy = Math.min(desiredSlantDy, maxSlantDy);
+    const xRightPct = toPctX(anchorJumpX);
+    const yJumpPct = toPctY(anchorJumpY);
+    const yDashPct = toPctY(anchorJumpY - rightColDy);
 
-      const yJumpPx = yBottomPx;
-      const ySkillPx = yJumpPx - rowDy;
-      const yWeaponBPx = yJumpPx - slantDy;
-      const yWeaponAPx = yWeaponBPx - rowDy;
-      const yPickupPx = yJumpPx - Math.round(slantDy * 0.5);
+    // Smooth symmetric left arc relative to Jump: bottom weaponA -> middle-left weaponB -> top skill
+    const yWeaponAPx = Math.min(maxJumpSafeY + Math.round(vh * 0.01), anchorJumpY + Math.round(vh * 0.01));
+    const yWeaponBPx = anchorJumpY - arcStepY;
+    const ySkillPx = anchorJumpY - arcStepY * 2;
 
-      const xRightPct = toPctX(xRightPx);
-      const xLeftPct = toPctX(xLeftPx);
+    this.layout.jump.xPct = xRightPct;
+    this.layout.jump.yPct = yJumpPct;
+    this.layout.dash.xPct = xRightPct;
+    this.layout.dash.yPct = yDashPct;
+    this.layout.weaponA.xPct = toPctX(anchorJumpX - arcNearDx);
+    this.layout.weaponA.yPct = toPctY(yWeaponAPx);
+    this.layout.weaponB.xPct = toPctX(anchorJumpX - arcMidDx);
+    this.layout.weaponB.yPct = toPctY(yWeaponBPx);
+    this.layout.skill.xPct = toPctX(anchorJumpX - arcTopDx);
+    this.layout.skill.yPct = toPctY(ySkillPx);
+    this.layout.pickup.xPct = toPctX(anchorJumpX - pickupDx);
+    this.layout.pickup.yPct = yJumpPct;
 
-      this.layout.jump.xPct = xRightPct;
-      this.layout.jump.yPct = toPctY(yJumpPx);
-      this.layout.skill.xPct = xRightPct;
-      this.layout.skill.yPct = toPctY(ySkillPx);
-      this.layout.weaponB.xPct = xLeftPct;
-      this.layout.weaponB.yPct = toPctY(yWeaponBPx);
-      this.layout.weaponA.xPct = xLeftPct;
-      this.layout.weaponA.yPct = toPctY(yWeaponAPx);
-      this.layout.pickup.xPct = toPctX(xPickupPx);
-      this.layout.pickup.yPct = toPctY(yPickupPx);
-
-      this.applyAllWidgetLayouts();
-      this.saveLayout();
-      this.flashAlignGuides((xRightPct / 100) * vw, (this.layout.jump.yPct / 100) * vh);
-      this.showEditorToast('右侧按键已对齐为平行四边形');
-    } else {
-      // Crisp 2x2 aligned rectangle + pickup neatly to the inner-left
-      const yTopPx = yBottomPx - rowDy;
-      const yPickupPx = (yBottomPx + yTopPx) * 0.5;
-
-      const xRightPct = toPctX(xRightPx);
-      const xLeftPct = toPctX(xLeftPx);
-      const yBottomPct = toPctY(yBottomPx);
-      const yTopPct = toPctY(yTopPx);
-
-      this.layout.jump.xPct = xRightPct;
-      this.layout.jump.yPct = yBottomPct;
-      this.layout.skill.xPct = xRightPct;
-      this.layout.skill.yPct = yTopPct;
-      this.layout.weaponB.xPct = xLeftPct;
-      this.layout.weaponB.yPct = yBottomPct;
-      this.layout.weaponA.xPct = xLeftPct;
-      this.layout.weaponA.yPct = yTopPct;
-      this.layout.pickup.xPct = toPctX(xPickupPx);
-      this.layout.pickup.yPct = toPctY(yPickupPx);
-
-      this.applyAllWidgetLayouts();
-      this.saveLayout();
-      this.flashAlignGuides((xRightPct / 100) * vw, (yBottomPct / 100) * vh);
-      this.showEditorToast('右侧按键已对齐为矩形');
-    }
+    this.applyAllWidgetLayouts();
+    this.saveLayout();
+    this.flashAlignGuides((xRightPct / 100) * vw, (yJumpPct / 100) * vh);
+    this.showEditorToast('右侧已对齐为跳冲纵列 + 武器技能弧形');
   }
 
   // ==========================================================================
@@ -1578,13 +1629,76 @@ export class TouchControls {
     return slot === 0 ? this.weapon0Id !== null : this.weapon1Id !== null;
   }
 
+  private computeWeaponSlideTarget(
+    clientX: number,
+    clientY: number,
+    currentWidget: 'weaponA' | 'weaponB'
+  ): 'weaponA' | 'weaponB' {
+    const rectA = this.weaponABtn.getBoundingClientRect();
+    const rectB = this.weaponBBtn.getBoundingClientRect();
+    if (rectA.width <= 0 || rectA.height <= 0 || rectB.width <= 0 || rectB.height <= 0) {
+      return currentWidget;
+    }
+
+    const pad = 4;
+    const inA =
+      clientX >= rectA.left - pad &&
+      clientX <= rectA.right + pad &&
+      clientY >= rectA.top - pad &&
+      clientY <= rectA.bottom + pad;
+    const inB =
+      clientX >= rectB.left - pad &&
+      clientX <= rectB.right + pad &&
+      clientY >= rectB.top - pad &&
+      clientY <= rectB.bottom + pad;
+
+    if (inA && !inB) return 'weaponA';
+    if (inB && !inA) return 'weaponB';
+    if (inA && inB) {
+      const aCx = rectA.left + rectA.width * 0.5;
+      const aCy = rectA.top + rectA.height * 0.5;
+      const bCx = rectB.left + rectB.width * 0.5;
+      const bCy = rectB.top + rectB.height * 0.5;
+      const dA = (clientX - aCx) ** 2 + (clientY - aCy) ** 2;
+      const dB = (clientX - bCx) ** 2 + (clientY - bCy) ** 2;
+      return dA <= dB ? 'weaponA' : 'weaponB';
+    }
+    return currentWidget;
+  }
+
+  private refreshWeaponActiveVisuals(): void {
+    const aActive =
+      this.weaponAActiveWidget === 'weaponA' || this.weaponBActiveWidget === 'weaponA';
+    const bActive =
+      this.weaponAActiveWidget === 'weaponB' || this.weaponBActiveWidget === 'weaponB';
+    this.weaponABtn.classList.toggle('is-active', aActive);
+    this.weaponBBtn.classList.toggle('is-active', bActive);
+  }
+
+  private syncWeaponEngineFire(): void {
+    const slot0Active = this.weaponAFiringSlot === 0 || this.weaponBFiringSlot === 0;
+    const slot1Active = this.weaponAFiringSlot === 1 || this.weaponBFiringSlot === 1;
+    if (slot0Active !== this.engineWeaponFire0) {
+      this.engineWeaponFire0 = slot0Active;
+      this.engine.setTouchWeaponFire(0, slot0Active);
+    }
+    if (slot1Active !== this.engineWeaponFire1) {
+      this.engineWeaponFire1 = slot1Active;
+      this.engine.setTouchWeaponFire(1, slot1Active);
+    }
+  }
+
   private bindWeaponHoldButton(
     widget: 'weaponA' | 'weaponB',
     btn: HTMLButtonElement,
     getPointerId: () => number | null,
     setPointerId: (id: number | null) => void,
+    getActiveWidget: () => 'weaponA' | 'weaponB' | null,
+    setActiveWidget: (w: 'weaponA' | 'weaponB' | null) => void,
     getFiringSlot: () => 0 | 1 | null,
-    setFiringSlot: (slot: 0 | 1 | null) => void
+    setFiringSlot: (slot: 0 | 1 | null) => void,
+    getOtherPointerId: () => number | null,
+    getOtherActiveWidget: () => 'weaponA' | 'weaponB' | null
   ): void {
     btn.addEventListener('contextmenu', this.preventDefault);
 
@@ -1598,10 +1712,36 @@ export class TouchControls {
       if (!this.hasWeaponInSlot(slot)) return;
 
       setPointerId(e.pointerId);
+      setActiveWidget(widget);
       setFiringSlot(slot);
       safeCapture(btn, e.pointerId);
-      btn.classList.add('is-active');
-      this.engine.setTouchWeaponFire(slot, true);
+      this.refreshWeaponActiveVisuals();
+      this.syncWeaponEngineFire();
+    });
+
+    btn.addEventListener('pointermove', (e: PointerEvent) => {
+      if (this.editorOpen) return;
+      if (getPointerId() !== e.pointerId) return;
+      const curWidget = getActiveWidget();
+      if (!curWidget) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const nextWidget = this.computeWeaponSlideTarget(e.clientX, e.clientY, curWidget);
+      if (nextWidget === curWidget) return;
+
+      // Never steal the other weapon button if a second finger is holding it
+      if (getOtherPointerId() !== null && getOtherActiveWidget() === nextWidget) {
+        return;
+      }
+
+      const nextSlot = this.getSlotForWidget(nextWidget);
+      if (!this.hasWeaponInSlot(nextSlot)) return;
+
+      setActiveWidget(nextWidget);
+      setFiringSlot(nextSlot);
+      this.refreshWeaponActiveVisuals();
+      this.syncWeaponEngineFire();
     });
 
     const release = (e: PointerEvent): void => {
@@ -1609,12 +1749,13 @@ export class TouchControls {
       e.preventDefault();
       e.stopPropagation();
       safeRelease(btn, e.pointerId);
-      const slot = getFiringSlot();
+      const prevSlot = getFiringSlot();
       setPointerId(null);
+      setActiveWidget(null);
       setFiringSlot(null);
-      btn.classList.remove('is-active');
-      if (slot !== null) {
-        this.engine.setTouchWeaponFire(slot, false);
+      this.refreshWeaponActiveVisuals();
+      if (prevSlot !== null) {
+        this.syncWeaponEngineFire();
       }
     };
 
@@ -1623,33 +1764,77 @@ export class TouchControls {
     btn.addEventListener('lostpointercapture', release);
   }
 
-  private bindHoldButton(
-    btn: HTMLButtonElement,
-    getId: () => number | null,
-    setId: (id: number | null) => void,
-    onState: (down: boolean) => void
-  ): void {
+  private bindJumpButton(): void {
+    const btn = this.jumpBtn;
     btn.addEventListener('contextmenu', this.preventDefault);
 
     btn.addEventListener('pointerdown', (e: PointerEvent) => {
       if (this.editorOpen) return;
       e.preventDefault();
       e.stopPropagation();
-      if (getId() !== null && getId() !== e.pointerId) return;
-      setId(e.pointerId);
+      if (this.jumpPointerId !== null && this.jumpPointerId !== e.pointerId) return;
+      this.jumpPointerId = e.pointerId;
+      this.jumpSlidToDash = false;
       safeCapture(btn, e.pointerId);
       btn.classList.add('is-active');
-      onState(true);
+      this.engine.setTouchJump(true);
+    });
+
+    // Dead Cells ergonomic thumb-flick: sliding thumb straight up from Jump into Dash triggers Dash cleanly
+    btn.addEventListener('pointermove', (e: PointerEvent) => {
+      if (this.editorOpen) return;
+      if (this.jumpPointerId !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const jumpRect = btn.getBoundingClientRect();
+      const dashRect = this.dashBtn.getBoundingClientRect();
+      if (
+        jumpRect.width <= 0 ||
+        jumpRect.height <= 0 ||
+        dashRect.width <= 0 ||
+        dashRect.height <= 0
+      ) {
+        return;
+      }
+
+      const inJump =
+        e.clientX >= jumpRect.left &&
+        e.clientX <= jumpRect.right &&
+        e.clientY >= jumpRect.top &&
+        e.clientY <= jumpRect.bottom;
+      const inDash =
+        e.clientX >= dashRect.left &&
+        e.clientX <= dashRect.right &&
+        e.clientY >= dashRect.top &&
+        e.clientY <= dashRect.bottom;
+
+      if (!this.jumpSlidToDash && !inJump && inDash && this.dashPointerId === null) {
+        this.jumpSlidToDash = true;
+        btn.classList.remove('is-active');
+        this.engine.setTouchJump(false);
+        this.dashBtn.classList.add('is-active');
+        this.engine.triggerTouchDash();
+      } else if (this.jumpSlidToDash && !inDash && this.dashPointerId === null) {
+        this.dashBtn.classList.remove('is-active');
+      }
     });
 
     const release = (e: PointerEvent): void => {
-      if (getId() !== e.pointerId) return;
+      if (this.jumpPointerId !== e.pointerId) return;
       e.preventDefault();
       e.stopPropagation();
       safeRelease(btn, e.pointerId);
-      setId(null);
+      const slid = this.jumpSlidToDash;
+      this.jumpPointerId = null;
+      this.jumpSlidToDash = false;
       btn.classList.remove('is-active');
-      onState(false);
+      if (this.dashPointerId === null) {
+        this.dashBtn.classList.remove('is-active');
+      }
+      if (!slid) {
+        this.engine.setTouchJump(false);
+      }
     };
 
     btn.addEventListener('pointerup', release);
@@ -1704,6 +1889,7 @@ export class TouchControls {
       safeRelease(this.weaponABtn, this.weaponAPointerId);
       this.weaponAPointerId = null;
     }
+    this.weaponAActiveWidget = null;
     this.weaponAFiringSlot = null;
     this.weaponABtn.classList.remove('is-active');
 
@@ -1711,9 +1897,12 @@ export class TouchControls {
       safeRelease(this.weaponBBtn, this.weaponBPointerId);
       this.weaponBPointerId = null;
     }
+    this.weaponBActiveWidget = null;
     this.weaponBFiringSlot = null;
     this.weaponBBtn.classList.remove('is-active');
 
+    this.engineWeaponFire0 = false;
+    this.engineWeaponFire1 = false;
     this.engine.setTouchWeaponFire(0, false);
     this.engine.setTouchWeaponFire(1, false);
 
@@ -1721,8 +1910,15 @@ export class TouchControls {
       safeRelease(this.jumpBtn, this.jumpPointerId);
       this.jumpPointerId = null;
     }
+    this.jumpSlidToDash = false;
     this.jumpBtn.classList.remove('is-active');
     this.engine.setTouchJump(false);
+
+    if (this.dashPointerId !== null) {
+      safeRelease(this.dashBtn, this.dashPointerId);
+      this.dashPointerId = null;
+    }
+    this.dashBtn.classList.remove('is-active');
 
     if (this.skillPointerId !== null) {
       safeRelease(this.skillBtn, this.skillPointerId);
@@ -1735,6 +1931,20 @@ export class TouchControls {
       this.pickupPointerId = null;
     }
     this.pickupBtn.classList.remove('is-active');
+  }
+
+  private triggerDashReadyPop(): void {
+    if (this.dashReadyPopTimerId !== null) {
+      window.clearTimeout(this.dashReadyPopTimerId);
+      this.dashReadyPopTimerId = null;
+    }
+    this.dashBtn.classList.remove('is-ready-pop');
+    void this.dashBtn.offsetWidth;
+    this.dashBtn.classList.add('is-ready-pop');
+    this.dashReadyPopTimerId = window.setTimeout(() => {
+      this.dashReadyPopTimerId = null;
+      this.dashBtn.classList.remove('is-ready-pop');
+    }, 420);
   }
 
   // ==========================================================================
@@ -1853,7 +2063,7 @@ export class TouchControls {
     const accentColor = state.accentColor || '#a29bfe';
     this.notifyEngineTouchMode();
 
-    // While layout editor is open, keep overlay & all 7 preview widgets visible
+    // While layout editor is open, keep overlay & all 8 preview widgets visible
     if (this.editorOpen) {
       this.skillBtn.style.setProperty('--skill-accent', accentColor);
       this.syncWeaponStateFromHud(state);
@@ -1869,6 +2079,8 @@ export class TouchControls {
       this.overlay.classList.toggle('is-visible', shouldShow);
       document.body.classList.toggle('has-touch-controls', shouldShow);
       if (!shouldShow) {
+        this.wasDashOnCooldown = false;
+        this.dashBtn.classList.remove('is-ready-pop');
         this.releaseAllInputs();
       }
     }
@@ -1892,10 +2104,31 @@ export class TouchControls {
       this.skillCdText.textContent = '';
     }
 
-    // 2. Direct Dual-Weapon Buttons (weaponA & weaponB icons, rarity rims, active glow)
+    // 2. Dash Radial Cooldown & Ready Pop Feedback
+    const dashCd = state.dashCooldown ?? 0;
+    const dashMaxCd = Math.max(0.1, state.dashMaxCooldown ?? 1);
+    const dashOnCooldown = dashCd > 0.05;
+    this.dashBtn.classList.toggle('is-cooldown', dashOnCooldown);
+    this.dashBtn.classList.toggle('is-ready', !dashOnCooldown);
+    if (dashOnCooldown) {
+      const ratio = clamp(dashCd / dashMaxCd, 0, 1);
+      const deg = Math.round(ratio * 360);
+      this.dashCdOverlay.style.setProperty('--cd-deg', `${deg}deg`);
+      this.dashCdText.textContent =
+        dashCd >= 10 ? String(Math.ceil(dashCd)) : dashCd.toFixed(1);
+    } else {
+      this.dashCdOverlay.style.setProperty('--cd-deg', '0deg');
+      this.dashCdText.textContent = '';
+      if (this.wasDashOnCooldown) {
+        this.triggerDashReadyPop();
+      }
+    }
+    this.wasDashOnCooldown = dashOnCooldown;
+
+    // 3. Direct Dual-Weapon Buttons (weaponA & weaponB icons, rarity rims, active glow)
     this.syncWeaponStateFromHud(state);
 
-    // 3. Contextual Nearby Interact Icon Button (feed / shop / sacrifice / pickup)
+    // 4. Contextual Nearby Interact Icon Button (feed / shop / sacrifice / pickup)
     const showInteract = Boolean(state.hasNearbyWeapon || state.hasNearbyInteractable);
     this.pickupBtn.classList.toggle('is-hidden', !showInteract);
     this.widgetWraps.pickup.classList.toggle('is-widget-hidden', !showInteract);

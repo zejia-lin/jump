@@ -2030,6 +2030,244 @@ function renderHeldWeapon(
   ctx.restore();
 }
 
+function drawDashGhostSilhouette(
+  ctx: CanvasRenderingContext2D,
+  charId: CharacterId,
+  accent: string,
+  facing: number,
+  radius: number
+): void {
+  const dir = facing >= 0 ? 1 : -1;
+
+  // Translucent cyan core silhouette matching the character's iconic shape
+  ctx.fillStyle = '#5cf2ff';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.8;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (charId === 'blade') {
+    // Swept horns + angular cloak silhouette
+    ctx.beginPath();
+    ctx.moveTo(-6, -11);
+    ctx.lineTo(-dir * 13 - 3, -22);
+    ctx.lineTo(-1, -13);
+    ctx.moveTo(6, -11);
+    ctx.lineTo(-dir * 11 + 4, -20);
+    ctx.lineTo(2, -13);
+    ctx.moveTo(-9.5, -11);
+    ctx.quadraticCurveTo(0, -15, 9.5, -11);
+    ctx.lineTo(10.5, 6);
+    ctx.quadraticCurveTo(0, 11, -10.5, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (charId === 'flare') {
+    // Pointed wizard hat + cloak silhouette
+    ctx.beginPath();
+    ctx.moveTo(-14, -9.5);
+    ctx.lineTo(-dir * 7, -26);
+    ctx.lineTo(8, -13);
+    ctx.lineTo(14, -9.5);
+    ctx.lineTo(11, 8);
+    ctx.quadraticCurveTo(0, 11, -11, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (charId === 'chrono') {
+    // Hooded scholar + halo ring
+    ctx.beginPath();
+    ctx.moveTo(-11, 8);
+    ctx.bezierCurveTo(-12.5, -6, -9.5, -14.5, 0, -14.5);
+    ctx.bezierCurveTo(9.5, -14.5, 12.5, -6, 11, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, -20, 10.5, 3.4, 0, 0, TWO_PI);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+  } else if (charId === 'volt') {
+    // Armored chassis + twin coils
+    traceRoundedRect(ctx, -11.5, -13, 23, 21.5, 5.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-8, -20, 2.8, 0, TWO_PI);
+    ctx.arc(8, -20, 2.8, 0, TWO_PI);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  } else if (charId === 'stareye') {
+    // Aerodynamic torso + twin chevron wings
+    ctx.beginPath();
+    ctx.moveTo(0, -15.5);
+    ctx.quadraticCurveTo(11, -13, 10.5, 4);
+    ctx.quadraticCurveTo(0, 9.5, -10.5, 4);
+    ctx.quadraticCurveTo(-11, -13, 0, -15.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * 15, -10);
+      ctx.lineTo(side * 20, -4);
+      ctx.lineTo(side * 15, 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else {
+    // Pulse / Singularity rounded explorer silhouette
+    traceRoundedRect(ctx, -10.5, -13, 21, 21, 9);
+    ctx.fill();
+    ctx.stroke();
+    if (charId === 'pulse') {
+      ctx.beginPath();
+      ctx.arc(-dir * 2, -23, 3.8, 0, TWO_PI);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+  }
+
+  // Crisp glowing eyes hint
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(-3 + dir * 2.4, -3, 2.2, 0, TWO_PI);
+  ctx.arc(3.4 + dir * 2.4, -3, 2.2, 0, TWO_PI);
+  ctx.fill();
+
+  // Subtle trailing feet motion stub
+  ctx.strokeStyle = '#a8f9ff';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(-3.5, 6);
+  ctx.lineTo(-dir * 6, radius - 1);
+  ctx.moveTo(3.5, 6);
+  ctx.lineTo(-dir * 1, radius - 2);
+  ctx.stroke();
+}
+
+function renderDashGhosts(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  charId: CharacterId,
+  accentColor: string
+): void {
+  if (!player.dashGhosts || player.dashGhosts.length === 0) return;
+
+  // Render oldest ghosts first so newest afterimage layers cleanly on top
+  for (let i = player.dashGhosts.length - 1; i >= 0; i--) {
+    const g = player.dashGhosts[i];
+    if (g.alpha <= 0.02) continue;
+    const ghostAngle = normalAngle(g.nx, g.ny);
+    const fade = clamp(g.alpha, 0, 1);
+
+    ctx.save();
+    ctx.translate(g.x, g.y);
+    ctx.rotate(ghostAngle);
+    ctx.globalAlpha = fade * 0.52;
+    ctx.translate(0, player.radius);
+    ctx.scale(1.14, 0.88);
+    ctx.translate(0, -player.radius);
+
+    drawDashGhostSilhouette(ctx, charId, accentColor, g.facing, player.radius);
+    ctx.restore();
+  }
+}
+
+function renderDashAura(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  accentColor: string,
+  time: number
+): void {
+  if (player.dashTimer <= 0) return;
+
+  const frac = clamp(player.dashTimer / 0.18, 0, 1);
+  const spd = Math.hypot(player.vx, player.vy);
+  const dashAngle =
+    Math.hypot(player.dashDirX, player.dashDirY) > 0.1
+      ? Math.atan2(player.dashDirY, player.dashDirX)
+      : spd > 10
+        ? Math.atan2(player.vy, player.vx)
+        : Math.atan2(player.nx, -player.ny);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 38);
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+
+  // 1. Invulnerability glowing cyan-white energy shell
+  const shellR = player.radius + 9 + pulse * 2.5;
+  const glowGrad = ctx.createRadialGradient(0, 0, player.radius * 0.35, 0, 0, shellR + 6);
+  glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+  glowGrad.addColorStop(0.6, 'rgba(92, 242, 255, 0.32)');
+  glowGrad.addColorStop(1, 'rgba(92, 242, 255, 0)');
+  ctx.fillStyle = glowGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, shellR + 6, 0, TWO_PI);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, shellR, 0, TWO_PI);
+  ctx.strokeStyle = '#ffffff';
+  ctx.globalAlpha = 0.55 + frac * 0.4;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // 2. Directional Mach slipstream & crisp wind streaks
+  ctx.rotate(dashAngle);
+
+  const coneGrad = ctx.createLinearGradient(26, 0, -44, 0);
+  coneGrad.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+  coneGrad.addColorStop(0.4, 'rgba(92, 242, 255, 0.34)');
+  coneGrad.addColorStop(1, 'rgba(92, 242, 255, 0)');
+  ctx.fillStyle = coneGrad;
+  ctx.globalAlpha = 0.55 + frac * 0.45;
+  ctx.beginPath();
+  ctx.moveTo(26, 0);
+  ctx.quadraticCurveTo(8, -22, -40, -15);
+  ctx.lineTo(-18, 0);
+  ctx.lineTo(-40, 15);
+  ctx.quadraticCurveTo(8, 22, 26, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  // Outer bow-shock arc
+  ctx.strokeStyle = '#5cf2ff';
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-18, -19);
+  ctx.quadraticCurveTo(13, -16, 27, 0);
+  ctx.quadraticCurveTo(13, 16, -18, 19);
+  ctx.stroke();
+
+  // Inner bright white shock edge
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.7;
+  ctx.beginPath();
+  ctx.moveTo(-6, -12);
+  ctx.quadraticCurveTo(14, -9, 24, 0);
+  ctx.quadraticCurveTo(14, 9, -6, 12);
+  ctx.stroke();
+
+  // 5 crisp trailing wind streaks
+  for (let i = -2; i <= 2; i++) {
+    const sy = i * 7.5;
+    const phase = ((time * 160 + (i + 3) * 13) % 24);
+    const x1 = -10 - phase;
+    const len = 18 + (2 - Math.abs(i)) * 6;
+    ctx.strokeStyle = i % 2 === 0 ? '#ffffff' : accentColor;
+    ctx.lineWidth = i === 0 ? 2.2 : 1.5;
+    ctx.globalAlpha = (0.45 + frac * 0.5) * (1 - phase / 24);
+    ctx.beginPath();
+    ctx.moveTo(x1, sy);
+    ctx.lineTo(x1 - len, sy);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export function renderPlayer(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -2040,6 +2278,9 @@ export function renderPlayer(
 
   const char = getCharacter(run.characterId);
   const time = level.timeElapsed;
+
+  // 0. Dash Afterimage Ghosts (rendered cleanly behind the player)
+  renderDashGhosts(ctx, player, run.characterId, char.accentColor);
 
   // 1. Scarf / Energy Ribbon Trail
   if (player.scarfTrail.length >= 2) {
@@ -2201,9 +2442,18 @@ export function renderPlayer(
     ctx.restore();
   }
 
+  // 4.5 Active Dash Invulnerability Aura & Directional Wind Streaks
+  if (player.dashTimer > 0) {
+    renderDashAura(ctx, player, char.accentColor, time);
+  }
+
   // 5. Player Silhouette Body
   const blinkAlpha =
-    player.invulnTimer > 0 && Math.floor(time * 24) % 2 === 0 ? 0.45 : 1;
+    player.dashTimer > 0
+      ? 1
+      : player.invulnTimer > 0 && Math.floor(time * 24) % 2 === 0
+        ? 0.45
+        : 1;
   const bodyAngle = normalAngle(player.nx, player.ny);
 
   ctx.save();

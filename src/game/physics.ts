@@ -1,5 +1,5 @@
 import { sfx } from './audio';
-import { getSectorDifficulty } from './data/biomes';
+import { getStageDifficulty } from './data/biomes';
 import { getCharacter } from './data/characters';
 import {
   clamp,
@@ -17,6 +17,7 @@ export interface MovementInput {
   jumpJustPressed: boolean;
   jumpHeld: boolean;
   jumpJustReleased: boolean;
+  dashJustPressed?: boolean;
 }
 
 export interface PhysicsHooks {
@@ -162,6 +163,16 @@ export function createInitialPlayer(level: LevelState, run: RunState): PlayerSta
     chillTimer: 0,
     aegisShieldHp: 0,
     aegisTimer: 0,
+
+    // Dash (冲刺 + 短暂无敌)
+    dashTimer: 0,
+    dashCooldown: 0,
+    dashMaxCooldown: 1.1,
+    dashMode: 'none',
+    dashDirX: 1,
+    dashDirY: 0,
+    dashGroundDir: 1,
+    dashGhosts: [],
 
     // Animation
     runCycle: 0,
@@ -388,7 +399,7 @@ export function damagePlayer(
   onAegisPop?: () => void,
   onShieldBreak?: () => void
 ): boolean {
-  if (player.eaten || player.invulnTimer > 0 || amount <= 0) return false;
+  if (player.eaten || player.dashTimer > 0 || player.invulnTimer > 0 || amount <= 0) return false;
 
   // Reset shield regeneration delay (Volt faster)
   run.shieldRegenDelay = run.characterId === 'volt' ? 1.8 : 2.8;
@@ -572,9 +583,18 @@ export function updatePlayerPhysics(
 
   // Cooldowns & status timers
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
+  if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
   player.hazardTickTimer = Math.max(0, player.hazardTickTimer - dt);
   player.portalCooldown = Math.max(0, player.portalCooldown - dt);
   player.springFlightTimer = Math.max(0, player.springFlightTimer - dt);
+
+  // Decay dash afterimage ghosts
+  for (let i = player.dashGhosts.length - 1; i >= 0; i--) {
+    player.dashGhosts[i].alpha -= dt * 4.5;
+    if (player.dashGhosts[i].alpha <= 0) {
+      player.dashGhosts.splice(i, 1);
+    }
+  }
   if (player.tacticalCooldown > 0) player.tacticalCooldown = Math.max(0, player.tacticalCooldown - dt);
   if (player.fireCooldown > 0) player.fireCooldown = Math.max(0, player.fireCooldown - dt);
   if (player.landedNewPlanetTimer > 0) {
@@ -669,17 +689,350 @@ export function updatePlayerPhysics(
 
   const activeGround = player.grounded ? findPlanetById(level, player.planetId) : undefined;
 
-  if (activeGround && isPlanetSolid(activeGround)) {
+  // Dash Trigger (冲刺 + 短暂无敌):
+  // - On a planet: sprint rapidly forward along the planet's surface tangent
+  // - In mid-air: dash sharply along current velocity direction (fallback to facing tangent if nearly stationary)
+  if (
+    input.dashJustPressed &&
+    player.dashCooldown <= 0 &&
+    player.dashTimer <= 0 &&
+    !player.eaten
+  ) {
+    const cd = clamp(1.1 * run.mods.cooldownMult, 0.55, 1.3);
+    player.dashMaxCooldown = cd;
+    player.dashCooldown = cd;
+    player.dashTimer = 0.18;
+    player.invulnTimer = Math.max(player.invulnTimer, 0.25);
+    sfx.playDash();
+    spawnParticles(level, player.x, player.y, 12, '#5cf2ff', 80, 240, 2.5, 6, 'diamond');
+    addScreenShake(level, 2.4, 0.08);
+    player.squashX = 1.35;
+    player.squashY = 0.72;
+    recordDashGhost(player, true);
+
+    if (player.grounded && activeGround && isPlanetSolid(activeGround)) {
+      const dir: 1 | -1 =
+        input.moveDir !== 0 ? (input.moveDir > 0 ? 1 : -1) : player.facing >= 0 ? 1 : -1;
+      player.facing = dir;
+      player.dashMode = 'ground';
+      player.dashGroundDir = dir;
+      const startSample = samplePlanetSurface(activeGround, player.x, player.y);
+      player.nx = startSample.normal.x;
+      player.ny = startSample.normal.y;
+      player.dashDirX = startSample.tangentCW.x * dir;
+      player.dashDirY = startSample.tangentCW.y * dir;
+    } else {
+      player.dashMode = 'air';
+      player.grounded = false;
+      player.planetId = null;
+      player.springFlightTimer = 0;
+      springTargetByPlayer.delete(player);
+
+      const spd = Math.hypot(player.vx, player.vy);
+      if (spd >= 18) {
+        player.dashDirX = player.vx / spd;
+        player.dashDirY = player.vy / spd;
+      } else {
+        const faceSign = player.facing >= 0 ? 1 : -1;
+        const fallbackTan = normalize(-player.ny * faceSign, player.nx * faceSign);
+        player.dashDirX = fallbackTan.x;
+        player.dashDirY = fallbackTan.y;
+      }
+      const airDashSpeed = 690;
+      player.vx = player.dashDirX * airDashSpeed;
+      player.vy = player.dashDirY * airDashSpeed;
+    }
+  }
+
+  let handledByDash = false;
+  if (player.dashTimer > 0 && player.dashMode !== 'none') {
+    // If planet collapsed/phased out under the player during a ground dash, transition smoothly to air dash
+    if (player.dashMode === 'ground' && (!activeGround || !isPlanetSolid(activeGround))) {
+      player.dashMode = 'air';
+      player.grounded = false;
+      player.planetId = null;
+      const spd = Math.hypot(player.vx, player.vy);
+      if (spd >= 18) {
+        player.dashDirX = player.vx / spd;
+        player.dashDirY = player.vy / spd;
+      }
+    }
+
+    if (player.dashMode === 'ground' && activeGround && isPlanetSolid(activeGround)) {
+      const preSample = samplePlanetSurface(activeGround, player.x, player.y);
+
+      // Jump-cancel out of ground dash: preserve remaining invulnerability + forward momentum boost!
+      if (input.jumpJustPressed) {
+        player.dashMode = 'none';
+        player.dashTimer = 0;
+        player.nx = preSample.normal.x;
+        player.ny = preSample.normal.y;
+        const boostTan = clamp(
+          player.dashGroundDir * maxSpeed * 1.48,
+          -maxSpeed * 1.65,
+          maxSpeed * 1.65
+        );
+        player.slingshotTimer = Math.max(player.slingshotTimer, 0.55);
+        performJump(
+          level,
+          player,
+          preSample.normal.x,
+          preSample.normal.y,
+          preSample.tangentCW.x * boostTan + carryOrbVx,
+          preSample.tangentCW.y * boostTan + carryOrbVy,
+          jumpForce * 1.06,
+          false,
+          hooks
+        );
+        handledByDash = true;
+      } else {
+        player.dashTimer = Math.max(0, player.dashTimer - dt);
+        player.coyoteTimer = 0.13;
+        player.airJumpsLeft = run.mods.extraJumps;
+        player.stayOnPlanetTimer += dt;
+        player.peakAltitude = 0;
+
+        if (activeGround.kind === 'crumble' && activeGround.crumbleState === 'solid') {
+          activeGround.crumbleState = 'shaking';
+          activeGround.crumbleTimer = 0;
+        } else if (
+          activeGround.kind !== 'crumble' &&
+          activeGround.kind !== 'phase' &&
+          activeGround.kind !== 'molten'
+        ) {
+          player.lastSafePlanetId = activeGround.id;
+          player.lastSafeAngle =
+            Math.atan2(player.y - activeGround.y, player.x - activeGround.x) -
+            activeGround.rotation;
+        }
+
+        const dashSpeed = 760 * run.mods.moveSpeedMult;
+        const totalDist = dashSpeed * dt;
+        const subSteps = Math.max(1, Math.ceil(totalDist / 10));
+        const subDt = dt / subSteps;
+        let curSample = preSample;
+
+        for (let s = 0; s < subSteps; s++) {
+          const stepTanX = curSample.tangentCW.x * player.dashGroundDir;
+          const stepTanY = curSample.tangentCW.y * player.dashGroundDir;
+          const nextX = player.x + stepTanX * dashSpeed * subDt;
+          const nextY = player.y + stepTanY * dashSpeed * subDt;
+          curSample = samplePlanetSurface(activeGround, nextX, nextY);
+          player.x = curSample.closest.x + curSample.normal.x * player.radius;
+          player.y = curSample.closest.y + curSample.normal.y * player.radius;
+          recordDashGhost(player, false);
+        }
+
+        player.nx = curSample.normal.x;
+        player.ny = curSample.normal.y;
+        player.dashDirX = curSample.tangentCW.x * player.dashGroundDir;
+        player.dashDirY = curSample.tangentCW.y * player.dashGroundDir;
+        player.runCycle += dt * (dashSpeed / 24);
+
+        if (Math.random() < dt * 52) {
+          spawnParticles(
+            level,
+            player.x,
+            player.y,
+            1,
+            Math.random() < 0.65 ? '#5cf2ff' : '#ffffff',
+            25,
+            95,
+            2,
+            4.6,
+            'diamond'
+          );
+        }
+
+        if (player.dashTimer <= 0) {
+          player.dashMode = 'none';
+          const exitTan = Math.min(maxSpeed * 1.18, dashSpeed * 0.48) * player.dashGroundDir;
+          player.vx = curSample.tangentCW.x * exitTan;
+          player.vy = curSample.tangentCW.y * exitTan;
+        } else {
+          player.vx = player.dashDirX * dashSpeed;
+          player.vy = player.dashDirY * dashSpeed;
+        }
+        handledByDash = true;
+      }
+    } else if (player.dashMode === 'air') {
+      player.grounded = false;
+      player.planetId = null;
+      player.stayOnPlanetTimer = 0;
+      player.dashTimer = Math.max(0, player.dashTimer - dt);
+
+      if (gravPlanet) {
+        const gSample = samplePlanetSurface(gravPlanet, player.x, player.y);
+        player.peakAltitude = Math.max(player.peakAltitude, Math.max(0, gSample.distance));
+        const nLerp = Math.min(1, dt * 10);
+        const nSmooth = normalize(
+          lerp(player.nx, gSample.normal.x, nLerp),
+          lerp(player.ny, gSample.normal.y, nLerp)
+        );
+        player.nx = nSmooth.x;
+        player.ny = nSmooth.y;
+      }
+
+      const airDashSpeed = 690;
+      const totalDist = airDashSpeed * dt;
+      const subSteps = Math.max(1, Math.ceil(totalDist / 10));
+      const subDt = dt / subSteps;
+      let endedOnPlanet = false;
+
+      for (let s = 0; s < subSteps; s++) {
+        player.x += player.dashDirX * airDashSpeed * subDt;
+        player.y += player.dashDirY * airDashSpeed * subDt;
+        recordDashGhost(player, false);
+
+        for (const p of level.planets) {
+          if (!isPlanetSolid(p)) continue;
+          const sample = samplePlanetSurface(p, player.x, player.y);
+          if (sample.distance <= player.radius) {
+            player.x = sample.closest.x + sample.normal.x * player.radius;
+            player.y = sample.closest.y + sample.normal.y * player.radius;
+            player.nx = sample.normal.x;
+            player.ny = sample.normal.y;
+            player.gravityPlanetId = p.id;
+
+            const pOrbVx = dt > 1e-5 ? (p.x - p.prevX) / dt : 0;
+            const pOrbVy = dt > 1e-5 ? (p.y - p.prevY) / dt : 0;
+            const intoDot = dot(player.dashDirX, player.dashDirY, sample.normal.x, sample.normal.y);
+
+            if (p.kind === 'bounce') {
+              // Bounce cleanly off bounce planets and end air dash
+              const tanV = clamp(
+                dot(
+                  player.dashDirX * airDashSpeed * 0.55 - pOrbVx,
+                  player.dashDirY * airDashSpeed * 0.55 - pOrbVy,
+                  sample.tangentCW.x,
+                  sample.tangentCW.y
+                ),
+                -maxSpeed * 1.65,
+                maxSpeed * 1.65
+              );
+              player.vx = sample.tangentCW.x * tanV + pOrbVx + sample.normal.x * (jumpForce * 1.26);
+              player.vy = sample.tangentCW.y * tanV + pOrbVy + sample.normal.y * (jumpForce * 1.26);
+              player.grounded = false;
+              player.planetId = null;
+              player.airJumpsLeft = run.mods.extraJumps;
+              player.dashTimer = 0;
+              player.dashMode = 'none';
+              player.slingshotTimer = run.mods.slingshotAce ? 1.45 : 0.85;
+              if (run.mods.slingshotAce) {
+                player.slingshotShotReady = true;
+              }
+              player.squashX = 0.65;
+              player.squashY = 1.45;
+              sfx.bounce();
+              spawnParticles(level, sample.closest.x, sample.closest.y, 12, '#38ef7d', 70, 210, 3, 6, 'diamond');
+              endedOnPlanet = true;
+              break;
+            } else if (intoDot <= -0.35) {
+              // Direct impact into a solid planet: land cleanly (preserving remaining invulnTimer!)
+              const peakAlt = player.peakAltitude;
+              if (p.id !== player.lastLandedPlanetId) {
+                player.lastLandedPlanetId = p.id;
+                player.landedNewPlanetTimer = 1.6;
+                player.landedFirstHitReady = true;
+                sfx.orbitFlow();
+                hooks?.onLandNewPlanet?.(p, peakAlt);
+              }
+              player.peakAltitude = 0;
+              const tanV = clamp(
+                dot(
+                  player.dashDirX * airDashSpeed * 0.55 - pOrbVx,
+                  player.dashDirY * airDashSpeed * 0.55 - pOrbVy,
+                  sample.tangentCW.x,
+                  sample.tangentCW.y
+                ),
+                -maxSpeed * 1.2,
+                maxSpeed * 1.2
+              );
+              player.vx = sample.tangentCW.x * tanV;
+              player.vy = sample.tangentCW.y * tanV;
+              player.grounded = true;
+              player.planetId = p.id;
+              player.stayOnPlanetTimer = 0;
+              player.airJumpsLeft = run.mods.extraJumps;
+              player.slingshotTimer = 0;
+              player.slingshotShotReady = false;
+              player.dashTimer = 0;
+              player.dashMode = 'none';
+              player.squashX = 1.3;
+              player.squashY = 0.72;
+              sfx.land();
+              spawnParticles(
+                level,
+                sample.closest.x,
+                sample.closest.y,
+                6,
+                'rgba(255,255,255,0.75)',
+                30,
+                110,
+                2,
+                5
+              );
+              if (run.mods.meteorSlam && peakAlt >= 85) {
+                hooks?.onMeteorSlam?.(peakAlt);
+              }
+              endedOnPlanet = true;
+              break;
+            } else {
+              // Glancing contact: slide smoothly along the planet's rim without tunneling!
+              const tanDot = dot(player.dashDirX, player.dashDirY, sample.tangentCW.x, sample.tangentCW.y);
+              const slideSign = tanDot >= 0 ? 1 : -1;
+              player.dashDirX = sample.tangentCW.x * slideSign;
+              player.dashDirY = sample.tangentCW.y * slideSign;
+            }
+          }
+        }
+        if (endedOnPlanet) break;
+      }
+
+      if (!endedOnPlanet) {
+        if (Math.random() < dt * 52) {
+          spawnParticles(
+            level,
+            player.x,
+            player.y,
+            1,
+            Math.random() < 0.65 ? '#5cf2ff' : '#ffffff',
+            25,
+            95,
+            2,
+            4.6,
+            'diamond'
+          );
+        }
+
+        if (player.dashTimer <= 0) {
+          player.dashMode = 'none';
+          player.vx = player.dashDirX * (airDashSpeed * 0.55);
+          player.vy = player.dashDirY * (airDashSpeed * 0.55);
+        } else {
+          player.vx = player.dashDirX * airDashSpeed;
+          player.vy = player.dashDirY * airDashSpeed;
+        }
+      }
+      handledByDash = true;
+    }
+  }
+
+  if (handledByDash) {
+    // Active dash handled player motion for this step; still process portals, bounds & scarf below
+  } else if (activeGround && isPlanetSolid(activeGround)) {
     player.coyoteTimer = 0.13;
     player.airJumpsLeft = run.mods.extraJumps;
     player.stayOnPlanetTimer += dt;
     player.peakAltitude = 0;
 
-    // Hot molten planet burns grounded player (per-hazard tick guard, NOT global invuln)
+    // Hot molten planet burns grounded player (per-hazard tick guard, respects dash/invuln)
     if (
       activeGround.kind === 'molten' &&
       activeGround.moltenState === 'hot' &&
-      player.hazardTickTimer <= 0
+      player.hazardTickTimer <= 0 &&
+      player.dashTimer <= 0 &&
+      player.invulnTimer <= 0
     ) {
       player.hazardTickTimer = 0.5;
       damagePlayer(
@@ -688,7 +1041,7 @@ export function updatePlayerPhysics(
         run,
         activeGround.x,
         activeGround.y,
-        getSectorDifficulty(level.sectorIndex).mediumDmg,
+        getStageDifficulty(level.sectorIndex, level.stageIndex).mediumDmg,
         hooks?.onAegisPop,
         hooks?.onShieldBreak
       );
@@ -1215,8 +1568,8 @@ export function updatePlayerPhysics(
     }
   }
 
-  // Trigger Remote Return SpringPads ONLY when jumping onto them from the air (NEVER by walking past!)
-  if (!player.eaten && !wasGroundedAtStepStart && player.springFlightTimer <= 0.15) {
+  // Trigger Remote Return SpringPads ONLY when jumping onto them from the air (NEVER by walking or dashing past!)
+  if (!player.eaten && !wasGroundedAtStepStart && player.dashTimer <= 0 && player.springFlightTimer <= 0.15) {
     for (const spring of level.springs) {
       if (spring.compressAnim > 0.55) continue;
       const dist = Math.hypot(player.x - spring.x, player.y - spring.y);
@@ -1308,6 +1661,9 @@ export function updatePlayerPhysics(
           player.grounded = false;
           player.planetId = null;
           player.springFlightTimer = 0;
+          player.dashTimer = 0;
+          player.dashMode = 'none';
+          player.dashGhosts.length = 0;
           player.gravityPlanetId = otherHost ? otherHost.id : null;
           player.airJumpsLeft = run.mods.extraJumps;
           player.squashX = 0.7;
@@ -1343,7 +1699,7 @@ export function updatePlayerPhysics(
       run,
       player.x,
       player.y,
-      getSectorDifficulty(level.sectorIndex).lightDmg,
+      getStageDifficulty(level.sectorIndex, level.stageIndex).lightDmg,
       hooks?.onAegisPop,
       hooks?.onShieldBreak
     );
@@ -1363,6 +1719,9 @@ export function updatePlayerPhysics(
     player.slingshotTimer = 0;
     player.slingshotShotReady = false;
     player.springFlightTimer = 0;
+    player.dashTimer = 0;
+    player.dashMode = 'none';
+    player.dashGhosts.length = 0;
     addFloatingText(level, player.x, player.y - 24, '引力拉回!', '#ffd166', 1.0);
   }
 
@@ -1422,6 +1781,24 @@ function performJump(
     isAirJump ? 'diamond' : 'circle'
   );
   hooks?.onJump?.();
+}
+
+function recordDashGhost(player: PlayerState, force: boolean): void {
+  const last = player.dashGhosts[0];
+  if (!force && last && Math.hypot(player.x - last.x, player.y - last.y) < 12) {
+    return;
+  }
+  player.dashGhosts.unshift({
+    x: player.x,
+    y: player.y,
+    nx: player.nx,
+    ny: player.ny,
+    facing: player.facing,
+    alpha: 0.78,
+  });
+  if (player.dashGhosts.length > 8) {
+    player.dashGhosts.length = 8;
+  }
 }
 
 function updateScarfTrail(player: PlayerState): void {

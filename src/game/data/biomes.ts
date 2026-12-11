@@ -138,9 +138,9 @@ export const SECTOR_DIFFICULTY: SectorDifficulty[] = [
   {
     level: 1,
     label: 'Lv.1 初探',
-    enemyHpMult: 0.85,
-    enemyFireRateMult: 0.88,
-    enemyProjSpeedMult: 0.9,
+    enemyHpMult: 0.68,
+    enemyFireRateMult: 0.72,
+    enemyProjSpeedMult: 0.8,
     lightDmg: 1,
     mediumDmg: 2,
     heavyDmg: 2,
@@ -179,5 +179,332 @@ export const SECTOR_DIFFICULTY: SectorDifficulty[] = [
 
 export function getSectorDifficulty(sectorIndex: number): SectorDifficulty {
   return SECTOR_DIFFICULTY[Math.max(0, Math.min(SECTOR_DIFFICULTY.length - 1, sectorIndex))];
+}
+
+export interface StageDifficulty {
+  sectorIndex: number;
+  stageIndex: number; // 0..4
+  progress: number; // 0..1 overall run progression
+  level: number; // 1..4
+  label: string;
+  enemyHpMult: number;
+  bossHpMult: number;
+  enemyFireRateMult: number;
+  enemyProjSpeedMult: number;
+  bulletDensityScale: number; // 0.55..1.32 multiplier for barrage counts / pattern density
+  enemyCountScale: number; // 0.52..1.25 multiplier for enemies spawned per stage
+  hazardScale: number; // 0.45..1.20 multiplier for spikes/hazards
+  allowElites: boolean; // false on 1-1 and 1-2 so early game stays welcoming
+  lightDmg: number;
+  mediumDmg: number;
+  heavyDmg: number;
+}
+
+interface StageDifficultyRow {
+  enemyHpMult: number;
+  bossHpMult: number;
+  enemyFireRateMult: number;
+  enemyProjSpeedMult: number;
+  bulletDensityScale: number;
+  enemyCountScale: number;
+  hazardScale: number;
+  allowElites: boolean;
+  lightDmg: number;
+  mediumDmg: number;
+  heavyDmg: number;
+}
+
+const STAGE_DIFFICULTY_TABLE: StageDifficultyRow[][] = [
+  // Sector 1 (1-1 .. 1-5): welcoming intro -> fair Sector 1 Boss
+  [
+    {
+      enemyHpMult: 0.45,
+      bossHpMult: 0.72,
+      enemyFireRateMult: 0.56,
+      enemyProjSpeedMult: 0.68,
+      bulletDensityScale: 0.52,
+      enemyCountScale: 0.52,
+      hazardScale: 0.42,
+      allowElites: false,
+      lightDmg: 1,
+      mediumDmg: 1,
+      heavyDmg: 2,
+    },
+    {
+      enemyHpMult: 0.56,
+      bossHpMult: 0.73,
+      enemyFireRateMult: 0.64,
+      enemyProjSpeedMult: 0.74,
+      bulletDensityScale: 0.64,
+      enemyCountScale: 0.65,
+      hazardScale: 0.55,
+      allowElites: false,
+      lightDmg: 1,
+      mediumDmg: 1,
+      heavyDmg: 2,
+    },
+    {
+      enemyHpMult: 0.68,
+      bossHpMult: 0.74,
+      enemyFireRateMult: 0.72,
+      enemyProjSpeedMult: 0.8,
+      bulletDensityScale: 0.76,
+      enemyCountScale: 0.78,
+      hazardScale: 0.68,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 2,
+    },
+    {
+      enemyHpMult: 0.8,
+      bossHpMult: 0.75,
+      enemyFireRateMult: 0.8,
+      enemyProjSpeedMult: 0.86,
+      bulletDensityScale: 0.86,
+      enemyCountScale: 0.88,
+      hazardScale: 0.8,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 2,
+    },
+    {
+      enemyHpMult: 0.82,
+      bossHpMult: 0.75,
+      enemyFireRateMult: 0.78,
+      enemyProjSpeedMult: 0.84,
+      bulletDensityScale: 0.82,
+      enemyCountScale: 0.9,
+      hazardScale: 0.8,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 2,
+    },
+  ],
+  // Sector 2 (2-1 .. 2-5)
+  [
+    {
+      enemyHpMult: 0.95,
+      bossHpMult: 1.05,
+      enemyFireRateMult: 0.86,
+      enemyProjSpeedMult: 0.89,
+      bulletDensityScale: 0.9,
+      enemyCountScale: 0.92,
+      hazardScale: 0.86,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 3,
+    },
+    {
+      enemyHpMult: 1.08,
+      bossHpMult: 1.05,
+      enemyFireRateMult: 0.91,
+      enemyProjSpeedMult: 0.93,
+      bulletDensityScale: 0.95,
+      enemyCountScale: 0.98,
+      hazardScale: 0.92,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 3,
+    },
+    {
+      enemyHpMult: 1.2,
+      bossHpMult: 1.05,
+      enemyFireRateMult: 0.96,
+      enemyProjSpeedMult: 0.96,
+      bulletDensityScale: 1.0,
+      enemyCountScale: 1.04,
+      hazardScale: 0.98,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 3,
+    },
+    {
+      enemyHpMult: 1.32,
+      bossHpMult: 1.05,
+      enemyFireRateMult: 1.01,
+      enemyProjSpeedMult: 1.0,
+      bulletDensityScale: 1.06,
+      enemyCountScale: 1.08,
+      hazardScale: 1.04,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 3,
+    },
+    {
+      enemyHpMult: 1.35,
+      bossHpMult: 1.05,
+      enemyFireRateMult: 1.02,
+      enemyProjSpeedMult: 1.0,
+      bulletDensityScale: 1.05,
+      enemyCountScale: 1.05,
+      hazardScale: 1.0,
+      allowElites: true,
+      lightDmg: 1,
+      mediumDmg: 2,
+      heavyDmg: 3,
+    },
+  ],
+  // Sector 3 (3-1 .. 3-5)
+  [
+    {
+      enemyHpMult: 1.48,
+      bossHpMult: 1.48,
+      enemyFireRateMult: 1.04,
+      enemyProjSpeedMult: 1.02,
+      bulletDensityScale: 1.08,
+      enemyCountScale: 1.06,
+      hazardScale: 1.05,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 1.62,
+      bossHpMult: 1.48,
+      enemyFireRateMult: 1.08,
+      enemyProjSpeedMult: 1.05,
+      bulletDensityScale: 1.12,
+      enemyCountScale: 1.12,
+      hazardScale: 1.1,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 1.76,
+      bossHpMult: 1.48,
+      enemyFireRateMult: 1.12,
+      enemyProjSpeedMult: 1.08,
+      bulletDensityScale: 1.16,
+      enemyCountScale: 1.16,
+      hazardScale: 1.14,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 1.92,
+      bossHpMult: 1.48,
+      enemyFireRateMult: 1.16,
+      enemyProjSpeedMult: 1.11,
+      bulletDensityScale: 1.22,
+      enemyCountScale: 1.2,
+      hazardScale: 1.18,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 1.98,
+      bossHpMult: 1.48,
+      enemyFireRateMult: 1.18,
+      enemyProjSpeedMult: 1.12,
+      bulletDensityScale: 1.2,
+      enemyCountScale: 1.15,
+      hazardScale: 1.15,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+  ],
+  // Sector 4 / Void Abyss (4-1 .. 4-5)
+  [
+    {
+      enemyHpMult: 2.12,
+      bossHpMult: 2.05,
+      enemyFireRateMult: 1.18,
+      enemyProjSpeedMult: 1.12,
+      bulletDensityScale: 1.22,
+      enemyCountScale: 1.15,
+      hazardScale: 1.15,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 2.28,
+      bossHpMult: 2.05,
+      enemyFireRateMult: 1.22,
+      enemyProjSpeedMult: 1.15,
+      bulletDensityScale: 1.26,
+      enemyCountScale: 1.2,
+      hazardScale: 1.2,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 2.44,
+      bossHpMult: 2.05,
+      enemyFireRateMult: 1.26,
+      enemyProjSpeedMult: 1.17,
+      bulletDensityScale: 1.3,
+      enemyCountScale: 1.24,
+      hazardScale: 1.22,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 2.6,
+      bossHpMult: 2.05,
+      enemyFireRateMult: 1.3,
+      enemyProjSpeedMult: 1.2,
+      bulletDensityScale: 1.34,
+      enemyCountScale: 1.28,
+      hazardScale: 1.25,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+    {
+      enemyHpMult: 2.72,
+      bossHpMult: 2.05,
+      enemyFireRateMult: 1.32,
+      enemyProjSpeedMult: 1.2,
+      bulletDensityScale: 1.35,
+      enemyCountScale: 1.22,
+      hazardScale: 1.22,
+      allowElites: true,
+      lightDmg: 2,
+      mediumDmg: 3,
+      heavyDmg: 4,
+    },
+  ],
+];
+
+export function getStageDifficulty(sectorIndex: number, stageIndex: number): StageDifficulty {
+  const sIdx = Math.max(0, Math.min(STAGE_DIFFICULTY_TABLE.length - 1, Math.floor(sectorIndex)));
+  const sectorRows = STAGE_DIFFICULTY_TABLE[sIdx];
+  const stIdx = Math.max(0, Math.min(sectorRows.length - 1, Math.floor(stageIndex)));
+  const row = sectorRows[stIdx];
+  const sectorInfo = SECTOR_DIFFICULTY[sIdx];
+  const totalStages = STAGE_DIFFICULTY_TABLE.length * sectorRows.length;
+  const progress = totalStages > 1 ? (sIdx * sectorRows.length + stIdx) / (totalStages - 1) : 0;
+
+  return {
+    sectorIndex: sIdx,
+    stageIndex: stIdx,
+    progress,
+    level: sectorInfo.level,
+    label: `${sectorInfo.label} · ${sIdx + 1}-${stIdx + 1}`,
+    ...row,
+  };
 }
 

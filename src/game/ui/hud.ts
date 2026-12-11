@@ -164,7 +164,7 @@ export function drawWrappedText(
   ctx.textAlign = align;
   ctx.textBaseline = 'top';
   for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i], x, y + i * lineHeight);
+    ctx.fillText(lines[i], x, y + i * lineHeight, maxWidth);
   }
   return lines.length * lineHeight;
 }
@@ -395,18 +395,19 @@ function drawDropletIcon(
 function renderTopLeftHud(
   ctx: CanvasRenderingContext2D,
   width: number,
+  height: number,
   level: LevelState,
   player: PlayerState,
   run: RunState,
   nowSec: number
-): void {
-  const isNarrow = width < 760;
+): { rightX: number; bottomY: number } {
+  const isCompact = height < 500 || width < 820;
   const palette = getBiomePalette(run.sectorIndex);
-  const x = isNarrow ? 10 : 14;
-  const y = 12;
-  const panelW = isNarrow ? 156 : 184;
-  const panelH = isNarrow ? 80 : 84;
-  const pad = 8;
+  const x = isCompact ? 8 : 14;
+  const y = isCompact ? 8 : 12;
+  const panelW = isCompact ? 150 : 184;
+  const panelH = isCompact ? 74 : 84;
+  const pad = isCompact ? 7 : 8;
   const innerW = panelW - pad * 2;
   const mpFlashing = level.mpFlashTimer > 0;
 
@@ -417,7 +418,7 @@ function renderTopLeftHud(
     y,
     panelW,
     panelH,
-    11,
+    isCompact ? 10 : 11,
     'rgba(14, 9, 28, 0.78)',
     mpFlashing ? '#ff4757' : 'rgba(255, 255, 255, 0.22)',
     mpFlashing ? 2.2 : 1.4,
@@ -429,13 +430,13 @@ function renderTopLeftHud(
   const isBoss = !isTutorial && (level.monster.isBoss || level.nodeKind === 'boss');
   const stageCode = formatStageCode(level.sectorIndex, level.stageIndex);
   const stageLabel = isTutorial ? '引导' : isBoss ? `${stageCode} BOSS` : stageCode;
-  ctx.font = `900 ${isNarrow ? 10 : 11}px ${isTutorial ? FONT_SANS : FONT_DISPLAY}`;
+  ctx.font = `900 ${isCompact ? 9.5 : 11}px ${isTutorial ? FONT_SANS : FONT_DISPLAY}`;
   const stagePillW = Math.min(
     innerW * 0.56,
-    Math.max(38, ctx.measureText(stageLabel).width + 14)
+    Math.max(36, ctx.measureText(stageLabel).width + 12)
   );
-  const row1Y = y + 6;
-  const row1H = 17;
+  const row1Y = y + (isCompact ? 5 : 6);
+  const row1H = isCompact ? 15.5 : 17;
 
   drawPill(
     ctx,
@@ -454,13 +455,13 @@ function renderTopLeftHud(
   ctx.fillStyle = isTutorial ? '#e6fbff' : isBoss ? '#ffe6fb' : '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(stageLabel, x + pad + stagePillW * 0.5, row1Y + row1H * 0.5 + 0.5);
+  ctx.fillText(stageLabel, x + pad + stagePillW * 0.5, row1Y + row1H * 0.5 + 0.5, stagePillW - 6);
 
   // Gold Coin + Count right-aligned
   const goldText = `${run.diamonds}`;
-  ctx.font = `900 ${isNarrow ? 12 : 13}px ${FONT_DISPLAY}`;
+  ctx.font = `900 ${isCompact ? 11.5 : 13}px ${FONT_DISPLAY}`;
   const goldTextW = ctx.measureText(goldText).width;
-  const coinR = isNarrow ? 5.6 : 6.2;
+  const coinR = isCompact ? 5.2 : 6.2;
   const goldRightX = x + panelW - pad - 1;
   drawGoldCoinIcon(ctx, goldRightX - goldTextW - coinR - 4, row1Y + row1H * 0.5, coinR);
   ctx.fillStyle = '#fff4c2';
@@ -469,21 +470,21 @@ function renderTopLeftHud(
   ctx.fillText(goldText, goldRightX, row1Y + row1H * 0.5 + 0.5);
 
   // Row 2: Compact HP bar & Shield bar side-by-side
-  const row2Y = y + (isNarrow ? 27 : 28);
-  const barH = 14;
+  const row2Y = row1Y + row1H + (isCompact ? 3.5 : 5);
+  const barH = isCompact ? 13 : 14;
   const colGap = 5;
   const halfW = (innerW - colGap) * 0.5;
 
   // HP Bar (left half)
   const hpRatio = clamp(run.hp / Math.max(1, run.maxHp), 0, 1);
   const lowHpPulse = run.hp === 1 ? 0.5 + 0.5 * Math.sin(nowSec * 12) : 0;
-  roundRectPath(ctx, x + pad, row2Y, halfW, barH, 7);
+  roundRectPath(ctx, x + pad, row2Y, halfW, barH, barH / 2);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
   ctx.fill();
 
   if (hpRatio > 0.005) {
     ctx.save();
-    roundRectPath(ctx, x + pad, row2Y, halfW, barH, 7);
+    roundRectPath(ctx, x + pad, row2Y, halfW, barH, barH / 2);
     ctx.clip();
     const hpGrad = ctx.createLinearGradient(x + pad, row2Y, x + pad + halfW, row2Y);
     hpGrad.addColorStop(0, '#e63956');
@@ -492,7 +493,7 @@ function renderTopLeftHud(
     ctx.fillRect(x + pad, row2Y, Math.max(4, halfW * hpRatio), barH);
     ctx.restore();
   }
-  roundRectPath(ctx, x + pad, row2Y, halfW, barH, 7);
+  roundRectPath(ctx, x + pad, row2Y, halfW, barH, barH / 2);
   ctx.strokeStyle =
     run.hp === 1
       ? `rgba(255, 90, 118, ${0.6 + 0.4 * lowHpPulse})`
@@ -500,24 +501,24 @@ function renderTopLeftHud(
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  drawHeart(ctx, x + pad + 8.5, row2Y + barH * 0.5, 9.2 * (1 + 0.12 * lowHpPulse), run.hp > 0);
-  ctx.font = `800 ${isNarrow ? 9.5 : 10}px ${FONT_DISPLAY}`;
+  drawHeart(ctx, x + pad + 8, row2Y + barH * 0.5, (isCompact ? 8.5 : 9.2) * (1 + 0.12 * lowHpPulse), run.hp > 0);
+  ctx.font = `800 ${isCompact ? 9 : 10}px ${FONT_DISPLAY}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${run.hp}/${run.maxHp}`, x + pad + halfW - 5, row2Y + barH * 0.5 + 0.5);
+  ctx.fillText(`${run.hp}/${run.maxHp}`, x + pad + halfW - 4.5, row2Y + barH * 0.5 + 0.5);
 
   // Shield Bar (right half)
   const shX = x + pad + halfW + colGap;
   const shRatio = clamp(run.shield / Math.max(1, run.maxShield), 0, 1);
   const hasAegis = player.aegisShieldHp > 0;
-  roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+  roundRectPath(ctx, shX, row2Y, halfW, barH, barH / 2);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
   ctx.fill();
 
   if (shRatio > 0.005) {
     ctx.save();
-    roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+    roundRectPath(ctx, shX, row2Y, halfW, barH, barH / 2);
     ctx.clip();
     const shGrad = ctx.createLinearGradient(shX, row2Y, shX + halfW, row2Y);
     shGrad.addColorStop(0, '#0ea5e9');
@@ -526,43 +527,42 @@ function renderTopLeftHud(
     ctx.fillRect(shX, row2Y, Math.max(4, halfW * shRatio), barH);
     ctx.restore();
   } else if (run.shield < run.maxShield && run.shieldRegenDelay <= 0 && run.shieldRegenAccum > 0.02) {
-    // Subtle regen progress shimmer along bottom edge when recharging from 0
     ctx.save();
-    roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+    roundRectPath(ctx, shX, row2Y, halfW, barH, barH / 2);
     ctx.clip();
     ctx.fillStyle = 'rgba(0, 245, 212, 0.34)';
     ctx.fillRect(shX, row2Y + barH - 3, halfW * clamp(run.shieldRegenAccum, 0, 1), 3);
     ctx.restore();
   }
 
-  roundRectPath(ctx, shX, row2Y, halfW, barH, 7);
+  roundRectPath(ctx, shX, row2Y, halfW, barH, barH / 2);
   ctx.strokeStyle = hasAegis ? '#c77dff' : 'rgba(116, 242, 255, 0.5)';
   ctx.lineWidth = hasAegis ? 1.4 : 1;
   ctx.stroke();
 
   drawShieldIcon(
     ctx,
-    shX + 8.5,
+    shX + 8,
     row2Y + barH * 0.5,
-    9.2,
+    isCompact ? 8.5 : 9.2,
     hasAegis ? '#c77dff' : '#74f2ff',
     run.shield > 0 || hasAegis
   );
-  ctx.font = `800 ${isNarrow ? 9.5 : 10}px ${FONT_DISPLAY}`;
+  ctx.font = `800 ${isCompact ? 9 : 10}px ${FONT_DISPLAY}`;
   ctx.fillStyle = hasAegis ? '#f3e5ff' : '#ffffff';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   const shLabel = hasAegis
     ? `${run.shield}+${player.aegisShieldHp}`
     : `${run.shield}/${run.maxShield}`;
-  ctx.fillText(shLabel, shX + halfW - 5, row2Y + barH * 0.5 + 0.5);
+  ctx.fillText(shLabel, shX + halfW - 4.5, row2Y + barH * 0.5 + 0.5);
 
   // Row 3: Compact MP Bar (smooth fill down to 0, flashes red when mpFlashTimer > 0)
-  const row3Y = row2Y + barH + 5;
-  const mpH = 14;
+  const row3Y = row2Y + barH + (isCompact ? 4 : 5);
+  const mpH = isCompact ? 13 : 14;
   const mpRatio = clamp(run.mp / Math.max(1, run.maxMp), 0, 1);
 
-  roundRectPath(ctx, x + pad, row3Y, innerW, mpH, 7);
+  roundRectPath(ctx, x + pad, row3Y, innerW, mpH, mpH / 2);
   ctx.fillStyle = mpFlashing
     ? `rgba(255, 71, 87, ${0.34 + 0.24 * Math.sin(nowSec * 34)})`
     : 'rgba(255, 255, 255, 0.1)';
@@ -572,7 +572,7 @@ function renderTopLeftHud(
     const rawFillW = innerW * mpRatio;
     const fillW = mpRatio > 0.01 ? Math.max(3, rawFillW) : rawFillW;
     ctx.save();
-    roundRectPath(ctx, x + pad, row3Y, innerW, mpH, 7);
+    roundRectPath(ctx, x + pad, row3Y, innerW, mpH, mpH / 2);
     ctx.clip();
     const mpGrad = ctx.createLinearGradient(x + pad, row3Y, x + pad + innerW, row3Y);
     if (mpFlashing) {
@@ -589,25 +589,25 @@ function renderTopLeftHud(
     ctx.restore();
   }
 
-  roundRectPath(ctx, x + pad, row3Y, innerW, mpH, 7);
+  roundRectPath(ctx, x + pad, row3Y, innerW, mpH, mpH / 2);
   ctx.strokeStyle = mpFlashing ? '#ff4757' : 'rgba(116, 210, 255, 0.5)';
   ctx.lineWidth = mpFlashing ? 1.5 : 1;
   ctx.stroke();
 
   drawDropletIcon(
     ctx,
-    x + pad + 8.5,
+    x + pad + 8,
     row3Y + mpH * 0.5,
-    9,
+    isCompact ? 8.2 : 9,
     mpFlashing ? '#ff6b81' : '#5cf2ff'
   );
-  ctx.font = `800 ${isNarrow ? 9.5 : 10}px ${FONT_DISPLAY}`;
+  ctx.font = `800 ${isCompact ? 9 : 10}px ${FONT_DISPLAY}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillText(
     `${Math.floor(run.mp)}/${run.maxMp}`,
-    x + pad + innerW - 6,
+    x + pad + innerW - 5,
     row3Y + mpH * 0.5 + 0.5
   );
 
@@ -616,59 +616,66 @@ function renderTopLeftHud(
   if (activeWeapon) {
     const def = getWeaponDef(activeWeapon.weaponId);
     const rarity = RARITY_META[activeWeapon.rarity];
-    const row4Y = row3Y + mpH + (isNarrow ? 8.5 : 9.5);
+    const row4Y = row3Y + mpH + (isCompact ? 7.5 : 9.5);
 
     ctx.beginPath();
-    ctx.arc(x + pad + 5, row4Y, 3.3, 0, Math.PI * 2);
+    ctx.arc(x + pad + 4.5, row4Y, 3.1, 0, Math.PI * 2);
     ctx.fillStyle = rarity.color;
     ctx.fill();
 
-    ctx.font = `800 ${isNarrow ? 10 : 10.5}px ${FONT_SANS}`;
+    ctx.font = `800 ${isCompact ? 9.5 : 10.5}px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(245, 240, 255, 0.9)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const slotsW = run.weapons.length > 1 ? 20 : 0;
-    ctx.fillText(def.name, x + pad + 12, row4Y + 0.5, innerW - 14 - slotsW);
+    const slotsW = run.weapons.length > 1 ? 18 : 0;
+    ctx.fillText(def.name, x + pad + 11, row4Y + 0.5, innerW - 13 - slotsW);
 
-    // Subtle 2-dot weapon slot indicator when carrying 2 weapons
     if (run.weapons.length > 1) {
       for (let i = 0; i < 2; i++) {
-        const dx = x + panelW - pad - 12 + i * 8;
+        const dx = x + panelW - pad - 11 + i * 7.5;
         const active = i === run.activeWeaponIdx;
         ctx.beginPath();
-        ctx.arc(dx, row4Y, active ? 2.6 : 1.9, 0, Math.PI * 2);
+        ctx.arc(dx, row4Y, active ? 2.5 : 1.8, 0, Math.PI * 2);
         ctx.fillStyle = active ? rarity.color : 'rgba(255, 255, 255, 0.28)';
         ctx.fill();
       }
     }
   }
+
+  return { rightX: x + panelW, bottomY: y + panelH };
 }
 
 function renderTopCenterHud(
   ctx: CanvasRenderingContext2D,
   width: number,
+  height: number,
+  leftOccupied: number,
+  rightOccupied: number,
+  safeDropY: number,
   level: LevelState,
   run: RunState,
   nowSec: number
 ): void {
-  const isNarrow = width < 760;
+  const isCompact = height < 500 || width < 820;
   const cx = width * 0.5;
-  const leftOccupied = (isNarrow ? 10 : 14) + (isNarrow ? 156 : 184);
-  const rightOccupied = (isNarrow ? 10 : 14) + (isNarrow ? 118 : 144);
   const availCenterW = width - leftOccupied - rightOccupied - 16;
 
-  // If viewport is ultra-narrow, drop center elements cleanly below the top-left HUD
-  let y = availCenterW < 176 ? 102 : 12;
+  // If viewport is ultra-narrow (e.g. portrait phone), drop center elements cleanly below top HUD cards
+  let y = availCenterW < 168 ? safeDropY : isCompact ? 8 : 12;
 
   // 1. Slim Boss HP Bar — ONLY on Boss stages while Boss is alive/unfed
   if (level.monster.isBoss && !level.monster.fed) {
     const m = level.monster;
     const barW =
-      availCenterW >= 176
-        ? clamp(availCenterW, 176, 360)
-        : clamp(width - 24, 200, 320);
-    const barH = m.vulnerable ? 54 : 38;
-    const bx = cx - barW * 0.5;
+      availCenterW >= 168
+        ? clamp(availCenterW, 168, 360)
+        : clamp(width - 20, 190, 320);
+    const barH = m.vulnerable ? (isCompact ? 48 : 54) : isCompact ? 34 : 38;
+    const bx =
+      availCenterW >= 168
+        ? leftOccupied + 8 + (availCenterW - barW) * 0.5
+        : cx - barW * 0.5;
+    const barCx = bx + barW * 0.5;
     const pulse = 0.5 + 0.5 * Math.sin(nowSec * 9);
 
     drawPanel(
@@ -677,7 +684,7 @@ function renderTopCenterHud(
       y,
       barW,
       barH,
-      11,
+      10,
       'rgba(18, 8, 30, 0.84)',
       m.vulnerable ? '#ffd166' : m.bossPhase === 2 ? '#ff4757' : '#ff9ff3',
       m.vulnerable ? 2.2 : 1.5,
@@ -687,37 +694,37 @@ function renderTopCenterHud(
     // Compact header line: Phase badge + Boss Name + Core/HP
     const phaseText = m.bossPhase === 2 ? 'P2' : 'P1';
     const phaseColor = m.bossPhase === 2 ? '#ff4757' : '#ff9ff3';
-    drawPill(ctx, bx + 8, y + 6, 28, 15, 'rgba(255, 255, 255, 0.1)', phaseColor, 1);
-    ctx.font = `900 9.5px ${FONT_DISPLAY}`;
+    drawPill(ctx, bx + 7, y + 5, 26, 14, 'rgba(255, 255, 255, 0.1)', phaseColor, 1);
+    ctx.font = `900 9px ${FONT_DISPLAY}`;
     ctx.fillStyle = phaseColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(phaseText, bx + 22, y + 14);
+    ctx.fillText(phaseText, bx + 20, y + 12.5);
 
-    ctx.font = `900 ${isNarrow ? 11.5 : 12.5}px ${FONT_SANS}`;
+    ctx.font = `900 ${isCompact ? 11 : 12.5}px ${FONT_SANS}`;
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
-    ctx.fillText(m.bossName || '星域巨兽', cx, y + 14, barW - 116);
+    ctx.fillText(m.bossName || '星域巨兽', barCx, y + 12.5, Math.max(60, barW - 92));
 
     const aliveCores = m.cores.filter((c) => !c.dead).length;
-    ctx.font = `800 10px ${FONT_DISPLAY}`;
+    ctx.font = `800 9.5px ${FONT_DISPLAY}`;
     ctx.textAlign = 'right';
     if (m.cores.length > 0 && !m.vulnerable) {
       ctx.fillStyle = '#ffd166';
-      ctx.fillText(`${aliveCores}/${m.cores.length}`, bx + barW - 10, y + 14);
+      ctx.fillText(`${aliveCores}/${m.cores.length}`, bx + barW - 8, y + 12.5);
     } else if (!m.vulnerable) {
       ctx.fillStyle = '#ffd1dc';
-      ctx.fillText(`${Math.max(0, Math.ceil(m.bossHp))}`, bx + barW - 10, y + 14);
+      ctx.fillText(`${Math.max(0, Math.ceil(m.bossHp))}`, bx + barW - 8, y + 12.5);
     }
 
     // Slim HP Fill Bar
-    const hpX = bx + 10;
-    const hpY = y + 25;
-    const hpW = barW - 20;
-    const hpH = 8;
+    const hpX = bx + 8;
+    const hpY = y + (isCompact ? 22 : 25);
+    const hpW = barW - 16;
+    const hpH = 7;
     const hpRatio = clamp(m.bossHp / Math.max(1, m.bossMaxHp), 0, 1);
 
-    roundRectPath(ctx, hpX, hpY, hpW, hpH, 4);
+    roundRectPath(ctx, hpX, hpY, hpW, hpH, 3.5);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.fill();
 
@@ -731,7 +738,7 @@ function renderTopCenterHud(
         grad.addColorStop(1, '#c77dff');
       }
       ctx.save();
-      roundRectPath(ctx, hpX, hpY, hpW, hpH, 4);
+      roundRectPath(ctx, hpX, hpY, hpW, hpH, 3.5);
       ctx.clip();
       ctx.fillStyle = grad;
       ctx.fillRect(hpX, hpY, Math.max(4, hpW * hpRatio), hpH);
@@ -744,24 +751,30 @@ function renderTopCenterHud(
 
     // Compact vulnerable execution prompt
     if (m.vulnerable) {
+      const pillY = hpY + hpH + 4;
       drawPill(
         ctx,
-        bx + 12,
-        y + 36,
-        barW - 24,
-        14,
+        bx + 10,
+        pillY,
+        barW - 20,
+        13,
         `rgba(255, 209, 102, ${0.2 + 0.18 * pulse})`,
         '#ffd166',
         1.1
       );
-      ctx.font = `900 9.5px ${FONT_SANS}`;
+      ctx.font = `900 9px ${FONT_SANS}`;
       ctx.fillStyle = '#fff9d6';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('★ 靠近按 [E] 吞噬终结 ★', cx, y + 43.5, barW - 32);
+      ctx.fillText(
+        isCompact ? '★ 靠近吞噬终结 ★' : '★ 靠近按 [E] 吞噬终结 ★',
+        barCx,
+        pillY + 7,
+        barW - 28
+      );
     }
 
-    y += barH + 8;
+    y += barH + 6;
   }
 
   // 2. Brief fade-out Stage Entry Banner (~2s on stage entry)
@@ -769,34 +782,39 @@ function renderTopCenterHud(
     const palette = getBiomePalette(run.sectorIndex);
     const alpha = clamp(level.stageBannerTimer / 0.55, 0, 1);
     const bannerW =
-      availCenterW >= 196
-        ? clamp(availCenterW, 196, 286)
-        : clamp(width - 28, 190, 270);
-    const bannerH = 40;
+      availCenterW >= 168
+        ? clamp(availCenterW, 168, 280)
+        : clamp(width - 24, 180, 260);
+    const bannerH = isCompact ? 34 : 40;
+    const bannerX =
+      availCenterW >= 168
+        ? leftOccupied + 8 + (availCenterW - bannerW) * 0.5
+        : cx - bannerW * 0.5;
+    const bannerCx = bannerX + bannerW * 0.5;
 
     ctx.save();
     ctx.globalAlpha = alpha;
     drawPanel(
       ctx,
-      cx - bannerW * 0.5,
+      bannerX,
       y,
       bannerW,
       bannerH,
-      11,
+      10,
       'rgba(16, 10, 28, 0.86)',
       palette.planetRim,
-      1.6,
+      1.5,
       true
     );
-    ctx.font = `900 ${isNarrow ? 13 : 14.5}px ${FONT_SANS}`;
+    ctx.font = `900 ${isCompact ? 12 : 14.5}px ${FONT_SANS}`;
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(level.stageTitle, cx, y + 15, bannerW - 18);
+    ctx.fillText(level.stageTitle, bannerCx, y + (isCompact ? 12.5 : 15), bannerW - 16);
 
-    ctx.font = `700 10px ${FONT_SANS}`;
+    ctx.font = `700 ${isCompact ? 9.5 : 10}px ${FONT_SANS}`;
     ctx.fillStyle = palette.planetRim;
-    ctx.fillText(palette.name, cx, y + 30, bannerW - 18);
+    ctx.fillText(palette.name, bannerCx, y + (isCompact ? 25 : 30), bannerW - 16);
     ctx.restore();
   }
 }
@@ -804,13 +822,14 @@ function renderTopCenterHud(
 function renderPauseButton(
   ctx: CanvasRenderingContext2D,
   width: number,
+  height: number,
   clickRects?: ClickRect[]
-): { bottomY: number; margin: number } {
-  const isNarrow = width < 760;
-  const margin = isNarrow ? 10 : 14;
-  const btnSize = isNarrow ? 38 : 40;
+): { x: number; y: number; size: number; bottomY: number; margin: number } {
+  const isCompact = height < 500 || width < 820;
+  const margin = isCompact ? 8 : 14;
+  const btnSize = isCompact ? 38 : 40;
   const btnX = width - margin - btnSize;
-  const btnY = 12;
+  const btnY = isCompact ? 8 : 12;
 
   // Sleek translucent rounded-square button (NO text!)
   drawPanel(
@@ -851,7 +870,7 @@ function renderPauseButton(
     });
   }
 
-  return { bottomY: btnY + btnSize, margin };
+  return { x: btnX, y: btnY, size: btnSize, bottomY: btnY + btnSize, margin };
 }
 
 function drawMinimapPlanetShape(
@@ -893,21 +912,42 @@ function drawMinimapPlanetShape(
   ctx.restore();
 }
 
+export function computeHudMinimapRect(
+  width: number,
+  height: number
+): { x: number; y: number; w: number; h: number } {
+  const isShortMobile = height < 480;
+  const isCompact = height < 500 || width < 820;
+  const margin = isCompact ? 8 : 14;
+  const pauseSize = isCompact ? 38 : 40;
+  const pauseY = isCompact ? 8 : 12;
+  const pauseX = width - margin - pauseSize;
+
+  if (isShortMobile) {
+    // Place minimap beside the top-right pause button so its bottom stays <= 92px,
+    // well above the right-hand Skill touch button even on 320px-375px screens.
+    const mapW = height < 350 ? 104 : 116;
+    const mapH = height < 350 ? 74 : 84;
+    const mapX = Math.max(8, pauseX - 6 - mapW);
+    return { x: mapX, y: pauseY, w: mapW, h: mapH };
+  }
+
+  const mapW = isCompact ? 108 : 144;
+  const mapH = isCompact ? 86 : 112;
+  const mapX = width - margin - mapW;
+  const mapY = pauseY + pauseSize + 8;
+  return { x: mapX, y: mapY, w: mapW, h: mapH };
+}
+
 function renderStarClusterMinimap(
   ctx: CanvasRenderingContext2D,
-  width: number,
-  topY: number,
-  margin: number,
+  mapRect: { x: number; y: number; w: number; h: number },
   level: LevelState,
   player: PlayerState,
   run: RunState,
   nowSec: number
 ): void {
-  const isNarrow = width < 760;
-  const mapW = isNarrow ? 118 : 144;
-  const mapH = isNarrow ? 94 : 112;
-  const mapX = width - margin - mapW;
-  const mapY = topY;
+  const { x: mapX, y: mapY, w: mapW, h: mapH } = mapRect;
 
   // Compact textless dark glass card (NO header text, NO legend text!)
   drawPanel(
@@ -1176,21 +1216,25 @@ export function renderHud(
   muted: boolean,
   clickRects?: ClickRect[]
 ): void {
-  void height;
   void muted;
   ctx.save();
   const nowSec = performance.now() / 1000;
 
-  renderTopLeftHud(ctx, width, level, player, run, nowSec);
-  renderTopCenterHud(ctx, width, level, run, nowSec);
-  const pauseLayout = renderPauseButton(ctx, width, clickRects);
-  renderStarClusterMinimap(
+  const leftLayout = renderTopLeftHud(ctx, width, height, level, player, run, nowSec);
+  const pauseLayout = renderPauseButton(ctx, width, height, clickRects);
+  const mapRect = computeHudMinimapRect(width, height);
+  renderStarClusterMinimap(ctx, mapRect, level, player, run, nowSec);
+
+  const rightOccupied = width - Math.min(pauseLayout.x, mapRect.x);
+  const safeDropY = Math.max(leftLayout.bottomY, mapRect.y + mapRect.h) + 8;
+  renderTopCenterHud(
     ctx,
     width,
-    pauseLayout.bottomY + 8,
-    pauseLayout.margin,
+    height,
+    leftLayout.rightX,
+    rightOccupied,
+    safeDropY,
     level,
-    player,
     run,
     nowSec
   );

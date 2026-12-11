@@ -13,6 +13,7 @@ body,
 #app {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
@@ -575,25 +576,25 @@ body.has-touch-controls .dev-panel {
   pointer-events: none;
 }
 
-/* Left Directional Orbit Buttons: hit 72x66, visual face 54x48 */
+/* Left Directional Orbit Buttons: hit 68x64, visual face 50x46 */
 .touch-dir-btn {
-  width: 72px;
-  height: 66px;
-  border-radius: 30px;
+  width: 68px;
+  height: 64px;
+  border-radius: 28px;
 }
 
 .touch-dir-left {
-  border-radius: 34px 20px 20px 34px;
+  border-radius: 32px 18px 18px 32px;
 }
 
 .touch-dir-right {
-  border-radius: 20px 34px 34px 20px;
+  border-radius: 18px 32px 32px 18px;
 }
 
 .touch-dir-face {
-  width: 54px;
-  height: 48px;
-  border-radius: 20px;
+  width: 50px;
+  height: 46px;
+  border-radius: 19px;
   background: linear-gradient(160deg, #32408a 0%, #1c2254 62%, #14173c 100%);
   box-shadow:
     0 4px 0 #140c24,
@@ -603,11 +604,11 @@ body.has-touch-controls .dev-panel {
 }
 
 .touch-dir-left .touch-dir-face {
-  border-radius: 24px 14px 14px 24px;
+  border-radius: 22px 13px 13px 22px;
 }
 
 .touch-dir-right .touch-dir-face {
-  border-radius: 14px 24px 24px 14px;
+  border-radius: 13px 22px 22px 13px;
 }
 
 .touch-dir-svg {
@@ -623,17 +624,17 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.2px #ffffff;
 }
 
-/* Direct Dual-Weapon Buttons (weaponA / weaponB): hit 68x68, visual face 48x48 */
+/* Direct Dual-Weapon Buttons (weaponA / weaponB): hit 66x66, visual face 46x46 */
 .touch-weapon-btn {
   --weapon-rarity-color: #5cf2ff;
-  width: 68px;
-  height: 68px;
+  width: 66px;
+  height: 66px;
 }
 
 .touch-weapon-face {
-  width: 48px;
-  height: 48px;
-  opacity: 0.8;
+  width: 46px;
+  height: 46px;
+  opacity: 0.82;
   background: linear-gradient(155deg, #3d3674 0%, #231e4a 64%, #151130 100%);
   box-shadow:
     0 4px 0 #140c24,
@@ -696,15 +697,16 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.2px rgba(162, 155, 254, 0.75);
 }
 
-/* Primary Jump (Bottom-Right Vertex): hit 72x72, visual face 52x52, Mint-Emerald */
+/* Primary Jump (Right Column Bottom): hit 70x70, visual face 50x50, Mint-Emerald */
+.touch-btn-jump,
 .touch-jump-btn {
-  width: 72px;
-  height: 72px;
+  width: 70px;
+  height: 70px;
 }
 
 .touch-jump-face {
-  width: 52px;
-  height: 52px;
+  width: 50px;
+  height: 50px;
   background: linear-gradient(155deg, #55efc4 0%, #2ed573 56%, #00b894 100%);
   box-shadow:
     0 4px 0 #140c24,
@@ -727,7 +729,146 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.3px #ffffff;
 }
 
-/* Tactical Skill (Top-Right Vertex): hit 66x66, visual face 46x46, Electric Violet-Cyan */
+/* Kinetic Invulnerable Dash (Right Column Above Jump): hit 68x68, visual face 48x48, Electric Cyan-Gold */
+.touch-btn-dash,
+.touch-dash-btn {
+  width: 68px;
+  height: 68px;
+}
+
+.touch-dash-face {
+  width: 48px;
+  height: 48px;
+  background: linear-gradient(155deg, #7ef9ff 0%, #00c8ff 52%, #0077e6 100%);
+  box-shadow:
+    0 4px 0 #140c24,
+    0 6px 14px rgba(10, 6, 22, 0.5),
+    0 0 13px rgba(0, 216, 255, 0.36),
+    inset 0 0 0 2.2px rgba(255, 238, 168, 0.84),
+    inset 0 -2.5px 0 rgba(8, 56, 128, 0.38);
+}
+
+.touch-dash-svg {
+  width: 68%;
+  height: 68%;
+}
+
+.touch-btn-dash.is-ready .touch-dash-face {
+  box-shadow:
+    0 4px 0 #140c24,
+    0 6px 14px rgba(10, 6, 22, 0.5),
+    0 0 15px rgba(92, 242, 255, 0.48),
+    inset 0 0 0 2.2px rgba(255, 238, 168, 0.9),
+    inset 0 -2.5px 0 rgba(8, 56, 128, 0.38);
+}
+
+.touch-btn-dash.is-active .touch-dash-face,
+.touch-btn-dash.is-ready.is-active .touch-dash-face {
+  background: linear-gradient(155deg, #fff5b8 0%, #6ef7ff 48%, #00b8ff 100%);
+  box-shadow:
+    0 1.5px 0 #140c24,
+    0 3px 16px rgba(92, 242, 255, 0.72),
+    inset 0 0 0 2.4px #ffffff;
+}
+
+.touch-btn-dash.is-cooldown .touch-dash-face {
+  opacity: 0.72;
+  filter: saturate(0.6);
+  box-shadow:
+    0 3px 0 #140c24,
+    0 5px 11px rgba(10, 6, 22, 0.44),
+    inset 0 0 0 1.8px rgba(255, 255, 255, 0.28);
+}
+
+.touch-btn-dash.is-cooldown .touch-dash-svg {
+  opacity: 0.36;
+}
+
+.touch-btn-dash.is-ready-pop .touch-dash-face {
+  animation: touch-dash-ready-pop 0.38s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+@keyframes touch-dash-ready-pop {
+  0% {
+    transform: scale(0.92);
+    box-shadow:
+      0 4px 0 #140c24,
+      0 0 0 0 rgba(255, 234, 167, 0.92),
+      0 0 16px rgba(92, 242, 255, 0.85),
+      inset 0 0 0 2.5px #ffffff;
+  }
+  52% {
+    transform: scale(1.12);
+    box-shadow:
+      0 4px 0 #140c24,
+      0 0 0 7px rgba(92, 242, 255, 0.22),
+      0 0 24px rgba(255, 214, 102, 0.9),
+      inset 0 0 0 2.6px #fff8d6;
+  }
+  100% {
+    transform: scale(1);
+    box-shadow:
+      0 4px 0 #140c24,
+      0 6px 14px rgba(10, 6, 22, 0.5),
+      0 0 15px rgba(92, 242, 255, 0.48),
+      inset 0 0 0 2.2px rgba(255, 238, 168, 0.9);
+  }
+}
+
+.touch-dash-cd-overlay {
+  --cd-deg: 0deg;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(14, 10, 32, 0.78) var(--cd-deg),
+    transparent 0deg
+  );
+  pointer-events: none;
+}
+
+.touch-dash-cd-text {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: 0.2px;
+  text-shadow:
+    -1.4px -1.4px 0 #140c24,
+    1.4px -1.4px 0 #140c24,
+    -1.4px 1.4px 0 #140c24,
+    1.4px 1.4px 0 #140c24,
+    0 2px 4px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.touch-controls-root.is-editing .touch-btn-dash.is-cooldown .touch-dash-face,
+.touch-controls-root.is-editing .touch-skill-btn.is-cooldown .touch-skill-face {
+  opacity: 1;
+  filter: none;
+}
+
+.touch-controls-root.is-editing .touch-btn-dash.is-cooldown .touch-dash-svg,
+.touch-controls-root.is-editing .touch-skill-btn.is-cooldown .touch-skill-svg {
+  opacity: 1;
+}
+
+.touch-controls-root.is-editing .touch-dash-cd-overlay,
+.touch-controls-root.is-editing .touch-dash-cd-text,
+.touch-controls-root.is-editing .touch-skill-cd-overlay,
+.touch-controls-root.is-editing .touch-skill-cd-text {
+  display: none;
+}
+
+/* Tactical Skill (Top of Left Arc): hit 66x66, visual face 46x46, Electric Violet-Cyan */
+.touch-btn-skill,
 .touch-skill-btn {
   --skill-accent: #a29bfe;
   width: 66px;
@@ -1006,10 +1147,10 @@ body.has-touch-controls .dev-panel {
 
 .touch-editor-safe-frame {
   position: absolute;
-  left: 5%;
-  right: 5%;
-  top: 12%;
-  bottom: 8%;
+  left: max(5%, env(safe-area-inset-left, 0px));
+  right: max(5%, env(safe-area-inset-right, 0px));
+  top: max(12%, env(safe-area-inset-top, 0px));
+  bottom: max(8%, env(safe-area-inset-bottom, 0px));
   border-radius: 14px;
   border: 1.5px dashed rgba(92, 242, 255, 0.22);
   pointer-events: none;
@@ -1018,16 +1159,16 @@ body.has-touch-controls .dev-panel {
 .touch-editor-hint {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: 48%;
   transform: translate(-50%, -50%);
-  padding: 7px 16px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: 2px solid #140c24;
   background: rgba(20, 24, 52, 0.88);
   color: #e4f8ff;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.35px;
   white-space: nowrap;
   pointer-events: none;
   box-shadow:
@@ -1088,15 +1229,15 @@ body.has-touch-controls .dev-panel {
 /* Floating Compact Top Editor Toolbar (Cartoon Bold-Ink Unified) */
 .touch-editor-toolbar {
   position: fixed;
-  top: calc(8px + env(safe-area-inset-top, 0px));
+  top: calc(6px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 960;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   pointer-events: auto;
   touch-action: manipulation;
-  padding: 7px 10px;
-  border-radius: 16px;
+  padding: 6px 9px;
+  border-radius: 14px;
   border: 2.5px solid #140c24;
   background: linear-gradient(180deg, rgba(28, 32, 68, 0.96), rgba(16, 18, 42, 0.96));
   box-shadow:
@@ -1111,24 +1252,25 @@ body.has-touch-controls .dev-panel {
 
 .touch-editor-toolbar-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
-  gap: 6px 8px;
+  gap: 6px;
 }
 
 .touch-editor-btn {
-  height: 31px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 9px;
   border-radius: 10px;
   border: 2px solid #140c24;
   background: linear-gradient(180deg, #343d76, #232854);
   color: #eef8ff;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.25px;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   box-shadow:
     0 3px 0 #140c24,
@@ -1164,25 +1306,26 @@ body.has-touch-controls .dev-panel {
 .touch-editor-scale-group {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 31px;
-  padding: 0 10px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
   border-radius: 10px;
   border: 2px solid #140c24;
   background: rgba(16, 20, 44, 0.92);
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
 }
 
 .touch-editor-scale-label {
-  min-width: 106px;
-  font-size: 11.5px;
+  min-width: 72px;
+  font-size: 11px;
   font-weight: 800;
   color: #8bf7ff;
   white-space: nowrap;
 }
 
 .touch-editor-scale-slider {
-  width: 90px;
+  width: 78px;
   height: 4px;
   accent-color: #5cf2ff;
   cursor: pointer;
@@ -1191,18 +1334,18 @@ body.has-touch-controls .dev-panel {
 /* Editor Toast Notification Pill */
 .touch-editor-toast {
   position: fixed;
-  top: calc(60px + env(safe-area-inset-top, 0px));
+  top: calc(52px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%) translateY(-4px);
   z-index: 965;
-  padding: 6px 16px;
+  padding: 5px 14px;
   border-radius: 999px;
   border: 2.2px solid #140c24;
   background: linear-gradient(180deg, #27346e, #181f48);
   color: #d6fbff;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.35px;
   white-space: nowrap;
   pointer-events: none;
   box-shadow:
@@ -1222,50 +1365,50 @@ body.has-touch-controls .dev-panel {
   transform: translateX(-50%) translateY(0);
 }
 
-/* Compact phone landscape / narrow screen ergonomic adjustments */
-@media (max-height: 440px), (max-width: 680px) {
+/* Compact phone landscape / small screen ergonomic adjustments (640x320, 667x375, 740x360) */
+@media (max-height: 440px), (max-width: 780px) {
   .touch-editor-toolbar {
-    top: calc(5px + env(safe-area-inset-top, 0px));
-    padding: 5px 7px;
-    border-radius: 12px;
+    top: calc(4px + env(safe-area-inset-top, 0px));
+    padding: 4px 6px;
+    border-radius: 11px;
   }
 
   .touch-editor-toolbar-row {
-    flex-wrap: wrap;
-    gap: 4px 5px;
+    gap: 4px;
   }
 
   .touch-editor-btn {
-    height: 26px;
-    padding: 0 7px;
-    font-size: 10.5px;
-    border-radius: 8px;
+    height: 25px;
+    padding: 0 6px;
+    font-size: 10px;
+    border-radius: 7px;
   }
 
   .touch-editor-scale-group {
-    height: 26px;
-    padding: 0 7px;
-    gap: 5px;
+    height: 25px;
+    padding: 0 6px;
+    gap: 4px;
+    border-radius: 7px;
   }
 
   .touch-editor-scale-label {
-    min-width: 90px;
-    font-size: 10px;
+    min-width: 62px;
+    font-size: 9.5px;
   }
 
   .touch-editor-scale-slider {
-    width: 62px;
+    width: 54px;
   }
 
   .touch-editor-hint {
-    font-size: 10.5px;
-    padding: 5px 11px;
+    font-size: 10px;
+    padding: 4px 10px;
   }
 
   .touch-editor-toast {
-    top: calc(44px + env(safe-area-inset-top, 0px));
-    font-size: 11px;
-    padding: 5px 12px;
+    top: calc(40px + env(safe-area-inset-top, 0px));
+    font-size: 10.5px;
+    padding: 4px 11px;
   }
 
   body.has-touch-controls .dev-toggle-btn {
@@ -1274,6 +1417,17 @@ body.has-touch-controls .dev-panel {
 
   body.has-touch-controls .dev-panel {
     bottom: calc(130px + env(safe-area-inset-bottom, 0px));
-    max-height: calc(100vh - 148px);
+    max-height: calc(100dvh - 148px);
+  }
+}
+
+@media (max-width: 580px) {
+  .touch-editor-toolbar-row {
+    flex-wrap: wrap;
+    gap: 3px 4px;
+  }
+
+  .touch-editor-toast {
+    top: calc(68px + env(safe-area-inset-top, 0px));
   }
 }
