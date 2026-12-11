@@ -10,7 +10,7 @@ import {
   pointOnPlanetAtAngle,
   samplePlanetSurface,
 } from './math';
-import type { DroppedWeapon, LevelState, Planet, PlayerState, RunState, StagePoi } from './types';
+import type { DroppedWeapon, LevelState, Planet, PlayerState, RunState, StagePoi, Vec2 } from './types';
 
 export interface MovementInput {
   moveDir: number; // -1 CCW, 0 none, +1 CW
@@ -198,6 +198,51 @@ function pushPlayerOutIfTrapped(p: Planet, player: PlayerState): void {
   }
 }
 
+export function sampleTrackPolyline(
+  points: Vec2[],
+  dist: number,
+  loop: boolean
+): { x: number; y: number; totalLen: number } {
+  const n = points.length;
+  if (n === 0) return { x: 0, y: 0, totalLen: 0 };
+  if (n === 1) return { x: points[0].x, y: points[0].y, totalLen: 0 };
+
+  const segCount = loop ? n : n - 1;
+  let totalLen = 0;
+  for (let i = 0; i < segCount; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    totalLen += Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  if (totalLen <= 1e-6) {
+    return { x: points[0].x, y: points[0].y, totalLen: 0 };
+  }
+
+  const targetDist = loop
+    ? ((dist % totalLen) + totalLen) % totalLen
+    : clamp(dist, 0, totalLen);
+
+  let accum = 0;
+  for (let i = 0; i < segCount; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (segLen <= 1e-6) continue;
+    if (accum + segLen >= targetDist || i === segCount - 1) {
+      const t = clamp((targetDist - accum) / segLen, 0, 1);
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        totalLen,
+      };
+    }
+    accum += segLen;
+  }
+
+  const fallback = loop ? points[0] : points[n - 1];
+  return { x: fallback.x, y: fallback.y, totalLen };
+}
+
 export function updatePlanets(
   level: LevelState,
   player: PlayerState,
@@ -291,8 +336,64 @@ export function updatePlanets(
     }
   }
 
-  // Pass 2: Orbiting satellites / moving planets (after parents have updated)
+  // Pass 2a: Fixed-rail track planets (horizontal / vertical / L-shape ping-pong & closed-loop conveyor)
   for (const p of level.planets) {
+    if (!p.trackPoints || p.trackPoints.length < 2) continue;
+
+    const stepDt = dt * worldScale;
+    const isLoop = Boolean(p.trackLoop);
+    const speed = p.trackSpeed ?? 90;
+    const initialSample = sampleTrackPolyline(p.trackPoints, p.trackProgress ?? 0, isLoop);
+    const totalLen = initialSample.totalLen;
+
+    if (totalLen <= 1e-6) {
+      p.x = initialSample.x;
+      p.y = initialSample.y;
+      continue;
+    }
+
+    let prog = p.trackProgress ?? 0;
+    if (isLoop) {
+      const loopDir = p.trackDir === -1 ? -1 : 1;
+      prog = (((prog + speed * loopDir * stepDt) % totalLen) + totalLen) % totalLen;
+      p.trackProgress = prog;
+    } else {
+      prog = clamp(prog, 0, totalLen);
+      let dir: 1 | -1 = p.trackDir === -1 ? -1 : 1;
+      const pauseTimer = p.trackPauseTimer ?? 0;
+      if (pauseTimer > 0) {
+        p.trackPauseTimer = Math.max(0, pauseTimer - stepDt);
+      } else if (stepDt > 0) {
+        const edgeDist = Math.min(prog, totalLen - prog);
+        const easeZone = Math.min(28, totalLen * 0.4);
+        const easeT = easeZone > 1e-5 ? clamp(edgeDist / easeZone, 0, 1) : 1;
+        const smoothT = easeT * easeT * (3 - 2 * easeT);
+        const easeFactor = edgeDist < easeZone ? lerp(0.42, 1.0, smoothT) : 1.0;
+
+        prog += dir * speed * easeFactor * stepDt;
+        if (prog >= totalLen) {
+          prog = totalLen;
+          dir = -1;
+          p.trackPauseTimer = p.trackPauseDuration ?? 0.35;
+        } else if (prog <= 0) {
+          prog = 0;
+          dir = 1;
+          p.trackPauseTimer = p.trackPauseDuration ?? 0.35;
+        }
+      }
+      p.trackProgress = prog;
+      p.trackDir = dir;
+    }
+
+    const pos = sampleTrackPolyline(p.trackPoints, prog, isLoop);
+    p.x = pos.x;
+    p.y = pos.y;
+  }
+
+  // Pass 2b: Orbiting satellites / legacy moving planets (after parents & track planets have updated)
+  for (const p of level.planets) {
+    if (p.trackPoints && p.trackPoints.length >= 2) continue;
+
     if (p.orbitParentId !== null) {
       const parent = findPlanetById(level, p.orbitParentId);
       if (parent) {
@@ -348,40 +449,83 @@ export function selectGravityPlanet(
   level: LevelState,
   x: number,
   y: number,
-  currentId: number | null
+  currentId: number | null,
+  vx = 0,
+  vy = 0
 ): Planet | null {
-  let best: Planet | null = null;
-  let bestScore = Infinity;
-  let bestDist = Infinity;
+  const speed = Math.hypot(vx, vy);
+  const hasVel = speed > 60;
+  const dirX = hasVel ? vx / speed : 0;
+  const dirY = hasVel ? vy / speed : 0;
+
+  let bestInField: Planet | null = null;
+  let bestInFieldScore = Infinity;
+  let bestInFieldDist = Infinity;
+  let bestInFieldApproach = 0;
+
+  let bestAny: Planet | null = null;
+  let bestAnyScore = Infinity;
+  let bestAnyDist = Infinity;
+
   let currentPlanet: Planet | null = null;
   let currentDist = Infinity;
+  let currentInField = false;
+  let currentApproach = 0;
 
   for (const p of level.planets) {
     if (!isPlanetSolid(p)) continue;
     const s = samplePlanetSurface(p, x, y);
+    const inField = s.distance < p.gravityRadius;
+    const approach = hasVel ? dot(dirX, dirY, -s.normal.x, -s.normal.y) : 0;
+
     if (p.id === currentId) {
       currentPlanet = p;
       currentDist = s.distance;
+      currentInField = inField;
+      currentApproach = approach;
     }
+
+    let score = s.distance;
     // Singularity planets exert stronger pull reach in mid-air without overriding close landings
-    const score =
-      p.kind === 'singularity' && s.distance > 34 && s.distance < p.gravityRadius
-        ? s.distance * 0.84
-        : s.distance;
-    if (score < bestScore) {
-      bestScore = score;
-      bestDist = s.distance;
-      best = p;
+    if (p.kind === 'singularity' && s.distance > 34 && inField) {
+      score *= 0.84;
+    }
+    // Favor planets the player is flying toward across sparse open gaps and avoid pulling back behind
+    if (hasVel && s.distance > 30) {
+      if (approach > 0.2) {
+        score *= 1 - Math.min(1, (approach - 0.2) / 0.8) * 0.18;
+      } else if (approach < -0.2 && s.distance > 65) {
+        score *= 1 + Math.min(1, (-approach - 0.2) / 0.8) * 0.12;
+      }
+    }
+
+    if (inField && score < bestInFieldScore) {
+      bestInFieldScore = score;
+      bestInFieldDist = s.distance;
+      bestInField = p;
+      bestInFieldApproach = approach;
+    }
+    if (score < bestAnyScore) {
+      bestAnyScore = score;
+      bestAnyDist = s.distance;
+      bestAny = p;
     }
   }
 
-  // Hysteresis prevents mid-air gravity oscillation between two nearby planets
+  const best = bestInField ?? bestAny;
+  const bestDist = bestInField ? bestInFieldDist : bestAnyDist;
+  const movingTowardBestAwayFromCurrent =
+    hasVel && bestInField !== null && bestInFieldApproach > 0.3 && currentApproach < -0.15;
+
+  // Hysteresis prevents mid-air gravity oscillation between two nearby planets,
+  // while releasing promptly when entering a forward target planet's gravity field.
   if (
     currentPlanet &&
     best &&
     currentPlanet.id !== best.id &&
-    currentDist < currentPlanet.gravityRadius &&
-    currentDist - bestDist < 20
+    currentInField &&
+    !movingTowardBestAwayFromCurrent &&
+    currentDist - bestDist < 14
   ) {
     return currentPlanet;
   }
@@ -643,9 +787,10 @@ export function updatePlayerPhysics(
   }
   player.jumpHeld = input.jumpHeld;
 
-  // Carry player with orbiting/rotating grounded planet
+  // Carry player with orbiting/track/rotating grounded planet
   let carryOrbVx = 0;
   let carryOrbVy = 0;
+  let groundedIsTrack = false;
   const groundedPlanet = player.grounded ? findPlanetById(level, player.planetId) : undefined;
   if (groundedPlanet) {
     if (!isPlanetSolid(groundedPlanet)) {
@@ -657,9 +802,18 @@ export function updatePlayerPhysics(
       const dRot = groundedPlanet.rotation - groundedPlanet.prevRotation;
       player.x += dx;
       player.y += dy;
+      groundedIsTrack = Boolean(
+        groundedPlanet.trackPoints && groundedPlanet.trackPoints.length >= 2
+      );
       if (dt > 1e-5) {
-        carryOrbVx = clamp(dx / dt, -180, 180);
-        carryOrbVy = clamp(dy / dt, -180, 180);
+        if (groundedIsTrack) {
+          // Inherit a pleasant, natural fraction of rail velocity without flinging off-screen
+          carryOrbVx = clamp((dx / dt) * 0.45, -115, 115);
+          carryOrbVy = clamp((dy / dt) * 0.45, -115, 115);
+        } else {
+          carryOrbVx = clamp(dx / dt, -180, 180);
+          carryOrbVy = clamp(dy / dt, -180, 180);
+        }
       }
       if (Math.abs(dRot) > 1e-6) {
         const rx = player.x - groundedPlanet.x;
@@ -684,7 +838,14 @@ export function updatePlayerPhysics(
   const jumpForce = char.jumpForce * jumpMult;
 
   // Choose dominant gravity planet
-  const gravPlanet = selectGravityPlanet(level, player.x, player.y, player.gravityPlanetId);
+  const gravPlanet = selectGravityPlanet(
+    level,
+    player.x,
+    player.y,
+    player.gravityPlanetId,
+    player.vx,
+    player.vy
+  );
   player.gravityPlanetId = gravPlanet ? gravPlanet.id : null;
 
   const activeGround = player.grounded ? findPlanetById(level, player.planetId) : undefined;
@@ -773,13 +934,22 @@ export function updatePlayerPhysics(
           maxSpeed * 1.65
         );
         player.slingshotTimer = Math.max(player.slingshotTimer, 0.55);
+        let dashCarryVx = carryOrbVx;
+        let dashCarryVy = carryOrbVy;
+        if (groundedIsTrack) {
+          const inwardCarry = dot(dashCarryVx, dashCarryVy, preSample.normal.x, preSample.normal.y);
+          if (inwardCarry < 0) {
+            dashCarryVx -= preSample.normal.x * inwardCarry;
+            dashCarryVy -= preSample.normal.y * inwardCarry;
+          }
+        }
         performJump(
           level,
           player,
           preSample.normal.x,
           preSample.normal.y,
-          preSample.tangentCW.x * boostTan + carryOrbVx,
-          preSample.tangentCW.y * boostTan + carryOrbVy,
+          preSample.tangentCW.x * boostTan + dashCarryVx,
+          preSample.tangentCW.y * boostTan + dashCarryVy,
           jumpForce * 1.06,
           false,
           hooks
@@ -910,8 +1080,11 @@ export function updatePlayerPhysics(
                 -maxSpeed * 1.65,
                 maxSpeed * 1.65
               );
-              player.vx = sample.tangentCW.x * tanV + pOrbVx + sample.normal.x * (jumpForce * 1.26);
-              player.vy = sample.tangentCW.y * tanV + pOrbVy + sample.normal.y * (jumpForce * 1.26);
+              const pIsTrack = Boolean(p.trackPoints && p.trackPoints.length >= 2);
+              const bounceCarryVx = pIsTrack ? clamp(pOrbVx * 0.45, -115, 115) : pOrbVx;
+              const bounceCarryVy = pIsTrack ? clamp(pOrbVy * 0.45, -115, 115) : pOrbVy;
+              player.vx = sample.tangentCW.x * tanV + bounceCarryVx + sample.normal.x * (jumpForce * 1.26);
+              player.vy = sample.tangentCW.y * tanV + bounceCarryVy + sample.normal.y * (jumpForce * 1.26);
               player.grounded = false;
               player.planetId = null;
               player.airJumpsLeft = run.mods.extraJumps;
@@ -1219,8 +1392,17 @@ export function updatePlayerPhysics(
         }
       }
 
-      const launchVx = nextSample.tangentCW.x * launchTan + carryOrbVx;
-      const launchVy = nextSample.tangentCW.y * launchTan + carryOrbVy;
+      let jumpCarryVx = carryOrbVx;
+      let jumpCarryVy = carryOrbVy;
+      if (groundedIsTrack) {
+        const inwardCarry = dot(jumpCarryVx, jumpCarryVy, nextSample.normal.x, nextSample.normal.y);
+        if (inwardCarry < 0) {
+          jumpCarryVx -= nextSample.normal.x * inwardCarry;
+          jumpCarryVy -= nextSample.normal.y * inwardCarry;
+        }
+      }
+      const launchVx = nextSample.tangentCW.x * launchTan + jumpCarryVx;
+      const launchVy = nextSample.tangentCW.y * launchTan + jumpCarryVy;
       performJump(
         level,
         player,
@@ -1507,8 +1689,11 @@ export function updatePlayerPhysics(
               -maxSpeed * 1.65,
               maxSpeed * 1.65
             );
-            player.vx = sample.tangentCW.x * tanV + pOrbVx + sample.normal.x * (jumpForce * 1.26);
-            player.vy = sample.tangentCW.y * tanV + pOrbVy + sample.normal.y * (jumpForce * 1.26);
+            const pIsTrack = Boolean(p.trackPoints && p.trackPoints.length >= 2);
+            const bounceCarryVx = pIsTrack ? clamp(pOrbVx * 0.45, -115, 115) : pOrbVx;
+            const bounceCarryVy = pIsTrack ? clamp(pOrbVy * 0.45, -115, 115) : pOrbVy;
+            player.vx = sample.tangentCW.x * tanV + bounceCarryVx + sample.normal.x * (jumpForce * 1.26);
+            player.vy = sample.tangentCW.y * tanV + bounceCarryVy + sample.normal.y * (jumpForce * 1.26);
             player.grounded = false;
             player.planetId = null;
             player.airJumpsLeft = run.mods.extraJumps;

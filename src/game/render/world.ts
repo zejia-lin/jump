@@ -12,6 +12,7 @@ import type {
   SpringPad,
   StagePoi,
   TutorialBeacon,
+  Vec2,
   WeaponCategory,
   WormholePortal,
 } from '../types';
@@ -186,6 +187,18 @@ function drawSnowflakeGlyph(ctx: CanvasRenderingContext2D, size: number): void {
   }
 }
 
+interface WorldBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+const backdropViewportCache = new WeakMap<
+  CanvasRenderingContext2D,
+  { x: number; y: number; zoom: number; width: number; height: number }
+>();
+
 export function renderBackdrop(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -194,6 +207,14 @@ export function renderBackdrop(
   camera: RenderCamera,
   time: number
 ): void {
+  backdropViewportCache.set(ctx, {
+    x: camera.x,
+    y: camera.y,
+    zoom: Math.max(0.1, camera.zoom),
+    width,
+    height,
+  });
+
   const grad = ctx.createLinearGradient(0, 0, 0, height);
   grad.addColorStop(0, palette.skyTop);
   grad.addColorStop(1, palette.skyBottom);
@@ -478,6 +499,529 @@ function renderPortalTethers(
   }
 }
 
+type RailTrackKind = 'horizontal' | 'vertical' | 'l_shape' | 'conveyor';
+
+interface RailTheme {
+  accent: string;
+  highlight: string;
+  glow: string;
+}
+
+interface RailSegment {
+  ax: number;
+  ay: number;
+  dx: number;
+  dy: number;
+  len: number;
+  angle: number;
+  cumStart: number;
+}
+
+function resolveRailTrackKind(p: Planet, pts: Vec2[]): RailTrackKind {
+  if (p.trackKind) return p.trackKind;
+  if (p.trackLoop) return 'conveyor';
+  if (pts.length > 2) return 'l_shape';
+  const dx = Math.abs(pts[1].x - pts[0].x);
+  const dy = Math.abs(pts[1].y - pts[0].y);
+  return dy > dx ? 'vertical' : 'horizontal';
+}
+
+function getRailTheme(kind: RailTrackKind): RailTheme {
+  switch (kind) {
+    case 'horizontal':
+      return {
+        accent: '#5cf2ff',
+        highlight: '#d6fcff',
+        glow: 'rgba(92, 242, 255, 0.25)',
+      };
+    case 'vertical':
+      return {
+        accent: '#38ef7d',
+        highlight: '#d9ffe8',
+        glow: 'rgba(56, 239, 125, 0.25)',
+      };
+    case 'l_shape':
+      return {
+        accent: '#ffd166',
+        highlight: '#fff4cc',
+        glow: 'rgba(255, 209, 102, 0.25)',
+      };
+    case 'conveyor':
+      return {
+        accent: '#ff9f43',
+        highlight: '#ffeaa7',
+        glow: 'rgba(255, 159, 67, 0.28)',
+      };
+  }
+}
+
+function getWorldViewportBounds(ctx: CanvasRenderingContext2D): WorldBounds | null {
+  const canvas = (ctx as unknown as { canvas?: { width?: number; height?: number } }).canvas;
+  if (
+    typeof ctx.getTransform === 'function' &&
+    canvas &&
+    typeof canvas.width === 'number' &&
+    typeof canvas.height === 'number' &&
+    canvas.width > 0 &&
+    canvas.height > 0
+  ) {
+    const m = ctx.getTransform();
+    const det = m.a * m.d - m.b * m.c;
+    if (Math.abs(det) > 1e-6) {
+      const invA = m.d / det;
+      const invB = -m.b / det;
+      const invC = -m.c / det;
+      const invD = m.a / det;
+      const invE = (m.c * m.f - m.d * m.e) / det;
+      const invF = (m.b * m.e - m.a * m.f) / det;
+
+      const cw = canvas.width;
+      const ch = canvas.height;
+      const x0 = invE;
+      const y0 = invF;
+      const x1 = invA * cw + invE;
+      const y1 = invB * cw + invF;
+      const x2 = invC * ch + invE;
+      const y2 = invD * ch + invF;
+      const x3 = invA * cw + invC * ch + invE;
+      const y3 = invB * cw + invD * ch + invF;
+
+      return {
+        minX: Math.min(x0, x1, x2, x3),
+        maxX: Math.max(x0, x1, x2, x3),
+        minY: Math.min(y0, y1, y2, y3),
+        maxY: Math.max(y0, y1, y2, y3),
+      };
+    }
+  }
+
+  const cached = backdropViewportCache.get(ctx);
+  if (cached && cached.width > 0 && cached.height > 0) {
+    const halfW = (cached.width * 0.5) / cached.zoom;
+    const halfH = (cached.height * 0.5) / cached.zoom;
+    return {
+      minX: cached.x - halfW,
+      maxX: cached.x + halfW,
+      minY: cached.y - halfH,
+      maxY: cached.y + halfH,
+    };
+  }
+
+  return null;
+}
+
+function traceRailPolyline(ctx: CanvasRenderingContext2D, pts: Vec2[], isLoop: boolean): void {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y);
+  }
+  if (isLoop) {
+    ctx.closePath();
+  }
+}
+
+function sampleRailSegmentPoint(
+  segments: RailSegment[],
+  dist: number
+): { x: number; y: number; angle: number } {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (dist <= seg.cumStart + seg.len || i === segments.length - 1) {
+      const t = clamp((dist - seg.cumStart) / Math.max(1e-4, seg.len), 0, 1);
+      return {
+        x: seg.ax + seg.dx * t,
+        y: seg.ay + seg.dy * t,
+        angle: seg.angle,
+      };
+    }
+  }
+  const first = segments[0];
+  return { x: first.ax, y: first.ay, angle: first.angle };
+}
+
+function drawRailDirectionalChevron(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  theme: RailTheme,
+  isConveyor: boolean,
+  pulse: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const wingX = isConveyor ? -4.2 : -3.2;
+  const tipX = isConveyor ? 3.4 : 2.6;
+  const wingY = isConveyor ? 4.4 : 3.5;
+
+  // Crisp #140c24 cartoon-ink backing so chevron pops unmistakably against the rail
+  ctx.strokeStyle = '#140c24';
+  ctx.globalAlpha = 0.94;
+  ctx.lineWidth = isConveyor ? 4.6 : 3.8;
+  ctx.beginPath();
+  ctx.moveTo(wingX, -wingY);
+  ctx.lineTo(tipX, 0);
+  ctx.lineTo(wingX, wingY);
+  ctx.stroke();
+
+  // Luminous glowing chevron core
+  ctx.strokeStyle = isConveyor ? theme.highlight : theme.accent;
+  ctx.globalAlpha = 0.78 + pulse * 0.22;
+  ctx.lineWidth = isConveyor ? 2.2 : 1.85;
+  ctx.beginPath();
+  ctx.moveTo(wingX, -wingY);
+  ctx.lineTo(tipX, 0);
+  ctx.lineTo(wingX, wingY);
+  ctx.stroke();
+
+  if (isConveyor) {
+    // Trailing energy bead for unmistakable Mario conveyor flow readability
+    ctx.beginPath();
+    ctx.arc(-6.8, 0, 1.8, 0, TWO_PI);
+    ctx.fillStyle = theme.accent;
+    ctx.globalAlpha = 0.75 + pulse * 0.25;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawRailCornerHub(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  theme: RailTheme,
+  spinAngle: number,
+  pulse: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Soft outer ambient glow
+  ctx.beginPath();
+  ctx.arc(0, 0, 12.5, 0, TWO_PI);
+  ctx.fillStyle = theme.glow;
+  ctx.fill();
+
+  // Outer dark-ink gear silhouette (#140c24)
+  ctx.save();
+  ctx.rotate(spinAngle);
+  const teeth = 6;
+  ctx.fillStyle = '#140c24';
+  ctx.beginPath();
+  for (let i = 0; i < teeth * 2; i++) {
+    const a = (i * Math.PI) / teeth;
+    const r = i % 2 === 0 ? 10.2 : 8.1;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Inner metallic gear plate
+  ctx.beginPath();
+  ctx.arc(0, 0, 6.4, 0, TWO_PI);
+  ctx.fillStyle = '#261c42';
+  ctx.fill();
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 1.7;
+  ctx.stroke();
+
+  // Tiny mechanical cross-bolt slots
+  ctx.strokeStyle = '#140c24';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-3.6, 0);
+  ctx.lineTo(3.6, 0);
+  ctx.moveTo(0, -3.6);
+  ctx.lineTo(0, 3.6);
+  ctx.stroke();
+  ctx.restore();
+
+  // Glowing center pivot bolt
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.5 + pulse * 0.35, 0, TWO_PI);
+  ctx.fillStyle = theme.highlight;
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawRailEndCapBumper(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  outwardAngle: number,
+  theme: RailTheme,
+  pulse: number,
+  isHighlighted: boolean
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(outwardAngle);
+
+  // Outer ambient stop glow
+  ctx.beginPath();
+  ctx.arc(0, 0, isHighlighted ? 16 : 13.5, 0, TWO_PI);
+  ctx.fillStyle = theme.glow;
+  ctx.globalAlpha = isHighlighted ? 0.95 : 0.72;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Rounded mechanical stop-bumper bar perpendicular to the rail axis
+  traceRoundedRect(ctx, -4.8, -10.5, 10.6, 21, 5.2);
+  ctx.fillStyle = '#261c42';
+  ctx.fill();
+  ctx.strokeStyle = '#140c24';
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  // Vivid outer energy bumper cushion strip
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(3.2, -6.2);
+  ctx.lineTo(3.2, 6.2);
+  ctx.stroke();
+
+  // Bold #140c24-stroked circular bolt cap
+  ctx.beginPath();
+  ctx.arc(0, 0, 7.2, 0, TWO_PI);
+  ctx.fillStyle = '#1c1433';
+  ctx.fill();
+  ctx.strokeStyle = '#140c24';
+  ctx.lineWidth = 2.8;
+  ctx.stroke();
+
+  // Luminous accent collar ring
+  ctx.beginPath();
+  ctx.arc(0, 0, 5.2, 0, TWO_PI);
+  ctx.strokeStyle = theme.accent;
+  ctx.globalAlpha = isHighlighted ? 1 : 0.85;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Glowing 4-point star-bolt center
+  const starScale = (isHighlighted ? 1.18 : 0.95) + pulse * 0.14;
+  drawFourPointStar(ctx, 0, 0, 4.2 * starScale, 1.65 * starScale);
+  ctx.fillStyle = theme.highlight;
+  ctx.fill();
+
+  ctx.restore();
+}
+
+export function drawFixedRailTracks(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState
+): void {
+  const time = level.timeElapsed;
+  const viewport = getWorldViewportBounds(ctx);
+  const cullMargin = 160;
+  const renderedTrackGroups = new Set<number>();
+
+  for (const p of level.planets) {
+    const pts = p.trackPoints;
+    if (!pts || pts.length < 2) continue;
+
+    // Deduplicate shared closed-loop conveyor rails by trackGroupId
+    if (p.trackGroupId !== undefined) {
+      if (renderedTrackGroups.has(p.trackGroupId)) continue;
+      renderedTrackGroups.add(p.trackGroupId);
+    }
+
+    // Fast AABB camera culling with generous margin for 60fps mobile performance
+    if (viewport) {
+      let minX = pts[0].x;
+      let maxX = pts[0].x;
+      let minY = pts[0].y;
+      let maxY = pts[0].y;
+      for (let i = 1; i < pts.length; i++) {
+        const pt = pts[i];
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      if (
+        maxX < viewport.minX - cullMargin ||
+        minX > viewport.maxX + cullMargin ||
+        maxY < viewport.minY - cullMargin ||
+        minY > viewport.maxY + cullMargin
+      ) {
+        continue;
+      }
+    }
+
+    const isLoop = Boolean(p.trackLoop);
+    const kind = resolveRailTrackKind(p, pts);
+    const theme = getRailTheme(kind);
+    const dir: 1 | -1 = p.trackDir === -1 ? -1 : 1;
+    const speedMag = Math.abs(p.trackSpeed ?? (isLoop ? 74 : 56));
+    const isPaused = !isLoop && (p.trackPauseTimer ?? 0) > 0;
+
+    // Precompute polyline segments and total length
+    const segments: RailSegment[] = [];
+    let totalLen = 0;
+    const segCount = isLoop ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.5) continue;
+      segments.push({
+        ax: a.x,
+        ay: a.y,
+        dx,
+        dy,
+        len,
+        angle: Math.atan2(dy, dx),
+        cumStart: totalLen,
+      });
+      totalLen += len;
+    }
+    if (segments.length === 0 || totalLen < 1) continue;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 1. Subtle outer ambient glow (stroke-based instead of shadowBlur for mobile 60fps)
+    traceRailPolyline(ctx, pts, isLoop);
+    ctx.strokeStyle = theme.glow;
+    ctx.lineWidth = 16;
+    ctx.stroke();
+
+    // 2. Outer dark ink casing (#140c24) so rail pops unmistakably against any biome sky
+    traceRailPolyline(ctx, pts, isLoop);
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    // 3. Inner metallic rail bed (#261c42)
+    traceRailPolyline(ctx, pts, isLoop);
+    ctx.strokeStyle = '#261c42';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    // 4. Luminous center conduit (solid underglow + animated dashed energy flow)
+    traceRailPolyline(ctx, pts, isLoop);
+    ctx.strokeStyle = theme.accent;
+    ctx.globalAlpha = isLoop ? 0.52 : 0.42;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    traceRailPolyline(ctx, pts, isLoop);
+    ctx.strokeStyle = isLoop ? theme.highlight : theme.accent;
+    ctx.globalAlpha = isPaused ? 0.65 : 0.94;
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash(isLoop ? [10, 12] : [8, 13]);
+    const conduitFlowSpeed = isLoop
+      ? clamp(speedMag * 0.72, 34, 96)
+      : isPaused
+        ? 10
+        : clamp(speedMag * 0.45, 18, 54);
+    ctx.lineDashOffset = -time * dir * conduitFlowSpeed;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+
+    // 5. Animated directional chevrons / light beads along the rail
+    if (isLoop) {
+      const targetSpacing = 52;
+      const chevronCount = clamp(Math.round(totalLen / targetSpacing), 4, 28);
+      const spacing = totalLen / chevronCount;
+      const flowSpeed = clamp(speedMag * 0.85, 42, 110);
+      const flowShift = (((time * flowSpeed * dir) % totalLen) + totalLen) % totalLen;
+
+      for (let i = 0; i < chevronCount; i++) {
+        const d = (i * spacing + flowShift) % totalLen;
+        const sample = sampleRailSegmentPoint(segments, d);
+        const chevAngle = dir < 0 ? sample.angle + Math.PI : sample.angle;
+        const pulse = 0.5 + 0.5 * Math.sin(time * 7.5 + i * 0.85);
+        drawRailDirectionalChevron(ctx, sample.x, sample.y, chevAngle, theme, true, pulse);
+      }
+    } else {
+      const endMargin = 20;
+      const usableLen = totalLen - endMargin * 2;
+      if (usableLen > 12) {
+        const beadCount = clamp(Math.round(usableLen / 58), 1, 18);
+        const spacing = usableLen / beadCount;
+        const driftSpeed = isPaused ? 0 : clamp(speedMag * 0.42, 18, 52);
+        const phaseShift = (((time * driftSpeed * dir) % spacing) + spacing) % spacing;
+
+        for (let i = 0; i < beadCount; i++) {
+          const d = endMargin + i * spacing + phaseShift * 0.85;
+          if (d < endMargin - 2 || d > totalLen - endMargin + 2) continue;
+          const sample = sampleRailSegmentPoint(segments, d);
+          const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + i * 0.95);
+
+          if (i % 2 === 0 && !isPaused) {
+            const chevAngle = dir < 0 ? sample.angle + Math.PI : sample.angle;
+            drawRailDirectionalChevron(ctx, sample.x, sample.y, chevAngle, theme, false, pulse);
+          } else {
+            // Subtle pulsing luminous guide bead on the conduit
+            ctx.beginPath();
+            ctx.arc(sample.x, sample.y, 4.1, 0, TWO_PI);
+            ctx.fillStyle = '#140c24';
+            ctx.globalAlpha = 0.9;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(sample.x, sample.y, 2.2 + pulse * 0.45, 0, TWO_PI);
+            ctx.fillStyle = theme.highlight;
+            ctx.globalAlpha = 0.72 + pulse * 0.28;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+        }
+      }
+    }
+
+    // 6. Corner pivot hubs (all vertices for closed conveyor loops; interior bends for L-shape / polylines)
+    const cornerStart = isLoop ? 0 : 1;
+    const cornerEnd = isLoop ? pts.length : pts.length - 1;
+    for (let i = cornerStart; i < cornerEnd; i++) {
+      const corner = pts[i];
+      const pulse = 0.5 + 0.5 * Math.sin(time * 4.6 + i * 1.15);
+      const spinAngle = isLoop
+        ? time * dir * 1.45 + i * 0.55
+        : Math.sin(time * 1.2 + i) * 0.22;
+      drawRailCornerHub(ctx, corner.x, corner.y, theme, spinAngle, pulse);
+    }
+
+    // 7. Mechanical bumper end-caps for ping-pong rails (!trackLoop)
+    if (!isLoop) {
+      const firstPt = pts[0];
+      const lastPt = pts[pts.length - 1];
+      const firstSeg = segments[0];
+      const lastSeg = segments[segments.length - 1];
+
+      const startOutAngle = firstSeg.angle + Math.PI;
+      const endOutAngle = lastSeg.angle;
+      const pulseA = 0.5 + 0.5 * Math.sin(time * 4.8 + p.seed);
+      const pulseB = 0.5 + 0.5 * Math.sin(time * 4.8 + p.seed + Math.PI);
+
+      const nearStart = isPaused && Math.hypot(p.x - firstPt.x, p.y - firstPt.y) < 18;
+      const nearEnd = isPaused && Math.hypot(p.x - lastPt.x, p.y - lastPt.y) < 18;
+
+      drawRailEndCapBumper(ctx, firstPt.x, firstPt.y, startOutAngle, theme, pulseA, nearStart);
+      drawRailEndCapBumper(ctx, lastPt.x, lastPt.y, endOutAngle, theme, pulseB, nearEnd);
+    }
+
+    ctx.restore();
+  }
+}
+
 export function renderGravityFieldsAndTracks(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -490,8 +1034,12 @@ export function renderGravityFieldsAndTracks(
   // Faint curved dashed tether lines connecting paired Wormhole Portals
   renderPortalTethers(ctx, level);
 
+  // Cosmic fixed-rail tracks (drawn cleanly behind planets alongside orbital path rings)
+  drawFixedRailTracks(ctx, level);
+
   // Orbiting planet dashed orbit rings around orbitParentId + harmonic motion tracks
   for (const p of level.planets) {
+    if (p.trackPoints && p.trackPoints.length >= 2) continue;
     if (p.orbitParentId !== null && p.orbitRadius > 4) {
       const parent = planetMap.get(p.orbitParentId);
       if (parent) {
@@ -1455,6 +2003,73 @@ function renderConveyorPerimeterChevrons(
   }
 }
 
+function renderRailCarriageEmblem(
+  ctx: CanvasRenderingContext2D,
+  p: Planet,
+  theme: RailTheme,
+  time: number,
+  baseAlpha: number
+): void {
+  const minR = planetMinRadius(p);
+  const hubR = clamp(minR * 0.23, 7.5, 13.5);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5.4 + p.seed);
+  const isPaused = !p.trackLoop && (p.trackPauseTimer ?? 0) > 0;
+  const alpha =
+    p.kind === 'crumble' && p.crumbleState === 'shaking' ? baseAlpha * 0.55 : baseAlpha;
+
+  ctx.save();
+  // Un-rotate so the mechanical rail carriage mount stays locked to the world rail frame
+  ctx.rotate(-p.rotation);
+  ctx.globalAlpha = alpha;
+
+  // Soft rail-accent ambient glow halo
+  ctx.beginPath();
+  ctx.arc(0, 0, hubR + 3.4, 0, TWO_PI);
+  ctx.fillStyle = theme.glow;
+  ctx.fill();
+
+  // Bold #140c24 dark-ink mechanical carriage collar
+  ctx.beginPath();
+  ctx.arc(0, 0, hubR + 1.4, 0, TWO_PI);
+  ctx.fillStyle = '#140c24';
+  ctx.fill();
+
+  // Metallic slate-indigo carriage body with glowing rail accent rim
+  ctx.beginPath();
+  ctx.arc(0, 0, hubR - 1.0, 0, TWO_PI);
+  ctx.fillStyle = '#261c42';
+  ctx.fill();
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 1.9;
+  ctx.stroke();
+
+  // 4 tiny bolt rivets around the carriage collar
+  const rivetDist = hubR * 0.67;
+  ctx.fillStyle = theme.highlight;
+  ctx.globalAlpha = alpha * 0.85;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * rivetDist, Math.sin(a) * rivetDist, 1.15, 0, TWO_PI);
+    ctx.fill();
+  }
+
+  // Dark inner rail-pin socket + glowing center lock core
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(0, 0, hubR * 0.43, 0, TWO_PI);
+  ctx.fillStyle = '#140c24';
+  ctx.fill();
+
+  const coreR = hubR * (isPaused ? 0.31 : 0.25) + pulse * 0.45;
+  ctx.beginPath();
+  ctx.arc(0, 0, coreR, 0, TWO_PI);
+  ctx.fillStyle = isPaused ? '#ffffff' : theme.highlight;
+  ctx.fill();
+
+  ctx.restore();
+}
+
 export function renderPlanets(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -1475,6 +2090,8 @@ export function renderPlanets(
     const { fill, rim } = getPlanetColors(p, palette);
     const minR = planetMinRadius(p);
     const isIceLook = p.kind === 'ice' || p.frozenOverlayTimer > 0;
+    const railPts = p.trackPoints && p.trackPoints.length >= 2 ? p.trackPoints : null;
+    const railTheme = railPts ? getRailTheme(resolveRailTrackKind(p, railPts)) : null;
 
     let jitterX = 0;
     let jitterY = 0;
@@ -1544,6 +2161,17 @@ export function renderPlanets(
       ctx.globalAlpha = phaseAlpha;
     } else if (p.kind === 'molten') {
       renderMoltenEffects(ctx, p, time);
+    }
+
+    // Subtle rail-accent outer rim halo tying rail-mounted planets to their cosmic rail
+    if (railTheme) {
+      const railPulse = 0.5 + 0.5 * Math.sin(time * 4.4 + p.seed);
+      tracePlanetPath(ctx, p, 3.2);
+      ctx.strokeStyle = railTheme.accent;
+      ctx.globalAlpha = (0.24 + railPulse * 0.14) * phaseAlpha;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.globalAlpha = phaseAlpha;
     }
 
     // Soft drop shadow
@@ -1722,6 +2350,11 @@ export function renderPlanets(
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
       ctx.lineWidth = 1.4;
       ctx.stroke();
+    }
+
+    // Mechanical center rail-mount hub for fixed-rail moving planets
+    if (railTheme) {
+      renderRailCarriageEmblem(ctx, p, railTheme, time, phaseAlpha);
     }
 
     // Crumble fracture & countdown overlay

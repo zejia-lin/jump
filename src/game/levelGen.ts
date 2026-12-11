@@ -29,6 +29,7 @@ import type {
   SpringPad,
   StagePoi,
   TutorialBeacon,
+  Vec2,
   WeaponInstance,
   WormholePortal,
 } from './types';
@@ -179,6 +180,94 @@ export function generateLevel(
     });
   };
 
+  // Track-planet geometry & swept-path collision helpers
+  const isTrackPlanet = (p: Planet): boolean =>
+    Array.isArray(p.trackPoints) && p.trackPoints.length >= 2;
+
+  const getTrackSegments = (p: Planet): Array<[Vec2, Vec2]> => {
+    const pts = p.trackPoints;
+    if (!pts || pts.length < 2) return [];
+    const segs: Array<[Vec2, Vec2]> = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      segs.push([pts[i], pts[i + 1]]);
+    }
+    if (p.trackLoop && pts.length >= 3) {
+      segs.push([pts[pts.length - 1], pts[0]]);
+    }
+    return segs;
+  };
+
+  const trackTotalLength = (pts: Vec2[], loop: boolean): number => {
+    if (pts.length < 2) return 0;
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      total += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    }
+    if (loop && pts.length >= 3) {
+      total += Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y);
+    }
+    return total;
+  };
+
+  const sampleTrackPoint = (pts: Vec2[], loop: boolean, progress: number): Vec2 => {
+    if (pts.length === 0) return { x: 0, y: 0 };
+    if (pts.length === 1) return { x: pts[0].x, y: pts[0].y };
+    const total = trackTotalLength(pts, loop);
+    if (total < 1e-5) return { x: pts[0].x, y: pts[0].y };
+    let rem = loop ? ((progress % total) + total) % total : clamp(progress, 0, total);
+    const segCount = loop && pts.length >= 3 ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (rem <= segLen || i === segCount - 1) {
+        const t = segLen > 1e-5 ? clamp(rem / segLen, 0, 1) : 0;
+        return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      }
+      rem -= segLen;
+    }
+    return { x: pts[pts.length - 1].x, y: pts[pts.length - 1].y };
+  };
+
+  const segmentToSegmentDist = (a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): number => {
+    const cross = (ux: number, uy: number, vx: number, vy: number): number => ux * vy - uy * vx;
+    const d1x = a2.x - a1.x;
+    const d1y = a2.y - a1.y;
+    const d2x = b2.x - b1.x;
+    const d2y = b2.y - b1.y;
+    const denom = cross(d1x, d1y, d2x, d2y);
+    if (Math.abs(denom) > 1e-8) {
+      const qpx = b1.x - a1.x;
+      const qpy = b1.y - a1.y;
+      const t = cross(qpx, qpy, d2x, d2y) / denom;
+      const u = cross(qpx, qpy, d1x, d1y) / denom;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return 0;
+    }
+    return Math.min(
+      pointToSegmentDist(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+      pointToSegmentDist(a2.x, a2.y, b1.x, b1.y, b2.x, b2.y),
+      pointToSegmentDist(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y),
+      pointToSegmentDist(b2.x, b2.y, a1.x, a1.y, a2.x, a2.y)
+    );
+  };
+
+  const pointToTrackSegmentsDist = (px: number, py: number, segs: Array<[Vec2, Vec2]>): number => {
+    let best = Infinity;
+    for (const [a, b] of segs) {
+      const d = pointToSegmentDist(px, py, a.x, a.y, b.x, b.y);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const pointToPlanetTrackDist = (px: number, py: number, q: Planet): number => {
+    const segs = getTrackSegments(q);
+    if (segs.length === 0) {
+      return Math.hypot(px - q.baseX, py - q.baseY);
+    }
+    return pointToTrackSegmentsDist(px, py, segs);
+  };
+
   // Returns the maximum radius swept around a planet's center (accounting for any moons orbiting it)
   const sweptRadiusForPlanet = (p: Planet): number => {
     let maxR = planetOuterRadius(p) + Math.hypot(p.moveAmpX, p.moveAmpY);
@@ -194,15 +283,22 @@ export function generateLevel(
     x: number,
     y: number,
     outerR: number,
-    minClearance = 145,
+    minClearance = 172,
     ignorePlanetId: number | null = null
   ): boolean => {
     for (const p of planets) {
       if (p.orbitParentId !== null) continue; // accounted for via parent's sweptRadiusForPlanet
       if (ignorePlanetId !== null && p.id === ignorePlanetId) continue;
-      const d = Math.hypot(x - p.baseX, y - p.baseY);
-      const minD = outerR + sweptRadiusForPlanet(p) + minClearance;
-      if (d < minD) return true;
+      if (isTrackPlanet(p)) {
+        // Reserve wide sparse cosmic void (>= 210px) around every rail-track swept path!
+        const d = pointToPlanetTrackDist(x, y, p);
+        const railMargin = Math.max(minClearance, 210);
+        if (d < outerR + planetOuterRadius(p) + railMargin) return true;
+      } else {
+        const d = Math.hypot(x - p.baseX, y - p.baseY);
+        const minD = outerR + sweptRadiusForPlanet(p) + minClearance;
+        if (d < minD) return true;
+      }
     }
     return false;
   };
@@ -211,13 +307,16 @@ export function generateLevel(
     host: Planet,
     orbitRadius: number,
     moonRadius: number,
-    minClearance = 60
+    minClearance = 82
   ): boolean => {
-    if (orbitRadius < planetOuterRadius(host) + moonRadius + 58) return false;
+    if (orbitRadius < planetOuterRadius(host) + moonRadius + 60) return false;
     const moonSweptR = orbitRadius + moonRadius;
     for (const q of planets) {
       if (q.id === host.id || q.orbitParentId === host.id) continue;
-      if (q.orbitParentId !== null) {
+      if (isTrackPlanet(q)) {
+        const d = pointToPlanetTrackDist(host.baseX, host.baseY, q);
+        if (d < moonSweptR + planetOuterRadius(q) + Math.max(minClearance, 180)) return false;
+      } else if (q.orbitParentId !== null) {
         const qp = planets.find((p) => p.id === q.orbitParentId);
         if (!qp) continue;
         const d = Math.hypot(host.baseX - qp.baseX, host.baseY - qp.baseY);
@@ -231,15 +330,20 @@ export function generateLevel(
     return true;
   };
 
-  const computeGravityRadius = (p: Pick<Planet, 'kind' | 'shape' | 'radius' | 'halfW' | 'halfH'>): number => {
+  const computeGravityRadius = (
+    p: Pick<Planet, 'kind' | 'shape' | 'radius' | 'halfW' | 'halfH' | 'trackPoints'>
+  ): number => {
     const outerR = p.shape === 'circle' ? p.radius : Math.hypot(p.halfW, p.halfH);
+    if (p.trackPoints && p.trackPoints.length >= 2) {
+      return Math.round(outerR + 178);
+    }
     if (p.kind === 'singularity') {
-      return Math.min(430, Math.max(370, Math.round(outerR + 265)));
+      return Math.min(395, Math.max(335, Math.round(outerR + 235)));
     }
     if (p.kind === 'orbiting') {
-      return Math.round(p.radius + 195);
+      return Math.round(p.radius + 178);
     }
-    return Math.min(390, Math.max(295, Math.round(outerR + 235)));
+    return Math.min(345, Math.max(255, Math.round(outerR + 195)));
   };
 
   const makePlanet = (
@@ -381,7 +485,10 @@ export function generateLevel(
   ): boolean => {
     for (const q of planets) {
       if (ignorePlanetId !== null && q.id === ignorePlanetId) continue;
-      if (q.orbitParentId !== null) {
+      if (isTrackPlanet(q)) {
+        const d = pointToPlanetTrackDist(x, y, q);
+        if (d < planetOuterRadius(q) + radius + margin) return false;
+      } else if (q.orbitParentId !== null) {
         const qp = planets.find((p) => p.id === q.orbitParentId);
         if (!qp) continue;
         const dParent = Math.hypot(x - qp.baseX, y - qp.baseY);
@@ -398,9 +505,9 @@ export function generateLevel(
   };
 
   // Strict Wormhole Portal eligibility invariant:
-  // NEVER on small (<62), orbiting, rotating, crumble, molten, or phase planets!
+  // NEVER on small (<62), orbiting, track-moving, rotating, crumble, molten, or phase planets!
   const isPortalEligiblePlanet = (p: Planet): boolean => {
-    if (p.orbitParentId !== null) return false;
+    if (p.orbitParentId !== null || isTrackPlanet(p)) return false;
     if (p.radius < 62 || planetOuterRadius(p) < 62) return false;
     if (p.kind === 'rotating' || Math.abs(p.spinSpeed) > 0.001) return false;
     if (
@@ -564,7 +671,7 @@ export function generateLevel(
 
   // Directional SpringPads require a stationary, solid surface so launch vectors stay stable
   const isSpringEligiblePlanet = (p: Planet): boolean => {
-    if (p.orbitParentId !== null) return false;
+    if (p.orbitParentId !== null || isTrackPlanet(p)) return false;
     if (Math.abs(p.spinSpeed) > 0.001) return false;
     if (
       p.kind === 'crumble' ||
@@ -583,11 +690,13 @@ export function generateLevel(
     host: Planet,
     target: Planet,
     color: string,
-    minDist = 155,
-    maxDist = 760
+    minDist = 880,
+    maxDist = 1850
   ): boolean => {
     if (host.id === target.id) return false;
-    if (!isSpringEligiblePlanet(host) || target.orbitParentId !== null) return false;
+    if (!isSpringEligiblePlanet(host) || target.orbitParentId !== null || isTrackPlanet(target)) {
+      return false;
+    }
     // Limit to 1 SpringPad per planet for clean UX
     if (springs.some((sp) => sp.planetId === host.id)) return false;
 
@@ -624,21 +733,34 @@ export function generateLevel(
         if (dot(launchDir.x, launchDir.y, padPt.nx, padPt.ny) < 0.58) continue;
       }
 
-      // Check clear flight corridor against all other static planets (26px margin; spring flight gently guides)
+      // Check clear flight corridor against all other planets (including track-planet swept segments!)
       let blocked = false;
+      const flightA: Vec2 = { x: padPt.x, y: padPt.y };
+      const flightB: Vec2 = { x: target.baseX, y: target.baseY };
       for (const q of planets) {
         if (q.id === host.id || q.id === target.id || q.orbitParentId !== null) continue;
-        const segDist = pointToSegmentDist(
-          q.baseX,
-          q.baseY,
-          padPt.x,
-          padPt.y,
-          target.baseX,
-          target.baseY
-        );
-        if (segDist < planetOuterRadius(q) + 26) {
-          blocked = true;
-          break;
+        if (isTrackPlanet(q)) {
+          const segs = getTrackSegments(q);
+          for (const [sa, sb] of segs) {
+            if (segmentToSegmentDist(flightA, flightB, sa, sb) < planetOuterRadius(q) + 34) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) break;
+        } else {
+          const segDist = pointToSegmentDist(
+            q.baseX,
+            q.baseY,
+            padPt.x,
+            padPt.y,
+            target.baseX,
+            target.baseY
+          );
+          if (segDist < planetOuterRadius(q) + 26) {
+            blocked = true;
+            break;
+          }
         }
       }
       if (blocked) continue;
@@ -937,23 +1059,111 @@ export function generateLevel(
     };
   };
 
+  // Free-hovering space sentinel (planetId = -1) placed at exact world coordinates (used around Rail-Track Zones!)
+  const createSpaceHoverEnemy = (x: number, y: number, kind: EnemyKind): Enemy => {
+    const tier: EnemyTier = isEliteEnemyKind(kind) ? 'elite' : 'normal';
+    let radius = 14;
+    let baseHp = 56 * stageDiff.enemyHpMult;
+    let fireTimer = 1.5 + rng() * 1.2;
+    let fireInterval = scaleFireInterval(3.2);
+    let rewardDiamonds = 1;
+
+    switch (kind) {
+      case 'crystal':
+        radius = 16;
+        baseHp = 54 * stageDiff.enemyHpMult;
+        fireTimer = 99;
+        fireInterval = 99;
+        rewardDiamonds = 2;
+        break;
+      case 'sniper_bee':
+        radius = 13;
+        baseHp = 50 * stageDiff.enemyHpMult;
+        fireInterval = scaleFireInterval(
+          clampedSector === 0 && clampedStage === 0 ? 3.8 : 3.2
+        );
+        fireTimer = 1.7 + rng() * 1.2;
+        break;
+      case 'gravity_jelly':
+        radius = 16;
+        baseHp = 66 * stageDiff.enemyHpMult;
+        fireInterval = scaleFireInterval(3.5);
+        fireTimer = 1.8 + rng() * 1.2;
+        break;
+      case 'repair_bee':
+        radius = 13;
+        baseHp = 54 * stageDiff.enemyHpMult;
+        fireInterval = scaleFireInterval(2.8);
+        fireTimer = 1.5 + rng() * 1.0;
+        break;
+      default:
+        radius = 14;
+        baseHp = 54 * stageDiff.enemyHpMult;
+        fireInterval = scaleFireInterval(3.3);
+        break;
+    }
+
+    if (fireInterval < 90) {
+      fireTimer = Math.min(fireTimer, fireInterval);
+    }
+
+    const hp = scaleHp(baseHp);
+    return {
+      id: nextId++,
+      kind,
+      tier,
+      planetId: -1,
+      angle: 0,
+      dir: rng() < 0.5 ? 1 : -1,
+      speed: 0,
+      x,
+      y,
+      homeX: x,
+      homeY: y,
+      vx: 0,
+      vy: 0,
+      nx: 0,
+      ny: -1,
+      radius,
+      hp,
+      maxHp: hp,
+      shieldHp: 0,
+      fireTimer,
+      fireInterval,
+      chargeProgress: 0,
+      aimAngle: 0,
+      aiState: 'idle',
+      aiTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      vulnTimer: 0,
+      slowTimer: 0,
+      pairId: 0,
+      hitFlash: 0,
+      stunTimer: 0,
+      contactCooldown: 0,
+      dead: false,
+      rewardDiamonds,
+    };
+  };
+
   let monster: Monster;
   let layoutName = '星域首领竞技场';
   let stageTitle: string;
 
   if (nodeKind === 'boss') {
-    // ===== 6 GRAND BESPOKE BOSS ARENAS (with Macro cover planets + 2 wide-orbit moons) =====
+    // ===== 6 GRAND BESPOKE BOSS ARENAS (at most 1 bounce planet, crisp orbiting moons!) =====
     const cfg = selectBossConfig(clampedSector, rng, forcedBossId);
     const bossHpMult = stageDiff.bossHpMult;
     const bossPlanet = makePlanet(0, 0, 'monster', true, 'macro');
     bossPlanet.radius = 100;
     bossPlanet.halfW = 100;
     bossPlanet.halfH = 100;
-    bossPlanet.gravityRadius = 360;
+    bossPlanet.gravityRadius = 350;
     planets.push(bossPlanet);
 
     const ringPlanets: Planet[] = [];
-    const outerDist = cfg.id === 'prism_weaver' ? 435 : 425;
+    const outerDist = cfg.id === 'prism_weaver' ? 445 : 435;
 
     type RingSpec = {
       kind: PlanetKind;
@@ -964,19 +1174,18 @@ export function generateLevel(
     };
 
     let spec: RingSpec[];
-    let moonKind: PlanetKind = 'orbiting';
+    const moonKind: PlanetKind = 'orbiting';
     let moonSpeed = 0.5;
 
     if (cfg.id === 'glutton_prime') {
-      // Glutton Prime: sturdy macro anchors & bounce pads + 2 bounce moons to escape gravity suction
+      // Glutton Prime: sturdy macro anchors, 1 conveyor + 1 bounce pad + 2 orbiting moons
       spec = [
         { kind: 'start', r: 60 },
         { kind: 'normal', r: 96 },
         { kind: 'bounce', r: 58 },
         { kind: 'normal', r: 96 },
-        { kind: 'bounce', r: 58 },
+        { kind: 'conveyor', r: 60 },
       ];
-      moonKind = 'bounce';
       moonSpeed = 0.48;
     } else if (cfg.id === 'frost_whale') {
       // Frost Whale: icy macro cover + crumble platforms + 2 orbiting moons
@@ -988,10 +1197,9 @@ export function generateLevel(
         { kind: 'crumble', r: 56 },
         { kind: 'ice', r: 96 },
       ];
-      moonKind = 'orbiting';
       moonSpeed = 0.5;
     } else if (cfg.id === 'forge_tyrant') {
-      // Forge Tyrant: rotating slingshot planets, molten pulse, macro stationary cover + 2 shield moons
+      // Forge Tyrant: rotating slingshot planets, molten pulse, macro stationary cover + 2 orbiting moons
       spec = [
         { kind: 'start', r: 60 },
         { kind: 'rotating', spin: 0.82, r: 60 },
@@ -1000,34 +1208,31 @@ export function generateLevel(
         { kind: 'rotating', spin: -0.82, r: 60 },
         { kind: 'normal', r: 96 },
       ];
-      moonKind = 'orbiting';
       moonSpeed = 0.54;
     } else if (cfg.id === 'twin_seraphs') {
-      // Twin Seraphs: rotating & bounce outer ring planets + 2 bounce moons for vaulting over the rotating tether beam
+      // Twin Seraphs: rotating slingshots, conveyor & single bounce pad + 2 orbiting moons
       spec = [
         { kind: 'start', r: 60 },
         { kind: 'rotating', spin: 0.85, r: 60 },
         { kind: 'bounce', r: 62 },
         { kind: 'normal', r: 96 },
-        { kind: 'bounce', r: 62 },
+        { kind: 'conveyor', r: 62 },
         { kind: 'rotating', spin: -0.85, r: 60 },
       ];
-      moonKind = 'bounce';
       moonSpeed = 0.52;
     } else if (cfg.id === 'prism_weaver') {
-      // Prism Weaver: 3 stationary mirror/macro cover planets + bounce flanks to weave through rose-curve & laser lattice
+      // Prism Weaver: 3 stationary macro cover planets + 1 rotating & 1 bounce flank + 2 orbiting moons
       spec = [
         { kind: 'start', r: 60 },
         { kind: 'normal', r: 96 },
-        { kind: 'bounce', r: 58 },
+        { kind: 'rotating', spin: 0.78, r: 58 },
         { kind: 'normal', r: 98 },
         { kind: 'bounce', r: 58 },
         { kind: 'normal', r: 96 },
       ];
-      moonKind = 'orbiting';
       moonSpeed = 0.44;
     } else {
-      // Void God: phase-blinking outer platforms + dual macro singularity anchors + 2 fast moons
+      // Void God: phase-blinking outer platforms + dual macro singularity anchors + 2 fast orbiting moons
       spec = [
         { kind: 'start', r: 60 },
         { kind: 'phase', r: 56, phaseOffset: 0 },
@@ -1036,7 +1241,6 @@ export function generateLevel(
         { kind: 'phase', r: 56, phaseOffset: 4.0 },
         { kind: 'singularity', r: 98 },
       ];
-      moonKind = 'orbiting';
       moonSpeed = 0.56;
     }
 
@@ -1228,16 +1432,28 @@ export function generateLevel(
     const wings: WingRecord[] = [];
     const orbitalHubIds = new Set<number>();
     const corridorPlanetIds = new Set<number>();
+    const railAnchorIds = new Set<number>();
     const branchHopDepth = new Map<number, number>([[startPlanet.id, 0]]);
     let corridorChain: Planet[] = [];
 
-    const countStaticPlanets = (): number => planets.filter((p) => p.orbitParentId === null).length;
+    type RailTrackKind = 'horizontal' | 'vertical' | 'l_shape' | 'conveyor';
+    const ALL_RAIL_KINDS: RailTrackKind[] = ['horizontal', 'vertical', 'l_shape', 'conveyor'];
+    const usedRailKinds: RailTrackKind[] = [];
+    let nextTrackGroupId = 1;
+    const pendingRailHoverEnemies: Array<{ x: number; y: number; kind: EnemyKind }> = [];
+
+    const maxBouncePlanets = clampedSector === 0 && clampedStage <= 1 ? 1 : 2;
+    const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
+
+    const countStaticPlanets = (): number =>
+      planets.filter((p) => p.orbitParentId === null && !isTrackPlanet(p)).length;
 
     const pickBiomePlanetKind = (
       preferCalm = false,
       preferSlingshot = false,
       allowUnstable = true
     ): PlanetKind => {
+      const canBounce = countBouncePlanets() < maxBouncePlanets;
       if (preferCalm) {
         if (clampedSector === 1 && rng() < 0.35) return 'ice';
         if (clampedSector === 3 && rng() < 0.35) return 'singularity';
@@ -1245,58 +1461,61 @@ export function generateLevel(
       }
       if (preferSlingshot) {
         const sRoll = rng();
-        if (sRoll < 0.42) return 'rotating';
-        if (sRoll < 0.74) return 'bounce';
-        return 'conveyor';
+        if (sRoll < 0.54) return 'rotating';
+        if (sRoll < 0.88) return 'conveyor';
+        if (canBounce && sRoll < 0.94) return 'bounce';
+        return 'normal';
       }
 
       const roll = rng();
       if (clampedSector === 0) {
-        // Gentle terrain ramp in Sector 1: 1-1 & 1-2 favor friendly normal/bounce/rotating planets
+        // Gentle terrain ramp in Sector 1 with crisp normal/rotating/conveyor planets (~5% bounce, strictly capped!)
         if (clampedStage === 0) {
-          if (roll < 0.26) return 'bounce';
-          if (roll < 0.44) return 'rotating';
-          if (allowUnstable && roll < 0.48) return 'crumble';
+          if (canBounce && roll < 0.05) return 'bounce';
+          if (roll < 0.28) return 'rotating';
+          if (roll < 0.4) return 'conveyor';
+          if (allowUnstable && roll < 0.45) return 'crumble';
           return 'normal';
         }
         if (clampedStage === 1) {
-          if (roll < 0.24) return 'bounce';
-          if (roll < 0.42) return 'rotating';
-          if (roll < 0.54) return 'conveyor';
-          if (allowUnstable && roll < 0.62) return 'crumble';
+          if (canBounce && roll < 0.05) return 'bounce';
+          if (roll < 0.29) return 'rotating';
+          if (roll < 0.47) return 'conveyor';
+          if (allowUnstable && roll < 0.56) return 'crumble';
           return 'normal';
         }
-        if (roll < 0.22) return 'bounce';
-        if (allowUnstable && roll < 0.36) return 'crumble';
-        if (roll < 0.55) return 'rotating';
-        if (roll < 0.73) return 'conveyor';
+        if (canBounce && roll < 0.05) return 'bounce';
+        if (allowUnstable && roll < 0.19) return 'crumble';
+        if (roll < 0.45) return 'rotating';
+        if (roll < 0.67) return 'conveyor';
         return 'normal';
       }
       if (clampedSector === 1) {
-        const crumbleCutoff = clampedStage === 0 ? 0.38 : 0.48;
-        if (roll < 0.28) return 'ice';
+        const crumbleCutoff = clampedStage === 0 ? 0.42 : 0.48;
+        if (roll < 0.3) return 'ice';
         if (allowUnstable && roll < crumbleCutoff) return 'crumble';
-        if (roll < 0.65) return 'conveyor';
-        if (roll < 0.78) return 'rotating';
-        if (roll < 0.88) return 'bounce';
+        if (roll < 0.68) return 'conveyor';
+        if (roll < 0.82) return 'rotating';
+        if (canBounce && roll < 0.87) return 'bounce';
         return 'normal';
       }
       if (clampedSector === 2) {
-        const moltenCutoff = clampedStage === 0 ? 0.42 : 0.5;
+        const moltenCutoff = clampedStage === 0 ? 0.42 : 0.48;
         if (roll < 0.28) return 'rotating';
         if (allowUnstable && roll < moltenCutoff) return 'molten';
-        if (roll < 0.68) return 'conveyor';
-        if (allowUnstable && roll < 0.8) return 'crumble';
-        if (roll < 0.9) return 'bounce';
+        if (roll < 0.7) return 'conveyor';
+        if (allowUnstable && roll < 0.82) return 'crumble';
+        if (canBounce && roll < 0.87) return 'bounce';
         return 'normal';
       }
       // Sector 3: Void Abyss
-      const phaseCutoff = clampedStage === 0 ? 0.18 : 0.24;
+      const phaseCutoff = clampedStage === 0 ? 0.18 : 0.23;
       if (allowUnstable && roll < phaseCutoff) return 'phase';
-      if (roll < 0.48) return 'singularity';
-      if (roll < 0.64) return 'conveyor';
-      if (roll < 0.78) return 'rotating';
-      if (allowUnstable && roll < 0.88) return 'crumble';
+      if (roll < 0.5) return 'singularity';
+      if (roll < 0.68) return 'conveyor';
+      if (roll < 0.82) return 'rotating';
+      if (allowUnstable && roll < 0.9) return 'crumble';
+      if (canBounce && roll < 0.94) return 'bounce';
       return 'normal';
     };
 
@@ -1305,12 +1524,12 @@ export function generateLevel(
       parentHasMoons: boolean,
       candHasMoons: boolean
     ): [number, number] => {
-      if (parentHasMoons || candHasMoons) return [88, 112];
-      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [110, 142];
-      return [98, 132];
+      if (parentHasMoons || candHasMoons) return [92, 118];
+      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [106, 134];
+      return [96, 132];
     };
 
-    // Places a new planet jump-reachable from `parent` with zero overlaps & >=138px non-adjacent clearance
+    // Places a new planet jump-reachable from `parent` with airy gaps & wide >=166px non-adjacent clearance
     const placeLinkedPlanet = (
       parent: Planet,
       desiredAngle: number,
@@ -1326,11 +1545,13 @@ export function generateLevel(
         lowGravity?: boolean;
       }
     ): Planet | null => {
+      const safeKind: PlanetKind =
+        opts.kind === 'bounce' && countBouncePlanets() >= maxBouncePlanets ? 'normal' : opts.kind;
       const sizeTier = opts.sizeTier ?? 'medium';
       const attachMoons = !!opts.attachMoons;
       const forceCircle = !!opts.forceCircle || attachMoons;
       const jitter = opts.angleJitter ?? 0.42;
-      const minOtherClearance = Math.max(138, opts.minOtherClearance ?? 142);
+      const minOtherClearance = Math.max(166, opts.minOtherClearance ?? 176);
 
       const parentHasMoons = orbitingMoons.some((m) => m.orbitParentId === parent.id);
       const parentSweptR = sweptRadiusForPlanet(parent);
@@ -1359,11 +1580,11 @@ export function generateLevel(
           cand.isBranch = !!opts.isBranch;
           if (opts.lowGravity) {
             cand.gravityStrength = 920 + Math.round(rng() * 100);
-            cand.gravityRadius = Math.round(planetOuterRadius(cand) + 178);
+            cand.gravityRadius = Math.round(planetOuterRadius(cand) + 172);
           }
           planets.push(cand);
 
-          if (attachMoons && canPlaceOrbitingMoon(cand, orbitR, moonR, 58)) {
+          if (attachMoons && canPlaceOrbitingMoon(cand, orbitR, moonR, 80)) {
             const speed = (rng() < 0.5 ? 1 : -1) * (0.42 + rng() * 0.14);
             const startAng = rng() * Math.PI * 2;
             const moonA = makeOrbitingMoon(cand, orbitR, moonR, speed, startAng, 'orbiting');
@@ -1393,18 +1614,719 @@ export function generateLevel(
         const spread = attempt < 18 ? jitter : Math.min(1.25, jitter + 0.55);
         const ang = desiredAngle + (rng() - 0.5) * 2 * spread;
         const gap = minGap + rng() * (maxGap - minGap);
-        const cand = makePlanet(0, 0, opts.kind, forceCircle, sizeTier);
+        const cand = makePlanet(0, 0, safeKind, forceCircle, sizeTier);
         if (tryCandidate(cand, ang, gap, minOtherClearance)) return cand;
       }
 
       // Phase 2: Deterministic angular fan sweep around desiredAngle
-      const fallbackCand = makePlanet(0, 0, opts.kind, true, sizeTier);
+      const fallbackCand = makePlanet(0, 0, safeKind, true, sizeTier);
       const midGap = (minGap + maxGap) * 0.5;
       for (let step = 0; step < 36; step++) {
         const offset = (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 18);
         const ang = desiredAngle + offset;
-        if (tryCandidate(fallbackCand, ang, midGap, Math.max(138, minOtherClearance - 4))) {
+        if (tryCandidate(fallbackCand, ang, midGap, Math.max(152, minOtherClearance - 14))) {
           return fallbackCand;
+        }
+      }
+
+      return null;
+    };
+
+    // ===== MARIO-STYLE SPARSE FIXED-TRACK MOVING PLANET ZONES =====
+    const pickRailHoverEnemyKind = (slotIdx: number, totalSlots: number): EnemyKind => {
+      if (clampedSector === 0) {
+        if (clampedStage === 0) {
+          // Gentle 1-1: floating crystals + 1 slow sniper_bee sentinel
+          return slotIdx === 0 ? 'sniper_bee' : 'crystal';
+        }
+        if (clampedStage === 1) {
+          return slotIdx % 2 === 0 ? 'sniper_bee' : 'crystal';
+        }
+        const r = rng();
+        if (r < 0.52) return 'sniper_bee';
+        if (r < 0.78) return 'crystal';
+        return 'gravity_jelly';
+      }
+      if (clampedSector === 1) {
+        return slotIdx % 2 === 0 ? 'gravity_jelly' : 'sniper_bee';
+      }
+      if (clampedSector === 2) {
+        if (slotIdx === totalSlots - 1 && totalSlots >= 3 && rng() < 0.45) {
+          return 'repair_bee';
+        }
+        return rng() < 0.58 ? 'sniper_bee' : 'gravity_jelly';
+      }
+      return slotIdx % 2 === 0 ? 'gravity_jelly' : 'sniper_bee';
+    };
+
+    const pickNextRailKind = (preferClassic = false): RailTrackKind => {
+      const remaining = ALL_RAIL_KINDS.filter((k) => !usedRailKinds.includes(k));
+      const pool = remaining.length > 0 ? remaining : ALL_RAIL_KINDS;
+      if (preferClassic && clampedSector === 0 && clampedStage === 0) {
+        const r = rng();
+        if (r < 0.35 && pool.includes('horizontal')) return 'horizontal';
+        if (r < 0.6 && pool.includes('vertical')) return 'vertical';
+        if (r < 0.85 && pool.includes('conveyor')) return 'conveyor';
+        if (pool.includes('l_shape')) return 'l_shape';
+      }
+      return pool[Math.floor(rng() * pool.length)];
+    };
+
+    const makeTrackPlanet = (spec: {
+      radius: number;
+      trackPoints: Vec2[];
+      trackSpeed: number;
+      trackProgress: number;
+      trackDir: 1 | -1;
+      trackLoop: boolean;
+      trackPauseDuration: number;
+      trackKind: RailTrackKind;
+      trackGroupId?: number;
+      isBranch?: boolean;
+    }): Planet => {
+      const startPos = sampleTrackPoint(spec.trackPoints, spec.trackLoop, spec.trackProgress);
+      const p = makePlanet(startPos.x, startPos.y, 'normal', true, 'small');
+      p.radius = spec.radius;
+      p.halfW = spec.radius;
+      p.halfH = spec.radius;
+      p.cornerR = Math.floor(spec.radius * 0.4);
+      p.spinSpeed = 0;
+      p.x = startPos.x;
+      p.y = startPos.y;
+      p.baseX = startPos.x;
+      p.baseY = startPos.y;
+      p.prevX = startPos.x;
+      p.prevY = startPos.y;
+      p.trackPoints = spec.trackPoints;
+      p.trackSpeed = spec.trackSpeed;
+      p.trackProgress = spec.trackProgress;
+      p.trackDir = spec.trackDir;
+      p.trackLoop = spec.trackLoop;
+      p.trackPauseTimer = 0;
+      p.trackPauseDuration = spec.trackPauseDuration;
+      p.trackKind = spec.trackKind;
+      if (spec.trackGroupId !== undefined) {
+        p.trackGroupId = spec.trackGroupId;
+      }
+      p.gravityRadius = computeGravityRadius(p);
+      p.gravityStrength = 1220;
+      p.isBranch = !!spec.isBranch;
+      return p;
+    };
+
+    interface RailCandidateLayout {
+      trackPlanets: Planet[];
+      exitX: number;
+      exitY: number;
+      exitR: number;
+      exitDir: number;
+      hoverSpots: Vec2[];
+      pickupSpots: Array<{ x: number; y: number; kind: 'diamond' | 'mp_orb' }>;
+    }
+
+    const canPlaceRailLayout = (anchor: Planet, layout: RailCandidateLayout): boolean => {
+      const anchorOuter = planetOuterRadius(anchor);
+
+      // 1. Check every proposed track planet's full swept polyline against ALL existing planets
+      for (const tp of layout.trackPlanets) {
+        const tpSegs = getTrackSegments(tp);
+        for (const q of planets) {
+          if (q.id === anchor.id) {
+            const dAnchor = pointToTrackSegmentsDist(q.baseX, q.baseY, tpSegs);
+            if (dAnchor < anchorOuter + tp.radius + 80) return false;
+          } else if (isTrackPlanet(q)) {
+            const qSegs = getTrackSegments(q);
+            for (const [a1, a2] of tpSegs) {
+              for (const [b1, b2] of qSegs) {
+                if (segmentToSegmentDist(a1, a2, b1, b2) < tp.radius + planetOuterRadius(q) + 210) {
+                  return false;
+                }
+              }
+            }
+          } else if (q.orbitParentId !== null) {
+            const qp = planets.find((p) => p.id === q.orbitParentId);
+            if (!qp) continue;
+            const dParent = pointToTrackSegmentsDist(qp.baseX, qp.baseY, tpSegs);
+            if (dParent < q.orbitRadius + planetOuterRadius(q) + tp.radius + 175) {
+              return false;
+            }
+          } else {
+            // Strict >= 210px sparse cosmic void around the entire rail corridor!
+            const dStatic = pointToTrackSegmentsDist(q.baseX, q.baseY, tpSegs);
+            if (dStatic < sweptRadiusForPlanet(q) + tp.radius + 210) return false;
+          }
+        }
+      }
+
+      // 2. Check proposed track planets against each other (different trackGroupIds never overlap!)
+      for (let i = 0; i < layout.trackPlanets.length; i++) {
+        for (let j = i + 1; j < layout.trackPlanets.length; j++) {
+          const a = layout.trackPlanets[i];
+          const b = layout.trackPlanets[j];
+          if (a.trackGroupId !== undefined && a.trackGroupId === b.trackGroupId) continue;
+          const segsA = getTrackSegments(a);
+          const segsB = getTrackSegments(b);
+          for (const [a1, a2] of segsA) {
+            for (const [b1, b2] of segsB) {
+              if (segmentToSegmentDist(a1, a2, b1, b2) < a.radius + b.radius + 72) {
+                return false;
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Check Exit Anchor against all existing planets & proposed track planets
+      for (const q of planets) {
+        if (q.orbitParentId !== null) continue;
+        if (isTrackPlanet(q)) {
+          const d = pointToPlanetTrackDist(layout.exitX, layout.exitY, q);
+          if (d < layout.exitR + planetOuterRadius(q) + 210) return false;
+        } else {
+          const d = Math.hypot(layout.exitX - q.baseX, layout.exitY - q.baseY);
+          if (d < layout.exitR + sweptRadiusForPlanet(q) + 175) return false;
+        }
+      }
+      for (const tp of layout.trackPlanets) {
+        const d = pointToTrackSegmentsDist(layout.exitX, layout.exitY, getTrackSegments(tp));
+        if (d < layout.exitR + tp.radius + 80) return false;
+      }
+
+      return true;
+    };
+
+    const buildRailCandidate = (
+      anchor: Planet,
+      kind: RailTrackKind,
+      signX: 1 | -1,
+      signY: 1 | -1,
+      verticalClimb: boolean,
+      exitIsMacro: boolean,
+      isBranch: boolean
+    ): RailCandidateLayout => {
+      const rA = planetOuterRadius(anchor);
+      const exitR = exitIsMacro ? 98 : 66;
+      const isGentleEarly = clampedSector === 0 && clampedStage <= 1;
+      const speedBoost = clampedSector * 4 + clampedStage * 2;
+      const trackPlanets: Planet[] = [];
+      const hoverSpots: Vec2[] = [];
+      const pickupSpots: Array<{ x: number; y: number; kind: 'diamond' | 'mp_orb' }> = [];
+
+      if (kind === 'horizontal') {
+        const count = isGentleEarly ? 2 : rng() < 0.58 ? 3 : 2;
+        const r = 40 + Math.round(rng() * 4); // 40..44
+        const span = 158 + Math.round(rng() * 48); // 158..206
+        const gap = 94 + Math.round(rng() * 20); // 94..114 (<= 135!)
+        const baseY = anchor.baseY;
+        let curFarX = anchor.baseX + signX * rA;
+
+        for (let i = 0; i < count; i++) {
+          const xNear = curFarX + signX * (gap + r);
+          const xFar = xNear + signX * span;
+          const yOff = i % 2 === 1 ? (signY > 0 ? 22 : -22) : 0;
+          const railY = baseY + yOff;
+          const pts: Vec2[] = [
+            { x: xNear, y: railY },
+            { x: xFar, y: railY },
+          ];
+          const spd = clamp(
+            (isGentleEarly ? 70 : 76) + Math.round(rng() * 22) + speedBoost,
+            68,
+            105
+          );
+          const startAtFar = i % 2 === 1;
+          trackPlanets.push(
+            makeTrackPlanet({
+              radius: r,
+              trackPoints: pts,
+              trackSpeed: spd,
+              trackProgress: startAtFar ? span : 0,
+              trackDir: startAtFar ? -1 : 1,
+              trackLoop: false,
+              trackPauseDuration: 0.35,
+              trackKind: 'horizontal',
+              isBranch,
+            })
+          );
+
+          // Floating enemies symmetrically ABOVE and BELOW the horizontal rail!
+          const midX = (xNear + xFar) * 0.5;
+          hoverSpots.push({ x: midX, y: railY - (146 + Math.round(rng() * 24)) });
+          hoverSpots.push({ x: midX, y: railY + (146 + Math.round(rng() * 24)) });
+
+          // Floating jump-arc pickup leading onto this rail
+          const gapMidX = curFarX + signX * (gap * 0.5);
+          pickupSpots.push({
+            x: gapMidX,
+            y: baseY - 34,
+            kind: i === 1 ? 'mp_orb' : 'diamond',
+          });
+
+          curFarX = xFar + signX * r;
+        }
+
+        // Trim hover spots cleanly by stage difficulty (always keeping >= 1 above & >= 1 below!)
+        const maxHovers =
+          clampedSector === 0 && clampedStage === 0
+            ? 2
+            : clampedSector === 0 && clampedStage === 1
+              ? 3
+              : 4;
+        const trimmedHovers = hoverSpots.slice(0, Math.min(maxHovers, hoverSpots.length));
+        const exitX = curFarX + signX * (gap + exitR);
+        const exitY = baseY;
+        pickupSpots.push({
+          x: curFarX + signX * (gap * 0.5),
+          y: baseY - 34,
+          kind: 'diamond',
+        });
+
+        return {
+          trackPlanets,
+          exitX,
+          exitY,
+          exitR,
+          exitDir: signX > 0 ? 0 : Math.PI,
+          hoverSpots: trimmedHovers,
+          pickupSpots: pickupSpots.slice(0, 3),
+        };
+      }
+
+      if (kind === 'vertical') {
+        const count = isGentleEarly ? 2 : rng() < 0.58 ? 3 : 2;
+        const r = 40 + Math.round(rng() * 4);
+        const gap = 94 + Math.round(rng() * 20); // 94..114
+
+        if (verticalClimb) {
+          // Vertical-climbing elevator shaft (oscillating straight up/down, enemies flanking left & right!)
+          const spanY = 165 + Math.round(rng() * 42);
+          let curFarY = anchor.baseY + signY * rA;
+
+          for (let i = 0; i < count; i++) {
+            const yNear = curFarY + signY * (gap + r);
+            const yFar = yNear + signY * spanY;
+            const railX = anchor.baseX + (i % 2 === 1 ? signX * 26 : 0);
+            const pts: Vec2[] = [
+              { x: railX, y: yNear },
+              { x: railX, y: yFar },
+            ];
+            const spd = clamp(
+              (isGentleEarly ? 66 : 72) + Math.round(rng() * 20) + speedBoost,
+              64,
+              98
+            );
+            const startAtFar = i % 2 === 1;
+            trackPlanets.push(
+              makeTrackPlanet({
+                radius: r,
+                trackPoints: pts,
+                trackSpeed: spd,
+                trackProgress: startAtFar ? spanY : 0,
+                trackDir: startAtFar ? -1 : 1,
+                trackLoop: false,
+                trackPauseDuration: 0.35,
+                trackKind: 'vertical',
+                isBranch,
+              })
+            );
+
+            const midY = (yNear + yFar) * 0.5;
+            const flankSide = i % 2 === 0 ? 1 : -1;
+            hoverSpots.push({ x: railX + flankSide * 156, y: midY });
+            if (!isGentleEarly && i === 0) {
+              hoverSpots.push({ x: railX - flankSide * 156, y: midY });
+            }
+            pickupSpots.push({
+              x: anchor.baseX + (i % 2 === 0 ? -24 : 24),
+              y: curFarY + signY * (gap * 0.5),
+              kind: i === 1 ? 'mp_orb' : 'diamond',
+            });
+
+            curFarY = yFar + signY * r;
+          }
+
+          const exitX = anchor.baseX;
+          const exitY = curFarY + signY * (gap + exitR);
+          return {
+            trackPlanets,
+            exitX,
+            exitY,
+            exitR,
+            exitDir: signY > 0 ? Math.PI / 2 : -Math.PI / 2,
+            hoverSpots: hoverSpots.slice(0, isGentleEarly ? 2 : 3),
+            pickupSpots: pickupSpots.slice(0, 3),
+          };
+        }
+
+        // Classic Super Mario side-scrolling staggered vertical lifts (alternating up/down phase!)
+        const spanY = 176 + Math.round(rng() * 40); // 176..216
+        const stepY = signY * (18 + Math.round(rng() * 28)); // gentle rising/descending staircase
+        let curEdgeX = anchor.baseX + signX * rA;
+        let lastCy = anchor.baseY;
+
+        for (let i = 0; i < count; i++) {
+          const cx = curEdgeX + signX * (gap + r);
+          const cy = anchor.baseY + (i + 1) * stepY;
+          const yTop = cy - spanY * 0.5;
+          const yBot = cy + spanY * 0.5;
+          const pts: Vec2[] = [
+            { x: cx, y: yTop },
+            { x: cx, y: yBot },
+          ];
+          const spd = clamp(
+            (isGentleEarly ? 66 : 72) + Math.round(rng() * 20) + speedBoost,
+            64,
+            98
+          );
+          const phaseDown = i % 2 === 0;
+          trackPlanets.push(
+            makeTrackPlanet({
+              radius: r,
+              trackPoints: pts,
+              trackSpeed: spd,
+              trackProgress: phaseDown ? spanY * 0.14 : spanY * 0.86,
+              trackDir: phaseDown ? 1 : -1,
+              trackLoop: false,
+              trackPauseDuration: 0.35,
+              trackKind: 'vertical',
+              isBranch,
+            })
+          );
+
+          // Hovering sentinels above the top & below the bottom of shafts
+          hoverSpots.push({
+            x: cx,
+            y: i % 2 === 0 ? yTop - 138 : yBot + 138,
+          });
+          pickupSpots.push({
+            x: curEdgeX + signX * (gap * 0.5),
+            y: (lastCy + cy) * 0.5,
+            kind: i === 1 ? 'mp_orb' : 'diamond',
+          });
+
+          curEdgeX = cx + signX * r;
+          lastCy = cy;
+        }
+
+        const exitX = curEdgeX + signX * (gap + exitR);
+        const exitY = lastCy;
+        return {
+          trackPlanets,
+          exitX,
+          exitY,
+          exitR,
+          exitDir: signX > 0 ? 0 : Math.PI,
+          hoverSpots: hoverSpots.slice(0, isGentleEarly ? 2 : 3),
+          pickupSpots: pickupSpots.slice(0, 3),
+        };
+      }
+
+      if (kind === 'l_shape') {
+        // 2 sequential interlocking 90° L-shaped rail planets turning cleanly across open void
+        const r0 = 41 + Math.round(rng() * 3);
+        const r1 = 41 + Math.round(rng() * 3);
+        const gap = 96 + Math.round(rng() * 16); // 96..112
+        const legX0 = 152 + Math.round(rng() * 36);
+        const legY0 = 142 + Math.round(rng() * 34);
+        const legY1 = 142 + Math.round(rng() * 34);
+        const legX1 = 152 + Math.round(rng() * 36);
+
+        const p0Start: Vec2 = { x: anchor.baseX + signX * (rA + r0 + gap), y: anchor.baseY };
+        const p0Corner: Vec2 = { x: p0Start.x + signX * legX0, y: p0Start.y };
+        const p0End: Vec2 = { x: p0Corner.x, y: p0Corner.y + signY * legY0 };
+
+        const p1Start: Vec2 = { x: p0End.x + signX * (r0 + r1 + gap), y: p0End.y };
+        const p1Corner: Vec2 = { x: p1Start.x, y: p1Start.y + signY * legY1 };
+        const p1End: Vec2 = { x: p1Corner.x + signX * legX1, y: p1Corner.y };
+
+        const spd0 = clamp(
+          (isGentleEarly ? 74 : 80) + Math.round(rng() * 20) + speedBoost,
+          74,
+          108
+        );
+        const spd1 = clamp(
+          (isGentleEarly ? 76 : 82) + Math.round(rng() * 20) + speedBoost,
+          74,
+          108
+        );
+
+        const len1 = legY1 + legX1;
+        trackPlanets.push(
+          makeTrackPlanet({
+            radius: r0,
+            trackPoints: [p0Start, p0Corner, p0End],
+            trackSpeed: spd0,
+            trackProgress: 0,
+            trackDir: 1,
+            trackLoop: false,
+            trackPauseDuration: 0.35,
+            trackKind: 'l_shape',
+            isBranch,
+          }),
+          makeTrackPlanet({
+            radius: r1,
+            trackPoints: [p1Start, p1Corner, p1End],
+            trackSpeed: spd1,
+            trackProgress: len1 * 0.55,
+            trackDir: -1,
+            trackLoop: false,
+            trackPauseDuration: 0.35,
+            trackKind: 'l_shape',
+            isBranch,
+          })
+        );
+
+        // Floating sentinels cleanly outside the L-bends (>= 140px off all segments)
+        hoverSpots.push(
+          { x: p0Corner.x + signX * 150, y: p0Corner.y - signY * 142 },
+          { x: p1Corner.x - signX * 150, y: p1Corner.y + signY * 142 }
+        );
+        if (!isGentleEarly) {
+          hoverSpots.push({
+            x: (p0Start.x + p0Corner.x) * 0.5,
+            y: p0Start.y - signY * 152,
+          });
+        }
+
+        pickupSpots.push(
+          {
+            x: anchor.baseX + signX * (rA + gap * 0.5),
+            y: anchor.baseY - signY * 26,
+            kind: 'diamond',
+          },
+          {
+            x: p0End.x + signX * (r0 + gap * 0.5),
+            y: p0End.y - signY * 24,
+            kind: 'mp_orb',
+          },
+          {
+            x: p1End.x + signX * (r1 + gap * 0.5),
+            y: p1End.y - signY * 26,
+            kind: 'diamond',
+          }
+        );
+
+        const exitX = p1End.x + signX * (r1 + exitR + gap);
+        const exitY = p1End.y;
+        return {
+          trackPlanets,
+          exitX,
+          exitY,
+          exitR,
+          exitDir: signX > 0 ? 0 : Math.PI,
+          hoverSpots,
+          pickupSpots,
+        };
+      }
+
+      // Mario Conveyor Belt Closed Loop (3-4 evenly-spaced small planets gliding continuously!)
+      const r = 38 + Math.round(rng() * 5); // 38..43
+      const loopW = 450 + Math.round(rng() * 110); // 450..560
+      const loopH = 156 + Math.round(rng() * 14); // 156..170 (>= 2*r + 70px clear top<->bottom!)
+      const gap = 94 + Math.round(rng() * 18); // 94..112
+      const count = isGentleEarly ? 3 : rng() < 0.65 ? 4 : 3;
+
+      const xNear = anchor.baseX + signX * (rA + r + gap);
+      const xFar = xNear + signX * loopW;
+      const yTop = anchor.baseY - loopH * 0.5;
+      const yBot = anchor.baseY + loopH * 0.5;
+
+      // Top span glides from Entry (xNear) toward Exit (xFar) with trackDir = 1!
+      const loopPts: Vec2[] = [
+        { x: xNear, y: yTop },
+        { x: xFar, y: yTop },
+        { x: xFar, y: yBot },
+        { x: xNear, y: yBot },
+      ];
+      const perimeter = 2 * (loopW + loopH);
+      const groupId = nextTrackGroupId++;
+      const spd = clamp(
+        (isGentleEarly ? 78 : 84) + Math.round(rng() * 22) + speedBoost,
+        78,
+        112
+      );
+
+      for (let i = 0; i < count; i++) {
+        trackPlanets.push(
+          makeTrackPlanet({
+            radius: r,
+            trackPoints: loopPts,
+            trackSpeed: spd,
+            trackProgress: (i / count) * perimeter,
+            trackDir: 1,
+            trackLoop: true,
+            trackPauseDuration: 0,
+            trackKind: 'conveyor',
+            trackGroupId: groupId,
+            isBranch,
+          })
+        );
+      }
+
+      // Floating space sentinels symmetrically ABOVE & BELOW the conveyor belt!
+      const xQ1 = xNear + signX * (loopW * 0.3);
+      const xQ2 = xNear + signX * (loopW * 0.7);
+      const xMid = (xNear + xFar) * 0.5;
+      if (isGentleEarly) {
+        hoverSpots.push(
+          { x: xMid, y: yTop - 144 },
+          { x: xMid, y: yBot + 144 }
+        );
+      } else {
+        hoverSpots.push(
+          { x: xQ1, y: yTop - 148 },
+          { x: xQ2, y: yBot + 148 },
+          { x: xQ2, y: yTop - 148 }
+        );
+        if (clampedSector >= 1 || clampedStage >= 2) {
+          hoverSpots.push({ x: xQ1, y: yBot + 148 });
+        }
+      }
+
+      pickupSpots.push(
+        { x: xQ1, y: yTop - 44, kind: 'diamond' },
+        { x: xMid, y: anchor.baseY, kind: 'mp_orb' },
+        { x: xQ2, y: yTop - 44, kind: 'diamond' }
+      );
+
+      const exitX = xFar + signX * (r + exitR + gap);
+      const exitY = anchor.baseY;
+      return {
+        trackPlanets,
+        exitX,
+        exitY,
+        exitR,
+        exitDir: signX > 0 ? 0 : Math.PI,
+        hoverSpots,
+        pickupSpots,
+      };
+    };
+
+    const buildRailTrackZone = (
+      anchor: Planet,
+      preferredDir: number,
+      requestedKind: RailTrackKind,
+      opts: { exitIsMacro?: boolean; isBranch?: boolean; strictKind?: boolean } = {}
+    ): {
+      trackPlanets: Planet[];
+      exitAnchor: Planet;
+      exitDir: number;
+      trackKind: RailTrackKind;
+    } | null => {
+      if (isTrackPlanet(anchor) || anchor.orbitParentId !== null) return null;
+      if (orbitingMoons.some((m) => m.orbitParentId === anchor.id)) return null;
+
+      const exitIsMacro = !!opts.exitIsMacro;
+      const isBranch = !!opts.isBranch;
+      const prefCos = Math.cos(preferredDir);
+      const prefSin = Math.sin(preferredDir);
+      const prefSignX: 1 | -1 = prefCos >= 0 ? 1 : -1;
+      const prefSignY: 1 | -1 = prefSin >= 0 ? 1 : -1;
+      const preferVertClimb = Math.abs(prefSin) > 0.72;
+
+      const kindOrder: RailTrackKind[] = opts.strictKind
+        ? [requestedKind]
+        : [requestedKind, ...ALL_RAIL_KINDS.filter((k) => k !== requestedKind)];
+
+      for (const kind of kindOrder) {
+        const signCombos: Array<[1 | -1, 1 | -1, boolean]> =
+          kind === 'vertical'
+            ? [
+                [prefSignX, prefSignY, preferVertClimb],
+                [-prefSignX as 1 | -1, prefSignY, preferVertClimb],
+                [prefSignX, -prefSignY as 1 | -1, !preferVertClimb],
+                [-prefSignX as 1 | -1, -prefSignY as 1 | -1, !preferVertClimb],
+              ]
+            : kind === 'l_shape'
+              ? [
+                  [prefSignX, prefSignY, false],
+                  [prefSignX, -prefSignY as 1 | -1, false],
+                  [-prefSignX as 1 | -1, prefSignY, false],
+                  [-prefSignX as 1 | -1, -prefSignY as 1 | -1, false],
+                ]
+              : [
+                  [prefSignX, prefSignY, false],
+                  [-prefSignX as 1 | -1, prefSignY, false],
+                ];
+
+        for (const [sx, sy, vClimb] of signCombos) {
+          const cand = buildRailCandidate(anchor, kind, sx, sy, vClimb, exitIsMacro, isBranch);
+          if (!canPlaceRailLayout(anchor, cand)) continue;
+
+          // Commit track planets + calm exit anchor
+          for (const tp of cand.trackPlanets) {
+            planets.push(tp);
+          }
+
+          const exitKind = pickBiomePlanetKind(true, false, false);
+          const exitAnchor = makePlanet(
+            cand.exitX,
+            cand.exitY,
+            exitKind,
+            true,
+            exitIsMacro ? 'macro' : 'medium'
+          );
+          exitAnchor.radius = cand.exitR;
+          exitAnchor.halfW = cand.exitR;
+          exitAnchor.halfH = cand.exitR;
+          exitAnchor.cornerR = Math.floor(cand.exitR * 0.4);
+          exitAnchor.spinSpeed = 0;
+          exitAnchor.gravityRadius = computeGravityRadius(exitAnchor);
+          exitAnchor.isBranch = isBranch;
+          planets.push(exitAnchor);
+
+          railAnchorIds.add(anchor.id);
+          railAnchorIds.add(exitAnchor.id);
+          usedRailKinds.push(kind);
+
+          // Mark safe entry/exit directions on both anchors
+          const firstPt = cand.trackPlanets[0].trackPoints![0];
+          const entryAng = Math.atan2(firstPt.y - anchor.baseY, firstPt.x - anchor.baseX);
+          markSafe(anchor.id, entryAng - anchor.rotation);
+          const lastTp = cand.trackPlanets[cand.trackPlanets.length - 1];
+          const lastPts = lastTp.trackPoints!;
+          const lastRef = lastPts[lastPts.length - 1];
+          const exitArriveAng = Math.atan2(
+            lastRef.y - exitAnchor.baseY,
+            lastRef.x - exitAnchor.baseX
+          );
+          markSafe(exitAnchor.id, exitArriveAng - exitAnchor.rotation);
+
+          // Queue floating space enemies (planetId = -1) around the rail corridor!
+          for (let h = 0; h < cand.hoverSpots.length; h++) {
+            const spot = cand.hoverSpots[h];
+            pendingRailHoverEnemies.push({
+              x: spot.x,
+              y: spot.y,
+              kind: pickRailHoverEnemyKind(h, cand.hoverSpots.length),
+            });
+          }
+
+          // Place floating Mario trail pickups along the jump arcs!
+          for (const pk of cand.pickupSpots) {
+            pickups.push({
+              id: nextId++,
+              kind: pk.kind,
+              x: pk.x,
+              y: pk.y,
+              planetId: -1,
+              angle: 0,
+              altitude: 0,
+              vx: 0,
+              vy: 0,
+              freeFlying: true,
+              collected: false,
+              bobPhase: rng() * Math.PI * 2,
+              value: pk.kind === 'mp_orb' ? 14 : 1,
+            });
+          }
+
+          return {
+            trackPlanets: cand.trackPlanets,
+            exitAnchor,
+            exitDir: cand.exitDir,
+            trackKind: kind,
+          };
         }
       }
 
@@ -1426,10 +2348,10 @@ export function generateLevel(
       const created: Planet[] = [];
       let cur = anchor;
       let dir = wingDir;
-      // Gentle default curve opens clean direct flight lines for Fast-Return SpringPads
-      const defaultCurve = config.curvePerStep ?? (rng() < 0.5 ? 1 : -1) * (0.16 + rng() * 0.1);
+      // Gentle default curve opens clean direct flight lines for rare deep-frontier return springs
+      const defaultCurve = config.curvePerStep ?? (rng() < 0.5 ? 1 : -1) * (0.14 + rng() * 0.08);
       for (let i = 0; i < length; i++) {
-        if (countStaticPlanets() >= 22) break;
+        if (countStaticPlanets() >= 21) break;
         const isTip = i === length - 1;
         const makeMacro = !!config.endMacro && isTip;
         const calm = makeMacro || (!!config.preferCalmEnd && isTip);
@@ -1439,20 +2361,20 @@ export function generateLevel(
           sizeTier: makeMacro ? 'macro' : 'medium',
           forceCircle: makeMacro,
           isBranch: true,
-          angleJitter: 0.34,
+          angleJitter: 0.32,
           attachMoons: config.attachMoonsAt === i,
         });
         if (!placed) break;
         created.push(placed);
         cur = placed;
-        dir += defaultCurve + (rng() - 0.5) * 0.18;
+        dir += defaultCurve + (rng() - 0.5) * 0.16;
       }
       const record: WingRecord = { direction: wingDir, anchor, planets: created };
       if (created.length > 0) wings.push(record);
       return record;
     };
 
-    // Dedicated Long Zero-G / Gravity Corridor (5-6 chained planets with wider airy gaps 122..156px!)
+    // Dedicated Airy Zero-G / Gravity Corridor (normal, rotating, conveyor, ice/crumble — NO bounce spam!)
     const buildZeroGCorridor = (
       anchor: Planet,
       startDir: number,
@@ -1468,11 +2390,11 @@ export function generateLevel(
       const created: Planet[] = [];
       let cur = anchor;
       let dir = startDir;
-      const curve = config.curvePerStep ?? (rng() < 0.5 ? 1 : -1) * (0.09 + rng() * 0.06);
+      const curve = config.curvePerStep ?? (rng() < 0.5 ? 1 : -1) * (0.08 + rng() * 0.05);
 
       for (let i = 0; i < length; i++) {
         const isLast = i === length - 1;
-        if (!config.endIsMonster && countStaticPlanets() >= 22) break;
+        if (!config.endIsMonster && countStaticPlanets() >= 21) break;
         const isMacro = (!!config.endMacro && isLast) || config.midMacroIdx === i;
         let kind: PlanetKind;
         let lowGrav = false;
@@ -1481,18 +2403,32 @@ export function generateLevel(
         } else if (isMacro) {
           kind = pickBiomePlanetKind(true, false, false);
         } else {
-          // Alternate stationary low-G launchpads, rotating slingshots, bounce & conveyor planets
+          // Crisp low-G launchpads, rotating slingshots, conveyors & biome accents (~5% bounce max!)
           const slot = i % 4;
           if (slot === 0) {
             kind = 'normal';
             lowGrav = true;
           } else if (slot === 1) {
-            kind = rng() < 0.55 ? 'rotating' : 'bounce';
+            kind = rng() < 0.65 ? 'rotating' : 'conveyor';
           } else if (slot === 2) {
-            kind = rng() < 0.48 ? 'conveyor' : 'normal';
+            kind =
+              clampedSector === 1
+                ? 'ice'
+                : clampedSector === 3
+                  ? 'singularity'
+                  : rng() < 0.55
+                    ? 'conveyor'
+                    : 'normal';
             lowGrav = true;
+          } else if (
+            countBouncePlanets() < maxBouncePlanets &&
+            rng() < 0.06
+          ) {
+            kind = 'bounce';
+          } else if (!(clampedSector === 0 && clampedStage === 0) && rng() < 0.35) {
+            kind = 'crumble';
           } else {
-            kind = rng() < 0.52 ? 'bounce' : 'rotating';
+            kind = rng() < 0.55 ? 'rotating' : 'normal';
           }
         }
 
@@ -1502,15 +2438,15 @@ export function generateLevel(
           forceCircle: isLast || isMacro || kind === 'bounce' || kind === 'rotating',
           isBranch: !!config.isBranch,
           angleJitter: 0.18,
-          customGapRange: [122, 156],
-          minOtherClearance: 140,
+          customGapRange: [114, 140],
+          minOtherClearance: 174,
           lowGravity: lowGrav,
         });
         if (!placed) break;
         created.push(placed);
         corridorPlanetIds.add(placed.id);
         cur = placed;
-        dir += curve + (rng() - 0.5) * 0.1;
+        dir += curve + (rng() - 0.5) * 0.09;
       }
 
       if (created.length > 0) {
@@ -1525,299 +2461,220 @@ export function generateLevel(
       return created;
     };
 
-    // ===== BUILD SELECTED LAYOUT TEMPLATE (HUGE 30-38 static planets, 6-8 deep multi-hop branches & sub-forks + Zero-G corridor!) =====
-    if (layoutId === 'zero_g_corridor') {
-      // 1. 失重深空长廊: Sweeping 8-planet main Zero-G Gravity Highway + 5 deep multi-hop wings & nested sub-forks!
-      const curveSign = rng() < 0.5 ? 1 : -1;
-      const corridorMain = buildZeroGCorridor(startPlanet, compassHeading, 8, {
-        endIsMonster: true,
-        midMacroIdx: 3,
+    // Helper: append main-path Rail-Track Zone + continuation steps ending in Monster Planet
+    const appendMainRailAndTail = (
+      entryAnchor: Planet,
+      heading: number,
+      tailStepsAfterExit: number,
+      opts: { exitIsMacro?: boolean; lowGravTail?: boolean } = {}
+    ): Planet => {
+      const requestedKind = pickNextRailKind(true);
+      const railZone = buildRailTrackZone(entryAnchor, heading, requestedKind, {
+        exitIsMacro: !!opts.exitIsMacro,
         isBranch: false,
-        curvePerStep: curveSign * (0.08 + rng() * 0.04),
       });
-      for (const cp of corridorMain) mainRoute.push(cp);
 
-      // Deep Branch 1 (+78° off corridor step 1): 5 planets ending Macro + 3-planet sub-fork (reaches depth 5..6!)
+      let tailStart = entryAnchor;
+      let tailDir = heading;
+      if (railZone) {
+        for (const tp of railZone.trackPlanets) mainRoute.push(tp);
+        mainRoute.push(railZone.exitAnchor);
+        tailStart = railZone.exitAnchor;
+        tailDir = railZone.exitDir;
+      }
+
+      if (opts.lowGravTail) {
+        const tail = buildZeroGCorridor(tailStart, tailDir, tailStepsAfterExit, {
+          endIsMonster: true,
+          isBranch: false,
+          curvePerStep: (rng() < 0.5 ? 1 : -1) * 0.06,
+        });
+        for (const tp of tail) mainRoute.push(tp);
+      } else {
+        let cur = tailStart;
+        let curDir = tailDir;
+        for (let s = 0; s < tailStepsAfterExit; s++) {
+          const isLast = s === tailStepsAfterExit - 1;
+          const kind: PlanetKind = isLast
+            ? 'monster'
+            : pickBiomePlanetKind(false, s === 0 && rng() < 0.4, true);
+          const nextP = placeLinkedPlanet(cur, curDir, {
+            kind,
+            sizeTier: 'medium',
+            forceCircle: isLast,
+            angleJitter: 0.22,
+          });
+          if (!nextP) break;
+          mainRoute.push(nextP);
+          cur = nextP;
+          curDir += (rng() - 0.5) * 0.16;
+        }
+      }
+
+      return tailStart;
+    };
+
+    // ===== BUILD SELECTED LAYOUT TEMPLATE (SPACIOUS OPEN COSMOS + 1-2 MARIO RAIL-TRACK ZONES!) =====
+    let mainRailExitAnchor: Planet | null = null;
+
+    if (layoutId === 'zero_g_corridor') {
+      // 1. 失重深空长廊: 2 low-G intro steps -> Flagship Main Rail-Track Zone -> 3 low-G steps -> Monster + 4 spacious wings!
+      const curveSign = rng() < 0.5 ? 1 : -1;
+      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2, {
+        isBranch: false,
+        curvePerStep: curveSign * 0.07,
+      });
+      for (const cp of intro) mainRoute.push(cp);
+
+      const railEntry = mainRoute[mainRoute.length - 1];
+      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, 3, {
+        exitIsMacro: true,
+        lowGravTail: true,
+      });
+
+      // 4 spacious exploration wings (2 deep wings reaching hopDepth >= 4)
       const a1 = mainRoute[Math.min(1, mainRoute.length - 2)];
-      const w1 = buildWing(a1, compassHeading + curveSign * 1.38, 5, { endMacro: true });
-      if (w1.planets.length >= 2) {
-        buildWing(w1.planets[1], compassHeading + curveSign * 2.1, 3, { preferCalmEnd: true });
+      buildWing(a1, compassHeading + curveSign * 1.42, 4, { endMacro: true });
+      buildWing(a1, compassHeading - curveSign * 1.45, 3, { preferCalmEnd: true });
+      if (mainRailExitAnchor && mainRailExitAnchor.id !== startPlanet.id) {
+        buildWing(mainRailExitAnchor, compassHeading + curveSign * 1.35, 4, {
+          preferCalmEnd: true,
+        });
       }
-      if (w1.planets.length >= 4) {
-        buildWing(w1.planets[3], compassHeading + curveSign * 0.65, 2, { preferCalmEnd: true });
-      }
-
-      // Deep Branch 2 (-82° off corridor macro step 3): 5 planets calm end + 3-planet sub-fork
-      const a2 = mainRoute[Math.min(3, mainRoute.length - 2)];
-      const w2 = buildWing(a2, compassHeading - curveSign * 1.42, 5, { preferCalmEnd: true });
-      if (w2.planets.length >= 2) {
-        buildWing(w2.planets[1], compassHeading - curveSign * 2.15, 3, { preferCalmEnd: true });
-      }
-
-      // Deep Branch 3 (+84° off late corridor): 4 planets + 2-planet sub-fork
-      const a3 = mainRoute[Math.min(5, mainRoute.length - 2)];
-      const w3 = buildWing(a3, compassHeading + curveSign * 1.45, 4, { preferSlingshot: true, preferCalmEnd: true });
-      if (w3.planets.length >= 2) {
-        buildWing(w3.planets[1], compassHeading + curveSign * 0.72, 2, { preferCalmEnd: true });
-      }
-
-      // Deep Branch 4 (-85° off late-mid corridor): 4 planets
-      const a4 = mainRoute[Math.min(4, mainRoute.length - 2)];
-      buildWing(a4, compassHeading - curveSign * 1.32, 4, { preferCalmEnd: true });
-
-      // Deep Branch 5 (rear-diagonal off startPlanet): 4 planets
-      buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.55, 4, { preferCalmEnd: true });
+      buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.55, 3, {
+        preferCalmEnd: true,
+      });
     } else if (layoutId === 'cross_nebula') {
-      // 2. 巨星十字星团: Start -> Central Macro Hub -> Long 6-step Forward Arm + 6-planet Zero-G Corridor Wing + 4 deep wings & sub-forks!
+      // 2. 巨星十字星团: Start -> Central Macro Hub -> Step 2 -> Main Rail-Track Zone -> Exit Macro -> Tail -> Monster + 4 spacious wings!
       const centralHub = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
         forceCircle: true,
-        angleJitter: 0.16,
+        angleJitter: 0.14,
       });
       if (centralHub) mainRoute.push(centralHub);
       const hub = centralHub ?? startPlanet;
 
-      // Forward main arm (6 steps ending in Monster, with 2nd mid Macro hub)
-      let cur = hub;
-      let curDir = compassHeading;
-      for (let s = 0; s < 6; s++) {
-        const isLast = s === 5;
-        const isMidMacro = s === 2;
-        const kind: PlanetKind = isLast
-          ? 'monster'
-          : pickBiomePlanetKind(isMidMacro, false, !isMidMacro);
-        const nextP = placeLinkedPlanet(cur, curDir, {
-          kind,
-          sizeTier: isMidMacro ? 'macro' : 'medium',
-          forceCircle: isLast || isMidMacro,
-          angleJitter: 0.25,
-        });
-        if (!nextP) break;
-        mainRoute.push(nextP);
-        cur = nextP;
-        curDir += (rng() - 0.5) * 0.2;
-      }
+      const step2 = placeLinkedPlanet(hub, compassHeading, {
+        kind: pickBiomePlanetKind(false, false, true),
+        sizeTier: 'medium',
+        angleJitter: 0.18,
+      });
+      if (step2) mainRoute.push(step2);
 
-      // Deep Wing 1 (+90° off hub): 6-planet Long Zero-G Corridor ending in Macro Stronghold + 2 nested sub-forks!
+      mainRailExitAnchor = appendMainRailAndTail(step2 ?? hub, compassHeading, 3, {
+        exitIsMacro: true,
+      });
+
       const zSide = rng() < 0.5 ? 1 : -1;
-      const zWing = buildZeroGCorridor(hub, compassHeading + zSide * (Math.PI / 2), 6, {
+      buildZeroGCorridor(hub, compassHeading + zSide * (Math.PI / 2), 4, {
         endMacro: true,
         isBranch: true,
         curvePerStep: zSide * 0.08,
       });
-      if (zWing.length >= 3) {
-        buildWing(zWing[2], compassHeading + zSide * 0.72, 3, { preferCalmEnd: true });
+      buildWing(hub, compassHeading - zSide * (Math.PI / 2), 4, { preferCalmEnd: true });
+      buildWing(startPlanet, compassHeading + Math.PI - zSide * 0.55, 3, { preferCalmEnd: true });
+      if (mainRailExitAnchor && mainRailExitAnchor.id !== hub.id) {
+        buildWing(mainRailExitAnchor, compassHeading - zSide * 1.32, 3, { preferCalmEnd: true });
       }
-      if (zWing.length >= 4) {
-        buildWing(zWing[3], compassHeading + zSide * 2.25, 2, { preferCalmEnd: true });
-      }
-
-      // Deep Wing 2 (-90° off hub): 5 planets + 3-planet sub-fork
-      const w2 = buildWing(hub, compassHeading - zSide * (Math.PI / 2), 5, { preferCalmEnd: true });
-      if (w2.planets.length >= 2) {
-        buildWing(w2.planets[1], compassHeading - zSide * 2.25, 3, { preferCalmEnd: true });
-      }
-
-      // Deep Wing 3 (rear-diagonal off startPlanet): 4 planets + 2-planet sub-fork
-      const w3 = buildWing(startPlanet, compassHeading + Math.PI - zSide * 0.55, 4, { preferCalmEnd: true });
-      if (w3.planets.length >= 2) {
-        buildWing(w3.planets[1], compassHeading + Math.PI + zSide * 0.55, 2, { preferCalmEnd: true });
-      }
-
-      // Deep Wing 4 (diagonal off forward mid-Macro): 4 planets
-      const midArm = mainRoute[Math.min(4, mainRoute.length - 2)];
-      buildWing(midArm, compassHeading - zSide * 1.18, 4, { preferCalmEnd: true, preferSlingshot: true });
-      // Deep Wing 5 (opposite side off forward mid-Macro): 3 planets
-      buildWing(midArm, compassHeading + zSide * 1.15, 3, { preferCalmEnd: true });
     } else if (layoutId === 'slingshot_corridor') {
-      // 3. 引力弹弓长廊: Sweeping 8-planet Zero-G Slingshot Arc + 5 deep lateral branches & sub-forks!
+      // 3. 引力弹弓长廊: Sweeping slingshot intro -> Main Rail-Track Zone -> Slingshot tail -> Monster + 4 spacious lateral wings!
       const curveSign = rng() < 0.5 ? 1 : -1;
-      const arcMain = buildZeroGCorridor(startPlanet, compassHeading, 8, {
-        endIsMonster: true,
-        midMacroIdx: 3,
+      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2, {
         isBranch: false,
-        curvePerStep: curveSign * (0.14 + rng() * 0.06),
+        curvePerStep: curveSign * 0.14,
       });
-      for (const ap of arcMain) mainRoute.push(ap);
+      for (const ap of intro) mainRoute.push(ap);
 
-      // 5 Deep lateral exploration wings + nested sub-forks
-      const anchorA = mainRoute[Math.min(2, mainRoute.length - 2)];
-      const dirA = compassHeading + curveSign * Math.PI * 0.56;
-      const wA = buildWing(anchorA, dirA, 5, { endMacro: true });
-      if (wA.planets.length >= 2) {
-        buildWing(wA.planets[1], dirA + curveSign * 0.78, 3, { preferCalmEnd: true });
+      const railEntry = mainRoute[mainRoute.length - 1];
+      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading + curveSign * 0.2, 3, {
+        exitIsMacro: true,
+        lowGravTail: true,
+      });
+
+      const anchorA = mainRoute[Math.min(1, mainRoute.length - 2)];
+      buildWing(anchorA, compassHeading + curveSign * Math.PI * 0.58, 4, { endMacro: true });
+      buildWing(anchorA, compassHeading - curveSign * Math.PI * 0.56, 4, { preferCalmEnd: true });
+      if (mainRailExitAnchor && mainRailExitAnchor.id !== startPlanet.id) {
+        buildWing(mainRailExitAnchor, compassHeading + curveSign * 1.4, 3, {
+          preferSlingshot: true,
+          preferCalmEnd: true,
+        });
       }
-
-      const anchorB = mainRoute[Math.min(3, mainRoute.length - 2)];
-      const dirB = compassHeading - curveSign * Math.PI * 0.52;
-      const wB = buildWing(anchorB, dirB, 5, { preferCalmEnd: true });
-      if (wB.planets.length >= 2) {
-        buildWing(wB.planets[1], dirB - curveSign * 0.68, 3, { preferCalmEnd: true });
-      }
-
-      const anchorC = mainRoute[Math.min(5, mainRoute.length - 2)];
-      const dirC = compassHeading + curveSign * 2.05;
-      const wC = buildWing(anchorC, dirC, 4, { preferCalmEnd: true, preferSlingshot: true });
-      if (wC.planets.length >= 2) {
-        buildWing(wC.planets[1], dirC - curveSign * 0.72, 2, { preferCalmEnd: true });
-      }
-
-      const anchorD = mainRoute[Math.min(4, mainRoute.length - 2)];
-      buildWing(anchorD, compassHeading - curveSign * 1.48, 4, { preferCalmEnd: true });
-
-      buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.5, 4, { preferCalmEnd: true });
+      buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.5, 3, {
+        preferCalmEnd: true,
+      });
     } else if (layoutId === 'orbital_hub_ring') {
-      // 4. 星环公转枢纽: Dual Macro Orbital Hubs + 6-planet Zero-G Corridor Spoke + 5 deep spokes & sub-forks!
+      // 4. 星环公转枢纽: Start -> Orbital Macro Hub 1 (2 moons) -> Bridge -> Main Rail-Track Zone -> Macro Hub 2 -> Tail -> Monster!
       const hub1 = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
         forceCircle: true,
         attachMoons: true,
-        angleJitter: 0.16,
+        angleJitter: 0.14,
       });
       if (hub1) mainRoute.push(hub1);
       const primaryHub = hub1 ?? startPlanet;
 
-      const midBridge1 = placeLinkedPlanet(primaryHub, compassHeading, {
+      const midBridge = placeLinkedPlanet(primaryHub, compassHeading, {
         kind: pickBiomePlanetKind(false, false, true),
         sizeTier: 'medium',
-        angleJitter: 0.22,
+        angleJitter: 0.2,
       });
-      if (midBridge1) mainRoute.push(midBridge1);
+      if (midBridge) mainRoute.push(midBridge);
 
-      const midBridge2 = placeLinkedPlanet(midBridge1 ?? primaryHub, compassHeading + (rng() - 0.5) * 0.24, {
-        kind: pickBiomePlanetKind(false, true, true),
-        sizeTier: 'medium',
-        angleJitter: 0.24,
+      mainRailExitAnchor = appendMainRailAndTail(midBridge ?? primaryHub, compassHeading, 3, {
+        exitIsMacro: true,
       });
-      if (midBridge2) mainRoute.push(midBridge2);
-
-      const hub2 = placeLinkedPlanet(midBridge2 ?? primaryHub, compassHeading + (rng() - 0.5) * 0.28, {
-        kind: pickBiomePlanetKind(true, false, false),
-        sizeTier: 'macro',
-        forceCircle: true,
-        attachMoons: true,
-        angleJitter: 0.22,
-      });
-      if (hub2) mainRoute.push(hub2);
-
-      const preMonster1 = placeLinkedPlanet(hub2 ?? mainRoute[mainRoute.length - 1], compassHeading, {
-        kind: pickBiomePlanetKind(false, false, true),
-        sizeTier: 'medium',
-        angleJitter: 0.28,
-      });
-      if (preMonster1) mainRoute.push(preMonster1);
-
-      const preMonster2 = placeLinkedPlanet(preMonster1 ?? mainRoute[mainRoute.length - 1], compassHeading, {
-        kind: pickBiomePlanetKind(false, false, true),
-        sizeTier: 'medium',
-        angleJitter: 0.28,
-      });
-      if (preMonster2) mainRoute.push(preMonster2);
-
-      const monsterP = placeLinkedPlanet(mainRoute[mainRoute.length - 1], compassHeading, {
-        kind: 'monster',
-        sizeTier: 'medium',
-        forceCircle: true,
-        angleJitter: 0.32,
-      });
-      if (monsterP) mainRoute.push(monsterP);
 
       const zSide = rng() < 0.5 ? 1 : -1;
-      // Spoke 1 (+100° off primaryHub): 6-planet Zero-G Corridor ending in Macro Stronghold + 2 sub-forks
-      const zSpoke = buildZeroGCorridor(primaryHub, compassHeading + zSide * 1.75, 6, {
+      buildZeroGCorridor(primaryHub, compassHeading + zSide * 1.72, 4, {
         endMacro: true,
         isBranch: true,
         curvePerStep: zSide * 0.07,
       });
-      if (zSpoke.length >= 3) {
-        buildWing(zSpoke[2], compassHeading + zSide * 0.9, 3, { preferCalmEnd: true });
+      buildWing(primaryHub, compassHeading - zSide * 1.72, 4, { preferCalmEnd: true });
+      if (mainRailExitAnchor && mainRailExitAnchor.id !== primaryHub.id) {
+        buildWing(mainRailExitAnchor, compassHeading - zSide * 1.38, 3, { preferCalmEnd: true });
       }
-      if (zSpoke.length >= 4) {
-        buildWing(zSpoke[3], compassHeading + zSide * 2.4, 2, { preferCalmEnd: true });
-      }
-
-      // Spoke 2 (-100° off primaryHub): 5 planets + 3-planet sub-fork
-      const s2 = buildWing(primaryHub, compassHeading - zSide * 1.75, 5, { preferCalmEnd: true });
-      if (s2.planets.length >= 2) {
-        buildWing(s2.planets[1], compassHeading - zSide * 2.45, 3, { preferCalmEnd: true });
-      }
-
-      // Spoke 3 (off hub2, opposite side): 4 planets + 2-planet sub-fork
-      const s3 = buildWing(hub2 ?? primaryHub, compassHeading - zSide * 1.4, 4, { preferCalmEnd: true });
-      if (s3.planets.length >= 2) {
-        buildWing(s3.planets[1], compassHeading - zSide * 0.65, 2, { preferCalmEnd: true });
-      }
-
-      // Spoke 4 (off hub2, same side): 4 planets
-      buildWing(hub2 ?? primaryHub, compassHeading + zSide * 1.38, 4, { preferCalmEnd: true, preferSlingshot: true });
-
-      // Spoke 5 (rear-diagonal off startPlanet): 4 planets
-      buildWing(startPlanet, compassHeading + Math.PI + zSide * 0.55, 4, { preferCalmEnd: true });
+      buildWing(startPlanet, compassHeading + Math.PI + zSide * 0.55, 3, { preferCalmEnd: true });
     } else {
-      // 5. 立体星井: Tall 8-tier Vertical Shaft + 6-planet Horizontal Zero-G Skyway + 4 deep shelves & sub-forks!
-      let cur = startPlanet;
+      // 5. 立体星井: Start -> Tier 1 -> Tier 2 Macro -> Main Rail-Track Zone (Vertical Shaft / L-Shape / Skyway!) -> Tail -> Monster!
       const vertDir = compassHeading; // ~ -PI/2 (up) or +PI/2 (down)
-      const spineSteps = 8;
-
-      for (let s = 1; s <= spineSteps; s++) {
-        const isLast = s === spineSteps;
-        const isMacroTier = s === 2 || s === 5;
-        const zig = (s % 2 === 0 ? 1 : -1) * (0.12 + rng() * 0.08);
-        const kind: PlanetKind = isLast
-          ? 'monster'
-          : isMacroTier
-            ? pickBiomePlanetKind(true, false, false)
-            : pickBiomePlanetKind(false, s === 4 && rng() < 0.65, true);
+      let cur = startPlanet;
+      for (let s = 1; s <= 2; s++) {
+        const isMacroTier = s === 2;
+        const zig = (s % 2 === 0 ? 1 : -1) * 0.1;
         const nextP = placeLinkedPlanet(cur, vertDir + zig, {
-          kind,
+          kind: isMacroTier
+            ? pickBiomePlanetKind(true, false, false)
+            : pickBiomePlanetKind(false, false, true),
           sizeTier: isMacroTier ? 'macro' : 'medium',
-          forceCircle: isLast || isMacroTier,
-          angleJitter: 0.16,
+          forceCircle: isMacroTier,
+          angleJitter: 0.14,
         });
         if (!nextP) break;
         mainRoute.push(nextP);
         cur = nextP;
       }
 
+      mainRailExitAnchor = appendMainRailAndTail(cur, vertDir, 3, {
+        exitIsMacro: true,
+      });
+
       const firstSide = rng() < 0.5 ? 0 : Math.PI;
       const otherSide = firstSide === 0 ? Math.PI : 0;
-
-      // Shelf 1 (off Tier 2 Macro): 6-planet Horizontal Zero-G Skyway Corridor + 2 sub-forks!
-      const tier2 = mainRoute[Math.min(2, mainRoute.length - 2)];
-      const zShelf = buildZeroGCorridor(tier2, otherSide, 6, {
+      const tier1 = mainRoute[Math.min(1, mainRoute.length - 2)];
+      buildZeroGCorridor(tier1, otherSide, 4, {
         endMacro: true,
         isBranch: true,
         curvePerStep: (vertDir > 0 ? 1 : -1) * (otherSide === 0 ? 0.05 : -0.05),
       });
-      if (zShelf.length >= 3) {
-        buildWing(zShelf[2], vertDir, 3, { preferCalmEnd: true });
+      buildWing(tier1, firstSide, 4, { preferCalmEnd: true });
+      if (mainRailExitAnchor && mainRailExitAnchor.id !== tier1.id) {
+        buildWing(mainRailExitAnchor, firstSide, 3, { preferCalmEnd: true });
       }
-      if (zShelf.length >= 4) {
-        buildWing(zShelf[3], vertDir + Math.PI, 2, { preferCalmEnd: true });
-      }
-
-      // Shelf 2 (off Tier 1, opposite side): 4 planets + 2-planet sub-fork
-      const tier1 = mainRoute[Math.min(1, mainRoute.length - 2)];
-      const s2 = buildWing(tier1, firstSide, 4, { preferCalmEnd: true });
-      if (s2.planets.length >= 2) {
-        buildWing(s2.planets[1], vertDir + Math.PI + (firstSide === 0 ? 0.35 : -0.35), 2, { preferCalmEnd: true });
-      }
-
-      // Shelf 3 (off Tier 4/5, firstSide): 5 planets + 3-planet sub-fork
-      const tier4 = mainRoute[Math.min(4, mainRoute.length - 2)];
-      const s3 = buildWing(tier4, firstSide, 5, { preferCalmEnd: true });
-      if (s3.planets.length >= 2) {
-        buildWing(s3.planets[1], vertDir + (firstSide === 0 ? 0.45 : -0.45), 3, { preferCalmEnd: true });
-      }
-
-      // Shelf 4 (off Tier 5/6, otherSide): 4 planets
-      const tier5 = mainRoute[Math.min(5, mainRoute.length - 2)];
-      buildWing(tier5, otherSide, 4, { preferCalmEnd: true, preferSlingshot: true });
-
-      // Shelf 5 (rear-diagonal off startPlanet): 4 planets
-      buildWing(startPlanet, vertDir + Math.PI + (firstSide === 0 ? 0.5 : -0.5), 4, {
+      buildWing(startPlanet, vertDir + Math.PI + (firstSide === 0 ? 0.5 : -0.5), 3, {
         preferCalmEnd: true,
       });
     }
@@ -1839,38 +2696,98 @@ export function generateLevel(
       }
     }
 
-    // Top-up to guarantee HUGE rich 30..36 static planet clusters with deep multi-hop frontiers!
     const endPlanet = mainRoute[mainRoute.length - 1];
-    const targetStaticCount = 30 + Math.floor(rng() * 7); // 30..36 static planets
+
+    // Safety guarantee: 100% of non-boss stages MUST have >= 1 Rail-Track Zone!
+    // Plus optional 2nd Mario Rail-Track Zone leading to a high-value branch (Shop / Sacrifice / Elite)!
+    const wantSecondRailZone =
+      usedRailKinds.length === 0
+        ? true
+        : clampedSector === 0 && clampedStage === 0
+          ? rng() < 0.28
+          : clampedSector === 0 && clampedStage === 1
+            ? rng() < 0.48
+            : rng() < 0.68;
+
+    if (wantSecondRailZone) {
+      const branchRailAnchors = planets.filter(
+        (p) =>
+          p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
+          p.id !== endPlanet.id &&
+          !railAnchorIds.has(p.id) &&
+          !orbitingMoons.some((m) => m.orbitParentId === p.id)
+      );
+      shuffleInPlace(branchRailAnchors);
+      // Prefer outer wing tips or spacious main hubs so the 2nd rail leaps into wide open cosmos
+      branchRailAnchors.sort(
+        (a, b) =>
+          Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
+          Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
+      );
+
+      const secondKind = pickNextRailKind(false);
+      let placedSecondRail = false;
+      // Pass 1: try requested secondKind across candidate anchors first for balanced 4-kind representation!
+      for (const strictPass of [true, false]) {
+        if (placedSecondRail) break;
+        for (const anchor of branchRailAnchors.slice(0, 12)) {
+          const outwardDir =
+            anchor.id === startPlanet.id
+              ? compassHeading + Math.PI
+              : Math.atan2(anchor.baseY - startPlanet.baseY, anchor.baseX - startPlanet.baseX);
+          const railBranch = buildRailTrackZone(anchor, outwardDir, secondKind, {
+            exitIsMacro: rng() < 0.55,
+            isBranch: true,
+            strictKind: strictPass,
+          });
+          if (railBranch) {
+            wings.push({
+              direction: outwardDir,
+              anchor,
+              planets: [...railBranch.trackPlanets, railBranch.exitAnchor],
+            });
+            placedSecondRail = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // Gentle top-up to keep a clean, spacious 21..25 static planet cosmos (+ 2..8 moving rail planets)
+    const targetStaticCount = 21 + Math.floor(rng() * 5); // 21..25 static planets
     let topUpGuard = 0;
-    while (countStaticPlanets() < targetStaticCount && topUpGuard < 96) {
+    while (countStaticPlanets() < targetStaticCount && topUpGuard < 72) {
       topUpGuard++;
       const hosts = planets.filter(
-        (p) => p.orbitParentId === null && p.id !== endPlanet.id
+        (p) =>
+          p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
+          p.id !== endPlanet.id &&
+          !railAnchorIds.has(p.id)
       );
-      // Prefer outer branch tips & distant nodes to extend deep multi-hop frontiers
+      // Prefer outer branch tips to create crisp deep multi-hop frontiers without crowding the core
       hosts.sort(
         (a, b) =>
           Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
           Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
       );
-      const poolSize = Math.min(hosts.length, 10);
+      const poolSize = Math.min(hosts.length, 8);
       const host = hosts[Math.floor(rng() * poolSize)];
       if (!host) break;
       const outward = Math.atan2(host.baseY - startPlanet.baseY, host.baseX - startPlanet.baseX);
       const dir =
         host.id === startPlanet.id
           ? rng() * Math.PI * 2
-          : outward + (rng() - 0.5) * 1.7;
+          : outward + (rng() - 0.5) * 1.45;
       const placed = placeLinkedPlanet(host, dir, {
-        kind: pickBiomePlanetKind(false, rng() < 0.35, true),
+        kind: pickBiomePlanetKind(false, rng() < 0.3, true),
         sizeTier: 'medium',
         isBranch: true,
-        angleJitter: 0.72,
-        minOtherClearance: 136,
+        angleJitter: 0.6,
+        minOtherClearance: 168,
       });
       if (placed) {
-        // Attach to an existing wing if extending its tip, else start a new sub-wing
         const parentWing = wings.find(
           (w) => w.planets.length > 0 && w.planets[w.planets.length - 1].id === host.id
         );
@@ -1882,7 +2799,7 @@ export function generateLevel(
       }
     }
 
-    // Compute exact topological hop-depth off mainRoute for every static planet
+    // Compute exact topological hop-depth off mainRoute for every planet
     // (0 = mainRoute, 1..N = number of jumps off the main trunk to reach remote frontiers!)
     for (const mp of mainRoute) {
       branchHopDepth.set(mp.id, 0);
@@ -1907,11 +2824,13 @@ export function generateLevel(
       }
     }
 
-    // Optional bonus orbiting moon on a spacious non-orbital-hub planet for extra richness
+    // Optional bonus orbiting moon on a spacious non-orbital-hub static planet for extra richness
     if (orbitingMoons.length === 0) {
       const moonHosts = planets.filter(
         (p) =>
           p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
+          !railAnchorIds.has(p.id) &&
           p.id !== startPlanet.id &&
           p.id !== endPlanet.id &&
           p.kind !== 'crumble' &&
@@ -1920,8 +2839,8 @@ export function generateLevel(
       shuffleInPlace(moonHosts);
       for (const mh of moonHosts) {
         const mR = 32 + Math.round(rng() * 6);
-        const oR = Math.round(planetOuterRadius(mh) + mR + 82);
-        if (canPlaceOrbitingMoon(mh, oR, mR, 62)) {
+        const oR = Math.round(planetOuterRadius(mh) + mR + 84);
+        if (canPlaceOrbitingMoon(mh, oR, mR, 82)) {
           const spd = (rng() < 0.5 ? 1 : -1) * (0.44 + rng() * 0.14);
           const ang = rng() * Math.PI * 2;
           const m = makeOrbitingMoon(mh, oR, mR, spd, ang, 'orbiting');
@@ -1935,7 +2854,11 @@ export function generateLevel(
 
     const staticNonStartEnd = (): Planet[] =>
       planets.filter(
-        (p) => p.orbitParentId === null && p.id !== startPlanet.id && p.id !== endPlanet.id
+        (p) =>
+          p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
+          p.id !== startPlanet.id &&
+          p.id !== endPlanet.id
       );
 
     // Place Monster on the final planet (opposite arrival direction)
@@ -1984,11 +2907,11 @@ export function generateLevel(
     };
 
     const promoteToMacro = (p: Planet): void => {
-      if (p.radius >= 95) return;
-      // Only grow if clearance remains >= 112px to all other planets (never create an overlap!)
+      if (p.radius >= 95 || isTrackPlanet(p) || railAnchorIds.has(p.id)) return;
+      // Only grow if clearance remains >= 145px to all other planets (never create an overlap!)
       const targetR = 98;
       const growth = targetR - planetOuterRadius(p);
-      if (growth > 0 && !overlapsExisting(p.baseX, p.baseY, targetR, 112, p.id)) {
+      if (growth > 0 && !overlapsExisting(p.baseX, p.baseY, targetR, 145, p.id)) {
         p.shape = 'circle';
         p.radius = targetR;
         p.halfW = targetR;
@@ -2003,7 +2926,11 @@ export function generateLevel(
     const existingMacros = staticNonStartEnd().filter((p) => p.radius >= 95);
     if (existingMacros.length < 3) {
       const promoCandidates = staticNonStartEnd().filter(
-        (p) => p.radius < 95 && p.kind !== 'crumble' && p.kind !== 'phase'
+        (p) =>
+          p.radius < 95 &&
+          !railAnchorIds.has(p.id) &&
+          p.kind !== 'crumble' &&
+          p.kind !== 'phase'
       );
       shuffleInPlace(promoCandidates);
       let macroCount = existingMacros.length;
@@ -2036,7 +2963,13 @@ export function generateLevel(
         const w = wings[wi];
         for (let i = w.planets.length - 1; i >= 0; i--) {
           const cand = w.planets[i];
-          if (poiReservedPlanetIds.has(cand.id) || cand.orbitParentId !== null) continue;
+          if (
+            poiReservedPlanetIds.has(cand.id) ||
+            cand.orbitParentId !== null ||
+            isTrackPlanet(cand)
+          ) {
+            continue;
+          }
           if (requireMacro && cand.radius < 95) continue;
           usedPoiWingIndices.add(wi);
           return cand;
@@ -2199,22 +3132,32 @@ export function generateLevel(
       }
     }
 
-    // ===== DEEP REMOTE FRONTIER RETURN SPRINGPADS ONLY =====
-    // Springs are ONLY placed on deep remote dead-end planets (branchHopDepth >= 3, preferring >= 4 & POI tips!)
-    // so after jumping many hops out to a distant frontier, players can jump onto the return spring to zip back!
+    // ===== STRICT RARE DEEP FRONTIER RETURN SPRINGPADS ONLY =====
+    // Springs are strictly capped (max 1 on 1-1/1-2, max 2 on 1-3+) and ONLY placed on true deep dead-end
+    // branch tips (hopDepth >= 4 AND Euclidean distance >= 880px to target hub). Never on start, main spine,
+    // rail-track planets, or monster planet!
     const mainRouteIds = new Set(mainRoute.map((p) => p.id));
     const returnTargets = [
       ...(mainRoute.length > 1 ? [mainRoute[1]] : []),
       startPlanet,
       ...mainRoute.slice(2, Math.max(2, mainRoute.length - 1)),
-    ].filter((p, idx, arr) => p.id !== endPlanet.id && arr.findIndex((q) => q.id === p.id) === idx);
+    ].filter(
+      (p, idx, arr) =>
+        p.id !== endPlanet.id &&
+        !isTrackPlanet(p) &&
+        arr.findIndex((q) => q.id === p.id) === idx
+    );
 
-    // Only consider true deep dead-end frontier tips (NOT main route, NOT shallow 1-2 hop stubs)
     const scoredDeepWings = [...wings]
       .filter((w) => {
         if (w.planets.length === 0) return false;
         const tip = w.planets[w.planets.length - 1];
-        if (tip.id === startPlanet.id || tip.id === endPlanet.id || mainRouteIds.has(tip.id)) {
+        if (
+          tip.id === startPlanet.id ||
+          tip.id === endPlanet.id ||
+          mainRouteIds.has(tip.id) ||
+          isTrackPlanet(tip)
+        ) {
           return false;
         }
         // Skip tips that themselves spawn another deep wing (prefer true dead-end frontier tips!)
@@ -2222,7 +3165,7 @@ export function generateLevel(
         if (isInternalFork) return false;
 
         const depth = branchHopDepth.get(tip.id) ?? w.planets.length;
-        return depth >= 3;
+        return depth >= 4;
       })
       .sort((a, b) => {
         const aTip = a.planets[a.planets.length - 1];
@@ -2240,30 +3183,27 @@ export function generateLevel(
         return bDepth * 3 + bPoi - (aDepth * 3 + aPoi);
       });
 
-    const maxReturnSprings = 4;
+    const maxReturnSprings =
+      clampedSector === 0 && clampedStage <= 1 ? 1 : rng() < 0.45 ? 2 : 1;
     for (const w of scoredDeepWings) {
       if (springs.length >= maxReturnSprings) break;
       const tip = w.planets[w.planets.length - 1];
-      const tipDepth = branchHopDepth.get(tip.id) ?? w.planets.length;
       if (!isSpringEligiblePlanet(tip)) {
-        // Deep frontier tips (>= 4 hops) should reliably offer a stable return pad
-        if (tipDepth >= 4) {
-          makePlanetCalmStationary(tip);
-        } else {
-          continue;
-        }
+        makePlanetCalmStationary(tip);
       }
 
-      // Return candidates: farthest unobstructed main-route/hub planet first, then shallow junctions (depth <= 1)
+      // Return candidates: unobstructed main-route/hub planet or shallow junction (depth <= 1) at >= 880px distance!
       const shallowJunctions = planets.filter(
         (p) =>
           p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
           p.id !== tip.id &&
           p.id !== endPlanet.id &&
           (branchHopDepth.get(p.id) ?? 99) <= 1
       );
       const candidates = [...returnTargets, w.anchor, ...shallowJunctions]
-        .filter((t) => t.id !== tip.id && t.id !== endPlanet.id)
+        .filter((t) => t.id !== tip.id && t.id !== endPlanet.id && !isTrackPlanet(t))
+        .filter((t) => Math.hypot(t.baseX - tip.baseX, t.baseY - tip.baseY) >= 880)
         .filter((t, idx, arr) => arr.findIndex((q) => q.id === t.id) === idx)
         .sort((a, b) => {
           const aMain = mainRouteIds.has(a.id) ? 1 : 0;
@@ -2276,7 +3216,7 @@ export function generateLevel(
         });
 
       for (const target of candidates) {
-        if (tryAddSpringPad(tip, target, '#00f5d4', 260, 1420)) {
+        if (tryAddSpringPad(tip, target, '#00f5d4', 880, 1850)) {
           break;
         }
       }
@@ -2324,7 +3264,7 @@ export function generateLevel(
       const targetP =
         weaponHosts.length > 0
           ? weaponHosts[Math.floor(rng() * weaponHosts.length)]
-          : mainRoute[Math.min(2, mainRoute.length - 2)];
+          : staticNonStartEnd()[0];
       if (targetP && !shopPlanetIds.has(targetP.id) && !sacrificePlanetIds.has(targetP.id)) {
         const wAng = pickSurfaceSpotAngle(targetP, 20, 24, [], 0.7);
         spawnDroppedWeapon(targetP, wAng, elitePoiHostIds.has(targetP.id) ? 0.12 : 0.05);
@@ -2465,10 +3405,25 @@ export function generateLevel(
     }
 
     // ===== POPULATE MP ORBS, SPARSE SPIKES & BIOME ENEMIES =====
+    // First spawn free-hovering space enemies around Rail-Track Zones (strictly clear of Start, Monster & surfaces!)
+    for (const hSpec of pendingRailHoverEnemies) {
+      const clearStart =
+        Math.hypot(hSpec.x - startPlanet.baseX, hSpec.y - startPlanet.baseY) >=
+        planetOuterRadius(startPlanet) + 145;
+      const clearMonster =
+        Math.hypot(hSpec.x - endPlanet.baseX, hSpec.y - endPlanet.baseY) >=
+        planetOuterRadius(endPlanet) + 175;
+      if (clearStart && clearMonster && isPointClearOfOtherPlanets(hSpec.x, hSpec.y, 24, null, 36)) {
+        enemies.push(createSpaceHoverEnemy(hSpec.x, hSpec.y, hSpec.kind));
+      }
+    }
+
     let mpOrbsPlaced = 0;
     for (let i = 1; i < planets.length; i++) {
       const p = planets[i];
       if (p.kind === 'start') continue;
+      // Moving rail-track planets stay 100% clean: 0 surface spikes, 0 surface enemies!
+      if (isTrackPlanet(p)) continue;
       const isEnd = p.id === endPlanet.id;
       const isMoon = p.orbitParentId !== null;
       const isCalmPoiPlanet = shopPlanetIds.has(p.id) || sacrificePlanetIds.has(p.id);
@@ -2687,7 +3642,7 @@ export function generateLevel(
     }
   }
 
-  // Compute world bounds for deep-space out-of-bounds rescue
+  // Compute world bounds for deep-space out-of-bounds rescue (including all rail-track waypoints!)
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -2701,6 +3656,15 @@ export function generateLevel(
     maxX = Math.max(maxX, p.baseX + r);
     minY = Math.min(minY, p.baseY - r);
     maxY = Math.max(maxY, p.baseY + r);
+    if (p.trackPoints && p.trackPoints.length >= 2) {
+      const tr = planetOuterRadius(p) + 520;
+      for (const wp of p.trackPoints) {
+        minX = Math.min(minX, wp.x - tr);
+        maxX = Math.max(maxX, wp.x + tr);
+        minY = Math.min(minY, wp.y - tr);
+        maxY = Math.max(maxY, wp.y + tr);
+      }
+    }
   }
 
   return {

@@ -209,6 +209,17 @@ export interface Planet {
   // Conveyor belt direction (+1 CW, -1 CCW)
   conveyorDir?: 1 | -1;
 
+  // Fixed-rail track motion (Mario-style horizontal / vertical / L-shape / conveyor rails)
+  trackPoints?: Vec2[]; // >=2 waypoints in world coordinates
+  trackSpeed?: number; // linear speed along polyline (px/s)
+  trackProgress?: number; // current distance along track path (px)
+  trackDir?: 1 | -1; // +1 forward, -1 backward (for ping-pong rails)
+  trackLoop?: boolean; // true = closed continuous conveyor loop; false = ping-pong back and forth
+  trackPauseTimer?: number; // countdown while paused at a ping-pong endpoint
+  trackPauseDuration?: number; // pause duration at endpoints (s), e.g. 0.35
+  trackKind?: 'horizontal' | 'vertical' | 'l_shape' | 'conveyor';
+  trackGroupId?: number; // shared ID for multiple planets riding the same closed-loop conveyor rail
+
   isBranch?: boolean;
   seed: number;
 }
