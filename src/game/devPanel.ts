@@ -18,7 +18,6 @@ import type {
   StarCoreModId,
   WeaponCategory,
   WeaponId,
-  WeaponRarity,
 } from './types';
 
 const WEAPON_CATEGORY_ORDER: WeaponCategory[] = ['melee', 'rapid', 'blast', 'laser', 'gravity'];
@@ -281,7 +280,6 @@ export class DevCheatPanel {
   // Section 2: Weapon & Star Core Mods
   private readonly slotSelect: HTMLSelectElement;
   private readonly weaponSelect: HTMLSelectElement;
-  private readonly raritySelect: HTMLSelectElement;
   private readonly mod1Select: HTMLSelectElement;
   private readonly mod2Select: HTMLSelectElement;
 
@@ -423,28 +421,21 @@ export class DevCheatPanel {
 
     this.weaponSelect = el('select', 'dev-select');
     for (const cat of WEAPON_CATEGORY_ORDER) {
-      const ids = ALL_WEAPON_IDS.filter((id) => WEAPONS[id].category === cat);
+      const ids = ALL_WEAPON_IDS.filter((id) => WEAPONS[id].category === cat).sort(
+        (a, b) => RARITY_ORDER.indexOf(WEAPONS[b].rarity) - RARITY_ORDER.indexOf(WEAPONS[a].rarity)
+      );
       const group = el('optgroup');
       group.label = `${WEAPON_CATEGORY_LABELS[cat]} (${ids.length})`;
       for (const id of ids) {
         const def = WEAPONS[id];
+        const rarityLabel = RARITY_META[def.rarity].label;
         const opt = el('option');
         opt.value = id;
-        opt.textContent = `${def.name} (${def.mpCost}蓝)`;
+        opt.textContent = `[${rarityLabel}] ${def.name} (${def.mpCost}蓝)`;
         group.appendChild(opt);
       }
       this.weaponSelect.appendChild(group);
     }
-
-    this.raritySelect = el('select', 'dev-select');
-    for (const rarity of RARITY_ORDER) {
-      const meta = RARITY_META[rarity];
-      const opt = el('option');
-      opt.value = rarity;
-      opt.textContent = `${meta.label} (${Math.round(meta.dmgMult * 100)}% 伤)`;
-      this.raritySelect.appendChild(opt);
-    }
-    this.raritySelect.value = 'epic';
 
     this.mod1Select = this.createModSelect();
     this.mod2Select = this.createModSelect();
@@ -453,12 +444,12 @@ export class DevCheatPanel {
     const equipBtn = this.createActionBtn('直接装备', 'primary', () => {
       const slot = this.slotSelect.value === '1' ? 1 : 0;
       const weaponId = this.weaponSelect.value as WeaponId;
-      const rarity = this.raritySelect.value as WeaponRarity;
+      const def = WEAPONS[weaponId];
       const mods = this.collectSelectedMods();
-      this.engine.devSetWeapon(slot, weaponId, rarity, mods);
+      this.engine.devSetWeapon(slot, weaponId, def.rarity, mods);
       this.syncFromEngine(false);
       this.showToast(
-        `已装备 [${RARITY_META[rarity].label}] ${WEAPONS[weaponId].name} -> 槽位 ${slot + 1}`
+        `已装备 [${RARITY_META[def.rarity].label}] ${def.name} -> 槽位 ${slot + 1}`
       );
     });
     const dropBtn = this.createActionBtn('刷在脚下', 'secondary', () => {
@@ -468,17 +459,16 @@ export class DevCheatPanel {
         return;
       }
       const weaponId = this.weaponSelect.value as WeaponId;
-      const rarity = this.raritySelect.value as WeaponRarity;
+      const def = WEAPONS[weaponId];
       const mods = this.collectSelectedMods();
-      this.engine.devDropWeaponAtPlayer(weaponId, rarity, mods);
-      this.showToast(`已在脚下生成 [${RARITY_META[rarity].label}] ${WEAPONS[weaponId].name}`);
+      this.engine.devDropWeaponAtPlayer(weaponId, def.rarity, mods);
+      this.showToast(`已在脚下生成 [${RARITY_META[def.rarity].label}] ${def.name}`);
     });
     weaponBtnRow.append(equipBtn, dropBtn);
 
     sec2.append(
       this.createFieldRow('装配槽位', this.slotSelect),
       this.createFieldRow('选择武器', this.weaponSelect),
-      this.createFieldRow('武器稀有度', this.raritySelect),
       this.createFieldRow('星核芯片 1', this.mod1Select),
       this.createFieldRow('星核芯片 2', this.mod2Select),
       weaponBtnRow
@@ -754,8 +744,9 @@ export class DevCheatPanel {
 
     const biome = BIOME_PALETTES[run.sectorIndex];
     const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
-    const weaponLabel = activeWeapon
-      ? `${WEAPONS[activeWeapon.weaponId].name}(${RARITY_META[activeWeapon.rarity].label})`
+    const activeDef = activeWeapon ? WEAPONS[activeWeapon.weaponId] : null;
+    const weaponLabel = activeDef
+      ? `${activeDef.name}(${RARITY_META[activeDef.rarity].label})`
       : '无武器';
     const stageCode = formatStageCode(run.sectorIndex, run.stageIndex);
     this.statusSummary.textContent = `${stageCode} ${biome ? biome.name : ''} · 持械: ${weaponLabel} · 🪙${run.diamonds}`;

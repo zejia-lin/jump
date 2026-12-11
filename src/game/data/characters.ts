@@ -132,7 +132,7 @@ export const CHARACTERS: CharacterDef[] = [
     tacticalSkillCooldown: 6.5,
     tacticalSkillDesc: '蓄能引爆超新星，高伤清弹并易伤',
     passiveName: '星辉潮汐',
-    passiveDesc: '持续回蓝，每耗25蓝落追踪陨星',
+    passiveDesc: '每耗25蓝召唤追踪陨星',
   },
 ];
 

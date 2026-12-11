@@ -1,4 +1,5 @@
 import { createDefaultModifiers } from './data/relics';
+import { WEAPONS } from './data/weapons';
 import type {
   ClearHistoryStats,
   ClearRecord,
@@ -8,7 +9,9 @@ import type {
   PlayerModifiers,
   RunState,
   SaveSlotData,
+  WeaponId,
   WeaponInstance,
+  WeaponRarity,
 } from './types';
 
 export const SAVE_SLOTS_KEY = 'fed_rogue_save_slots_v1';
@@ -85,17 +88,27 @@ function isValidSlotIndex(slotIndex: number): boolean {
   return Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < SAVE_SLOT_COUNT;
 }
 
+function resolveCanonicalWeaponRarity(weaponId: WeaponId, fallback?: WeaponRarity): WeaponRarity | null {
+  return WEAPONS[weaponId]?.rarity ?? fallback ?? null;
+}
+
 function cloneWeapons(weapons: unknown): WeaponInstance[] {
   if (!Array.isArray(weapons)) return [];
   const cloned: WeaponInstance[] = [];
   for (const item of weapons) {
     if (!item || typeof item !== 'object') continue;
     const w = item as Partial<WeaponInstance>;
-    if (typeof w.weaponId !== 'string' || typeof w.rarity !== 'string') continue;
+    if (typeof w.weaponId !== 'string') continue;
+    const weaponId = w.weaponId as WeaponId;
+    const rarity = resolveCanonicalWeaponRarity(
+      weaponId,
+      typeof w.rarity === 'string' ? (w.rarity as WeaponRarity) : undefined
+    );
+    if (!rarity) continue;
     cloned.push({
       uid: typeof w.uid === 'number' && Number.isFinite(w.uid) ? w.uid : cloned.length + 1,
-      weaponId: w.weaponId,
-      rarity: w.rarity,
+      weaponId,
+      rarity,
       mods: Array.isArray(w.mods) ? [...w.mods] : [],
     });
   }
@@ -238,15 +251,25 @@ function normalizeClearRecord(raw: unknown): ClearRecord | null {
   if (typeof r.id !== 'string' || typeof r.characterId !== 'string') return null;
   if (r.ending !== 'main' && r.ending !== 'abyss') return null;
 
-  const weapons: ClearRecordWeapon[] = Array.isArray(r.weapons)
-    ? r.weapons
-        .filter((w): w is ClearRecordWeapon => Boolean(w && typeof w === 'object' && typeof w.weaponId === 'string' && typeof w.rarity === 'string'))
-        .map((w) => ({
-          weaponId: w.weaponId,
-          rarity: w.rarity,
-          mods: Array.isArray(w.mods) ? [...w.mods] : [],
-        }))
-    : [];
+  const weapons: ClearRecordWeapon[] = [];
+  if (Array.isArray(r.weapons)) {
+    for (const item of r.weapons) {
+      if (!item || typeof item !== 'object') continue;
+      const w = item as Partial<ClearRecordWeapon>;
+      if (typeof w.weaponId !== 'string') continue;
+      const weaponId = w.weaponId as WeaponId;
+      const rarity = resolveCanonicalWeaponRarity(
+        weaponId,
+        typeof w.rarity === 'string' ? (w.rarity as WeaponRarity) : undefined
+      );
+      if (!rarity) continue;
+      weapons.push({
+        weaponId,
+        rarity,
+        mods: Array.isArray(w.mods) ? [...w.mods] : [],
+      });
+    }
+  }
 
   const talents: string[] = Array.isArray(r.talents)
     ? r.talents.filter((t): t is string => typeof t === 'string')
@@ -298,7 +321,7 @@ export function recordClearRun(run: RunState, ending: 'main' | 'abyss'): ClearRe
   const now = Date.now();
   const weapons: ClearRecordWeapon[] = (run.weapons ?? []).map((w) => ({
     weaponId: w.weaponId,
-    rarity: w.rarity,
+    rarity: WEAPONS[w.weaponId]?.rarity ?? w.rarity,
     mods: [...w.mods],
   }));
   const talents = Object.keys(run.relicCounts ?? {}).filter(

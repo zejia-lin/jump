@@ -22,10 +22,11 @@ import {
 } from './data/relics';
 import {
   ALL_STAR_CORE_MOD_IDS,
+  createWeaponInstance,
   getWeaponDef,
   getWeaponSellPrice,
   RARITY_META,
-  RARITY_ORDER,
+  rollHighRarityWeaponInstance,
   rollWeaponInstance,
   STAR_CORE_MODS,
 } from './data/weapons';
@@ -1441,12 +1442,7 @@ export class GameEngine {
 
   private startTutorialRun(): void {
     const char = getCharacter('pulse');
-    const starterWeapon: WeaponInstance = {
-      uid: 1,
-      weaponId: 'pulse_blaster',
-      rarity: 'common',
-      mods: [],
-    };
+    const starterWeapon: WeaponInstance = createWeaponInstance(1, char.weaponId);
 
     const run: RunState = {
       characterId: char.id,
@@ -1517,6 +1513,12 @@ export class GameEngine {
     }
 
     const clonedRun = JSON.parse(JSON.stringify(slot.run)) as RunState;
+    if (Array.isArray(clonedRun.weapons)) {
+      clonedRun.weapons = clonedRun.weapons.map((w) => ({
+        ...w,
+        rarity: getWeaponDef(w.weaponId).rarity,
+      }));
+    }
     clonedRun.saveSlotIndex = safeIdx;
     clonedRun.isTutorial = false;
     clonedRun.difficulty =
@@ -1556,12 +1558,7 @@ export class GameEngine {
     this.ui.activeSaveSlot = slot;
     this.runSeed = Math.floor(Math.random() * 1_000_000_000) + 1;
 
-    const starterWeapon: WeaponInstance = {
-      uid: 1,
-      weaponId: char.weaponId,
-      rarity: 'common',
-      mods: [],
-    };
+    const starterWeapon: WeaponInstance = createWeaponInstance(1, char.weaponId);
 
     this.run = {
       characterId: char.id,
@@ -1757,7 +1754,7 @@ export class GameEngine {
     > = {
       hp_2__star_core_mod: { title: '鲜血换核', icon: '🩸', color: '#ff4757' },
       hp_2__talent_pick: { title: '血启星穹', icon: '✦', color: '#ff5e8e' },
-      hp_2__upgrade_weapon: { title: '饮血淬锋', icon: '⚔', color: '#ff4757' },
+      hp_2__forge_epic_weapon: { title: '饮血神铸', icon: '⚔', color: '#c77dff' },
       hp_2__forge_weapon: { title: '血熔铸兵', icon: '⚒', color: '#ff6b81' },
       hp_2__boost_shield_2: { title: '血铸星壳', icon: '🛡', color: '#74f2ff' },
       hp_2__boost_mp_45: { title: '燃血涌泉', icon: '💧', color: '#54a0ff' },
@@ -1765,7 +1762,7 @@ export class GameEngine {
 
       max_hp_1__star_core_mod: { title: '燃命铸核', icon: '❖', color: '#ff4757' },
       max_hp_1__talent_pick: { title: '折寿启示', icon: '✦', color: '#c77dff' },
-      max_hp_1__upgrade_weapon: { title: '命魂升兵', icon: '⚔', color: '#ff9f43' },
+      max_hp_1__forge_epic_weapon: { title: '命魂神铸', icon: '⚔', color: '#c77dff' },
       max_hp_1__forge_weapon: { title: '骨血秘锻', icon: '⚒', color: '#ffd166' },
       max_hp_1__boost_shield_2: { title: '舍身化盾', icon: '🛡', color: '#74f2ff' },
       max_hp_1__boost_mp_45: { title: '命火燃泉', icon: '💧', color: '#54a0ff' },
@@ -1773,7 +1770,7 @@ export class GameEngine {
 
       max_shield_1__star_core_mod: { title: '碎盾凝核', icon: '❖', color: '#5cf2ff' },
       max_shield_1__talent_pick: { title: '碎盾启示', icon: '✦', color: '#c77dff' },
-      max_shield_1__upgrade_weapon: { title: '破壳淬刃', icon: '⚔', color: '#ff9f43' },
+      max_shield_1__forge_epic_weapon: { title: '破壳神铸', icon: '⚔', color: '#c77dff' },
       max_shield_1__forge_weapon: { title: '折盾铸兵', icon: '⚒', color: '#ffd166' },
       max_shield_1__boost_hp_2: { title: '蜕壳丰饶', icon: '♥', color: '#2ed573' },
       max_shield_1__boost_mp_45: { title: '解盾蓄渊', icon: '💧', color: '#54a0ff' },
@@ -1781,7 +1778,7 @@ export class GameEngine {
 
       max_mp_25__star_core_mod: { title: '凝蓝炼核', icon: '❖', color: '#5cf2ff' },
       max_mp_25__talent_pick: { title: '断泉悟道', icon: '✦', color: '#c77dff' },
-      max_mp_25__upgrade_weapon: { title: '聚能升阶', icon: '⚔', color: '#a29bfe' },
+      max_mp_25__forge_epic_weapon: { title: '聚能铸神', icon: '⚔', color: '#c77dff' },
       max_mp_25__forge_weapon: { title: '星能铸器', icon: '⚒', color: '#ffd166' },
       max_mp_25__boost_shield_2: { title: '凝能成壳', icon: '🛡', color: '#74f2ff' },
       max_mp_25__boost_hp_2: { title: '灵泉润血', icon: '♥', color: '#2ed573' },
@@ -1789,7 +1786,7 @@ export class GameEngine {
 
       gold_cost__star_core_mod: { title: '星金换核', icon: '❖', color: '#5cf2ff' },
       gold_cost__talent_pick: { title: '重金启星', icon: '✦', color: '#c77dff' },
-      gold_cost__upgrade_weapon: { title: '千金淬锋', icon: '⚔', color: '#ffd166' },
+      gold_cost__forge_epic_weapon: { title: '千金神铸', icon: '⚔', color: '#ffd166' },
       gold_cost__forge_weapon: { title: '星金献锻', icon: '⚒', color: '#ffd166' },
       gold_cost__boost_shield_2: { title: '金甲赐福', icon: '🛡', color: '#74f2ff' },
       gold_cost__boost_hp_2: { title: '秘金续命', icon: '♥', color: '#2ed573' },
@@ -1797,7 +1794,7 @@ export class GameEngine {
 
       sacrifice_weapon__star_core_mod: { title: '断刃凝核', icon: '❖', color: '#ff6b81' },
       sacrifice_weapon__talent_pick: { title: '焚兵悟道', icon: '✦', color: '#c77dff' },
-      sacrifice_weapon__upgrade_weapon: { title: '融兵升阶', icon: '⚔', color: '#ff9f43' },
+      sacrifice_weapon__forge_epic_weapon: { title: '融兵神铸', icon: '⚔', color: '#ff9f43' },
       sacrifice_weapon__forge_weapon: { title: '断刃铸星', icon: '⚒', color: '#ffd166' },
       sacrifice_weapon__boost_shield_2: { title: '熔刃为盾', icon: '🛡', color: '#74f2ff' },
       sacrifice_weapon__boost_hp_2: { title: '焚锋献血', icon: '♥', color: '#2ed573' },
@@ -1832,13 +1829,11 @@ export class GameEngine {
             : 5 + Math.floor(Math.random() * 4); // 5~8 🪙
 
     const unownedTalentCount = RELICS.filter((r) => (run.relicCounts[r.id] ?? 0) === 0).length;
-    const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
-    const activeIsLegendary = activeWeapon?.rarity === 'legendary';
 
     // Weighted reward candidates with smart anti-redundancy filtering
     const rewardPool: { kind: SacrificeRewardKind; weight: number }[] = [
       { kind: 'star_core_mod', weight: 2.0 },
-      { kind: 'upgrade_weapon', weight: 1.5 },
+      { kind: 'forge_epic_weapon', weight: 1.5 },
       { kind: 'forge_weapon', weight: 1.5 },
       { kind: 'boost_shield_2', weight: 1.1 },
       { kind: 'boost_hp_2', weight: 1.1 },
@@ -1854,9 +1849,6 @@ export class GameEngine {
       if (costKind === 'max_shield_1' && kind === 'boost_shield_2') return false;
       if (costKind === 'max_mp_25' && kind === 'boost_mp_45') return false;
       if (costKind === 'gold_cost' && kind === 'gold_jackpot') return false;
-      if (costKind === 'sacrifice_weapon' && kind === 'upgrade_weapon' && activeIsLegendary) {
-        return false;
-      }
       return true;
     });
 
@@ -1892,8 +1884,8 @@ export class GameEngine {
         ? '随机星核芯片'
         : rewardKind === 'talent_pick'
           ? '随机觉醒天赋'
-          : rewardKind === 'upgrade_weapon'
-            ? '主武器升阶'
+          : rewardKind === 'forge_epic_weapon'
+            ? '史诗/传说神兵'
             : rewardKind === 'forge_weapon'
               ? '高阶随机武器'
               : rewardKind === 'boost_shield_2'
@@ -1984,18 +1976,8 @@ export class GameEngine {
       case 'talent_pick':
         shortDesc = '三选一项星穹天赋';
         break;
-      case 'upgrade_weapon':
-        if (activeWeapon && activeDef) {
-          const curIdx = RARITY_ORDER.indexOf(activeWeapon.rarity);
-          if (curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
-            const nextLabel = RARITY_META[RARITY_ORDER[curIdx + 1]].label;
-            shortDesc = `「${activeDef.name}」升至${nextLabel}`;
-          } else {
-            shortDesc = `为「${activeDef.name}」镶嵌星核`;
-          }
-        } else {
-          shortDesc = '主武器品质升一阶';
-        }
+      case 'forge_epic_weapon':
+        shortDesc = '锻造史诗或传说级神兵';
         break;
       case 'forge_weapon':
         shortDesc = '铸造自带星核的高阶武器';
@@ -2148,64 +2130,52 @@ export class GameEngine {
           rewardDetail = `获得星核「${mod.name}」→ 镶嵌于 ${attached.weaponName}`;
           floatColor = mod.color;
         } else {
-          // All held weapons already have 2/2 mods -> upgrade active weapon or boost vitals
-          const active = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
-          const curIdx = active ? RARITY_ORDER.indexOf(active.rarity) : -1;
-          if (active && curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
-            active.rarity = RARITY_ORDER[curIdx + 1];
-            const rar = RARITY_META[active.rarity];
-            const weaponName = getWeaponDef(active.weaponId).name;
-            rewardDetail = `「${weaponName}」升阶至 ${rar.label}`;
-            floatColor = rar.color;
-          } else {
-            run.maxShield += 1;
-            run.shield = run.maxShield;
-            run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.5));
-            rewardDetail = '护盾上限 +1 并补满 · 回复 50% 蓝量';
-            floatColor = '#74f2ff';
-          }
+          // All held weapons already have 2/2 mods -> boost vitals without mutating weapon rarity
+          run.maxShield += 1;
+          run.shield = run.maxShield;
+          run.mp = Math.min(run.maxMp, run.mp + Math.round(run.maxMp * 0.5));
+          rewardDetail = '护盾上限 +1 并补满 · 回复 50% 蓝量';
+          floatColor = '#74f2ff';
         }
         break;
       }
 
-      case 'upgrade_weapon': {
-        const active = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
-        if (active) {
-          const weaponName = getWeaponDef(active.weaponId).name;
-          const curIdx = RARITY_ORDER.indexOf(active.rarity);
-          if (curIdx >= 0 && curIdx < RARITY_ORDER.length - 1) {
-            active.rarity = RARITY_ORDER[curIdx + 1];
-            const rar = RARITY_META[active.rarity];
-            rewardDetail = `「${weaponName}」升阶至 ${rar.label}`;
-            floatColor = rar.color;
-          } else {
-            const attached = this.attachRandomStarCoreMod(run);
-            if (attached) {
-              const mod = STAR_CORE_MODS[attached.modId];
-              rewardDetail = `获得星核「${mod.name}」→ 镶嵌于 ${attached.weaponName}`;
-              floatColor = mod.color;
-            } else {
-              run.maxShield += 1;
-              run.shield = run.maxShield;
-              run.mp = run.maxMp;
-              rewardDetail = '护盾上限 +1 并补满 · 蓝量回满';
-              floatColor = '#ffd166';
-            }
-          }
+      case 'forge_epic_weapon': {
+        const ownedIds = run.weapons.map((w) => w.weaponId);
+        const forged = rollHighRarityWeaponInstance(
+          run.nextWeaponUid++,
+          run.sectorIndex,
+          ownedIds
+        );
+        const forgedDef = getWeaponDef(forged.weaponId);
+        const rar = RARITY_META[forged.rarity];
+        if (run.weapons.length < 2) {
+          run.weapons.push(forged);
+          run.activeWeaponIdx = run.weapons.length - 1;
+          rewardDetail = `锻造 ${rar.label}·${forgedDef.name}`;
+          floatColor = rar.color;
+        } else if (this.level) {
+          this.dropWeaponOutsidePoi(forged, poi);
+          rewardDetail = `锻造 ${rar.label}·${forgedDef.name}（留在祭坛外）`;
+          floatColor = rar.color;
+        } else {
+          run.weapons[run.activeWeaponIdx] = forged;
+          rewardDetail = `锻造 ${rar.label}·${forgedDef.name}`;
+          floatColor = rar.color;
         }
+        sfx.weaponPickup();
         break;
       }
 
       case 'forge_weapon': {
         const ownedIds = run.weapons.map((w) => w.weaponId);
-        const forged = rollWeaponInstance(run.nextWeaponUid++, run.sectorIndex, 0.85, ownedIds);
+        const forged = rollWeaponInstance(
+          run.nextWeaponUid++,
+          Math.min(3, run.sectorIndex + 1),
+          0.7,
+          ownedIds
+        );
         const forgedDef = getWeaponDef(forged.weaponId);
-        const curIdx = RARITY_ORDER.indexOf(forged.rarity);
-        const maxIdx = RARITY_ORDER.indexOf(forgedDef.maxRarity);
-        if (curIdx < 2) {
-          const targetIdx = Math.min(maxIdx, Math.random() < 0.42 ? 3 : 2);
-          forged.rarity = RARITY_ORDER[Math.max(curIdx, targetIdx)];
-        }
         if (forged.mods.length === 0) {
           const pickedMod =
             ALL_STAR_CORE_MOD_IDS[Math.floor(Math.random() * ALL_STAR_CORE_MOD_IDS.length)];
@@ -2380,9 +2350,9 @@ export class GameEngine {
     });
 
     const def = getWeaponDef(inst.weaponId);
-    const color = RARITY_META[inst.rarity].color;
-    spawnParticles(this.level, pt.x, pt.y, 12, color, 35, 130, 3, 6, 'diamond');
-    addFloatingText(this.level, pt.x, pt.y - 26, `掉落: ${def.name}`, color, 1.05);
+    const rar = RARITY_META[inst.rarity];
+    spawnParticles(this.level, pt.x, pt.y, 12, rar.color, 35, 130, 3, 6, 'diamond');
+    addFloatingText(this.level, pt.x, pt.y - 26, `掉落: [${rar.label}] ${def.name}`, rar.color, 1.05);
   }
 
   private swapShopActiveWeapon(): void {
@@ -2406,12 +2376,7 @@ export class GameEngine {
         );
         if (earlyZeroMp.length > 0) {
           const chosenId = earlyZeroMp[Math.floor(Math.random() * earlyZeroMp.length)];
-          inst = {
-            uid: run.nextWeaponUid++,
-            weaponId: chosenId,
-            rarity: Math.random() < 0.45 ? 'uncommon' : 'common',
-            mods: [],
-          };
+          inst = createWeaponInstance(run.nextWeaponUid++, chosenId);
         } else {
           inst = rollWeaponInstance(
             run.nextWeaponUid++,
@@ -2421,13 +2386,10 @@ export class GameEngine {
           );
         }
       } else {
-        const luck = highTier ? 0.45 + run.sectorIndex * 0.12 : 0.22 + run.sectorIndex * 0.08;
+        const luck = highTier
+          ? Math.min(1, 0.65 + run.sectorIndex * 0.15)
+          : 0.22 + run.sectorIndex * 0.08;
         inst = rollWeaponInstance(run.nextWeaponUid++, run.sectorIndex, luck, pickedWeaponIds);
-        if (highTier && inst.rarity === 'common') {
-          const def = getWeaponDef(inst.weaponId);
-          const maxIdx = RARITY_ORDER.indexOf(def.maxRarity);
-          inst.rarity = RARITY_ORDER[Math.min(maxIdx, Math.random() < 0.45 ? 2 : 1)];
-        }
       }
 
       pickedWeaponIds.push(inst.weaponId);
@@ -3218,16 +3180,23 @@ export class GameEngine {
   public devSetWeapon(
     slotIndex: 0 | 1,
     weaponId: WeaponId,
-    rarity: WeaponRarity,
-    mods: StarCoreModId[]
+    mods?: StarCoreModId[]
+  ): void;
+  public devSetWeapon(
+    slotIndex: 0 | 1,
+    weaponId: WeaponId,
+    _legacyRarity: WeaponRarity | undefined,
+    mods?: StarCoreModId[]
+  ): void;
+  public devSetWeapon(
+    slotIndex: 0 | 1,
+    weaponId: WeaponId,
+    rarityOrMods?: WeaponRarity | StarCoreModId[],
+    maybeMods?: StarCoreModId[]
   ): void {
     const run = this.ensureDevRun();
-    const inst: WeaponInstance = {
-      uid: run.nextWeaponUid++,
-      weaponId,
-      rarity,
-      mods: mods.slice(0, 2),
-    };
+    const mods = Array.isArray(rarityOrMods) ? rarityOrMods : (maybeMods ?? []);
+    const inst = createWeaponInstance(run.nextWeaponUid++, weaponId, mods.slice(0, 2));
     if (slotIndex === 1 && run.weapons.length < 2) {
       run.weapons.push(inst);
     } else {
@@ -3242,12 +3211,13 @@ export class GameEngine {
     }
     if (this.level && this.player) {
       const def = getWeaponDef(weaponId);
+      const rar = RARITY_META[inst.rarity];
       addFloatingText(
         this.level,
         this.player.x,
         this.player.y - 28,
-        `装备: ${def.name}`,
-        RARITY_META[rarity].color,
+        `装备: [${rar.label}] ${def.name}`,
+        rar.color,
         1.1
       );
     }
@@ -3256,16 +3226,21 @@ export class GameEngine {
 
   public devDropWeaponAtPlayer(
     weaponId: WeaponId,
-    rarity: WeaponRarity,
-    mods: StarCoreModId[]
+    mods?: StarCoreModId[]
+  ): void;
+  public devDropWeaponAtPlayer(
+    weaponId: WeaponId,
+    _legacyRarity: WeaponRarity | undefined,
+    mods?: StarCoreModId[]
+  ): void;
+  public devDropWeaponAtPlayer(
+    weaponId: WeaponId,
+    rarityOrMods?: WeaponRarity | StarCoreModId[],
+    maybeMods?: StarCoreModId[]
   ): void {
     if (this.screen !== 'PLAYING' || !this.level || !this.player || !this.run) return;
-    const inst: WeaponInstance = {
-      uid: this.run.nextWeaponUid++,
-      weaponId,
-      rarity,
-      mods: mods.slice(0, 2),
-    };
+    const mods = Array.isArray(rarityOrMods) ? rarityOrMods : (maybeMods ?? []);
+    const inst = createWeaponInstance(this.run.nextWeaponUid++, weaponId, mods.slice(0, 2));
     this.spawnDroppedWeaponInstanceAtPlayer(inst);
     sfx.weaponPickup();
   }

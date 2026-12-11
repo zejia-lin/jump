@@ -615,7 +615,7 @@ function renderTopLeftHud(
   const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
   if (activeWeapon) {
     const def = getWeaponDef(activeWeapon.weaponId);
-    const rarity = RARITY_META[activeWeapon.rarity];
+    const rarity = RARITY_META[def.rarity];
     const row4Y = row3Y + mpH + (isCompact ? 7.5 : 9.5);
 
     ctx.beginPath();
@@ -1191,6 +1191,15 @@ function renderStarClusterMinimap(
     }
   }
 
+  const livingEnemies = level.enemies ? level.enemies.filter((e) => !e.dead) : [];
+  const occupiedPlanetIds = new Set<number>();
+  for (const e of livingEnemies) {
+    if (e.planetId >= 0) {
+      occupiedPlanetIds.add(e.planetId);
+    }
+    expandBounds(e.x, e.y, Math.max(12, e.radius));
+  }
+
   expandBounds(level.monster.x, level.monster.y, level.monster.radius);
 
   const rawSpanX = Math.max(120, maxX - minX);
@@ -1214,13 +1223,32 @@ function renderStarClusterMinimap(
   const toX = (wx: number): number => plotCx + (wx - worldCx) * scale;
   const toY = (wy: number): number => plotCy + (wy - worldCy) * scale;
 
-  // 1. Faint planet silhouettes (circles / boxes)
+  // 1. Faint planet silhouettes (circles / boxes) + red danger halo on enemy-occupied planets
   for (const p of level.planets) {
     const px = toX(p.x);
     const py = toY(p.y);
     const isGhost =
       (p.kind === 'phase' && p.phaseState === 'ghost') ||
       (p.kind === 'crumble' && p.crumbleState === 'collapsed');
+
+    if (occupiedPlanetIds.has(p.id)) {
+      ctx.save();
+      ctx.translate(px, py);
+      if (p.shape === 'rounded_box') {
+        const hw = Math.max(2.2, p.halfW * scale) + 2.2;
+        const hh = Math.max(2.2, p.halfH * scale) + 2.2;
+        const cr = Math.min(hw, hh, Math.max(1.5, p.cornerR * scale + 1.4));
+        ctx.rotate(p.rotation);
+        roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, cr);
+      } else {
+        const r = Math.max(2.2, p.radius * scale) + 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = 'rgba(255, 71, 87, 0.24)';
+      ctx.fill();
+      ctx.restore();
+    }
 
     if (isGhost) {
       drawMinimapPlanetShape(
@@ -1242,10 +1270,58 @@ function renderStarClusterMinimap(
         py,
         scale,
         'rgba(156, 146, 192, 0.42)',
-        'rgba(220, 214, 245, 0.26)',
+        occupiedPlanetIds.has(p.id) ? 'rgba(255, 71, 87, 0.5)' : 'rgba(220, 214, 245, 0.26)',
         0.85
       );
     }
+  }
+
+  // 1B. Crisp red enemy indicators (regular first, elites on top — strictly before POIs & player!)
+  if (livingEnemies.length > 0) {
+    const minPlotX = mapX + 4;
+    const maxPlotX = mapX + mapW - 4;
+    const minPlotY = mapY + 4;
+    const maxPlotY = mapY + mapH - 4;
+
+    // Regular enemies: crisp bright red dots (#ff4757, r = 1.8px)
+    ctx.save();
+    for (const e of livingEnemies) {
+      if (e.tier === 'elite') continue;
+      const ex = clamp(toX(e.x), minPlotX, maxPlotX);
+      const ey = clamp(toY(e.y), minPlotY, maxPlotY);
+
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff4757';
+      ctx.fill();
+    }
+
+    // Elite enemies: glowing crimson (#ff2e4c, r = 2.8px) with crisp white-pink core
+    const elitePulse = 0.5 + 0.5 * Math.sin(nowSec * 7.5);
+    for (const e of livingEnemies) {
+      if (e.tier !== 'elite') continue;
+      const ex = clamp(toX(e.x), minPlotX, maxPlotX);
+      const ey = clamp(toY(e.y), minPlotY, maxPlotY);
+
+      ctx.beginPath();
+      ctx.arc(ex, ey, 4.1 + elitePulse * 1.4, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ff2e4c';
+      ctx.globalAlpha = 0.35 + 0.45 * (1 - elitePulse);
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff2e4c';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.15, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffd6e0';
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // 2. ONLY 3 POI markers by distinct color & icon (NO text!)

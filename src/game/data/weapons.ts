@@ -27,8 +27,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'phase_blade',
     name: '相位折光刃',
     category: 'melee',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'common',
     mpCost: 0,
     melee: true,
     damage: 26,
@@ -44,8 +43,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'quake_hammer',
     name: '震星重锤',
     category: 'melee',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'uncommon',
     mpCost: 0,
     melee: true,
     damage: 42,
@@ -61,8 +59,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'cyclone_ring',
     name: '旋风星环',
     category: 'melee',
-    minRarity: 'uncommon',
-    maxRarity: 'epic',
+    rarity: 'uncommon',
     mpCost: 2,
     continuous: true,
     melee: true,
@@ -78,13 +75,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'recoil_shield_blade',
     name: '反冲盾刃',
     category: 'melee',
-    minRarity: 'rare',
-    maxRarity: 'epic',
+    rarity: 'rare',
     mpCost: 2,
     melee: true,
-    damage: 30,
+    damage: 32,
     fireInterval: 0.36,
-    critChance: 0.15,
+    critChance: 0.16,
     range: 82,
     color: '#74b9ff',
     desc: '光盾宽斩，劈中敌弹反弹伤敌',
@@ -94,14 +90,13 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'star_katana',
     name: '斩星太刀',
     category: 'melee',
-    minRarity: 'epic',
-    maxRarity: 'legendary',
+    rarity: 'epic',
     mpCost: 4,
     melee: true,
-    damage: 46,
+    damage: 48,
     fireInterval: 0.44,
     critChance: 0.26,
-    range: 90,
+    range: 92,
     color: '#48f5ff',
     desc: '穿透月牙剑气，一路劈弹',
     jumpSynergy: '换星首刀双倍宽必暴',
@@ -112,8 +107,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'pulse_blaster',
     name: '脉冲射线',
     category: 'rapid',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'common',
     mpCost: 2,
     damage: 14,
     fireInterval: 0.24,
@@ -127,10 +121,9 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'twin_pulse_rifle',
     name: '双联星脉步枪',
     category: 'rapid',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'uncommon',
     mpCost: 2,
-    damage: 10,
+    damage: 11,
     fireInterval: 0.22,
     critChance: 0.15,
     range: 420,
@@ -142,8 +135,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'recoil_crossbow',
     name: '反冲猎弩',
     category: 'rapid',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'common',
     mpCost: 2,
     damage: 24,
     fireInterval: 0.38,
@@ -157,13 +149,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'stardust_gatling',
     name: '星尘加特林',
     category: 'rapid',
-    minRarity: 'rare',
-    maxRarity: 'epic',
+    rarity: 'rare',
     mpCost: 2,
-    damage: 11,
+    damage: 12,
     fireInterval: 0.18,
-    critChance: 0.08,
-    range: 420,
+    critChance: 0.1,
+    range: 430,
     color: '#81ecec',
     desc: '按住越转越快，密集倾泻弹雨',
     jumpSynergy: '起跳不断预热并缓降',
@@ -172,12 +163,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'gravity_starbow',
     name: '引力星弓',
     category: 'rapid',
-    minRarity: 'epic',
-    maxRarity: 'legendary',
+    rarity: 'epic',
     mpCost: 4,
-    damage: 38,
-    fireInterval: 0.45,
-    critChance: 0.25,
+    damage: 40,
+    fireInterval: 0.44,
+    critChance: 0.26,
     range: 540,
     color: '#74b9ff',
     desc: '强穿透星箭，借引力绕背串敌',
@@ -189,8 +179,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'starburst_scatter',
     name: '星陨霰弹',
     category: 'blast',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'common',
     mpCost: 2,
     damage: 11,
     fireInterval: 0.46,
@@ -204,13 +193,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'firework_cannon',
     name: '礼花分裂炮',
     category: 'blast',
-    minRarity: 'uncommon',
-    maxRarity: 'epic',
+    rarity: 'rare',
     mpCost: 4,
-    damage: 24,
-    fireInterval: 0.6,
+    damage: 26,
+    fireInterval: 0.58,
     critChance: 0.14,
-    range: 440,
+    range: 450,
     color: '#48f5ff',
     desc: '母弹绽放6颗坠星子爆弹',
     jumpSynergy: '滞空越高子爆弹越多',
@@ -219,8 +207,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'core_flamethrower',
     name: '星核喷火器',
     category: 'blast',
-    minRarity: 'uncommon',
-    maxRarity: 'rare',
+    rarity: 'uncommon',
     mpCost: 3,
     continuous: true,
     damage: 10,
@@ -235,13 +222,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'pulse_rocket',
     name: '脉冲火箭筒',
     category: 'blast',
-    minRarity: 'epic',
-    maxRarity: 'legendary',
+    rarity: 'epic',
     mpCost: 6,
-    damage: 50,
-    fireInterval: 0.72,
+    damage: 52,
+    fireInterval: 0.7,
     critChance: 0.18,
-    range: 500,
+    range: 510,
     color: '#74b9ff',
     desc: '大范围爆破，气浪可清弹',
     jumpSynergy: '空中开火触发火箭跳',
@@ -252,13 +238,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'arc_zapper',
     name: '链式电弧',
     category: 'laser',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'uncommon',
     mpCost: 2,
-    damage: 15,
-    fireInterval: 0.38,
+    damage: 16,
+    fireInterval: 0.37,
     critChance: 0.12,
-    range: 300,
+    range: 310,
     color: '#74b9ff',
     desc: '穿星锁敌闪电，跳链2次',
     jumpSynergy: '换星首击多跳1次并麻痹',
@@ -267,13 +252,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'prism_cannon',
     name: '星际棱镜炮',
     category: 'laser',
-    minRarity: 'uncommon',
-    maxRarity: 'epic',
+    rarity: 'rare',
     mpCost: 4,
-    damage: 21,
-    fireInterval: 0.44,
+    damage: 23,
+    fireInterval: 0.42,
     critChance: 0.18,
-    range: 440,
+    range: 450,
     color: '#a8f9ff',
     desc: '瞬发光束，触星折射2次',
     jumpSynergy: '滞空开火多折射1次',
@@ -282,14 +266,13 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'plasma_beam',
     name: '聚能电浆射线',
     category: 'laser',
-    minRarity: 'rare',
-    maxRarity: 'epic',
+    rarity: 'epic',
     mpCost: 4,
     continuous: true,
-    damage: 10,
+    damage: 12,
     fireInterval: 0.15,
-    critChance: 0.12,
-    range: 410,
+    critChance: 0.14,
+    range: 420,
     color: '#81ecec',
     desc: '持续锁敌光束，越烧越痛',
     jumpSynergy: '换星保层数且立刻升档',
@@ -298,13 +281,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'orbital_railgun',
     name: '轨道电磁炮',
     category: 'laser',
-    minRarity: 'epic',
-    maxRarity: 'legendary',
+    rarity: 'legendary',
     mpCost: 9,
-    damage: 48,
-    fireInterval: 0.88,
-    critChance: 0.2,
-    range: 720,
+    damage: 64,
+    fireInterval: 0.86,
+    critChance: 0.24,
+    range: 740,
     color: '#5cf2ff',
     desc: '蓄力贯星重炮，穿透2敌',
     jumpSynergy: '滞空蓄力时间减半',
@@ -315,13 +297,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'orbit_glaive',
     name: '引力回旋刃',
     category: 'gravity',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'rare',
     mpCost: 2,
-    damage: 20,
-    fireInterval: 0.38,
-    critChance: 0.14,
-    range: 320,
+    damage: 22,
+    fireInterval: 0.37,
+    critChance: 0.15,
+    range: 330,
     color: '#48f5ff',
     desc: '贴星回旋飞刃，专切星背敌人',
     jumpSynergy: '空中投掷多1枚小刃',
@@ -330,8 +311,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'orbit_rivet',
     name: '轨道铆钉枪',
     category: 'gravity',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'common',
     mpCost: 2,
     damage: 17,
     fireInterval: 0.3,
@@ -345,13 +325,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'stardust_staff',
     name: '星尘法杖',
     category: 'gravity',
-    minRarity: 'common',
-    maxRarity: 'rare',
+    rarity: 'uncommon',
     mpCost: 2,
-    damage: 19,
+    damage: 20,
     fireInterval: 0.34,
-    critChance: 0.12,
-    range: 340,
+    critChance: 0.13,
+    range: 350,
     color: '#a8f9ff',
     desc: '弧线追踪法球，绕星打击背面',
     jumpSynergy: '换星首击裂为3发法球',
@@ -360,13 +339,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'satellite_gun',
     name: '行星卫星枪',
     category: 'gravity',
-    minRarity: 'rare',
-    maxRarity: 'epic',
+    rarity: 'epic',
     mpCost: 4,
-    damage: 22,
+    damage: 24,
     fireInterval: 0.42,
-    critChance: 0.13,
-    range: 310,
+    critChance: 0.15,
+    range: 320,
     color: '#5cf2ff',
     desc: '放飞最多6颗卫星，点射挡弹',
     jumpSynergy: '换星时卫星跟随重新入轨',
@@ -375,14 +353,13 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'magnet_chain',
     name: '引力磁链枪',
     category: 'gravity',
-    minRarity: 'rare',
-    maxRarity: 'epic',
+    rarity: 'legendary',
     mpCost: 4,
     continuous: true,
-    damage: 16,
+    damage: 18,
     fireInterval: 0.16,
-    critChance: 0.14,
-    range: 350,
+    critChance: 0.16,
+    range: 365,
     color: '#00f5d4',
     desc: '磁链锁敌持续电击并溅射',
     jumpSynergy: '空中锁敌可借力牵引跨星',
@@ -391,13 +368,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     id: 'micro_blackhole',
     name: '微型黑洞炮',
     category: 'gravity',
-    minRarity: 'legendary',
-    maxRarity: 'legendary',
+    rarity: 'legendary',
     mpCost: 9,
-    damage: 70,
-    fireInterval: 0.92,
-    critChance: 0.2,
-    range: 360,
+    damage: 72,
+    fireInterval: 0.9,
+    critChance: 0.22,
+    range: 380,
     color: '#81ecec',
     desc: '抛奇点吸怪吞弹，坍缩引爆',
     jumpSynergy: '换星引爆黑洞，伤害1.5倍',
@@ -495,6 +471,19 @@ export function getWeaponDef(id: WeaponId): WeaponDef {
   return WEAPONS[id];
 }
 
+export function createWeaponInstance(
+  uid: number,
+  weaponId: WeaponId,
+  mods: StarCoreModId[] = []
+): WeaponInstance {
+  return {
+    uid,
+    weaponId,
+    rarity: WEAPONS[weaponId].rarity,
+    mods: [...mods],
+  };
+}
+
 export function getEffectiveMpCost(inst: WeaponInstance): number {
   const def = WEAPONS[inst.weaponId];
   const discount = inst.mods.filter((m) => m === 'lightweight').length;
@@ -503,7 +492,8 @@ export function getEffectiveMpCost(inst: WeaponInstance): number {
 
 export function getWeaponDamage(inst: WeaponInstance): number {
   const def = WEAPONS[inst.weaponId];
-  return Math.round(def.damage * RARITY_META[inst.rarity].dmgMult);
+  const rarity = def.rarity;
+  return Math.round(def.damage * RARITY_META[rarity].dmgMult);
 }
 
 export function getWeaponFireRate(inst: WeaponInstance, run?: RunState): number {
@@ -516,23 +506,26 @@ export function getWeaponFireRate(inst: WeaponInstance, run?: RunState): number 
 
 export function getWeaponCritChance(inst: WeaponInstance, run?: RunState): number {
   const def = WEAPONS[inst.weaponId];
-  const rarityCrit = RARITY_META[inst.rarity].critBonus;
+  const rarity = def.rarity;
+  const rarityCrit = RARITY_META[rarity].critBonus;
   const runCrit = run ? run.mods.critChance : 0;
   return Math.min(0.95, def.critChance + rarityCrit + runCrit);
 }
 
 export function getWeaponSellPrice(inst: WeaponInstance): number {
-  const base = Math.round(RARITY_META[inst.rarity].basePrice * 0.6);
+  const def = WEAPONS[inst.weaponId];
+  const rarity = def.rarity;
+  const base = Math.round(RARITY_META[rarity].basePrice * 0.6);
   const modBonus = inst.mods.reduce((acc, m) => acc + Math.round(STAR_CORE_MODS[m].price * 0.55), 0);
   return Math.max(5, base + modBonus);
 }
 
 /**
- * Depth-gated rarity roll:
- * Sector 0: mostly Common (78%) / Uncommon (22%); high rarityBoost can unlock a small Rare chance.
- * Sector 1: Common / Uncommon / Rare (20%) + tiny Epic (2%).
- * Sector 2: Common / Uncommon / Rare (38%) / Epic (18%) / tiny Legendary (2%).
- * Sector 3 (Void Abyss): Uncommon / Rare (35%) / Epic (36%) / Legendary (14%).
+ * Depth-gated rarity roll (controls drop probability of each fixed-rarity weapon tier):
+ * Sector 0: mostly Common / Uncommon; Rare can appear (especially with rarityBoost).
+ * Sector 1: Common / Uncommon / Rare + small Epic chance.
+ * Sector 2: Strong Rare & Epic + Legendary unlocked.
+ * Sector 3 (Void Abyss): Uncommon / Rare / high Epic & Legendary.
  */
 function rollDepthRarity(
   sectorIndex: number,
@@ -543,14 +536,14 @@ function rollDepthRarity(
   const b = Math.max(0, Math.min(1, rarityBoost));
 
   const table: Record<WeaponRarity, number>[] = [
-    // Sector 0: NO Epic/Legendary! Rare only appears with high Alchemy/Boss rarityBoost
-    { common: 0.78 - b * 0.2, uncommon: 0.22 + b * 0.12, rare: b >= 0.35 ? b * 0.14 : 0, epic: 0, legendary: 0 },
-    // Sector 1: Unlocks Rare; tiny Epic chance
-    { common: 0.34 - b * 0.14, uncommon: 0.44 - b * 0.04, rare: 0.2 + b * 0.12, epic: 0.02 + b * 0.08, legendary: 0 },
-    // Sector 2: Strong Rare & Epic; rare Legendary unlocked
-    { common: 0.12 - b * 0.08, uncommon: 0.3 - b * 0.08, rare: 0.38, epic: 0.18 + b * 0.1, legendary: 0.02 + b * 0.06 },
-    // Sector 3 (Void Abyss): No Common; high Epic & Legendary!
-    { common: 0, uncommon: 0.15 - b * 0.08, rare: 0.35 - b * 0.06, epic: 0.36 + b * 0.04, legendary: 0.14 + b * 0.12 },
+    // Sector 0: Common & Uncommon dominate; Rare unlocks cleanly with rarityBoost (tiny base chance)
+    { common: 0.72 - b * 0.24, uncommon: 0.25 + b * 0.1, rare: 0.03 + b * 0.18, epic: 0, legendary: 0 },
+    // Sector 1: Unlocks Epic; strong Uncommon & Rare
+    { common: 0.3 - b * 0.14, uncommon: 0.42 - b * 0.04, rare: 0.24 + b * 0.1, epic: 0.04 + b * 0.08, legendary: 0 },
+    // Sector 2: Strong Rare & Epic; Legendary unlocked
+    { common: 0.1 - b * 0.08, uncommon: 0.26 - b * 0.08, rare: 0.38, epic: 0.22 + b * 0.1, legendary: 0.04 + b * 0.06 },
+    // Sector 3 (Void Abyss): No Common; high Epic & Legendary
+    { common: 0, uncommon: 0.14 - b * 0.08, rare: 0.34 - b * 0.06, epic: 0.36 + b * 0.04, legendary: 0.16 + b * 0.12 },
   ];
 
   const weights = table[s];
@@ -571,27 +564,34 @@ export function rollWeaponInstance(
   excludeIds: WeaponId[] = [],
   rng: () => number = Math.random
 ): WeaponInstance {
-  // 1. Roll target rarity FIRST strictly by sector depth
+  // 1. Roll target rarity tier strictly by sector depth & boost
   const targetRarity = rollDepthRarity(sectorIndex, rarityBoost, rng);
   const targetIdx = RARITY_ORDER.indexOf(targetRarity);
 
-  // 2. Pick a weapon whose [minRarity..maxRarity] naturally supports targetRarity
-  const matchingPool = ALL_WEAPON_IDS.filter((id) => {
-    if (excludeIds.includes(id)) return false;
-    const def = WEAPONS[id];
-    const minI = RARITY_ORDER.indexOf(def.minRarity);
-    const maxI = RARITY_ORDER.indexOf(def.maxRarity);
-    return targetIdx >= minI && targetIdx <= maxI;
-  });
+  // 2. Pick a weapon whose canonical fixed rarity matches targetRarity
+  let pool = ALL_WEAPON_IDS.filter(
+    (id) => !excludeIds.includes(id) && WEAPONS[id].rarity === targetRarity
+  );
 
-  // Fallback to any non-excluded weapon allowed at or below targetRarity
-  const pool =
-    matchingPool.length > 0
-      ? matchingPool
-      : ALL_WEAPON_IDS.filter((id) => {
-          const def = WEAPONS[id];
-          return RARITY_ORDER.indexOf(def.minRarity) <= targetIdx;
-        });
+  // 3. If that exact tier is completely exhausted by excludeIds, expand cleanly to nearest tier
+  if (pool.length === 0) {
+    for (let dist = 1; dist < RARITY_ORDER.length && pool.length === 0; dist++) {
+      const nearestTiers: WeaponRarity[] = [];
+      if (targetIdx - dist >= 0) nearestTiers.push(RARITY_ORDER[targetIdx - dist]);
+      if (targetIdx + dist < RARITY_ORDER.length) nearestTiers.push(RARITY_ORDER[targetIdx + dist]);
+      pool = ALL_WEAPON_IDS.filter(
+        (id) => !excludeIds.includes(id) && nearestTiers.includes(WEAPONS[id].rarity)
+      );
+    }
+  }
+
+  // Final safety fallback if all 24 weapons were excluded
+  if (pool.length === 0) {
+    pool = ALL_WEAPON_IDS.filter((id) => WEAPONS[id].rarity === targetRarity);
+  }
+  if (pool.length === 0) {
+    pool = ALL_WEAPON_IDS;
+  }
 
   let totalW = 0;
   const weights = pool.map((id) => {
@@ -612,23 +612,50 @@ export function rollWeaponInstance(
     }
   }
 
-  const def = WEAPONS[chosen];
-  const clampedIdx = Math.max(
-    RARITY_ORDER.indexOf(def.minRarity),
-    Math.min(RARITY_ORDER.indexOf(def.maxRarity), targetIdx)
-  );
-  const finalRarity = RARITY_ORDER[clampedIdx];
-
   // Pre-installed Star Core Mod only appears from Sector 1+ on Rare+ drops
+  const canonicalIdx = RARITY_ORDER.indexOf(WEAPONS[chosen].rarity);
   const mods: StarCoreModId[] = [];
-  if (sectorIndex >= 1 && clampedIdx >= 2 && rng() < 0.14 + sectorIndex * 0.08) {
+  if (sectorIndex >= 1 && canonicalIdx >= 2 && rng() < 0.14 + sectorIndex * 0.08) {
     mods.push(ALL_STAR_CORE_MOD_IDS[Math.floor(rng() * ALL_STAR_CORE_MOD_IDS.length)]);
   }
 
-  return {
-    uid,
-    weaponId: chosen,
-    rarity: finalRarity,
-    mods,
-  };
+  return createWeaponInstance(uid, chosen, mods);
+}
+
+/**
+ * Rolls strictly from the canonical 'epic' / 'legendary' weapon pool
+ * (used by Sacrifice 'forge_epic_weapon' and high-tier rewards).
+ */
+export function rollHighRarityWeaponInstance(
+  uid: number,
+  sectorIndex: number,
+  excludeIds: WeaponId[] = [],
+  rng: () => number = Math.random
+): WeaponInstance {
+  const s = Math.max(0, Math.min(3, sectorIndex));
+  const legendaryChance = 0.22 + s * 0.08;
+  const primaryTier: WeaponRarity = rng() < legendaryChance ? 'legendary' : 'epic';
+  const secondaryTier: WeaponRarity = primaryTier === 'legendary' ? 'epic' : 'legendary';
+
+  let pool = ALL_WEAPON_IDS.filter(
+    (id) => !excludeIds.includes(id) && WEAPONS[id].rarity === primaryTier
+  );
+  if (pool.length === 0) {
+    pool = ALL_WEAPON_IDS.filter(
+      (id) => !excludeIds.includes(id) && WEAPONS[id].rarity === secondaryTier
+    );
+  }
+  if (pool.length === 0) {
+    pool = ALL_WEAPON_IDS.filter(
+      (id) => WEAPONS[id].rarity === 'epic' || WEAPONS[id].rarity === 'legendary'
+    );
+  }
+
+  const chosen: WeaponId = pool[Math.floor(rng() * pool.length)] ?? 'star_katana';
+  const mods: StarCoreModId[] = [];
+  if (rng() < 0.25 + s * 0.12) {
+    mods.push(ALL_STAR_CORE_MOD_IDS[Math.floor(rng() * ALL_STAR_CORE_MOD_IDS.length)]);
+  }
+
+  return createWeaponInstance(uid, chosen, mods);
 }

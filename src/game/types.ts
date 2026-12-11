@@ -89,8 +89,7 @@ export interface WeaponDef {
   id: WeaponId;
   name: string;
   category: WeaponCategory;
-  minRarity: WeaponRarity;
-  maxRarity: WeaponRarity;
+  rarity: WeaponRarity; // fixed canonical rarity of this weapon (never mutates)
   mpCost: number; // per shot or per second when continuous
   continuous?: boolean;
   melee?: boolean;
@@ -750,7 +749,7 @@ export type SacrificeCostKind =
 export type SacrificeRewardKind =
   | 'star_core_mod'
   | 'talent_pick'
-  | 'upgrade_weapon'
+  | 'forge_epic_weapon'
   | 'forge_weapon'
   | 'boost_shield_2'
   | 'boost_hp_2'

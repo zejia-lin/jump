@@ -1,5 +1,5 @@
 import { getBiomeId, getBiomePalette, getStageDifficulty } from './data/biomes';
-import { rollWeaponInstance } from './data/weapons';
+import { createWeaponInstance, rollWeaponInstance } from './data/weapons';
 import { formatStageCode, getStageNodeKind } from './mapGen';
 import {
   angleDiff,
@@ -646,10 +646,24 @@ export function generateLevel(
     pairId: number,
     color: string,
     forbiddenA: number[] = [],
-    forbiddenB: number[] = []
+    forbiddenB: number[] = [],
+    allowGentleRotating = false
   ): boolean => {
     if (pA.id === pB.id) return false;
-    if (!isPortalEligiblePlanet(pA) || !isPortalEligiblePlanet(pB)) return false;
+    const isEligible = (p: Planet): boolean => {
+      if (isPortalEligiblePlanet(p)) return true;
+      if (!allowGentleRotating) return false;
+      if (p.orbitParentId !== null || isTrackPlanet(p)) return false;
+      if (p.radius < 62 || planetOuterRadius(p) < 62) return false;
+      if (Math.abs(p.spinSpeed) > 0.65) return false;
+      return (
+        p.kind !== 'crumble' &&
+        p.kind !== 'molten' &&
+        p.kind !== 'phase' &&
+        p.kind !== 'orbiting'
+      );
+    };
+    if (!isEligible(pA) || !isEligible(pB)) return false;
     const angA = pickSurfaceSpotAngle(pA, 22, 28, forbiddenA, 0.8);
     const angB = pickSurfaceSpotAngle(pB, 22, 28, forbiddenB, 0.8);
     const ptA = pointOnPlanetAtAngle(pA, angA, 28);
@@ -790,15 +804,47 @@ export function generateLevel(
     if (springs.some((sp) => sp.planetId === host.id)) return false;
 
     const dirToTarget = Math.atan2(target.baseY - host.baseY, target.baseX - host.baseX);
+    const baseAngle = dirToTarget - host.rotation;
     const forbidden = [
       ...portals.filter((pt) => pt.planetId === host.id).map((pt) => pt.angle),
       ...pois.filter((poi) => poi.planetId === host.id).map((poi) => poi.angle),
       ...spikes.filter((s) => s.planetId === host.id).map((s) => s.angle),
+      ...barrels.filter((b) => b.planetId === host.id).map((b) => b.angle),
+      ...droppedWeapons.filter((dw) => dw.planetId === host.id).map((dw) => dw.angle),
     ];
 
-    const offsets = [0, 0.28, -0.28, 0.5, -0.5];
+    // Sample all around host (including open-sky shoulders & far side) so springs NEVER sit under a neighbor's gravity pull!
+    const offsets = [
+      0,
+      0.35,
+      -0.35,
+      0.7,
+      -0.7,
+      1.05,
+      -1.05,
+      1.4,
+      -1.4,
+      1.75,
+      -1.75,
+      2.1,
+      -2.1,
+      2.45,
+      -2.45,
+      2.8,
+      -2.8,
+      Math.PI,
+    ];
+
+    let bestCandidate: {
+      padAngle: number;
+      padPt: { x: number; y: number; nx: number; ny: number };
+      launchDir: Vec2;
+      launchSpeed: number;
+      score: number;
+    } | null = null;
+
     for (const off of offsets) {
-      const padAngle = dirToTarget - host.rotation + off;
+      const padAngle = baseAngle + off;
       let tooClose = false;
       for (const fa of forbidden) {
         if (Math.abs(angleDiff(padAngle, fa)) < 0.72) {
@@ -809,42 +855,152 @@ export function generateLevel(
       if (tooClose) continue;
 
       const padPt = pointOnPlanetAtAngle(host, padAngle, 6);
-      if (!isPointClearOfOtherPlanets(padPt.x, padPt.y, 18, host.id, 8)) continue;
+      const springPt = pointOnPlanetAtAngle(host, padAngle, 10);
+      const jumpApexPt = pointOnPlanetAtAngle(host, padAngle, 95);
+      if (!isPointClearOfOtherPlanets(padPt.x, padPt.y, 18, host.id, 12)) continue;
+
+      // STRICT OPEN-SKY ANTI-GRAVITY-PULL CHECK:
+      // Reject if ANY other planet's gravity field can pull the player off the spring pad or off their jump apex above it!
+      let openSkyClear = true;
+      let minNeighborGravityClearance = Infinity;
+      for (const q of planets) {
+        if (q.id === host.id) continue;
+        const dPadCur = Math.hypot(padPt.x - q.x, padPt.y - q.y);
+        const dSpringCur = Math.hypot(springPt.x - q.x, springPt.y - q.y);
+        const dApexCur = Math.hypot(jumpApexPt.x - q.x, jumpApexPt.y - q.y);
+
+        let dSpringMin: number;
+        let dApexMin: number;
+        let sweptClear: number;
+
+        if (isTrackPlanet(q)) {
+          const dPadTrack = pointToPlanetTrackDist(padPt.x, padPt.y, q);
+          const dSpringTrack = pointToPlanetTrackDist(springPt.x, springPt.y, q);
+          const dApexTrack = pointToPlanetTrackDist(jumpApexPt.x, jumpApexPt.y, q);
+          dSpringMin = Math.min(dPadCur, dSpringCur, dPadTrack, dSpringTrack);
+          dApexMin = Math.min(dApexCur, dApexTrack);
+          sweptClear = dSpringMin - planetOuterRadius(q);
+        } else if (q.orbitParentId !== null) {
+          const dPadOrb = Math.abs(Math.hypot(padPt.x - q.baseX, padPt.y - q.baseY) - q.orbitRadius);
+          const dSpringOrb = Math.abs(
+            Math.hypot(springPt.x - q.baseX, springPt.y - q.baseY) - q.orbitRadius
+          );
+          const dApexOrb = Math.abs(
+            Math.hypot(jumpApexPt.x - q.baseX, jumpApexPt.y - q.baseY) - q.orbitRadius
+          );
+          dSpringMin = Math.min(dPadCur, dSpringCur, dPadOrb, dSpringOrb);
+          dApexMin = Math.min(dApexCur, dApexOrb);
+          sweptClear = dSpringMin - planetOuterRadius(q);
+        } else {
+          const dPadBase = Math.hypot(padPt.x - q.baseX, padPt.y - q.baseY);
+          const dSpringBase = Math.hypot(springPt.x - q.baseX, springPt.y - q.baseY);
+          const dApexBase = Math.hypot(jumpApexPt.x - q.baseX, jumpApexPt.y - q.baseY);
+          const motionR = isStandaloneOrbiting(q)
+            ? q.orbitRadius
+            : Math.hypot(q.moveAmpX, q.moveAmpY);
+          dSpringMin = Math.min(dPadCur, dSpringCur, dPadBase - motionR, dSpringBase - motionR);
+          dApexMin = Math.min(dApexCur, dApexBase - motionR);
+          sweptClear = Math.min(dPadBase, dSpringBase) - sweptRadiusForPlanet(q);
+        }
+
+        if (
+          dSpringMin < q.gravityRadius + 42 ||
+          dApexMin < q.gravityRadius + 28 ||
+          sweptClear < 150
+        ) {
+          openSkyClear = false;
+          break;
+        }
+
+        const margin = Math.min(dSpringMin - q.gravityRadius, dApexMin - q.gravityRadius);
+        if (margin < minNeighborGravityClearance) {
+          minNeighborGravityClearance = margin;
+        }
+      }
+      if (!openSkyClear) continue;
 
       const dist = Math.hypot(target.baseX - padPt.x, target.baseY - padPt.y);
       if (dist < minDist || dist > maxDist) continue;
 
       const rawDir = normalize(target.baseX - padPt.x, target.baseY - padPt.y);
-      let launchDir = rawDir;
       const nDot = dot(rawDir.x, rawDir.y, padPt.nx, padPt.ny);
-      if (nDot < 0.58) {
-        launchDir = normalize(rawDir.x + padPt.nx * 0.45, rawDir.y + padPt.ny * 0.45);
-        if (dot(launchDir.x, launchDir.y, padPt.nx, padPt.ny) < 0.58) continue;
+      let launchDir: Vec2;
+      if (nDot >= 0.62) {
+        launchDir = rawDir;
+      } else {
+        // Open-sky shoulder launch: blast cleanly outward into open sky while curving smoothly toward target
+        // (springFlightTimer uses guided low-G flight so shoulder arcs glide effortlessly back to the hub!)
+        const tanX = rawDir.x - padPt.nx * nDot;
+        const tanY = rawDir.y - padPt.ny * nDot;
+        const tanLen = Math.hypot(tanX, tanY);
+        let unitTan: Vec2;
+        if (tanLen > 0.08) {
+          unitTan = { x: tanX / tanLen, y: tanY / tanLen };
+        } else {
+          // Exact antipode: pick whichever tangent side faces wider open sky
+          const cw: Vec2 = { x: -padPt.ny, y: padPt.nx };
+          const ccw: Vec2 = { x: padPt.ny, y: -padPt.nx };
+          const probeCw = { x: jumpApexPt.x + cw.x * 110, y: jumpApexPt.y + cw.y * 110 };
+          const probeCcw = { x: jumpApexPt.x + ccw.x * 110, y: jumpApexPt.y + ccw.y * 110 };
+          let minCw = Infinity;
+          let minCcw = Infinity;
+          for (const q of planets) {
+            if (q.id === host.id) continue;
+            minCw = Math.min(minCw, Math.hypot(probeCw.x - q.baseX, probeCw.y - q.baseY) - q.gravityRadius);
+            minCcw = Math.min(minCcw, Math.hypot(probeCcw.x - q.baseX, probeCcw.y - q.baseY) - q.gravityRadius);
+          }
+          unitTan = minCw >= minCcw ? cw : ccw;
+        }
+        launchDir = normalize(padPt.nx * 0.78 + unitTan.x * 0.62, padPt.ny * 0.78 + unitTan.y * 0.62);
       }
 
-      // Check clear flight corridor against all other planets (including track-planet swept segments!)
+      // Check initial launch path & flight corridor against other planets
       let blocked = false;
+      const shoulderLaunch = nDot < 0.62;
+      const arcApex: Vec2 = {
+        x: padPt.x + launchDir.x * 230,
+        y: padPt.y + launchDir.y * 230,
+      };
       const flightA: Vec2 = { x: padPt.x, y: padPt.y };
       const flightB: Vec2 = { x: target.baseX, y: target.baseY };
+
       for (const q of planets) {
         if (q.id === host.id || q.id === target.id || q.orbitParentId !== null) continue;
         if (isTrackPlanet(q)) {
           const segs = getTrackSegments(q);
           for (const [sa, sb] of segs) {
-            if (segmentToSegmentDist(flightA, flightB, sa, sb) < planetOuterRadius(q) + 34) {
+            if (shoulderLaunch) {
+              if (segmentToSegmentDist(flightA, arcApex, sa, sb) < planetOuterRadius(q) + 28) {
+                blocked = true;
+                break;
+              }
+            } else if (segmentToSegmentDist(flightA, flightB, sa, sb) < planetOuterRadius(q) + 34) {
               blocked = true;
               break;
             }
           }
           if (blocked) break;
+        } else if (shoulderLaunch) {
+          const launchSegDist = pointToSegmentDist(
+            q.baseX,
+            q.baseY,
+            flightA.x,
+            flightA.y,
+            arcApex.x,
+            arcApex.y
+          );
+          if (launchSegDist < sweptRadiusForPlanet(q) + 22) {
+            blocked = true;
+            break;
+          }
         } else {
           const segDist = pointToSegmentDist(
             q.baseX,
             q.baseY,
-            padPt.x,
-            padPt.y,
-            target.baseX,
-            target.baseY
+            flightA.x,
+            flightA.y,
+            flightB.x,
+            flightB.y
           );
           if (segDist < sweptRadiusForPlanet(q) + 26) {
             blocked = true;
@@ -854,28 +1010,42 @@ export function generateLevel(
       }
       if (blocked) continue;
 
+      const clearanceScore = Math.min(minNeighborGravityClearance, 420) * 1.45;
+      const angleScore = nDot * 145;
+      const score = clearanceScore + angleScore;
       const launchSpeed = clamp(500 + dist * 0.92, 680, 1220);
-      springs.push({
-        id: nextId++,
-        planetId: host.id,
-        angle: padAngle,
-        x: padPt.x,
-        y: padPt.y,
-        nx: padPt.nx,
-        ny: padPt.ny,
-        targetX: target.baseX,
-        targetY: target.baseY,
-        launchDirX: launchDir.x,
-        launchDirY: launchDir.y,
-        launchSpeed,
-        color,
-        compressAnim: 0,
-      });
-      markSafe(host.id, padAngle);
-      return true;
+
+      if (!bestCandidate || score > bestCandidate.score) {
+        bestCandidate = {
+          padAngle,
+          padPt,
+          launchDir,
+          launchSpeed,
+          score,
+        };
+      }
     }
 
-    return false;
+    if (!bestCandidate) return false;
+
+    springs.push({
+      id: nextId++,
+      planetId: host.id,
+      angle: bestCandidate.padAngle,
+      x: bestCandidate.padPt.x,
+      y: bestCandidate.padPt.y,
+      nx: bestCandidate.padPt.nx,
+      ny: bestCandidate.padPt.ny,
+      targetX: target.baseX,
+      targetY: target.baseY,
+      launchDirX: bestCandidate.launchDir.x,
+      launchDirY: bestCandidate.launchDir.y,
+      launchSpeed: bestCandidate.launchSpeed,
+      color,
+      compressAnim: 0,
+    });
+    markSafe(host.id, bestCandidate.padAngle);
+    return true;
   };
 
   const scaleHp = (base: number): number => Math.max(1, Math.round(base));
@@ -1284,7 +1454,7 @@ export function generateLevel(
   let stageTitle: string;
 
   if (nodeKind === 'boss') {
-    // ===== 6 RADICALLY DISTINCT BESPOKE BOSS ARENAS (3 FREE-FLOATING + 3 ANCHORED!) =====
+    // ===== 6 RADICALLY DISTINCT BESPOKE KINETIC BOSS ARENAS (4 FREE-FLOATING + 2 ANCHORED!) =====
     const cfg = selectBossConfig(clampedSector, rng, forcedBossId);
     const bossHpMult = stageDiff.bossHpMult;
 
@@ -1332,7 +1502,8 @@ export function generateLevel(
       halfW: number,
       halfH: number,
       cornerR: number,
-      rotation: number
+      rotation: number,
+      opts: { spin?: number; isSanctuary?: boolean } = {}
     ): Planet => {
       const p = makePlanet(x, y, kind, true, 'medium');
       p.shape = 'rounded_box';
@@ -1342,21 +1513,21 @@ export function generateLevel(
       p.radius = Math.max(halfW, halfH);
       p.rotation = rotation;
       p.prevRotation = rotation;
-      p.spinSpeed = 0;
+      p.spinSpeed = opts.spin ?? 0;
       p.gravityRadius = computeGravityRadius(p);
       planets.push(p);
       markSafe(p.id, Math.atan2(-y, -x) - rotation);
       if (kind === 'start') {
         startPlanet = p;
         markSafe(p.id, -Math.PI / 2);
-      } else if (kind !== 'monster') {
+      } else if (opts.isSanctuary !== false && kind !== 'monster') {
         sanctuaryPlanets.push(p);
       }
       return p;
     };
 
     if (cfg.id === 'frost_whale') {
-      // 1. 冰冠巨鲸 — FREE-FLOATING SKY-WHALE | Arena: 寒渊浮冰带 (NO center planet!)
+      // 1. 冰冠巨鲸 — PAUSE-THEN-REPOSITION FLOATING | Arena: 寒渊浮冰带 (NO center planet!)
       layoutName = '寒渊浮冰带';
       bossFreeFloat = true;
       bossHomeX = 0;
@@ -1364,16 +1535,16 @@ export function generateLevel(
       bossMoveState = 'orbit';
       bossMoveTimer = 2.0;
 
-      // South-west glacial sanctuary start planet
-      addCircleIsland(-365, 255, 'start', 68);
+      // SW gentle rotating ice sanctuary start planet
+      addCircleIsland(-375, 255, 'start', 66, { spin: 0.48 });
 
-      // 2 Horizontal Moving Ice-Rail Platforms spanning the open glacial trench
+      // 2 Horizontal Moving Ice-Rail Platforms spanning the open glacial trench + 1 East Vertical Ice Elevator Rail
       planets.push(
         makeTrackPlanet({
           radius: 44,
           trackPoints: [
-            { x: -250, y: -250 },
-            { x: 250, y: -250 },
+            { x: -245, y: -255 },
+            { x: 245, y: -255 },
           ],
           trackSpeed: 84,
           trackProgress: 0,
@@ -1386,8 +1557,8 @@ export function generateLevel(
         makeTrackPlanet({
           radius: 44,
           trackPoints: [
-            { x: -170, y: 250 },
-            { x: 250, y: 250 },
+            { x: -175, y: 255 },
+            { x: 245, y: 255 },
           ],
           trackSpeed: 80,
           trackProgress: 420,
@@ -1396,18 +1567,31 @@ export function generateLevel(
           trackPauseDuration: 0.35,
           trackKind: 'horizontal',
           kind: 'ice',
+        }),
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: 415, y: -165 },
+            { x: 415, y: 195 },
+          ],
+          trackSpeed: 78,
+          trackProgress: 180,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.35,
+          trackKind: 'vertical',
+          kind: 'ice',
         })
       );
 
-      // 3 Crescent Sanctuary Islands on NW & East flanks
-      addCircleIsland(-395, -45, 'ice', 62);
-      addCircleIsland(425, 35, 'crumble', 56);
-      addCircleIsland(435, -235, 'normal', 60);
+      // NW Rotating Ice Island + NE gentle rotating ice sanctuary
+      addCircleIsland(-405, -50, 'rotating', 62, { spin: -0.68 });
+      addCircleIsland(435, -345, 'ice', 56, { spin: 0.54 });
 
-      // 1 wide standalone orbiting ice planet on the far east flank
-      planets.push(makeStandaloneOrbitingPlanet(695, -95, 135, 36, 0.45, Math.PI, false));
+      // 1 Wide Standalone Orbiting Ice Planet on the far east flank
+      planets.push(makeStandaloneOrbitingPlanet(675, 15, 130, 36, 0.45, Math.PI, false));
     } else if (cfg.id === 'twin_seraphs') {
-      // 2. 双子星灵 — FREE-FLOATING TWIN SERAPHS | Arena: 双星协奏场
+      // 2. 双子星灵 — PAUSE-THEN-REPOSITION FLOATING | Arena: 双星协奏场
       layoutName = '双星协奏场';
       bossFreeFloat = true;
       bossHomeX = 0;
@@ -1415,36 +1599,58 @@ export function generateLevel(
       bossMoveState = 'orbit';
       bossMoveTimer = 1.9;
 
-      // Twin Binary Anchor Sanctuaries (left start & right mirror)
-      const westTwin = addCircleIsland(-370, 0, 'start', 68);
-      const eastTwin = addCircleIsland(370, 0, 'normal', 68);
+      // 2 Rotating Binary Anchor Planets (west gentle rotating start & east rotating mirror)
+      const westTwin = addCircleIsland(-400, 0, 'start', 68, { spin: 0.48 });
+      const eastTwin = addCircleIsland(400, 0, 'rotating', 68, { spin: -0.58 });
 
-      // Central Vertical Elevator Rail Planet bridging the binary twins
+      // Central Vertical Elevator Rail + 2 Opposing Horizontal Shuttle Rails (north & south)
       planets.push(
         makeTrackPlanet({
           radius: 44,
           trackPoints: [
-            { x: 0, y: -190 },
-            { x: 0, y: 190 },
+            { x: 0, y: -185 },
+            { x: 0, y: 185 },
           ],
-          trackSpeed: 86,
-          trackProgress: 190,
+          trackSpeed: 84,
+          trackProgress: 185,
           trackDir: 1,
           trackLoop: false,
           trackPauseDuration: 0.3,
           trackKind: 'vertical',
+        }),
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: -220, y: -345 },
+            { x: 220, y: -345 },
+          ],
+          trackSpeed: 84,
+          trackProgress: 0,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'horizontal',
+        }),
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: -220, y: 345 },
+            { x: 220, y: 345 },
+          ],
+          trackSpeed: 84,
+          trackProgress: 440,
+          trackDir: -1,
+          trackLoop: false,
+          trackPauseDuration: 0.3,
+          trackKind: 'horizontal',
         })
       );
 
-      // 2 Fast Rotating Slingshot Planets (top & bottom) for dramatic high-speed vaults
-      addCircleIsland(0, -370, 'rotating', 58, { spin: 0.92 });
-      addCircleIsland(0, 370, 'rotating', 58, { spin: -0.92 });
-
-      // 2 Outer Orbiting Moons around the left & right binary planets (99px clear of central rail!)
+      // 2 Wide Orbiting Moons around the west & east rotating binary anchors (118+px clear of all rails!)
       planets.push(makeOrbitingMoon(westTwin, 195, 32, 0.48, Math.PI, 'orbiting'));
       planets.push(makeOrbitingMoon(eastTwin, 195, 32, -0.48, 0, 'orbiting'));
     } else if (cfg.id === 'void_god') {
-      // 3. 噬星古神 — FREE-FLOATING STALKING LEVIATHAN | Arena: 裂隙深渊矩阵 (NO center ground!)
+      // 3. 噬星古神 — SLOW-DRIFT + TELEGRAPHED BLINK FLOATING | Arena: 裂隙深渊矩阵 (NO center ground!)
       layoutName = '裂隙深渊矩阵';
       bossFreeFloat = true;
       bossHomeX = 0;
@@ -1452,11 +1658,11 @@ export function generateLevel(
       bossMoveState = 'stalk';
       bossMoveTimer = 1.8;
 
-      // 4 Corner Sanctuary Planets
-      const swStart = addCircleIsland(-390, 250, 'start', 66);
-      const neSanctuary = addCircleIsland(390, -250, 'normal', 66);
-      addCircleIsland(-380, -250, 'phase', 58, { phaseOffset: 0 });
-      addCircleIsland(380, 250, 'phase', 58, { phaseOffset: 2.4 });
+      // 4 Corner Sanctuaries (SW start gentle rotating, NE rotating, NW phase, SE phase)
+      const swStart = addCircleIsland(-390, 250, 'start', 66, { spin: 0.46 });
+      const neSanctuary = addCircleIsland(390, -250, 'rotating', 66, { spin: -0.52 });
+      addCircleIsland(-385, -250, 'phase', 58, { phaseOffset: 0 });
+      addCircleIsland(385, 250, 'phase', 58, { phaseOffset: 2.4 });
 
       // 2 Symmetric L-Shaped Corner Rail Planets sweeping upper-left & lower-right flanks
       planets.push(
@@ -1467,7 +1673,7 @@ export function generateLevel(
             { x: -220, y: -110 },
             { x: -40, y: -110 },
           ],
-          trackSpeed: 88,
+          trackSpeed: 86,
           trackProgress: 0,
           trackDir: 1,
           trackLoop: false,
@@ -1481,7 +1687,7 @@ export function generateLevel(
             { x: 220, y: 110 },
             { x: 40, y: 110 },
           ],
-          trackSpeed: 88,
+          trackSpeed: 86,
           trackProgress: 0,
           trackDir: 1,
           trackLoop: false,
@@ -1490,66 +1696,74 @@ export function generateLevel(
         })
       );
 
-      // 1 Paired Tactical Wormhole Portal linking SW Start <-> NE Sanctuary
-      addPortalPair(swStart, neSanctuary, 1, '#c77dff', [-Math.PI / 2], []);
+      // 1 Paired Manual Wormhole Portal linking SW Start <-> NE Rotating Sanctuary
+      addPortalPair(swStart, neSanctuary, 1, '#c77dff', [-Math.PI / 2], [], true);
 
       // 1 Wide Standalone Orbiting Void Planet on the north flank
       planets.push(makeStandaloneOrbitingPlanet(0, -395, 135, 34, 0.48, Math.PI * 0.5, false));
     } else if (cfg.id === 'glutton_prime') {
-      // 4. 贪食原初巨兽 — ANCHORED MAW FORTRESS | Arena: 饕餮引力井
+      // 4. 贪食原初巨兽 — ANCHORED MAW FORTRESS #1 | Arena: 饕餮引力井
       layoutName = '饕餮引力井';
       bossFreeFloat = false;
-      bossPlanet = addCircleIsland(0, 0, 'monster', 102, { isSanctuary: false });
-      bossPlanet.gravityRadius = 355;
+      bossPlanet = addCircleIsland(0, 0, 'monster', 98, { isSanctuary: false });
+      bossPlanet.gravityRadius = 350;
 
-      // 4 Sturdy Asymmetric Outer Islands (dist 465..485)
-      const deg = Math.PI / 180;
-      const island0 = addCircleIsland(
-        Math.cos(-122 * deg) * 470,
-        Math.sin(-122 * deg) * 470,
-        'start',
-        66
-      );
-      const island1 = addCircleIsland(
-        Math.cos(-38 * deg) * 485,
-        Math.sin(-38 * deg) * 485,
-        'normal',
-        84
-      );
-      const island2 = addCircleIsland(
-        Math.cos(46 * deg) * 465,
-        Math.sin(46 * deg) * 465,
-        'bounce',
-        62
-      );
-      addCircleIsland(
-        Math.cos(142 * deg) * 475,
-        Math.sin(142 * deg) * 475,
-        'rotating',
-        64,
-        { spin: 0.85 }
+      // Dynamic outer kinetic ring: SW gentle rotating start, NW rotating slingshot, SE open-sky anchor
+      const swStart = addCircleIsland(-355, 315, 'start', 66, { spin: 0.55 });
+      addCircleIsland(-395, -245, 'rotating', 62, { spin: -0.78 });
+      const seAnchor = addCircleIsland(320, 420, 'normal', 62);
+
+      // 2 Sliding Rail Platforms (north horizontal + east vertical) sweeping outside the moon ring
+      planets.push(
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: -175, y: -415 },
+            { x: 215, y: -415 },
+          ],
+          trackSpeed: 76,
+          trackProgress: 195,
+          trackDir: 1,
+          trackLoop: false,
+          trackPauseDuration: 0.35,
+          trackKind: 'horizontal',
+        }),
+        makeTrackPlanet({
+          radius: 44,
+          trackPoints: [
+            { x: 420, y: -215 },
+            { x: 420, y: 185 },
+          ],
+          trackSpeed: 80,
+          trackProgress: 200,
+          trackDir: -1,
+          trackLoop: false,
+          trackPauseDuration: 0.35,
+          trackKind: 'vertical',
+        })
       );
 
       // 2 Wide Orbiting Rescue Moons around the central Maw Planet
       planets.push(makeOrbitingMoon(bossPlanet, 268, 34, 0.42, 0, 'orbiting'));
       planets.push(makeOrbitingMoon(bossPlanet, 268, 34, 0.42, Math.PI, 'orbiting'));
 
-      // 2 Directional Lateral Escape Springs around the gravity well
-      tryAddSpringPad(island0, island1, '#00f5d4', 420, 950);
-      tryAddSpringPad(island1, island2, '#ffd166', 420, 950);
+      // 1 Open-Sky Escape SpringPad only if it passes strict neighbor-gravity clearance
+      tryAddSpringPad(seAnchor, swStart, '#00f5d4', 420, 950);
     } else if (cfg.id === 'forge_tyrant') {
-      // 5. 熔核/锻炉暴君 — ANCHORED FOUNDRY FORTRESS | Arena: 熔炉齿轮传送带
+      // 5. 熔核/锻炉暴君 — SLOW FLOATING DREADNOUGHT | Arena: 熔炉齿轮传送带 (NO center static planet!)
       layoutName = '熔炉齿轮传送带';
-      bossFreeFloat = false;
-      bossPlanet = addCircleIsland(0, 0, 'monster', 96, { isSanctuary: false });
-      bossPlanet.gravityRadius = 345;
+      bossFreeFloat = true;
+      bossHomeX = 0;
+      bossHomeY = 0;
+      bossMoveState = 'orbit';
+      bossMoveTimer = 2.2;
 
-      // Signature 4-Planet Closed-Loop Mario Conveyor Belt orbiting the Forge Core!
+      // Signature 4-Planet Closed-Loop Mario Conveyor Belt patrolling the open foundry crucible!
       const loopPts: Vec2[] = [
-        { x: -310, y: -250 },
-        { x: 310, y: -250 },
-        { x: 310, y: 250 },
-        { x: -310, y: 250 },
+        { x: -270, y: -210 },
+        { x: 270, y: -210 },
+        { x: 270, y: 210 },
+        { x: -270, y: 210 },
       ];
       const perimeter = trackTotalLength(loopPts, true);
       for (let i = 0; i < 4; i++) {
@@ -1557,7 +1771,7 @@ export function generateLevel(
           makeTrackPlanet({
             radius: 42,
             trackPoints: loopPts,
-            trackSpeed: 92,
+            trackSpeed: 88,
             trackProgress: (i / 4) * perimeter,
             trackDir: 1,
             trackLoop: true,
@@ -1568,58 +1782,61 @@ export function generateLevel(
         );
       }
 
-      // 4 Outer Corner Bastions: West/East rounded_box iron shields + North/South molten cores
-      addBoxIsland(-485, 0, 'start', 52, 68, 20, 0);
-      addBoxIsland(485, 0, 'normal', 52, 68, 20, 0);
-      addCircleIsland(0, -435, 'molten', 60, { moltenOffset: 0 });
-      addCircleIsland(0, 435, 'molten', 60, { moltenOffset: 2.6 });
+      // 2 Rotating Iron Bastions (west start gentle rotating & east rotating) + North/South Rotating Molten Gears
+      addBoxIsland(-475, 0, 'start', 52, 66, 20, 0, { spin: 0.45 });
+      addBoxIsland(475, 0, 'rotating', 52, 66, 20, 0, { spin: -0.52 });
+      addCircleIsland(0, -400, 'molten', 60, { spin: 0.62, moltenOffset: 0 });
+      addCircleIsland(0, 400, 'molten', 60, { spin: -0.62, moltenOffset: 2.6 });
     } else {
-      // 6. 棱镜织网者 — ANCHORED GEOMETRIC WEAVER | Arena: 星穹万花镜阵
+      // 6. 棱镜织网者 — ANCHORED GEOMETRIC WEAVER #2 | Arena: 星穹万花镜阵
       layoutName = '星穹万花镜阵';
       bossFreeFloat = false;
-      bossPlanet = addCircleIsland(0, 0, 'monster', 94, { isSanctuary: false });
+      bossPlanet = addCircleIsland(0, 0, 'monster', 92, { isSanctuary: false });
       bossPlanet.gravityRadius = 345;
 
-      // 3 Large Rounded-Box Mirror Monoliths in a wide equilateral triangle (dist = 455, 90° / 210° / 330°)
-      const monolithDist = 455;
+      // 3 Rotating Mirror Monolith Platforms in a wide equilateral triangle (dist = 465, 90° / 210° / 330°)
+      const monolithDist = 465;
       const deg = Math.PI / 180;
       addBoxIsland(
         Math.cos(90 * deg) * monolithDist,
         Math.sin(90 * deg) * monolithDist,
         'start',
-        72,
-        40,
+        68,
+        38,
         16,
-        0
+        0,
+        { spin: 0.45 }
       );
       addBoxIsland(
         Math.cos(210 * deg) * monolithDist,
         Math.sin(210 * deg) * monolithDist,
-        'normal',
-        72,
-        40,
+        'rotating',
+        68,
+        38,
         16,
-        -Math.PI / 3
+        -Math.PI / 3,
+        { spin: 0.52 }
       );
       addBoxIsland(
         Math.cos(330 * deg) * monolithDist,
         Math.sin(330 * deg) * monolithDist,
-        'normal',
-        72,
-        40,
+        'rotating',
+        68,
+        38,
         16,
-        Math.PI / 3
+        Math.PI / 3,
+        { spin: -0.52 }
       );
 
-      // 3 Sliding Crystal Rail Platforms weaving symmetrically between the monoliths
+      // 3 Sliding Crystal Rail Platforms (1 north horizontal, 2 west/east vertical) clear of the orbiting moon!
       planets.push(
         makeTrackPlanet({
           radius: 42,
           trackPoints: [
-            { x: -185, y: -345 },
-            { x: 185, y: -345 },
+            { x: -185, y: -385 },
+            { x: 185, y: -385 },
           ],
-          trackSpeed: 84,
+          trackSpeed: 82,
           trackProgress: 185,
           trackDir: 1,
           trackLoop: false,
@@ -1629,10 +1846,10 @@ export function generateLevel(
         makeTrackPlanet({
           radius: 42,
           trackPoints: [
-            { x: -245, y: 5 },
-            { x: -245, y: 295 },
+            { x: -360, y: 115 },
+            { x: -360, y: 360 },
           ],
-          trackSpeed: 80,
+          trackSpeed: 78,
           trackProgress: 40,
           trackDir: 1,
           trackLoop: false,
@@ -1642,17 +1859,20 @@ export function generateLevel(
         makeTrackPlanet({
           radius: 42,
           trackPoints: [
-            { x: 245, y: 5 },
-            { x: 245, y: 295 },
+            { x: 360, y: 115 },
+            { x: 360, y: 360 },
           ],
-          trackSpeed: 80,
-          trackProgress: 250,
+          trackSpeed: 78,
+          trackProgress: 205,
           trackDir: -1,
           trackLoop: false,
           trackPauseDuration: 0.3,
           trackKind: 'vertical',
         })
       );
+
+      // 1 Wide Orbiting Moon around the central Crystal Prism
+      planets.push(makeOrbitingMoon(bossPlanet, 258, 32, 0.44, -Math.PI / 2, 'orbiting'));
     }
 
     // Spawn progressive biome support enemies ONLY on sanctuary islands (NEVER on startPlanet or bossPlanet!)
