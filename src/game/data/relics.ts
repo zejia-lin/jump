@@ -80,7 +80,7 @@ export const RELICS: RelicDef[] = [
     id: 'low_grav_glide',
     name: '低重滑翔',
     tag: '引力机动',
-    desc: '下落时按住跳跃键轻盈滑翔，从容穿过弹幕。',
+    desc: '下落时自动轻盈缓降，从容穿过弹幕。',
     icon: '🪶',
     color: '#a8f9ff',
     apply: (run) => {

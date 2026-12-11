@@ -1299,8 +1299,8 @@ export function updatePlayerPhysics(
         gForce *= 0.12;
       }
 
-      // Low-Grav Glide talent: holding jump while falling gently slows descent
-      const isLowGravGliding = run.mods.lowGravGlide && input.jumpHeld && vRadNow < -20;
+      // Low-Grav Glide talent: passively slows descent while falling
+      const isLowGravGliding = run.mods.lowGravGlide && vRadNow < -20;
       if (isLowGravGliding) {
         gForce *= 0.44;
         if (Math.random() < dt * 18) {
@@ -1403,15 +1403,6 @@ export function updatePlayerPhysics(
             player.vx = lerp(player.vx, desiredVx, steerT);
             player.vy = lerp(player.vy, desiredVy, steerT);
           }
-        }
-      }
-
-      // Variable jump height on early release — tight, crisp short hops
-      if (input.jumpJustReleased && !isSpringFlight) {
-        const vRad = dot(player.vx, player.vy, gSample.normal.x, gSample.normal.y);
-        if (vRad > 90) {
-          player.vx -= gSample.normal.x * vRad * 0.52;
-          player.vy -= gSample.normal.y * vRad * 0.52;
         }
       }
 

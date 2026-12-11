@@ -672,7 +672,7 @@ export interface PlayerModifiers {
   // Flat, non-stackable gravity / bounce / barrage / weapon-synergy talents
   slingshotAce: boolean; // 引力弹弓手：弹弓滞空更久 + 滞空首击发射高伤穿星弹
   meteorSlam: boolean; // 陨星震落：高空落地震出清弹击退冲击波
-  lowGravGlide: boolean; // 低重滑翔：空中按住跳跃键缓降滑翔
+  lowGravGlide: boolean; // 低重滑翔：下落时被动缓降滑翔
   planetHopper: boolean; // 跨星余韵：跳落新星球回 8 蓝 + 1.5s 移速提升
   grazeCharge: boolean; // 擦弹充能：近距离擦弹回 4 蓝 + 缩减 0.45s 技能 CD
   parryReflect: boolean; // 折光反击：劈碎敌弹将其反弹伤敌并回 4 蓝
