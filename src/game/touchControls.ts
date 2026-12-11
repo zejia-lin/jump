@@ -62,7 +62,7 @@ interface WidgetMeta {
   hitHeight: number;
 }
 
-const LAYOUT_STORAGE_KEY = 'fed_rogue_touch_layout_v4';
+const LAYOUT_STORAGE_KEY = 'fed_rogue_touch_layout_v5';
 const MIN_X_PCT = 5;
 const MAX_X_PCT = 95;
 const MIN_Y_PCT = 12;
@@ -94,18 +94,19 @@ const WIDGET_META: Record<TouchWidgetId, WidgetMeta> = {
   pickup: { displayName: '交互', baseWidth: 46, baseHeight: 46, hitWidth: 66, hitHeight: 66 },
 };
 
-// Dead Cells (重生细胞) mobile default layout:
-// Right vertical column (Jump bottom, Dash directly above) + Left smooth arc (Weapon1 -> Weapon2 -> Skill)
+// Hand-tuned mobile default layout:
+// Raised large left movement pair (CCW/CW) + large central-right Jump anchor with Dash tucked lower-right
+// and Weapon1 -> Weapon2 -> Skill curving around the lower-left -> upper-left -> top of Jump.
 function createDefaultLayout(): TouchLayoutMap {
   return {
-    ccw: { xPct: 8.5, yPct: 83, scale: 1.0 },
-    cw: { xPct: 19.0, yPct: 83, scale: 1.0 },
-    jump: { xPct: 91.5, yPct: 84, scale: 1.0 },
-    dash: { xPct: 91.5, yPct: 60, scale: 1.0 },
-    weaponA: { xPct: 79.5, yPct: 85, scale: 1.0 },
-    weaponB: { xPct: 74.8, yPct: 63, scale: 1.0 },
-    skill: { xPct: 80.5, yPct: 42, scale: 1.0 },
-    pickup: { xPct: 65.5, yPct: 84, scale: 1.0 },
+    ccw: { xPct: 9.8, yPct: 70.0, scale: 1.25 },
+    cw: { xPct: 20.5, yPct: 70.0, scale: 1.25 },
+    jump: { xPct: 85.2, yPct: 70.5, scale: 1.25 },
+    dash: { xPct: 91.2, yPct: 85.5, scale: 0.96 },
+    weaponA: { xPct: 75.5, yPct: 77.5, scale: 0.96 },
+    weaponB: { xPct: 79.0, yPct: 55.5, scale: 0.96 },
+    skill: { xPct: 85.2, yPct: 41.5, scale: 1.0 },
+    pickup: { xPct: 66.8, yPct: 79.0, scale: 1.0 },
   };
 }
 
@@ -644,7 +645,7 @@ export class TouchControls {
       () => this.weaponAActiveWidget
     );
 
-    // 3e. Jump - Right Column Bottom (hit: 70x70, visual face: 50x50)
+    // 3e. Jump - Central-Right Thumb Anchor (hit: 70x70, visual face: 50x50)
     this.jumpBtn = el('button', 'touch-btn touch-btn-jump touch-jump-btn');
     this.jumpBtn.type = 'button';
     this.jumpBtn.setAttribute('aria-label', '跳跃');
@@ -655,7 +656,7 @@ export class TouchControls {
     this.jumpBtn.append(jumpFace);
     this.bindJumpButton();
 
-    // 3f. Dash - Right Column Above Jump (hit: 68x68, visual face: 48x48; radial cooldown + ready pop)
+    // 3f. Dash - Tucked Lower-Right Below Jump (hit: 68x68, visual face: 48x48; radial cooldown + ready pop)
     this.dashBtn = el('button', 'touch-btn touch-btn-dash touch-dash-btn is-ready');
     this.dashBtn.type = 'button';
     this.dashBtn.setAttribute('aria-label', '冲刺');
@@ -1401,96 +1402,66 @@ export class TouchControls {
   private alignRightCluster(): void {
     const { vw, vh } = this.getViewportSize();
 
-    const hitWA = this.getWidgetHitPixelSize('weaponA');
-    const hitWB = this.getWidgetHitPixelSize('weaponB');
-    const hitSkl = this.getWidgetHitPixelSize('skill');
-    const hitJmp = this.getWidgetHitPixelSize('jump');
-    const hitDash = this.getWidgetHitPixelSize('dash');
-    const hitPkp = this.getWidgetHitPixelSize('pickup');
-    const visJmp = this.getWidgetPixelSize('jump');
+    // Exact radial geometry around Jump's current position (in % of viewport):
+    // - dash lower-right (+6.0% x, +15.0% y)
+    // - weaponA lower-left (-9.7% x, +7.0% y)
+    // - weaponB upper-left (-6.2% x, -15.0% y)
+    // - skill directly above (0% x, -29.0% y)
+    // - pickup cleanly left of weaponA (-18.4% x, +8.5% y)
+    const DASH_DX = 6.0;
+    const DASH_DY = 15.0;
+    const WEAPON_A_DX = -9.7;
+    const WEAPON_A_DY = 7.0;
+    const WEAPON_B_DX = -6.2;
+    const WEAPON_B_DY = -15.0;
+    const SKILL_DX = 0.0;
+    const SKILL_DY = -29.0;
+    const PICKUP_DX = -18.4;
+    const PICKUP_DY = 8.5;
+
     const visDash = this.getWidgetPixelSize('dash');
+    const visSkill = this.getWidgetPixelSize('skill');
+    const visPickup = this.getWidgetPixelSize('pickup');
 
-    const minHitGap = 6;
-    const rightColDy = Math.max(
-      hitJmp.h * 0.5 + hitDash.h * 0.5 + minHitGap,
-      Math.round(vh * 0.24)
+    const minSafeEdgeX = (px: number): number => Math.max(MIN_X_PCT, ((px * 0.5 + 8) / vw) * 100);
+    const maxSafeEdgeX = (px: number): number =>
+      Math.min(MAX_X_PCT, 100 - ((px * 0.5 + 8) / vw) * 100);
+    const minSafeEdgeY = (px: number): number => Math.max(MIN_Y_PCT, ((px * 0.5 + 8) / vh) * 100);
+    const maxSafeEdgeY = (px: number): number =>
+      Math.min(MAX_Y_PCT, 100 - ((px * 0.5 + 8) / vh) * 100);
+
+    const minJumpX = Math.max(minSafeEdgeX(visPickup.w) - PICKUP_DX, 55.0);
+    const maxJumpX = maxSafeEdgeX(visDash.w) - DASH_DX;
+    const minJumpY = minSafeEdgeY(visSkill.h) - SKILL_DY;
+    const maxJumpY = maxSafeEdgeY(visDash.h) - DASH_DY;
+
+    const anchorJumpX = round2(
+      clamp(this.layout.jump.xPct, minJumpX, Math.max(minJumpX, maxJumpX))
     );
-    const arcStepY = Math.max(
-      Math.max(hitWA.h, hitWB.h, hitSkl.h) * 0.5 + hitWB.h * 0.5 + minHitGap,
-      Math.round(vh * 0.215)
-    );
-    const arcNearDx = Math.max(
-      hitJmp.w * 0.5 + hitWA.w * 0.5 + minHitGap,
-      Math.round(vw * 0.12)
-    );
-    const arcTopDx = Math.max(
-      hitDash.w * 0.5 + hitSkl.w * 0.5 + minHitGap,
-      Math.round(vw * 0.11)
-    );
-    const arcMidDx = Math.max(
-      Math.max(arcNearDx, arcTopDx) + Math.round(vw * 0.045),
-      Math.round(vw * 0.167)
-    );
-    const pickupDx = Math.max(
-      arcNearDx + hitWA.w * 0.5 + hitPkp.w * 0.5 + minHitGap + 2,
-      Math.round(vw * 0.26)
+    const anchorJumpY = round2(
+      clamp(this.layout.jump.yPct, minJumpY, Math.max(minJumpY, maxJumpY))
     );
 
-    const minRightSafeX = Math.max(
-      (MIN_X_PCT / 100) * vw + arcMidDx + hitWB.w * 0.5,
-      vw * 0.66
-    );
-    const maxRightSafeX = Math.min(
-      (MAX_X_PCT / 100) * vw,
-      vw - Math.max(14, Math.max(visJmp.w, visDash.w) * 0.5 + 10)
-    );
-    const minJumpSafeY =
-      (MIN_Y_PCT / 100) * vh + Math.max(rightColDy, arcStepY * 2) + 8;
-    const maxJumpSafeY = Math.min(
-      (MAX_Y_PCT / 100) * vh,
-      vh - Math.max(14, visJmp.h * 0.5 + 8)
-    );
+    const clampX = (xPct: number): number => round2(clamp(xPct, MIN_X_PCT, MAX_X_PCT));
+    const clampY = (yPct: number): number => round2(clamp(yPct, MIN_Y_PCT, MAX_Y_PCT));
 
-    const anchorJumpX = clamp(
-      (this.layout.jump.xPct / 100) * vw,
-      minRightSafeX,
-      Math.max(minRightSafeX, maxRightSafeX)
-    );
-    const anchorJumpY = clamp(
-      (this.layout.jump.yPct / 100) * vh,
-      minJumpSafeY,
-      Math.max(minJumpSafeY, maxJumpSafeY)
-    );
-
-    const toPctX = (px: number): number => round2(clamp((px / vw) * 100, MIN_X_PCT, MAX_X_PCT));
-    const toPctY = (py: number): number => round2(clamp((py / vh) * 100, MIN_Y_PCT, MAX_Y_PCT));
-
-    const xRightPct = toPctX(anchorJumpX);
-    const yJumpPct = toPctY(anchorJumpY);
-    const yDashPct = toPctY(anchorJumpY - rightColDy);
-
-    // Smooth symmetric left arc relative to Jump: bottom weaponA -> middle-left weaponB -> top skill
-    const yWeaponAPx = Math.min(maxJumpSafeY + Math.round(vh * 0.01), anchorJumpY + Math.round(vh * 0.01));
-    const yWeaponBPx = anchorJumpY - arcStepY;
-    const ySkillPx = anchorJumpY - arcStepY * 2;
-
-    this.layout.jump.xPct = xRightPct;
-    this.layout.jump.yPct = yJumpPct;
-    this.layout.dash.xPct = xRightPct;
-    this.layout.dash.yPct = yDashPct;
-    this.layout.weaponA.xPct = toPctX(anchorJumpX - arcNearDx);
-    this.layout.weaponA.yPct = toPctY(yWeaponAPx);
-    this.layout.weaponB.xPct = toPctX(anchorJumpX - arcMidDx);
-    this.layout.weaponB.yPct = toPctY(yWeaponBPx);
-    this.layout.skill.xPct = toPctX(anchorJumpX - arcTopDx);
-    this.layout.skill.yPct = toPctY(ySkillPx);
-    this.layout.pickup.xPct = toPctX(anchorJumpX - pickupDx);
-    this.layout.pickup.yPct = yJumpPct;
+    this.layout.jump.xPct = anchorJumpX;
+    this.layout.jump.yPct = anchorJumpY;
+    this.layout.dash.xPct = clampX(anchorJumpX + DASH_DX);
+    this.layout.dash.yPct = clampY(anchorJumpY + DASH_DY);
+    this.layout.weaponA.xPct = clampX(anchorJumpX + WEAPON_A_DX);
+    this.layout.weaponA.yPct = clampY(anchorJumpY + WEAPON_A_DY);
+    this.layout.weaponB.xPct = clampX(anchorJumpX + WEAPON_B_DX);
+    this.layout.weaponB.yPct = clampY(anchorJumpY + WEAPON_B_DY);
+    this.layout.skill.xPct = clampX(anchorJumpX + SKILL_DX);
+    this.layout.skill.yPct = clampY(anchorJumpY + SKILL_DY);
+    this.layout.pickup.xPct = clampX(anchorJumpX + PICKUP_DX);
+    this.layout.pickup.yPct = clampY(anchorJumpY + PICKUP_DY);
 
     this.applyAllWidgetLayouts();
     this.saveLayout();
-    this.flashAlignGuides((xRightPct / 100) * vw, (yJumpPct / 100) * vh);
-    this.showEditorToast('右侧已对齐为跳冲纵列 + 武器技能弧形');
+    this.flashAlignGuides((anchorJumpX / 100) * vw, (anchorJumpY / 100) * vh);
+    this.showEditorToast('右侧已对齐为跳跃中心弧形布局');
   }
 
   // ==========================================================================
@@ -1793,7 +1764,8 @@ export class TouchControls {
       this.engine.setTouchJump(true);
     });
 
-    // Dead Cells ergonomic thumb-flick: sliding thumb straight up from Jump into Dash triggers Dash cleanly
+    // Ergonomic thumb-flick: sliding thumb from Jump into Dash's live bounding rect
+    // triggers Dash cleanly regardless of Dash's relative direction (above, below, or lower-right).
     btn.addEventListener('pointermove', (e: PointerEvent) => {
       if (this.editorOpen) return;
       if (this.jumpPointerId !== e.pointerId) return;
@@ -1822,7 +1794,24 @@ export class TouchControls {
         e.clientY >= dashRect.top &&
         e.clientY <= dashRect.bottom;
 
-      if (!this.jumpSlidToDash && !inJump && inDash && this.dashPointerId === null) {
+      let crossedIntoDash = false;
+      if (inDash) {
+        if (!inJump) {
+          crossedIntoDash = true;
+        } else {
+          // When outer hitboxes slightly overlap, trigger Dash as soon as the thumb
+          // crosses closer to Dash's center than Jump's center.
+          const jumpCx = jumpRect.left + jumpRect.width * 0.5;
+          const jumpCy = jumpRect.top + jumpRect.height * 0.5;
+          const dashCx = dashRect.left + dashRect.width * 0.5;
+          const dashCy = dashRect.top + dashRect.height * 0.5;
+          const dJumpSq = (e.clientX - jumpCx) ** 2 + (e.clientY - jumpCy) ** 2;
+          const dDashSq = (e.clientX - dashCx) ** 2 + (e.clientY - dashCy) ** 2;
+          crossedIntoDash = dDashSq < dJumpSq;
+        }
+      }
+
+      if (!this.jumpSlidToDash && crossedIntoDash && this.dashPointerId === null) {
         this.jumpSlidToDash = true;
         btn.classList.remove('is-active');
         this.engine.setTouchJump(false);
