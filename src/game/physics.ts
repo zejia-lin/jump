@@ -193,6 +193,128 @@ export function findPlanetById(level: LevelState, id: number | null): Planet | u
   return level.planets.find((p) => p.id === id);
 }
 
+const CLEAR_SURFACE_OFFSETS: readonly number[] = (() => {
+  const offsets: number[] = [0];
+  const step = 0.2;
+  for (let k = 1; k * step < Math.PI - 1e-6; k++) {
+    const d = k * step;
+    offsets.push(d, -d);
+  }
+  offsets.push(Math.PI);
+  return offsets;
+})();
+
+/**
+ * Finds the surface angle on `planet` closest to `preferredAngle` whose world position
+ * at `altitude` clears portals, POIs, springs, spikes, live barrels, the planet's monster,
+ * and existing dropped weapons. Falls back to maximizing the worst-case clearance margin.
+ */
+export function findClearSurfaceAngle(
+  level: LevelState,
+  planet: Planet,
+  preferredAngle: number,
+  altitude = 18,
+  minClearance = 56
+): number {
+  const obstacles: Array<{ x: number; y: number; requiredDist: number }> = [];
+
+  for (const portal of level.portals) {
+    obstacles.push({
+      x: portal.x,
+      y: portal.y,
+      requiredDist: portal.radius + minClearance,
+    });
+  }
+
+  for (const poi of level.pois) {
+    obstacles.push({
+      x: poi.x,
+      y: poi.y,
+      requiredDist: poi.radius + minClearance + 14,
+    });
+  }
+
+  for (const spring of level.springs) {
+    obstacles.push({
+      x: spring.x,
+      y: spring.y,
+      requiredDist: 56,
+    });
+  }
+
+  for (const spike of level.spikes) {
+    if (spike.dead) continue;
+    const host =
+      spike.planetId === planet.id
+        ? planet
+        : level.planets
+          ? findPlanetById(level, spike.planetId)
+          : undefined;
+    if (!host) continue;
+    const count = Math.max(1, spike.count);
+    for (let i = 0; i < count; i++) {
+      const offset = count > 1 ? (i - (count - 1) / 2) * (spike.widthAngle / (count - 1)) : 0;
+      const sp = pointOnPlanetAtAngle(host, spike.angle + offset, 9);
+      obstacles.push({
+        x: sp.x,
+        y: sp.y,
+        requiredDist: 44,
+      });
+    }
+  }
+
+  for (const barrel of level.barrels) {
+    if (barrel.dead) continue;
+    obstacles.push({
+      x: barrel.x,
+      y: barrel.y,
+      requiredDist: barrel.radius + 36,
+    });
+  }
+
+  if (level.monster && level.monster.planetId === planet.id) {
+    obstacles.push({
+      x: level.monster.x,
+      y: level.monster.y,
+      requiredDist: level.monster.radius + 56,
+    });
+  }
+
+  for (const dw of level.droppedWeapons) {
+    obstacles.push({
+      x: dw.x,
+      y: dw.y,
+      requiredDist: 46,
+    });
+  }
+
+  let bestAngle = preferredAngle;
+  let bestMargin = -Infinity;
+
+  for (const offset of CLEAR_SURFACE_OFFSETS) {
+    const angle = preferredAngle + offset;
+    const pt = pointOnPlanetAtAngle(planet, angle, altitude);
+
+    let minMargin = Infinity;
+    for (const obs of obstacles) {
+      const margin = Math.hypot(pt.x - obs.x, pt.y - obs.y) - obs.requiredDist;
+      if (margin < minMargin) {
+        minMargin = margin;
+      }
+    }
+
+    if (minMargin >= 0) {
+      return angle;
+    }
+    if (minMargin > bestMargin) {
+      bestMargin = minMargin;
+      bestAngle = angle;
+    }
+  }
+
+  return bestAngle;
+}
+
 function pushPlayerOutIfTrapped(p: Planet, player: PlayerState): void {
   const sample = samplePlanetSurface(p, player.x, player.y);
   if (sample.distance < player.radius) {

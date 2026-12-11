@@ -25,6 +25,7 @@ import {
 import {
   addFloatingText,
   addScreenShake,
+  findClearSurfaceAngle,
   findPlanetById,
   selectGravityPlanet,
   spawnParticles,
@@ -36,6 +37,7 @@ import type {
   ExplosiveBarrel,
   LevelState,
   LockTarget,
+  Planet,
   PlayerState,
   Projectile,
   RunState,
@@ -347,6 +349,67 @@ export function checkBossVulnerable(
   }
 }
 
+function isMovingPlanet(p: Planet): boolean {
+  return (
+    p.kind === 'orbiting' ||
+    p.orbitParentId !== null ||
+    (p.trackPoints !== undefined && p.trackPoints.length >= 2) ||
+    (p.orbitRadius > 0 && p.orbitSpeed !== 0) ||
+    p.moveAmpX !== 0 ||
+    p.moveAmpY !== 0
+  );
+}
+
+function isMonsterPlanet(level: LevelState, p: Planet): boolean {
+  return p.kind === 'monster' || (level.monster !== undefined && p.id === level.monster.planetId);
+}
+
+function isSafeStationaryDropPlanet(level: LevelState, p: Planet): boolean {
+  if (!isPlanetSolid(p)) return false;
+  if (isMonsterPlanet(level, p)) return false;
+  if (isMovingPlanet(p)) return false;
+  if (p.kind === 'crumble' || p.kind === 'phase' || p.kind === 'molten') return false;
+  return true;
+}
+
+export function findWeaponDropHostPlanet(
+  level: LevelState,
+  x: number,
+  y: number,
+  preferredPlanetId?: number
+): Planet | null {
+  if (preferredPlanetId !== undefined && preferredPlanetId >= 0) {
+    const preferred = findPlanetById(level, preferredPlanetId);
+    if (preferred && isSafeStationaryDropPlanet(level, preferred)) {
+      return preferred;
+    }
+  }
+
+  const findNearestMatching = (predicate: (p: Planet) => boolean): Planet | null => {
+    let best: Planet | null = null;
+    let bestDist = Infinity;
+    for (const p of level.planets) {
+      if (!predicate(p)) continue;
+      const dist = samplePlanetSurface(p, x, y).distance;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = p;
+      }
+    }
+    return best;
+  };
+
+  return (
+    findNearestMatching((p) => isSafeStationaryDropPlanet(level, p)) ??
+    findNearestMatching(
+      (p) => isPlanetSolid(p) && !isMonsterPlanet(level, p) && !isMovingPlanet(p)
+    ) ??
+    findNearestMatching((p) => isPlanetSolid(p) && !isMonsterPlanet(level, p)) ??
+    findNearestMatching((p) => isPlanetSolid(p)) ??
+    selectGravityPlanet(level, x, y, null)
+  );
+}
+
 export function registerKill(
   level: LevelState,
   player: PlayerState,
@@ -460,10 +523,12 @@ export function registerKill(
 
   // Elite special loot: rare weapon drop (10%) & Elite POI clear bonus
   if (tier === 'elite') {
-    const nearest = selectGravityPlanet(level, x, y, null);
-    if (nearest && Math.random() < 0.1) {
-      const localAngle = Math.atan2(y - nearest.y, x - nearest.x) - nearest.rotation;
-      const pt = pointOnPlanetAtAngle(nearest, localAngle, 18);
+    const host = findWeaponDropHostPlanet(level, x, y, planetId);
+    if (host && Math.random() < 0.1) {
+      const altitude = 18;
+      const preferredAngle = Math.atan2(y - host.y, x - host.x) - host.rotation;
+      const clearAngle = findClearSurfaceAngle(level, host, preferredAngle, altitude, 56);
+      const pt = pointOnPlanetAtAngle(host, clearAngle, altitude);
       const exclude = run.weapons.map((w) => w.weaponId);
       const weapon = rollWeaponInstance(
         run.nextWeaponUid++,
@@ -474,9 +539,9 @@ export function registerKill(
       level.droppedWeapons.push({
         id: nextCombatId(),
         weapon,
-        planetId: nearest.id,
-        angle: localAngle,
-        altitude: 18,
+        planetId: host.id,
+        angle: clearAngle,
+        altitude,
         x: pt.x,
         y: pt.y,
         nx: pt.nx,

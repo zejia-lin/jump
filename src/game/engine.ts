@@ -42,6 +42,7 @@ import {
   addFloatingText,
   addScreenShake,
   createInitialPlayer,
+  findClearSurfaceAngle,
   findPlanetById,
   type MovementInput,
   type PhysicsHooks,
@@ -2195,9 +2196,9 @@ export class GameEngine {
           run.activeWeaponIdx = run.weapons.length - 1;
           floatText = `${choice.title}: ${def.name}(${rar.label})`;
           floatColor = rar.color;
-        } else if (this.level && this.player) {
-          this.spawnDroppedWeaponInstanceAtPlayer(forged);
-          floatText = `${choice.title}: 秘宝已铸落脚下!`;
+        } else if (this.level) {
+          this.dropWeaponOutsidePoi(forged, poi);
+          floatText = `${choice.title}: 秘宝已铸落祭坛外!`;
           floatColor = rar.color;
         } else {
           run.weapons[run.activeWeaponIdx] = forged;
@@ -2255,6 +2256,67 @@ export class GameEngine {
     this.setScreen('PLAYING');
   }
 
+  private allocateDroppedWeaponId(): number {
+    let nextId = this.devDropId;
+    if (this.level) {
+      for (const dw of this.level.droppedWeapons) {
+        if (dw.id >= nextId) {
+          nextId = dw.id + 1;
+        }
+      }
+    }
+    this.devDropId = nextId + 1;
+    return nextId;
+  }
+
+  private dropWeaponOutsidePoi(weapon: WeaponInstance, poi: StagePoi | null): void {
+    if (!this.level) return;
+    const host =
+      (poi ? findPlanetById(this.level, poi.planetId) : undefined) ??
+      (this.player?.planetId !== null && this.player?.planetId !== undefined
+        ? findPlanetById(this.level, this.player.planetId)
+        : undefined) ??
+      (this.player
+        ? selectGravityPlanet(
+            this.level,
+            this.player.x,
+            this.player.y,
+            this.player.gravityPlanetId
+          )
+        : undefined) ??
+      this.level.planets[0];
+    if (!host) return;
+
+    const preferredAngle =
+      poi && poi.planetId === host.id
+        ? poi.angle + 0.55
+        : this.player
+          ? Math.atan2(this.player.y - host.y, this.player.x - host.x) -
+            host.rotation +
+            0.55 * (this.player.facing || 1)
+          : -Math.PI / 2;
+
+    const altitude = 20;
+    const clearAngle = findClearSurfaceAngle(this.level, host, preferredAngle, altitude, 58);
+    const pt = pointOnPlanetAtAngle(host, clearAngle, altitude);
+
+    this.level.droppedWeapons.push({
+      id: this.allocateDroppedWeaponId(),
+      weapon,
+      planetId: host.id,
+      angle: clearAngle,
+      altitude,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      bobPhase: Math.random() * Math.PI * 2,
+    });
+
+    const color = RARITY_META[weapon.rarity].color;
+    spawnParticles(this.level, pt.x, pt.y, 16, color, 45, 160, 3, 6.5, 'diamond');
+  }
+
   private spawnDroppedWeaponInstanceAtPlayer(inst: WeaponInstance): void {
     if (!this.level || !this.player) return;
     const host =
@@ -2270,18 +2332,20 @@ export class GameEngine {
 
     const offsetAngle =
       clamp(26 / Math.max(40, host.radius), 0.12, 0.35) * (this.player.facing || 1);
-    const localAngle =
+    const preferredAngle =
       Math.atan2(this.player.y - host.y, this.player.x - host.x) -
       host.rotation +
       offsetAngle;
-    const pt = pointOnPlanetAtAngle(host, localAngle, 18);
+    const altitude = 18;
+    const clearAngle = findClearSurfaceAngle(this.level, host, preferredAngle, altitude, 56);
+    const pt = pointOnPlanetAtAngle(host, clearAngle, altitude);
 
     this.level.droppedWeapons.push({
-      id: this.devDropId++,
+      id: this.allocateDroppedWeaponId(),
       weapon: inst,
       planetId: host.id,
-      angle: localAngle,
-      altitude: 18,
+      angle: clearAngle,
+      altitude,
       x: pt.x,
       y: pt.y,
       nx: pt.nx,
@@ -2479,7 +2543,26 @@ export class GameEngine {
         this.run.weapons.push(item.weapon);
         this.run.activeWeaponIdx = this.run.weapons.length - 1;
       } else {
-        this.run.weapons[this.run.activeWeaponIdx] = item.weapon;
+        const slot = clamp(this.run.activeWeaponIdx, 0, this.run.weapons.length - 1);
+        const replacedWeapon = this.run.weapons[slot];
+        this.run.weapons[slot] = item.weapon;
+        this.run.activeWeaponIdx = slot;
+        this.dropWeaponOutsidePoi(replacedWeapon, this.activePoi);
+        const replacedDef = getWeaponDef(replacedWeapon.weaponId);
+        if (this.level && this.player) {
+          this.player.railChargeTimer = 0;
+          this.player.cycloneActive = false;
+          addFloatingText(
+            this.level,
+            this.player.x,
+            this.player.y - 30,
+            '旧武器留在商船外',
+            '#ffeaa7',
+            1.05
+          );
+        }
+        this.ui.saveToastText = `已换装，${replacedDef.name}留在商船外`;
+        this.ui.saveToastTimer = 2.4;
       }
       sfx.weaponPickup();
       this.selectNextUnsoldShopItem(index + 1);

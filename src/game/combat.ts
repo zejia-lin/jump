@@ -17,6 +17,7 @@ import {
   addFloatingText,
   addScreenShake,
   damagePlayer,
+  findClearSurfaceAngle,
   findPlanetById,
   selectGravityPlanet,
   spawnParticles,
@@ -379,17 +380,27 @@ export function pickupOrSwapDroppedWeapon(
     const oldWeapon = run.weapons[slot];
     run.weapons[slot] = drop.weapon;
 
-    // Leave old weapon (with intact mods!) on the planet at the exact same spot!
+    // Leave old weapon (with intact mods!) on the planet at the existing spot when clear,
+    // or nudge to the nearest obstacle-free angle if near a portal/POI/spring/hazard/drop.
+    const host = findPlanetById(level, drop.planetId);
+    const altitude = drop.altitude;
+    const clearAngle = host
+      ? findClearSurfaceAngle(level, host, drop.angle, altitude, 56)
+      : drop.angle;
+    const pt = host
+      ? pointOnPlanetAtAngle(host, clearAngle, altitude)
+      : { x: drop.x, y: drop.y, nx: drop.nx, ny: drop.ny };
+
     level.droppedWeapons.push({
       id: nextCombatId(),
       weapon: oldWeapon,
       planetId: drop.planetId,
-      angle: drop.angle,
-      altitude: drop.altitude,
-      x: drop.x,
-      y: drop.y,
-      nx: drop.nx,
-      ny: drop.ny,
+      angle: clearAngle,
+      altitude,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
       bobPhase: 0,
     });
   }
