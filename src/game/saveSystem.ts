@@ -135,12 +135,42 @@ function mergeModifiers(mods: unknown): PlayerModifiers {
   };
 }
 
+function normalizeCharacterId(raw: unknown): RunState['characterId'] {
+  if (raw === 'pulse') return 'zephyr';
+  if (
+    raw === 'zephyr' ||
+    raw === 'blade' ||
+    raw === 'chrono' ||
+    raw === 'volt' ||
+    raw === 'singularity' ||
+    raw === 'stareye' ||
+    raw === 'flare'
+  ) {
+    return raw;
+  }
+  return 'flare';
+}
+
 function normalizeRunState(rawRun: RunState, slotIndex: number): RunState {
   const cloned = JSON.parse(JSON.stringify(rawRun)) as RunState;
   delete cloned.isTutorial;
   cloned.saveSlotIndex = slotIndex;
+  cloned.characterId = normalizeCharacterId(cloned.characterId);
   cloned.weapons = cloneWeapons(cloned.weapons);
   cloned.relicCounts = cloneRelicCounts(cloned.relicCounts);
+  if (Array.isArray(cloned.relicOrder)) {
+    cloned.relicOrder = cloned.relicOrder.filter(
+      (id): id is NonNullable<RunState['relicOrder']>[number] =>
+        typeof id === 'string' && (cloned.relicCounts[id] ?? 0) > 0
+    );
+  }
+  if (
+    typeof cloned.shopTalentRerollCost !== 'number' ||
+    !Number.isFinite(cloned.shopTalentRerollCost) ||
+    cloned.shopTalentRerollCost < 4
+  ) {
+    cloned.shopTalentRerollCost = 8;
+  }
   cloned.mods = mergeModifiers(cloned.mods);
   cloned.difficulty = normalizeDifficulty(cloned.difficulty);
   cloned.mapComplexity = normalizeMapComplexity(cloned.mapComplexity);
@@ -278,7 +308,7 @@ function normalizeClearRecord(raw: unknown): ClearRecord | null {
   return {
     id: r.id,
     clearedAt: typeof r.clearedAt === 'number' && Number.isFinite(r.clearedAt) ? r.clearedAt : 0,
-    characterId: r.characterId,
+    characterId: normalizeCharacterId(r.characterId),
     ending: r.ending,
     stagesCleared:
       typeof r.stagesCleared === 'number' && Number.isFinite(r.stagesCleared)

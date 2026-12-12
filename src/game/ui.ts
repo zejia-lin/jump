@@ -23,7 +23,9 @@ export interface UiState {
   rewardChoices: RelicDef[];
   rewardTitle?: string;
   rewardSubtitle?: string;
+  rewardFocusedIndex?: number | null; // null until player taps a card; confirm button appears on focused card
   shopItems: ShopItem[];
+  shopContext?: 'poi' | 'intermission'; // 'intermission' = post-talent speedrun shop before next stage
   sacrificeChoices: SacrificeChoice[];
   lastStageSummary: {
     diamondsEarned: number;

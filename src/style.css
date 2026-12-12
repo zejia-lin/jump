@@ -375,9 +375,9 @@ body.has-touch-controls .dev-panel {
 }
 
 /* ============================================================================
-   Cartoon Bold-Ink Multi-Touch Controls v6 & Custom Layout Editor
+   Cartoon Bold-Ink Multi-Touch Controls v7 & Custom Layout Editor
    Outer <button class="touch-btn"> = generous invisible hit target
-   Inner <span class="touch-btn-face"> = compact visible cartoon button
+   Inner <span class="touch-btn-face"> = substantial crisp visible cartoon button
    ============================================================================ */
 
 .touch-controls,
@@ -576,25 +576,25 @@ body.has-touch-controls .dev-panel {
   pointer-events: none;
 }
 
-/* Left Directional Orbit Buttons: hit 64x60, visual face 50x46 */
+/* Left Directional Orbit Buttons: hit 68x64, visual face 54x50 */
 .touch-dir-btn {
-  width: 64px;
-  height: 60px;
-  border-radius: 26px;
+  width: 68px;
+  height: 64px;
+  border-radius: 28px;
 }
 
 .touch-dir-left {
-  border-radius: 30px 18px 18px 30px;
+  border-radius: 32px 19px 19px 32px;
 }
 
 .touch-dir-right {
-  border-radius: 18px 30px 30px 18px;
+  border-radius: 19px 32px 32px 19px;
 }
 
 .touch-dir-face {
-  width: 50px;
-  height: 46px;
-  border-radius: 19px;
+  width: 54px;
+  height: 50px;
+  border-radius: 20px;
   background: linear-gradient(160deg, #32408a 0%, #1c2254 62%, #14173c 100%);
   box-shadow:
     0 4px 0 #140c24,
@@ -604,11 +604,11 @@ body.has-touch-controls .dev-panel {
 }
 
 .touch-dir-left .touch-dir-face {
-  border-radius: 22px 13px 13px 22px;
+  border-radius: 24px 14px 14px 24px;
 }
 
 .touch-dir-right .touch-dir-face {
-  border-radius: 13px 22px 22px 13px;
+  border-radius: 14px 24px 24px 14px;
 }
 
 .touch-dir-svg {
@@ -624,17 +624,17 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.2px #ffffff;
 }
 
-/* Primary Attack (Main Large Right Anchor): hit 66x66, visual face 50x50, Active Weapon Rarity Rim */
+/* Primary Attack (Main Large Right Anchor): hit 70x70, visual face 56x56, Active Weapon Rarity Rim */
 .touch-btn-attack,
 .touch-attack-btn {
   --attack-rarity-color: #5cf2ff;
-  width: 66px;
-  height: 66px;
+  width: 70px;
+  height: 70px;
 }
 
 .touch-attack-face {
-  width: 50px;
-  height: 50px;
+  width: 56px;
+  height: 56px;
   opacity: 0.9;
   background: linear-gradient(155deg, #4b428c 0%, #2b235c 58%, #181238 100%);
   box-shadow:
@@ -660,16 +660,16 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.8px #ffffff;
 }
 
-/* Jump (Tucked Lower-Right Below Attack): hit 64x64, visual face 48x48, Mint-Emerald */
+/* Jump (Tucked Lower-Right Below Attack): hit 66x66, visual face 52x52, Mint-Emerald */
 .touch-btn-jump,
 .touch-jump-btn {
-  width: 64px;
-  height: 64px;
+  width: 66px;
+  height: 66px;
 }
 
 .touch-jump-face {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   background: linear-gradient(155deg, #55efc4 0%, #2ed573 56%, #00b894 100%);
   box-shadow:
     0 4px 0 #140c24,
@@ -692,7 +692,7 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.3px #ffffff;
 }
 
-/* Swap Weapon (Upper-Left of Arc): hit 64x64, visual face 46x46 */
+/* Swap Weapon (Upper-Left of Arc): hit 64x64, visual face 48x48 */
 .touch-btn-swap,
 .touch-swap-btn {
   --swap-rarity-color: #ffd166;
@@ -701,8 +701,8 @@ body.has-touch-controls .dev-panel {
 }
 
 .touch-swap-face {
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   opacity: 0.86;
   background: linear-gradient(155deg, #3c3676 0%, #221e4c 62%, #141132 100%);
   box-shadow:
@@ -776,17 +776,17 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.5px #ffffff;
 }
 
-/* Tactical Skill (Top of Arc): hit 64x64, visual face 46x46, Electric Violet-Cyan */
+/* Tactical Skill (Top of Arc): hit 66x66, visual face 50x50, Electric Violet-Cyan */
 .touch-btn-skill,
 .touch-skill-btn {
   --skill-accent: #a29bfe;
-  width: 64px;
-  height: 64px;
+  width: 66px;
+  height: 66px;
 }
 
 .touch-skill-face {
-  width: 46px;
-  height: 46px;
+  width: 50px;
+  height: 50px;
   background: linear-gradient(155deg, #a29bfe 0%, #6c5ce7 52%, #5cf2ff 100%);
   box-shadow:
     0 4px 0 #140c24,
@@ -908,15 +908,15 @@ body.has-touch-controls .dev-panel {
   pointer-events: none;
 }
 
-/* Contextual Nearby Interact Comic Icon Button: hit 64x64, visual face 46x46 */
+/* Contextual Nearby Interact Comic Icon Button: hit 64x64, visual face 48x48 */
 .touch-pickup-btn {
   width: 64px;
   height: 64px;
 }
 
 .touch-pickup-face {
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   background: linear-gradient(155deg, #ffeaa7 0%, #ffd166 54%, #ff9f43 100%);
   box-shadow:
     0 4px 0 #140c24,

@@ -22,7 +22,7 @@ export type GameDifficulty = 'easy' | 'normal' | 'hard';
 export type MapComplexity = 'simple' | 'normal' | 'huge';
 
 export type CharacterId =
-  | 'pulse'
+  | 'zephyr'
   | 'blade'
   | 'chrono'
   | 'volt'
@@ -31,7 +31,7 @@ export type CharacterId =
   | 'flare';
 
 export type TacticalSkillId =
-  | 'gravity_nova'
+  | 'phase_evade'
   | 'phantom_slash'
   | 'chrono_field'
   | 'aegis_overdrive'
@@ -268,6 +268,8 @@ export interface SpringPad {
   launchSpeed: number;
   color: string;
   compressAnim: number;
+  isBranchReturn?: boolean; // true on dead-end branch-tip return springs
+  pairedReturnSpawned?: boolean; // true once landing has spawned the return spring back to that branch tip
 }
 
 export interface SurfaceSample {
@@ -850,6 +852,9 @@ export interface PlayerState {
   dashDirX: number; // unit direction X for air dash
   dashDirY: number; // unit direction Y for air dash
   dashGroundDir: 1 | -1; // +1 CW, -1 CCW for planet-surface dash
+  evadeEmpoweredShots?: number; // Zephyr Ranger: empowered crit attacks after successful dodge
+  evadeEmpoweredTimer?: number; // Remaining window for empowered attacks
+  evadeDodgedThisDash?: boolean; // Prevents double-triggering dodge bonus during the same dash
   dashGhosts: Array<{
     x: number;
     y: number;
@@ -962,8 +967,10 @@ export interface RunState {
   activeWeaponIdx: number; // 0 or 1
   nextWeaponUid: number;
   relicCounts: Record<string, number>;
+  relicOrder?: RelicId[]; // acquisition history for shop talent reroll
   mods: PlayerModifiers;
   shopRerollCost: number;
+  shopTalentRerollCost?: number; // escalating gold cost to reroll a talent in shop
   difficulty?: GameDifficulty;
   mapComplexity?: MapComplexity;
   isTutorial?: boolean;

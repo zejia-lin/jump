@@ -54,6 +54,7 @@ import {
   fireWeapon,
   getActiveWeapon,
   grantParryManaIfEquipped,
+  isProjectileForceCrit,
   nextCombatId,
   spawnSplitStardust,
   spawnSurfaceWaves,
@@ -102,6 +103,32 @@ function closestPointOnSegment(
   return { x: cx, y: cy, dist: Math.hypot(px - cx, py - cy) };
 }
 
+function triggerZephyrEvadeSuccess(level: LevelState, player: PlayerState, run: RunState): void {
+  if (run.characterId !== 'zephyr' || player.dashTimer <= 0 || player.evadeDodgedThisDash) {
+    return;
+  }
+  player.evadeDodgedThisDash = true;
+  player.evadeEmpoweredShots = 3;
+  player.evadeEmpoweredTimer = 5.5;
+  player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 1.0);
+
+  sfx.parry();
+  addScreenShake(level, 4, 0.1);
+  level.slashes.push({
+    x: player.x,
+    y: player.y,
+    radius: 14,
+    maxRadius: 68,
+    timer: 0.24,
+    duration: 0.24,
+    color: '#48f5ff',
+    kind: 'nova',
+  });
+  spawnParticles(level, player.x, player.y, 9, '#48f5ff', 60, 210, 2.6, 6.0, 'diamond');
+  spawnParticles(level, player.x, player.y, 7, '#ffd166', 65, 220, 2.6, 6.0, 'diamond');
+  addFloatingText(level, player.x, player.y - 30, '闪避成功! 强化攻击 x3', '#ffd166', 1.22);
+}
+
 function detonateMortar(
   level: LevelState,
   player: PlayerState,
@@ -125,13 +152,13 @@ function detonateMortar(
   });
   sfx.mortarPop();
   spawnParticles(level, x, y, 12, ENEMY_HAZARD_ORANGE, 45, 165, 3, 6, 'circle');
-  if (
-    !player.eaten &&
-    player.dashTimer <= 0 &&
-    player.invulnTimer <= 0 &&
-    Math.hypot(player.x - x, player.y - y) <= blastRadius
-  ) {
-    damagePlayer(level, player, run, x, y, damage, onAegisPop, onShieldBreak);
+  if (!player.eaten) {
+    const dist = Math.hypot(player.x - x, player.y - y);
+    if (player.dashTimer > 0 && !player.evadeDodgedThisDash && dist <= blastRadius + 16) {
+      triggerZephyrEvadeSuccess(level, player, run);
+    } else if (player.dashTimer <= 0 && player.invulnTimer <= 0 && dist <= blastRadius) {
+      damagePlayer(level, player, run, x, y, damage, onAegisPop, onShieldBreak);
+    }
   }
 }
 
@@ -181,7 +208,8 @@ function detonatePlayerBlast(
   radius: number,
   damage: number,
   color: string,
-  clearEnemyBullets: boolean
+  clearEnemyBullets: boolean,
+  forceCrit = false
 ): void {
   level.slashes.push({
     x,
@@ -203,6 +231,7 @@ function detonatePlayerBlast(
       applyDamageToEnemy(level, player, run, e.id, damage, {
         ignoreShield: true,
         breakFrontShield: true,
+        forceCrit,
         sourceX: x,
         sourceY: y,
         knockback: 140,
@@ -213,14 +242,14 @@ function detonatePlayerBlast(
     for (const c of level.monster.cores) {
       if (c.dead) continue;
       if (Math.hypot(c.x - x, c.y - y) <= radius + c.radius) {
-        applyDamageToCore(level, player, run, c.id, damage, { ignoreShield: true });
+        applyDamageToCore(level, player, run, c.id, damage, { ignoreShield: true, forceCrit });
       }
     }
     if (
       level.monster.bossHp > 0 &&
       Math.hypot(level.monster.x - x, level.monster.y - y) <= radius + level.monster.radius + 10
     ) {
-      applyDamageToBossBody(level, player, run, damage, { ignoreShield: true });
+      applyDamageToBossBody(level, player, run, damage, { ignoreShield: true, forceCrit });
     }
   }
   for (const b of level.barrels) {
@@ -3983,17 +4012,21 @@ export function updateCombatAndWorld(
 
     if (e.dead) continue;
 
-    // Contact damage with player (crystals & phased enemies don't hurt; strictly respects dash/invuln)
-    if (
-      e.kind !== 'crystal' &&
-      e.aiState !== 'phased' &&
-      !player.eaten &&
-      player.dashTimer <= 0 &&
-      player.invulnTimer <= 0 &&
-      (e.contactCooldown ?? 0) <= 0
-    ) {
+    // Contact damage with player & Zephyr dodge-through detection (crystals & phased enemies don't hurt)
+    if (e.kind !== 'crystal' && e.aiState !== 'phased' && !player.eaten) {
       const dist = Math.hypot(player.x - e.x, player.y - e.y);
-      if (dist < player.radius + e.radius - 3) {
+      if (
+        player.dashTimer > 0 &&
+        !player.evadeDodgedThisDash &&
+        dist < player.radius + e.radius + 16
+      ) {
+        triggerZephyrEvadeSuccess(level, player, run);
+      } else if (
+        player.dashTimer <= 0 &&
+        player.invulnTimer <= 0 &&
+        (e.contactCooldown ?? 0) <= 0 &&
+        dist < player.radius + e.radius - 3
+      ) {
         const contactDmg = e.tier === 'elite' ? diff.heavyDmg : diff.lightDmg;
         damagePlayer(level, player, run, e.x, e.y, contactDmg, onAegisPop, onShieldBreak);
         e.contactCooldown = 0.48;
@@ -4010,24 +4043,42 @@ export function updateCombatAndWorld(
   }
 
   // ===== 4. UPDATE SPIKES =====
-  if (!player.eaten && player.hazardTickTimer <= 0 && player.dashTimer <= 0 && player.invulnTimer <= 0) {
-    let hitSpike = false;
-    for (const s of level.spikes) {
-      if (s.dead) continue;
-      const host = findPlanetById(level, s.planetId);
-      if (!host || !isPlanetSolid(host)) continue;
+  if (!player.eaten) {
+    if (player.dashTimer > 0 && !player.evadeDodgedThisDash) {
+      for (const s of level.spikes) {
+        if (s.dead) continue;
+        const host = findPlanetById(level, s.planetId);
+        if (!host || !isPlanetSolid(host)) continue;
 
-      for (let i = 0; i < s.count; i++) {
-        const offset = (i - (s.count - 1) / 2) * (s.widthAngle / Math.max(1, s.count - 1));
-        const pt = pointOnPlanetAtAngle(host, s.angle + offset, 9);
-        if (Math.hypot(player.x - pt.x, player.y - pt.y) < player.radius + 7) {
-          damagePlayer(level, player, run, pt.x, pt.y, diff.lightDmg, onAegisPop, onShieldBreak);
-          player.hazardTickTimer = 0.48;
-          hitSpike = true;
-          break;
+        for (let i = 0; i < s.count; i++) {
+          const offset = (i - (s.count - 1) / 2) * (s.widthAngle / Math.max(1, s.count - 1));
+          const pt = pointOnPlanetAtAngle(host, s.angle + offset, 9);
+          if (Math.hypot(player.x - pt.x, player.y - pt.y) < player.radius + 18) {
+            triggerZephyrEvadeSuccess(level, player, run);
+            break;
+          }
         }
+        if (player.evadeDodgedThisDash) break;
       }
-      if (hitSpike) break;
+    } else if (player.hazardTickTimer <= 0 && player.dashTimer <= 0 && player.invulnTimer <= 0) {
+      let hitSpike = false;
+      for (const s of level.spikes) {
+        if (s.dead) continue;
+        const host = findPlanetById(level, s.planetId);
+        if (!host || !isPlanetSolid(host)) continue;
+
+        for (let i = 0; i < s.count; i++) {
+          const offset = (i - (s.count - 1) / 2) * (s.widthAngle / Math.max(1, s.count - 1));
+          const pt = pointOnPlanetAtAngle(host, s.angle + offset, 9);
+          if (Math.hypot(player.x - pt.x, player.y - pt.y) < player.radius + 7) {
+            damagePlayer(level, player, run, pt.x, pt.y, diff.lightDmg, onAegisPop, onShieldBreak);
+            player.hazardTickTimer = 0.48;
+            hitSpike = true;
+            break;
+          }
+        }
+        if (hitSpike) break;
+      }
     }
   }
 
@@ -4085,29 +4136,41 @@ export function updateCombatAndWorld(
         c.x = coreOriginX + Math.cos(a) * c.orbitDist;
         c.y = coreOriginY + Math.sin(a) * c.orbitDist;
 
-        if (
-          !player.eaten &&
-          player.hazardTickTimer <= 0 &&
-          player.dashTimer <= 0 &&
-          player.invulnTimer <= 0 &&
-          Math.hypot(player.x - c.x, player.y - c.y) < player.radius + c.radius - 2
-        ) {
-          damagePlayer(level, player, run, c.x, c.y, diff.heavyDmg, onAegisPop, onShieldBreak);
-          player.hazardTickTimer = 0.48;
+        if (!player.eaten) {
+          const coreDist = Math.hypot(player.x - c.x, player.y - c.y);
+          if (
+            player.dashTimer > 0 &&
+            !player.evadeDodgedThisDash &&
+            coreDist < player.radius + c.radius + 16
+          ) {
+            triggerZephyrEvadeSuccess(level, player, run);
+          } else if (
+            player.hazardTickTimer <= 0 &&
+            player.dashTimer <= 0 &&
+            player.invulnTimer <= 0 &&
+            coreDist < player.radius + c.radius - 2
+          ) {
+            damagePlayer(level, player, run, c.x, c.y, diff.heavyDmg, onAegisPop, onShieldBreak);
+            player.hazardTickTimer = 0.48;
+          }
         }
       }
 
-      // Free-floating boss body contact damage (strictly respects dash/invuln i-frames!)
-      if (
-        freeFloat &&
-        !m.vulnerable &&
-        !player.eaten &&
-        player.hazardTickTimer <= 0 &&
-        player.dashTimer <= 0 &&
-        player.invulnTimer <= 0
-      ) {
+      // Free-floating boss body contact damage & Zephyr dodge-through detection
+      if (freeFloat && !m.vulnerable && !player.eaten) {
         const bodyDist = Math.hypot(player.x - m.x, player.y - m.y);
-        if (bodyDist < m.radius + player.radius - 4) {
+        if (
+          player.dashTimer > 0 &&
+          !player.evadeDodgedThisDash &&
+          bodyDist < m.radius + player.radius + 16
+        ) {
+          triggerZephyrEvadeSuccess(level, player, run);
+        } else if (
+          player.hazardTickTimer <= 0 &&
+          player.dashTimer <= 0 &&
+          player.invulnTimer <= 0 &&
+          bodyDist < m.radius + player.radius - 4
+        ) {
           const contactDmg = m.bossMoveState === 'swoop' ? diff.heavyDmg : diff.mediumDmg;
           damagePlayer(level, player, run, m.x, m.y, contactDmg, onAegisPop, onShieldBreak);
           player.hazardTickTimer = 0.52;
@@ -4384,16 +4447,22 @@ export function updateCombatAndWorld(
       if (coverHit && Math.random() < dt * 20) {
         spawnParticles(level, coverHit.point.x, coverHit.point.y, 1, beam.color, 35, 115, 2, 4, 'diamond');
       }
-      if (
-        !player.eaten &&
-        player.dashTimer <= 0 &&
-        player.invulnTimer <= 0 &&
-        (beam.hitCooldown ?? 0) <= 0
-      ) {
+      if (!player.eaten) {
         const endX = beam.x + cosA * beam.actualLength;
         const endY = beam.y + sinA * beam.actualLength;
         const hit = closestPointOnSegment(player.x, player.y, beam.x, beam.y, endX, endY);
-        if (hit.dist < beam.width * 0.5 + player.radius - 3) {
+        if (
+          player.dashTimer > 0 &&
+          !player.evadeDodgedThisDash &&
+          hit.dist < beam.width * 0.5 + player.radius + 16
+        ) {
+          triggerZephyrEvadeSuccess(level, player, run);
+        } else if (
+          player.dashTimer <= 0 &&
+          player.invulnTimer <= 0 &&
+          (beam.hitCooldown ?? 0) <= 0 &&
+          hit.dist < beam.width * 0.5 + player.radius - 3
+        ) {
           const knockX = hit.dist > 1e-3 ? hit.x : beam.x;
           const knockY = hit.dist > 1e-3 ? hit.y : beam.y;
           damagePlayer(level, player, run, knockX, knockY, beam.damage, onAegisPop, onShieldBreak);
@@ -4474,13 +4543,20 @@ export function updateCombatAndWorld(
         }
       }
       destroyEnemyProjectilesInRadius(level, player, run, pt.x, pt.y, w.radius + 6, w.color, true, true);
-    } else if (
-      !player.eaten &&
-      player.dashTimer <= 0 &&
-      player.invulnTimer <= 0 &&
-      !w.hitIds.has(-999)
-    ) {
-      if (Math.hypot(player.x - pt.x, player.y - pt.y) <= w.radius + player.radius - 4) {
+    } else if (!player.eaten) {
+      const waveDist = Math.hypot(player.x - pt.x, player.y - pt.y);
+      if (
+        player.dashTimer > 0 &&
+        !player.evadeDodgedThisDash &&
+        waveDist <= w.radius + player.radius + 18
+      ) {
+        triggerZephyrEvadeSuccess(level, player, run);
+      } else if (
+        player.dashTimer <= 0 &&
+        player.invulnTimer <= 0 &&
+        !w.hitIds.has(-999) &&
+        waveDist <= w.radius + player.radius - 4
+      ) {
         w.hitIds.add(-999);
         damagePlayer(level, player, run, pt.x, pt.y, w.damage, onAegisPop, onShieldBreak);
       }
@@ -4840,7 +4916,18 @@ export function updateCombatAndWorld(
       } else if (p.kind === 'firework') {
         detonateFirework(level, p, run);
       } else if (p.kind === 'rocket' || p.kind === 'meteor') {
-        detonatePlayerBlast(level, player, run, p.x, p.y, p.blastRadius ?? 80, p.damage, p.color, p.kind === 'rocket');
+        detonatePlayerBlast(
+          level,
+          player,
+          run,
+          p.x,
+          p.y,
+          p.blastRadius ?? 80,
+          p.damage,
+          p.color,
+          p.kind === 'rocket',
+          isProjectileForceCrit(p)
+        );
       } else {
         if (p.fromPlayer && p.splitStardust) {
           spawnSplitStardust(level, p.x, p.y, p.damage, p.color);
@@ -5154,7 +5241,8 @@ export function updateCombatAndWorld(
             p.blastRadius ?? 42,
             p.damage,
             p.color,
-            p.kind === 'rocket'
+            p.kind === 'rocket',
+            isProjectileForceCrit(p)
           );
         } else if (p.fromPlayer && p.splitStardust) {
           spawnSplitStardust(level, p.x, p.y, p.damage, p.color);
@@ -5166,6 +5254,7 @@ export function updateCombatAndWorld(
     }
 
     if (p.fromPlayer) {
+      const projForceCrit = isProjectileForceCrit(p);
       const activeWeapon = getActiveWeapon(run);
       const twinAirCrit =
         p.kind === 'bolt' &&
@@ -5197,7 +5286,10 @@ export function updateCombatAndWorld(
           p.hitIds.add(e.id);
           if (p.kind === 'firework') {
             detonateFirework(level, p, run);
-            applyDamageToEnemy(level, player, run, e.id, p.damage, { ignoreShield: true });
+            applyDamageToEnemy(level, player, run, e.id, p.damage, {
+              ignoreShield: true,
+              forceCrit: projForceCrit,
+            });
             p.dead = true;
             break;
           }
@@ -5211,7 +5303,8 @@ export function updateCombatAndWorld(
               p.blastRadius ?? 82,
               p.damage,
               p.color,
-              p.kind === 'rocket'
+              p.kind === 'rocket',
+              projForceCrit
             );
             p.dead = true;
             break;
@@ -5223,6 +5316,7 @@ export function updateCombatAndWorld(
             applyBurn: p.burn,
             allowSplitStardust: p.splitStardust,
             bonusCrit: twinAirCrit,
+            forceCrit: projForceCrit,
           });
           if (!landed) {
             // Blocked by frontal ice shield!
@@ -5247,7 +5341,7 @@ export function updateCombatAndWorld(
             p.hitIds.add(c.id);
             if (p.kind === 'firework') {
               detonateFirework(level, p, run);
-              applyDamageToCore(level, player, run, c.id, p.damage);
+              applyDamageToCore(level, player, run, c.id, p.damage, { forceCrit: projForceCrit });
               p.dead = true;
               break;
             }
@@ -5261,7 +5355,8 @@ export function updateCombatAndWorld(
                 p.blastRadius ?? 82,
                 p.damage,
                 p.color,
-                p.kind === 'rocket'
+                p.kind === 'rocket',
+                projForceCrit
               );
               p.dead = true;
               break;
@@ -5269,6 +5364,7 @@ export function updateCombatAndWorld(
             applyDamageToCore(level, player, run, c.id, p.damage, {
               allowSplitStardust: p.splitStardust,
               bonusCrit: twinAirCrit,
+              forceCrit: projForceCrit,
             });
             if (p.pierce > 0) {
               p.pierce -= 1;
@@ -5287,7 +5383,7 @@ export function updateCombatAndWorld(
           p.hitIds.add(-1);
           if (p.kind === 'firework') {
             detonateFirework(level, p, run);
-            applyDamageToBossBody(level, player, run, p.damage);
+            applyDamageToBossBody(level, player, run, p.damage, { forceCrit: projForceCrit });
             p.dead = true;
           } else if (p.kind === 'rocket' || p.kind === 'meteor') {
             detonatePlayerBlast(
@@ -5299,13 +5395,15 @@ export function updateCombatAndWorld(
               p.blastRadius ?? 82,
               p.damage,
               p.color,
-              p.kind === 'rocket'
+              p.kind === 'rocket',
+              projForceCrit
             );
             p.dead = true;
           } else {
             applyDamageToBossBody(level, player, run, p.damage, {
               allowSplitStardust: p.splitStardust,
               bonusCrit: twinAirCrit,
+              forceCrit: projForceCrit,
             });
             if (p.pierce > 0) {
               p.pierce -= 1;
@@ -5372,8 +5470,15 @@ export function updateCombatAndWorld(
         }
       }
     } else if (!player.eaten) {
-      // Enemy projectile hits player (strictly respects dash/invuln so dashing slices cleanly through bullets!)
+      // Enemy projectile hits player & Zephyr dodge-through detection (dashing slices cleanly through bullets!)
       const distToPlayer = Math.hypot(p.x - player.x, p.y - player.y);
+      if (
+        player.dashTimer > 0 &&
+        !player.evadeDodgedThisDash &&
+        distToPlayer <= p.radius + player.radius + 18
+      ) {
+        triggerZephyrEvadeSuccess(level, player, run);
+      }
       if (
         player.dashTimer <= 0 &&
         player.invulnTimer <= 0 &&

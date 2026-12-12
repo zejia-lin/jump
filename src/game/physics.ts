@@ -53,6 +53,9 @@ const springTargetByPlayer = new WeakMap<
     speed: number;
     targetPlanetId: number | null;
     hostPlanetId: number;
+    sourceSpringId: number;
+    sourcePlanetId: number;
+    releasedForLanding?: boolean;
   }
 >();
 const PHASE_GHOST_DUR = 2.1;
@@ -184,6 +187,9 @@ export function createInitialPlayer(level: LevelState, run: RunState): PlayerSta
     dashDirX: 1,
     dashDirY: 0,
     dashGroundDir: 1,
+    evadeEmpoweredShots: 0,
+    evadeEmpoweredTimer: 0,
+    evadeDodgedThisDash: false,
     dashGhosts: [],
 
     // Animation
@@ -211,18 +217,11 @@ const CLEAR_SURFACE_OFFSETS: readonly number[] = (() => {
   return offsets;
 })();
 
-/**
- * Finds the surface angle on `planet` closest to `preferredAngle` whose world position
- * at `altitude` clears portals, POIs, springs, spikes, live barrels, the planet's monster,
- * and existing dropped weapons. Falls back to maximizing the worst-case clearance margin.
- */
-export function findClearSurfaceAngle(
+function collectSurfaceObstacles(
   level: LevelState,
   planet: Planet,
-  preferredAngle: number,
-  altitude = 18,
-  minClearance = 56
-): number {
+  minClearance: number
+): Array<{ x: number; y: number; requiredDist: number }> {
   const obstacles: Array<{ x: number; y: number; requiredDist: number }> = [];
 
   for (const portal of level.portals) {
@@ -295,6 +294,23 @@ export function findClearSurfaceAngle(
     });
   }
 
+  return obstacles;
+}
+
+/**
+ * Finds the surface angle on `planet` closest to `preferredAngle` whose world position
+ * at `altitude` clears portals, POIs, springs, spikes, live barrels, the planet's monster,
+ * and existing dropped weapons. Falls back to maximizing the worst-case clearance margin.
+ */
+export function findClearSurfaceAngle(
+  level: LevelState,
+  planet: Planet,
+  preferredAngle: number,
+  altitude = 18,
+  minClearance = 56
+): number {
+  const obstacles = collectSurfaceObstacles(level, planet, minClearance);
+
   let bestAngle = preferredAngle;
   let bestMargin = -Infinity;
 
@@ -320,6 +336,209 @@ export function findClearSurfaceAngle(
   }
 
   return bestAngle;
+}
+
+function findPairedReturnSpringAngle(
+  level: LevelState,
+  planet: Planet,
+  tipPlanet: Planet,
+  desiredAngle: number
+): number {
+  const obstacles = collectSurfaceObstacles(level, planet, 56);
+  let bestOpenSkyAngle: number | null = null;
+  let bestOpenSkyScore = -Infinity;
+
+  for (const offset of CLEAR_SURFACE_OFFSETS) {
+    const angle = desiredAngle + offset;
+    const padPt = pointOnPlanetAtAngle(planet, angle, 10);
+
+    let obsClear = true;
+    for (const obs of obstacles) {
+      if (Math.hypot(padPt.x - obs.x, padPt.y - obs.y) < obs.requiredDist) {
+        obsClear = false;
+        break;
+      }
+    }
+    if (!obsClear) continue;
+
+    const apexPt = pointOnPlanetAtAngle(planet, angle, 95);
+    let minGravClear = Infinity;
+    for (const q of level.planets) {
+      if (q.id === planet.id) continue;
+      const dPad = Math.hypot(padPt.x - q.x, padPt.y - q.y) - q.gravityRadius;
+      const dApex = Math.hypot(apexPt.x - q.x, apexPt.y - q.y) - q.gravityRadius;
+      const margin = Math.min(dPad, dApex);
+      if (margin < minGravClear) {
+        minGravClear = margin;
+      }
+    }
+
+    if (minGravClear >= 24) {
+      const toTip = normalize(tipPlanet.baseX - padPt.x, tipPlanet.baseY - padPt.y);
+      const nDot = dot(toTip.x, toTip.y, padPt.nx, padPt.ny);
+      const score = Math.min(minGravClear, 320) * 1.2 + nDot * 160;
+      if (score > bestOpenSkyScore) {
+        bestOpenSkyScore = score;
+        bestOpenSkyAngle = angle;
+      }
+    }
+  }
+
+  if (bestOpenSkyAngle !== null) {
+    return bestOpenSkyAngle;
+  }
+  return findClearSurfaceAngle(level, planet, desiredAngle, 10, 56);
+}
+
+function maybeSpawnPairedReturnSpring(
+  level: LevelState,
+  player: PlayerState,
+  landedPlanet: Planet
+): void {
+  const spTarget = springTargetByPlayer.get(player);
+  if (!spTarget) return;
+  springTargetByPlayer.delete(player);
+
+  if (landedPlanet.id === spTarget.sourcePlanetId) return;
+
+  const sourceSpring = level.springs.find((s) => s.id === spTarget.sourceSpringId);
+  const tipPlanet = findPlanetById(level, spTarget.sourcePlanetId);
+  if (
+    !sourceSpring ||
+    !sourceSpring.isBranchReturn ||
+    sourceSpring.pairedReturnSpawned ||
+    !tipPlanet
+  ) {
+    return;
+  }
+
+  sourceSpring.pairedReturnSpawned = true;
+
+  const desiredAngle =
+    Math.atan2(tipPlanet.baseY - landedPlanet.y, tipPlanet.baseX - landedPlanet.x) -
+    landedPlanet.rotation;
+  const chosenAngle = findPairedReturnSpringAngle(level, landedPlanet, tipPlanet, desiredAngle);
+  const padPt = pointOnPlanetAtAngle(landedPlanet, chosenAngle, 6);
+  const dist = Math.hypot(tipPlanet.baseX - padPt.x, tipPlanet.baseY - padPt.y);
+  const rawDir = normalize(tipPlanet.baseX - padPt.x, tipPlanet.baseY - padPt.y);
+  const nDot = dot(rawDir.x, rawDir.y, padPt.nx, padPt.ny);
+
+  let launchDir: Vec2;
+  if (nDot >= 0.62) {
+    launchDir = rawDir;
+  } else {
+    const tanX = rawDir.x - padPt.nx * nDot;
+    const tanY = rawDir.y - padPt.ny * nDot;
+    const tanLen = Math.hypot(tanX, tanY);
+    const unitTan: Vec2 =
+      tanLen > 0.08
+        ? { x: tanX / tanLen, y: tanY / tanLen }
+        : { x: -padPt.ny, y: padPt.nx };
+    launchDir = normalize(
+      padPt.nx * 0.78 + unitTan.x * 0.62,
+      padPt.ny * 0.78 + unitTan.y * 0.62
+    );
+  }
+
+  const launchSpeed = clamp(620 + dist * 0.96, 780, 1280);
+  const maxExistingId = level.springs.reduce((maxId, s) => Math.max(maxId, s.id), 90000);
+
+  level.springs.push({
+    id: maxExistingId + 1,
+    planetId: landedPlanet.id,
+    angle: chosenAngle,
+    x: padPt.x,
+    y: padPt.y,
+    nx: padPt.nx,
+    ny: padPt.ny,
+    targetX: tipPlanet.baseX,
+    targetY: tipPlanet.baseY,
+    launchDirX: launchDir.x,
+    launchDirY: launchDir.y,
+    launchSpeed,
+    color: '#ffd166',
+    compressAnim: 0,
+    isBranchReturn: false,
+    pairedReturnSpawned: true,
+  });
+
+  sfx.orbitFlow();
+  spawnParticles(level, padPt.x, padPt.y, 14, '#ffd166', 65, 220, 3, 6.5, 'diamond');
+  spawnParticles(level, padPt.x, padPt.y, 10, '#00f5d4', 55, 190, 2.5, 5.5, 'circle');
+  addFloatingText(level, padPt.x, padPt.y - 26, '回程弹簧已生成!', '#ffd166', 1.15);
+}
+
+/**
+ * Shared dash maneuver helper (used by keyboard/touch Dash and Zephyr's Phase Evade tactical skill).
+ * - Grounded on a solid planet: dashes rapidly along the planet's surface tangent in `moveDir || player.facing`.
+ * - Airborne: dashes along current velocity direction (or facing tangent fallback if nearly stationary).
+ */
+export function triggerPlayerDash(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  moveDir = 0,
+  opts?: { ignoreCooldown?: boolean; duration?: number }
+): boolean {
+  if (player.eaten || player.dashTimer > 0) return false;
+  if (!opts?.ignoreCooldown && player.dashCooldown > 0) return false;
+
+  if (!opts?.ignoreCooldown) {
+    const cd = clamp(1.1 * run.mods.cooldownMult, 0.55, 1.3);
+    player.dashMaxCooldown = cd;
+    player.dashCooldown = cd;
+  }
+
+  const duration = opts?.duration ?? 0.26;
+  player.dashTimer = duration;
+  player.invulnTimer = Math.max(player.invulnTimer, Math.max(0.28, duration + 0.02));
+  player.evadeDodgedThisDash = false;
+
+  sfx.playDash();
+  spawnParticles(level, player.x, player.y, 12, '#5cf2ff', 80, 240, 2.5, 6, 'diamond');
+  addScreenShake(level, 2.4, 0.08);
+  player.squashX = 1.35;
+  player.squashY = 0.72;
+  recordDashGhost(player, true);
+
+  const activeGround = player.grounded ? findPlanetById(level, player.planetId) : undefined;
+  if (player.grounded && activeGround && isPlanetSolid(activeGround)) {
+    const dir: 1 | -1 =
+      moveDir !== 0 ? (moveDir > 0 ? 1 : -1) : player.facing >= 0 ? 1 : -1;
+    player.facing = dir;
+    player.dashMode = 'ground';
+    player.dashGroundDir = dir;
+    const startSample = samplePlanetSurface(activeGround, player.x, player.y);
+    player.nx = startSample.normal.x;
+    player.ny = startSample.normal.y;
+    player.dashDirX = startSample.tangentCW.x * dir;
+    player.dashDirY = startSample.tangentCW.y * dir;
+  } else {
+    player.dashMode = 'air';
+    player.grounded = false;
+    player.planetId = null;
+    player.springFlightTimer = 0;
+    const prevSpring = springTargetByPlayer.get(player);
+    if (!prevSpring?.releasedForLanding) {
+      springTargetByPlayer.delete(player);
+    }
+
+    const spd = Math.hypot(player.vx, player.vy);
+    if (spd >= 18) {
+      player.dashDirX = player.vx / spd;
+      player.dashDirY = player.vy / spd;
+    } else {
+      const faceSign = moveDir !== 0 ? (moveDir > 0 ? 1 : -1) : player.facing >= 0 ? 1 : -1;
+      const fallbackTan = normalize(-player.ny * faceSign, player.nx * faceSign);
+      player.dashDirX = fallbackTan.x;
+      player.dashDirY = fallbackTan.y;
+    }
+    const airDashSpeed = 690;
+    player.vx = player.dashDirX * airDashSpeed;
+    player.vy = player.dashDirY * airDashSpeed;
+  }
+
+  return true;
 }
 
 function pushPlayerOutIfTrapped(p: Planet, player: PlayerState): void {
@@ -872,6 +1091,12 @@ export function updatePlayerPhysics(
   // Cooldowns & status timers
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+  if ((player.evadeEmpoweredTimer ?? 0) > 0) {
+    player.evadeEmpoweredTimer = Math.max(0, (player.evadeEmpoweredTimer ?? 0) - dt);
+    if (player.evadeEmpoweredTimer <= 0) {
+      player.evadeEmpoweredShots = 0;
+    }
+  }
   player.hazardTickTimer = Math.max(0, player.hazardTickTimer - dt);
   player.portalCooldown = Math.max(0, player.portalCooldown - dt);
   player.springFlightTimer = Math.max(0, player.springFlightTimer - dt);
@@ -1012,56 +1237,8 @@ export function updatePlayerPhysics(
   // Dash Trigger (冲刺 + 短暂无敌):
   // - On a planet: sprint rapidly forward along the planet's surface tangent
   // - In mid-air: dash sharply along current velocity direction (fallback to facing tangent if nearly stationary)
-  if (
-    input.dashJustPressed &&
-    player.dashCooldown <= 0 &&
-    player.dashTimer <= 0 &&
-    !player.eaten
-  ) {
-    const cd = clamp(1.1 * run.mods.cooldownMult, 0.55, 1.3);
-    player.dashMaxCooldown = cd;
-    player.dashCooldown = cd;
-    player.dashTimer = 0.18;
-    player.invulnTimer = Math.max(player.invulnTimer, 0.25);
-    sfx.playDash();
-    spawnParticles(level, player.x, player.y, 12, '#5cf2ff', 80, 240, 2.5, 6, 'diamond');
-    addScreenShake(level, 2.4, 0.08);
-    player.squashX = 1.35;
-    player.squashY = 0.72;
-    recordDashGhost(player, true);
-
-    if (player.grounded && activeGround && isPlanetSolid(activeGround)) {
-      const dir: 1 | -1 =
-        input.moveDir !== 0 ? (input.moveDir > 0 ? 1 : -1) : player.facing >= 0 ? 1 : -1;
-      player.facing = dir;
-      player.dashMode = 'ground';
-      player.dashGroundDir = dir;
-      const startSample = samplePlanetSurface(activeGround, player.x, player.y);
-      player.nx = startSample.normal.x;
-      player.ny = startSample.normal.y;
-      player.dashDirX = startSample.tangentCW.x * dir;
-      player.dashDirY = startSample.tangentCW.y * dir;
-    } else {
-      player.dashMode = 'air';
-      player.grounded = false;
-      player.planetId = null;
-      player.springFlightTimer = 0;
-      springTargetByPlayer.delete(player);
-
-      const spd = Math.hypot(player.vx, player.vy);
-      if (spd >= 18) {
-        player.dashDirX = player.vx / spd;
-        player.dashDirY = player.vy / spd;
-      } else {
-        const faceSign = player.facing >= 0 ? 1 : -1;
-        const fallbackTan = normalize(-player.ny * faceSign, player.nx * faceSign);
-        player.dashDirX = fallbackTan.x;
-        player.dashDirY = fallbackTan.y;
-      }
-      const airDashSpeed = 690;
-      player.vx = player.dashDirX * airDashSpeed;
-      player.vy = player.dashDirY * airDashSpeed;
-    }
+  if (input.dashJustPressed) {
+    triggerPlayerDash(level, player, run, input.moveDir);
   }
 
   let handledByDash = false;
@@ -1265,6 +1442,8 @@ export function updatePlayerPhysics(
               break;
             } else if (intoDot <= -0.35) {
               // Direct impact into a solid planet: land cleanly (preserving remaining invulnTimer!)
+              player.springFlightTimer = 0;
+              maybeSpawnPairedReturnSpring(level, player, p);
               const peakAlt = player.peakAltitude;
               if (p.id !== player.lastLandedPlanetId) {
                 player.lastLandedPlanetId = p.id;
@@ -1770,7 +1949,7 @@ export function updatePlayerPhysics(
               player.vy *= s;
             }
             player.springFlightTimer = 0;
-            springTargetByPlayer.delete(player);
+            spTarget.releasedForLanding = true;
           } else if (distT > 1) {
             let dirX = dxT / distT;
             let dirY = dyT / distT;
@@ -1906,9 +2085,9 @@ export function updatePlayerPhysics(
         player.gravityPlanetId = p.id;
 
         if (vRad <= 40) {
-          // Cancel spring flight cleanly on landing
+          // Cancel spring flight cleanly on landing & spawn paired return spring if completing branch-return flight
           player.springFlightTimer = 0;
-          springTargetByPlayer.delete(player);
+          maybeSpawnPairedReturnSpring(level, player, p);
 
           // Orbit Flow: landed on a different planet!
           const peakAlt = player.peakAltitude;
@@ -1991,8 +2170,15 @@ export function updatePlayerPhysics(
     }
   }
 
-  // Trigger Remote Return SpringPads ONLY when jumping onto them from the air (NEVER by walking or dashing past!)
-  if (!player.eaten && !wasGroundedAtStepStart && player.dashTimer <= 0 && player.springFlightTimer <= 0.15) {
+  // Trigger Remote Return SpringPads ONLY when jumping onto them from the air (NEVER by walking, dashing, or descending from an incoming spring flight!)
+  const incomingSpringLanding = springTargetByPlayer.get(player)?.releasedForLanding === true;
+  if (
+    !player.eaten &&
+    !wasGroundedAtStepStart &&
+    !incomingSpringLanding &&
+    player.dashTimer <= 0 &&
+    player.springFlightTimer <= 0.15
+  ) {
     for (const spring of level.springs) {
       if (spring.compressAnim > 0.55) continue;
       const dist = Math.hypot(player.x - spring.x, player.y - spring.y);
@@ -2027,9 +2213,9 @@ export function updatePlayerPhysics(
           }
         }
         player.springFlightTimer = clamp(
-          (travelDist / Math.max(360, spring.launchSpeed)) * 1.18,
+          (travelDist / Math.max(360, spring.launchSpeed)) * 1.25,
           0.42,
-          2.2
+          3.6
         );
         springTargetByPlayer.set(player, {
           tx: spring.targetX,
@@ -2037,6 +2223,9 @@ export function updatePlayerPhysics(
           speed: spring.launchSpeed,
           targetPlanetId,
           hostPlanetId: spring.planetId,
+          sourceSpringId: spring.id,
+          sourcePlanetId: spring.planetId,
+          releasedForLanding: false,
         });
         player.slingshotTimer = Math.max(player.slingshotTimer, 1.0);
         if (run.mods.slingshotAce) {
@@ -2094,6 +2283,7 @@ export function updatePlayerPhysics(
     player.slingshotTimer = 0;
     player.slingshotShotReady = false;
     player.springFlightTimer = 0;
+    springTargetByPlayer.delete(player);
     player.dashTimer = 0;
     player.dashMode = 'none';
     player.dashGhosts.length = 0;

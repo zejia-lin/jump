@@ -8,6 +8,7 @@ import {
   normalize,
   planetOuterRadius,
   pointOnPlanetAtAngle,
+  samplePlanetSurface,
 } from '../math';
 import {
   addFloatingText,
@@ -84,11 +85,65 @@ export function triggerTacticalSkill(level: LevelState, player: PlayerState, run
   player.tacticalCooldown = player.tacticalMaxCooldown;
 
   switch (char.tacticalSkillId) {
-    case 'gravity_nova': {
-      sfx.skill('nova');
-      addScreenShake(level, 8, 0.22);
-      triggerRadialBlast(level, player, run, player.x, player.y, 190, 42, '#5cf2ff', 'nova', 0.85, 0, true, true);
-      addFloatingText(level, player.x, player.y - 26, '重力震荡!', '#5cf2ff', 1.15);
+    case 'phase_evade': {
+      const host =
+        player.grounded && player.planetId !== null ? findPlanetById(level, player.planetId) : undefined;
+      player.evadeDodgedThisDash = false;
+      player.dashTimer = 0.26;
+      player.invulnTimer = Math.max(player.invulnTimer, 0.28);
+      player.squashX = 1.35;
+      player.squashY = 0.72;
+
+      if (player.grounded && host && isPlanetSolid(host)) {
+        const dirSign: 1 | -1 = player.facing >= 0 ? 1 : -1;
+        player.dashMode = 'ground';
+        player.dashGroundDir = dirSign;
+        const startSample = samplePlanetSurface(host, player.x, player.y);
+        player.nx = startSample.normal.x;
+        player.ny = startSample.normal.y;
+        player.dashDirX = startSample.tangentCW.x * dirSign;
+        player.dashDirY = startSample.tangentCW.y * dirSign;
+      } else {
+        player.dashMode = 'air';
+        player.grounded = false;
+        player.planetId = null;
+        player.springFlightTimer = 0;
+
+        const spd = Math.hypot(player.vx, player.vy);
+        let dirX: number;
+        let dirY: number;
+        if (spd > 35) {
+          dirX = player.vx / spd;
+          dirY = player.vy / spd;
+        } else {
+          const faceSign = player.facing >= 0 ? 1 : -1;
+          const fallbackTan = normalize(-player.ny * faceSign, player.nx * faceSign);
+          dirX = fallbackTan.x;
+          dirY = fallbackTan.y;
+        }
+        player.dashDirX = dirX;
+        player.dashDirY = dirY;
+        player.vx = dirX * 760;
+        player.vy = dirY * 760;
+      }
+
+      player.dashGhosts.unshift({
+        x: player.x,
+        y: player.y,
+        nx: player.nx,
+        ny: player.ny,
+        facing: player.facing,
+        alpha: 0.8,
+      });
+      if (player.dashGhosts.length > 6) {
+        player.dashGhosts.length = 6;
+      }
+
+      sfx.playDash();
+      addScreenShake(level, 2.4, 0.08);
+      spawnParticles(level, player.x, player.y, 10, '#48f5ff', 85, 245, 2.4, 5.8, 'diamond');
+      spawnParticles(level, player.x, player.y, 6, '#fff8d6', 65, 210, 2.0, 4.8, 'diamond');
+      addFloatingText(level, player.x, player.y - 24, '星闪突袭!', '#48f5ff', 0.96);
       break;
     }
 
@@ -414,13 +469,18 @@ export function handlePlayerLandNewPlanet(
 
   const active = getActiveWeapon(run);
 
-  // Pulse passive: +4 MP & 1.5s speed/fireRate boost on new planet landing!
-  if (run.characterId === 'pulse') {
-    run.mp = Math.min(run.maxMp, run.mp + 4);
-    player.pulseBoostTimer = 1.5;
-    sfx.orbitFlow();
-    addFloatingText(level, player.x, player.y - 26, '跨星充能 +4MP', '#5cf2ff', 1.0);
-    spawnParticles(level, player.x, player.y, 8, '#5cf2ff', 40, 130, 2, 5, 'diamond');
+  // Zephyr passive: landing on a new planet trims phase_evade cooldown by 0.45s!
+  let zephyrTrimmed = false;
+  if (run.characterId === 'zephyr') {
+    if (player.tacticalCooldown > 0) {
+      player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 0.45);
+      zephyrTrimmed = true;
+      sfx.orbitFlow();
+      addFloatingText(level, player.x, player.y - 26, '星风迅步 -0.45s', '#48f5ff', 0.94);
+      spawnParticles(level, player.x, player.y, 7, '#48f5ff', 40, 130, 2, 4.5, 'diamond');
+    } else {
+      player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 0.45);
+    }
   }
 
   // Talent: planetHopper (跨星余韵: +5 MP & 1.5s move speed boost on new planet landing!)
@@ -431,7 +491,7 @@ export function handlePlayerLandNewPlanet(
     addFloatingText(
       level,
       player.x,
-      player.y - (run.characterId === 'pulse' ? 42 : 26),
+      player.y - (zephyrTrimmed ? 42 : 26),
       '跨星余韵 +5蓝',
       '#38ef7d',
       0.98
@@ -508,6 +568,17 @@ export function updateCharacterPassives(
 ): void {
   if (player.wingmanTimer > 0) {
     player.wingmanTimer = Math.max(0, player.wingmanTimer - dt);
+  }
+
+  // Zephyr empowered attack window countdown & dash dodge-flag cleanup
+  if ((player.evadeEmpoweredTimer ?? 0) > 0) {
+    player.evadeEmpoweredTimer = Math.max(0, (player.evadeEmpoweredTimer ?? 0) - dt);
+    if (player.evadeEmpoweredTimer <= 0) {
+      player.evadeEmpoweredShots = 0;
+    }
+  }
+  if (player.dashTimer <= 0 && player.evadeDodgedThisDash) {
+    player.evadeDodgedThisDash = false;
   }
 
   // Singularity passive: staying grounded on a planet for 1.5s spawns orbiting defense_orb (max 2)

@@ -128,7 +128,7 @@ export class GameEngine {
   private level: LevelState | null = null;
   private player: PlayerState | null = null;
   private activePoi: StagePoi | null = null;
-  private pendingAfterReward: 'NEXT_STAGE' | 'RESUME_PLAYING' = 'NEXT_STAGE';
+  private pendingAfterReward: 'NEXT_STAGE' | 'RESUME_PLAYING' | 'RETURN_TO_SHOP' = 'NEXT_STAGE';
   private lastStageAttempt: {
     sectorIndex: number;
     stageIndex: number;
@@ -192,7 +192,9 @@ export class GameEngine {
       rewardChoices: [],
       rewardTitle: undefined,
       rewardSubtitle: undefined,
+      rewardFocusedIndex: null,
       shopItems: [],
+      shopContext: 'poi',
       sacrificeChoices: [],
       lastStageSummary: null,
       muted: sfx.isMuted(),
@@ -429,14 +431,9 @@ export class GameEngine {
     } else if (this.screen === 'TUTORIAL_DONE') {
       if (id === 'tutorial:start_run') this.ui.selectedIndex = 0;
       else if (id === 'tutorial:title') this.ui.selectedIndex = 1;
-    } else if (this.screen === 'CHAR_SELECT' || this.screen === 'SHOP') {
-      // Master-Detail screens: keep selectedIndex owned by clicks/taps & keyboard
-      // so moving the cursor toward right-side confirm/buy buttons never hijacks selection.
-    } else if (this.screen === 'REWARD' && id.startsWith('reward:')) {
-      const idx = Number(id.slice(7));
-      if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.rewardChoices.length) {
-        this.ui.selectedIndex = idx;
-      }
+    } else if (this.screen === 'CHAR_SELECT' || this.screen === 'SHOP' || this.screen === 'REWARD') {
+      // Master-Detail & anti-mistap screens: keep focus/selectedIndex owned by
+      // explicit clicks/taps & keyboard so cursor motion never hijacks selection.
     } else if (this.screen === 'SACRIFICE') {
       if (id.startsWith('sacrifice:')) {
         const rest = id.slice(10);
@@ -866,11 +863,26 @@ export class GameEngine {
         if (id === 'reward:skip') {
           sfx.uiConfirm();
           this.finishRewardScreen();
+        } else if (id.startsWith('reward_confirm:')) {
+          const idx = Number(id.slice('reward_confirm:'.length));
+          if (
+            Number.isInteger(idx) &&
+            idx >= 0 &&
+            idx < this.ui.rewardChoices.length &&
+            this.ui.rewardFocusedIndex === idx
+          ) {
+            this.ui.selectedIndex = idx;
+            this.claimRewardAt(idx);
+          }
         } else if (id.startsWith('reward:')) {
           const idx = Number(id.slice(7));
           if (Number.isInteger(idx) && idx >= 0 && idx < this.ui.rewardChoices.length) {
-            this.ui.selectedIndex = idx;
-            this.confirmMenuSelection();
+            // Anti-mistap: tapping a card focuses it and reveals the in-card Confirm CTA
+            if (this.ui.rewardFocusedIndex !== idx) {
+              this.ui.rewardFocusedIndex = idx;
+              this.ui.selectedIndex = idx;
+              sfx.uiMove();
+            }
           }
         }
         break;
@@ -895,9 +907,11 @@ export class GameEngine {
           }
         } else if (id === 'shop:sell' || id === 'shop_action:sell') {
           this.sellActiveWeapon();
+        } else if (id === 'shop_reroll_talent' || id === 'shop:reroll_talent') {
+          this.rerollTalentFromShop();
         } else if (id === 'shop:reroll' || id === 'shop_action:reroll') {
           this.rerollShop();
-        } else if (id === 'shop:leave' || id === 'shop_action:leave') {
+        } else if (id === 'shop:leave' || id === 'shop_action:leave' || id === 'shop_leave') {
           this.leaveShop();
         } else if (id.startsWith('shop:') || id.startsWith('shop_item:')) {
           const rawIdx = id.startsWith('shop:') ? id.slice(5) : id.slice(10);
@@ -1085,6 +1099,21 @@ export class GameEngine {
 
   private moveMenuSelection(delta: number): void {
     const count = this.getMenuOptionCount();
+    if (this.screen === 'REWARD') {
+      if (this.ui.rewardChoices.length === 0) return;
+      const n = this.ui.rewardChoices.length;
+      const cur = this.ui.rewardFocusedIndex;
+      const next =
+        cur === null || cur === undefined
+          ? delta >= 0
+            ? 0
+            : n - 1
+          : (cur + delta + n) % n;
+      this.ui.rewardFocusedIndex = next;
+      this.ui.selectedIndex = next;
+      sfx.uiMove();
+      return;
+    }
     if (count <= 1) return;
     this.ui.selectedIndex = (this.ui.selectedIndex + delta + count) % count;
     sfx.uiMove();
@@ -1143,7 +1172,9 @@ export class GameEngine {
     this.ui.rewardChoices = [];
     this.ui.rewardTitle = undefined;
     this.ui.rewardSubtitle = undefined;
+    this.ui.rewardFocusedIndex = null;
     this.ui.shopItems = [];
+    this.ui.shopContext = 'poi';
     this.ui.sacrificeChoices = [];
     this.ui.trueVictory = false;
     this.ui.saveSlots = loadAllSaveSlots();
@@ -1156,17 +1187,70 @@ export class GameEngine {
     this.ui.rewardChoices = [];
     this.ui.rewardTitle = undefined;
     this.ui.rewardSubtitle = undefined;
+    this.ui.rewardFocusedIndex = null;
     const nextAction = this.pendingAfterReward;
     this.pendingAfterReward = 'NEXT_STAGE';
     this.autoSaveCurrentRun();
 
-    if (nextAction === 'RESUME_PLAYING' && this.level && this.player) {
+    if (nextAction === 'RETURN_TO_SHOP' && this.run) {
+      this.setScreen('SHOP');
+      this.selectNextUnsoldShopItem(0);
+    } else if (nextAction === 'RESUME_PLAYING' && this.level && this.player) {
       this.setScreen('PLAYING');
     } else if (this.run) {
-      this.startStage(this.run.sectorIndex, this.run.stageIndex);
+      this.openIntermissionShop(this.run);
     } else {
       this.setScreen('TITLE');
     }
+  }
+
+  private claimRewardAt(index: number): void {
+    if (!this.run) return;
+    if (this.ui.rewardChoices.length === 0) {
+      sfx.uiConfirm();
+      this.finishRewardScreen();
+      return;
+    }
+    const idx = clamp(index, 0, this.ui.rewardChoices.length - 1);
+    const relic = this.ui.rewardChoices[idx];
+    relic.apply(this.run);
+    this.run.relicCounts[relic.id] = (this.run.relicCounts[relic.id] ?? 0) + 1;
+    if (!Array.isArray(this.run.relicOrder)) {
+      this.run.relicOrder = [];
+    }
+    this.run.relicOrder.push(relic.id);
+
+    if (this.pendingAfterReward === 'RETURN_TO_SHOP') {
+      this.ui.saveToastText = `✦ 已替换为新天赋：${relic.name}`;
+      this.ui.saveToastTimer = 2.2;
+    } else if (this.pendingAfterReward === 'RESUME_PLAYING' && this.level && this.player) {
+      this.level.eventBannerText = `✦ 献祭觉醒 · ${relic.name}`;
+      this.level.eventBannerSub = relic.desc;
+      this.level.eventBannerColor = relic.color || '#e056fd';
+      this.level.eventBannerTimer = 3.4;
+      spawnParticles(
+        this.level,
+        this.player.x,
+        this.player.y,
+        16,
+        relic.color,
+        50,
+        175,
+        3,
+        7,
+        'diamond'
+      );
+      addFloatingText(
+        this.level,
+        this.player.x,
+        this.player.y - 34,
+        `获得天赋：${relic.name}`,
+        relic.color,
+        1.18
+      );
+    }
+    sfx.uiConfirm();
+    this.finishRewardScreen();
   }
 
   private confirmMenuSelection(): void {
@@ -1237,38 +1321,13 @@ export class GameEngine {
           this.finishRewardScreen();
           return;
         }
-        const idx = clamp(this.ui.selectedIndex, 0, this.ui.rewardChoices.length - 1);
-        const relic = this.ui.rewardChoices[idx];
-        relic.apply(this.run);
-        this.run.relicCounts[relic.id] = (this.run.relicCounts[relic.id] ?? 0) + 1;
-        if (this.pendingAfterReward === 'RESUME_PLAYING' && this.level && this.player) {
-          this.level.eventBannerText = `✦ 献祭觉醒 · ${relic.name}`;
-          this.level.eventBannerSub = relic.desc;
-          this.level.eventBannerColor = relic.color || '#e056fd';
-          this.level.eventBannerTimer = 3.4;
-          spawnParticles(
-            this.level,
-            this.player.x,
-            this.player.y,
-            16,
-            relic.color,
-            50,
-            175,
-            3,
-            7,
-            'diamond'
-          );
-          addFloatingText(
-            this.level,
-            this.player.x,
-            this.player.y - 34,
-            `获得天赋：${relic.name}`,
-            relic.color,
-            1.18
-          );
+        if (this.ui.rewardFocusedIndex === null || this.ui.rewardFocusedIndex === undefined) {
+          this.ui.rewardFocusedIndex = 0;
+          this.ui.selectedIndex = 0;
+          sfx.uiMove();
+          return;
         }
-        sfx.uiConfirm();
-        this.finishRewardScreen();
+        this.claimRewardAt(this.ui.rewardFocusedIndex);
         break;
       }
 
@@ -1369,7 +1428,9 @@ export class GameEngine {
           this.ui.rewardChoices = [];
           this.ui.rewardTitle = undefined;
           this.ui.rewardSubtitle = undefined;
+          this.ui.rewardFocusedIndex = null;
           this.ui.shopItems = [];
+          this.ui.shopContext = 'poi';
           this.ui.sacrificeChoices = [];
           this.ui.trueVictory = false;
           this.ui.saveSlots = loadAllSaveSlots();
@@ -1396,7 +1457,9 @@ export class GameEngine {
           this.ui.rewardChoices = [];
           this.ui.rewardTitle = undefined;
           this.ui.rewardSubtitle = undefined;
+          this.ui.rewardFocusedIndex = null;
           this.ui.shopItems = [];
+          this.ui.shopContext = 'poi';
           this.ui.sacrificeChoices = [];
           this.ui.trueVictory = false;
           this.ui.saveSlots = loadAllSaveSlots();
@@ -1417,6 +1480,14 @@ export class GameEngine {
     this.ui.hoveredId = null;
     this.ui.pauseConfirmAction = null;
     this.ui.deleteSlotConfirm = null;
+    if (screen === 'REWARD') {
+      const isTouch = this.touchControlsEnabled || Boolean(this.touchModeChecker?.());
+      this.ui.isTouchUi = isTouch;
+      this.ui.rewardFocusedIndex =
+        this.ui.rewardChoices.length === 0 || isTouch ? null : 0;
+    } else {
+      this.ui.rewardFocusedIndex = null;
+    }
     this.canvas.style.cursor = 'default';
     this.clearTransientInputs();
     if (screen !== 'PLAYING') {
@@ -1467,8 +1538,10 @@ export class GameEngine {
       activeWeaponIdx: 0,
       nextWeaponUid: 2,
       relicCounts: {},
+      relicOrder: [],
       mods: createDefaultModifiers(),
       shopRerollCost: 4,
+      shopTalentRerollCost: 8,
       difficulty: 'normal',
       mapComplexity: 'simple',
       isTutorial: true,
@@ -1484,7 +1557,9 @@ export class GameEngine {
     this.ui.rewardChoices = [];
     this.ui.rewardTitle = undefined;
     this.ui.rewardSubtitle = undefined;
+    this.ui.rewardFocusedIndex = null;
     this.ui.shopItems = [];
+    this.ui.shopContext = 'poi';
     this.ui.sacrificeChoices = [];
     this.ui.trueVictory = false;
     this.devPoiCycleIndex = 0;
@@ -1533,6 +1608,17 @@ export class GameEngine {
       clonedRun.mapComplexity === 'huge'
         ? clonedRun.mapComplexity
         : 'normal';
+    if (!Array.isArray(clonedRun.relicOrder)) {
+      clonedRun.relicOrder = Object.entries(clonedRun.relicCounts ?? {})
+        .filter(([, count]) => count > 0)
+        .map(([id]) => id);
+    }
+    if (
+      typeof clonedRun.shopTalentRerollCost !== 'number' ||
+      !Number.isFinite(clonedRun.shopTalentRerollCost)
+    ) {
+      clonedRun.shopTalentRerollCost = 8;
+    }
     this.run = clonedRun;
     this.runSeed = slot.runSeed;
     this.ui.activeSaveSlot = safeIdx;
@@ -1543,7 +1629,9 @@ export class GameEngine {
     this.ui.rewardChoices = [];
     this.ui.rewardTitle = undefined;
     this.ui.rewardSubtitle = undefined;
+    this.ui.rewardFocusedIndex = null;
     this.ui.shopItems = [];
+    this.ui.shopContext = 'poi';
     this.ui.sacrificeChoices = [];
     this.ui.trueVictory = false;
     this.startStage(this.run.sectorIndex, this.run.stageIndex);
@@ -1583,8 +1671,10 @@ export class GameEngine {
       activeWeaponIdx: 0,
       nextWeaponUid: 2,
       relicCounts: {},
+      relicOrder: [],
       mods: createDefaultModifiers(),
       shopRerollCost: 4,
+      shopTalentRerollCost: 8,
       difficulty: this.ui.selectedDifficulty,
       mapComplexity: this.ui.selectedMapComplexity,
       isTutorial: false,
@@ -1600,7 +1690,9 @@ export class GameEngine {
     this.ui.rewardChoices = [];
     this.ui.rewardTitle = undefined;
     this.ui.rewardSubtitle = undefined;
+    this.ui.rewardFocusedIndex = null;
     this.ui.shopItems = [];
+    this.ui.shopContext = 'poi';
     this.ui.sacrificeChoices = [];
     this.ui.trueVictory = false;
     this.startStage(0, 0);
@@ -1695,6 +1787,7 @@ export class GameEngine {
       poi.shopRerollCost = 4 + run.sectorIndex * 2;
     }
     this.activePoi = poi;
+    this.ui.shopContext = 'poi';
     this.ui.shopItems = poi.shopItems;
     run.shopRerollCost = poi.shopRerollCost;
     sfx.uiConfirm();
@@ -1703,12 +1796,40 @@ export class GameEngine {
     this.ui.selectedIndex = firstUnsold >= 0 ? firstUnsold : 0;
   }
 
+  private openIntermissionShop(run: RunState): void {
+    this.activePoi = null;
+    this.ui.shopContext = 'intermission';
+    run.shopRerollCost = 4 + run.sectorIndex * 2;
+    this.ui.shopItems = this.generateShopItems(run);
+    this.ui.selectedIndex = 0;
+    this.autoSaveCurrentRun();
+    this.setScreen('SHOP');
+  }
+
+  private advanceAfterIntermissionShop(): void {
+    this.ui.shopContext = 'poi';
+    this.activePoi = null;
+    this.ui.shopItems = [];
+    this.autoSaveCurrentRun();
+    sfx.uiConfirm();
+    if (this.run) {
+      this.startStage(this.run.sectorIndex, this.run.stageIndex);
+    } else {
+      this.setScreen('TITLE');
+    }
+  }
+
   private leaveShop(): void {
+    if (this.ui.shopContext === 'intermission') {
+      this.advanceAfterIntermissionShop();
+      return;
+    }
     if (this.activePoi && this.activePoi.kind === 'shop' && this.run) {
       this.activePoi.shopItems = this.ui.shopItems;
       this.activePoi.shopRerollCost = this.run.shopRerollCost;
     }
     this.activePoi = null;
+    this.ui.shopContext = 'poi';
     this.autoSaveCurrentRun();
     sfx.uiConfirm();
     if (this.level && this.player) {
@@ -2537,6 +2658,7 @@ export class GameEngine {
         this.run.activeWeaponIdx = slot;
         this.dropWeaponOutsidePoi(replacedWeapon, this.activePoi);
         const replacedDef = getWeaponDef(replacedWeapon.weaponId);
+        const newDef = getWeaponDef(item.weapon.weaponId);
         if (this.level && this.player) {
           this.player.railChargeTimer = 0;
           this.player.cycloneActive = false;
@@ -2549,7 +2671,9 @@ export class GameEngine {
             1.05
           );
         }
-        this.ui.saveToastText = `已换装，${replacedDef.name}留在商船外`;
+        this.ui.saveToastText = this.level
+          ? `已换装，${replacedDef.name}留在商船外`
+          : `已换装为 ${newDef.name}`;
         this.ui.saveToastTimer = 2.4;
       }
       sfx.weaponPickup();
@@ -2612,6 +2736,119 @@ export class GameEngine {
       this.activePoi.shopRerollCost = this.run.shopRerollCost;
     }
     sfx.uiConfirm();
+  }
+
+  private recomputeRunModifiersFromRelics(run: RunState, removedRelicId?: string): void {
+    const prevHp = run.hp;
+    const prevMaxHp = run.maxHp;
+    const prevShield = run.shield;
+    const prevMaxShield = run.maxShield;
+    const prevMp = run.mp;
+    const prevMaxMp = run.maxMp;
+    const hadBlueShield = run.mods.blueShield;
+
+    run.mods = createDefaultModifiers();
+
+    // Remove blue_shield's +1 maxShield contribution before re-applying owned relics
+    // so kept relics never double-stack maxShield and removing blue_shield cleanly reverts it.
+    run.maxHp = prevMaxHp;
+    run.maxShield = hadBlueShield ? Math.max(1, prevMaxShield - 1) : prevMaxShield;
+    run.maxMp = prevMaxMp;
+
+    for (const [relicId, rawCount] of Object.entries(run.relicCounts)) {
+      const count = Math.max(0, Math.floor(rawCount));
+      if (count <= 0) continue;
+      const def = RELICS.find((r) => r.id === relicId);
+      if (!def) continue;
+      for (let i = 0; i < count; i++) {
+        def.apply(run);
+      }
+    }
+
+    run.hp = clamp(prevHp, 1, run.maxHp);
+    run.shield = clamp(prevShield, 0, run.maxShield);
+    run.mp = clamp(prevMp, 0, run.maxMp);
+    if (removedRelicId === 'vampire_spice' && run.mods.vampireKills === 0) {
+      run.vampireCounter = 0;
+    }
+  }
+
+  private rerollTalentFromShop(): void {
+    if (!this.run) return;
+    const run = this.run;
+    const cost = run.shopTalentRerollCost ?? 8;
+    const ownedKeys = Object.keys(run.relicCounts).filter((k) => (run.relicCounts[k] ?? 0) > 0);
+    if (ownedKeys.length === 0 || run.diamonds < cost) {
+      sfx.hurt();
+      return;
+    }
+
+    let removedId: string | null = null;
+    if (Array.isArray(run.relicOrder)) {
+      for (let i = run.relicOrder.length - 1; i >= 0; i--) {
+        const cand = run.relicOrder[i];
+        if (cand && (run.relicCounts[cand] ?? 0) > 0) {
+          removedId = cand;
+          break;
+        }
+      }
+    }
+    if (!removedId) {
+      removedId = ownedKeys[ownedKeys.length - 1] ?? null;
+    }
+    if (!removedId) {
+      sfx.hurt();
+      return;
+    }
+
+    // Roll up to 3 fresh unowned choices excluding the just-removed talent
+    const eligible = RELICS.filter(
+      (r) => r.id !== removedId && (run.relicCounts[r.id] ?? 0) === 0
+    );
+    if (eligible.length === 0) {
+      sfx.hurt();
+      this.ui.saveToastText = '已集齐全部天赋，无可替换项';
+      this.ui.saveToastTimer = 2.0;
+      return;
+    }
+
+    const pool = [...eligible];
+    const choices: typeof RELICS = [];
+    while (choices.length < 3 && pool.length > 0) {
+      const pickIdx = Math.floor(Math.random() * pool.length);
+      choices.push(pool[pickIdx]);
+      pool.splice(pickIdx, 1);
+    }
+
+    run.diamonds -= cost;
+    run.shopTalentRerollCost = cost + 4;
+
+    if (Array.isArray(run.relicOrder)) {
+      for (let i = run.relicOrder.length - 1; i >= 0; i--) {
+        if (run.relicOrder[i] === removedId) {
+          run.relicOrder.splice(i, 1);
+          break;
+        }
+      }
+    }
+
+    const nextCount = (run.relicCounts[removedId] ?? 1) - 1;
+    if (nextCount <= 0) {
+      delete run.relicCounts[removedId];
+    } else {
+      run.relicCounts[removedId] = nextCount;
+    }
+
+    this.recomputeRunModifiersFromRelics(run, removedId);
+
+    const removedDef = RELICS.find((r) => r.id === removedId);
+    const removedName = removedDef?.name ?? removedId;
+    this.ui.rewardChoices = choices;
+    this.ui.rewardTitle = '重选天赋';
+    this.ui.rewardSubtitle = `替换「${removedName}」· 请挑选新天赋`;
+    this.pendingAfterReward = 'RETURN_TO_SHOP';
+    sfx.uiConfirm();
+    this.setScreen('REWARD');
   }
 
   // ==========================================================================

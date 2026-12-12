@@ -789,7 +789,8 @@ export function generateLevel(
     target: Planet,
     color: string,
     minDist = 880,
-    maxDist = 1850
+    maxDist = 1850,
+    isBranchReturn = false
   ): boolean => {
     if (host.id === target.id) return false;
     if (
@@ -1053,6 +1054,7 @@ export function generateLevel(
       launchSpeed: bestCandidate.launchSpeed,
       color,
       compressAnim: 0,
+      ...(isBranchReturn ? { isBranchReturn: true, pairedReturnSpawned: false } : {}),
     });
     markSafe(host.id, bestCandidate.padAngle);
     return true;
@@ -4333,42 +4335,59 @@ export function generateLevel(
       }
     }
 
-    // ===== STRICT RARE DEEP FRONTIER RETURN SPRINGPADS ONLY =====
-    // Springs are strictly capped (max 1 on 1-1/1-2, max 2 on 1-3+) and ONLY placed on true deep dead-end
-    // branch tips (hopDepth >= 4 AND Euclidean distance >= 880px to target hub). Never on start, main spine,
-    // rail-track planets, or monster planet!
+    // ===== EVERY DEAD-END BRANCH TIP RETURN SPRINGPAD (TWO-WAY ON LANDING) =====
+    // Every dead-end branch across all 5 templates (simple/normal/huge) gets a return SpringPad on its
+    // farthest suitable solid static planet, launching back to that branch's main-path root/hub planet.
     const mainRouteIds = new Set(mainRoute.map((p) => p.id));
-    const returnTargets = [
-      ...(mainRoute.length > 1 ? [mainRoute[1]] : []),
-      startPlanet,
-      ...mainRoute.slice(2, Math.max(2, mainRoute.length - 1)),
-    ].filter(
+    const staticMainTargets = mainRoute.filter(
       (p, idx, arr) =>
         p.id !== endPlanet.id &&
+        p.orbitParentId === null &&
         !isTrackPlanet(p) &&
+        !isStandaloneOrbiting(p) &&
         arr.findIndex((q) => q.id === p.id) === idx
     );
 
-    const scoredDeepWings = [...wings]
+    const findBranchMainRoot = (w: WingRecord): Planet => {
+      let curAnchor = w.anchor;
+      const visited = new Set<number>([curAnchor.id]);
+      for (let guard = 0; guard < 16; guard++) {
+        if (
+          mainRouteIds.has(curAnchor.id) &&
+          curAnchor.id !== endPlanet.id &&
+          curAnchor.orbitParentId === null &&
+          !isTrackPlanet(curAnchor) &&
+          !isStandaloneOrbiting(curAnchor)
+        ) {
+          return curAnchor;
+        }
+        const parentWing = wings.find((pw) => pw.planets.some((p) => p.id === curAnchor.id));
+        if (!parentWing || visited.has(parentWing.anchor.id)) break;
+        curAnchor = parentWing.anchor;
+        visited.add(curAnchor.id);
+      }
+      // Fallback: nearest static non-end main-route planet to curAnchor
+      let bestMain = startPlanet;
+      let bestDist = Infinity;
+      for (const mp of staticMainTargets) {
+        const d = Math.hypot(mp.baseX - curAnchor.baseX, mp.baseY - curAnchor.baseY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestMain = mp;
+        }
+      }
+      return bestMain;
+    };
+
+    const deadEndWings = [...wings]
       .filter((w) => {
         if (w.planets.length === 0) return false;
-        const tip = w.planets[w.planets.length - 1];
-        if (
-          tip.id === startPlanet.id ||
-          tip.id === endPlanet.id ||
-          mainRouteIds.has(tip.id) ||
-          isTrackPlanet(tip) ||
-          isStandaloneOrbiting(tip) ||
-          orbitalHubIds.has(tip.id)
-        ) {
-          return false;
-        }
-        // Skip tips that themselves spawn another deep wing (prefer true dead-end frontier tips!)
-        const isInternalFork = wings.some((other) => other !== w && other.anchor.id === tip.id);
-        if (isInternalFork) return false;
-
-        const depth = branchHopDepth.get(tip.id) ?? w.planets.length;
-        return depth >= 4;
+        const lastP = w.planets[w.planets.length - 1];
+        // True dead-end branch: no other non-empty wing continues from its tip
+        const isInternalFork = wings.some(
+          (other) => other !== w && other.planets.length > 0 && other.anchor.id === lastP.id
+        );
+        return !isInternalFork;
       })
       .sort((a, b) => {
         const aTip = a.planets[a.planets.length - 1];
@@ -4386,56 +4405,151 @@ export function generateLevel(
         return bDepth * 3 + bPoi - (aDepth * 3 + aPoi);
       });
 
-    const maxReturnSprings = isHugeMap
-      ? clampedSector === 0 && clampedStage <= 1
-        ? 4
-        : 5
-      : isNormalMap
-        ? clampedSector === 0 && clampedStage <= 1
-          ? 2
-          : 3
-        : clampedSector === 0 && clampedStage <= 1
-          ? 1
-          : rng() < 0.45
-            ? 2
-            : 1;
-    const springMinDist = isHugeMap ? 960 : 900;
-    const springMaxDist = isHugeMap ? 4200 : isNormalMap ? 3350 : 2450;
-    const maxJunctionDepth = isHugeMap || isNormalMap ? 2 : 1;
+    const branchSpringMinDist = 260;
+    const branchSpringNearbyMainMax = 1600;
+    const branchSpringMaxDist = isHugeMap ? 4200 : isNormalMap ? 3350 : 2450;
 
-    for (const w of scoredDeepWings) {
-      if (springs.length >= maxReturnSprings) break;
-      const tip = w.planets[w.planets.length - 1];
-      if (!isSpringEligiblePlanet(tip)) {
-        makePlanetCalmStationary(tip);
+    const isInvalidBranchHostBase = (p: Planet): boolean =>
+      p.id === startPlanet.id ||
+      p.id === endPlanet.id ||
+      mainRouteIds.has(p.id) ||
+      p.orbitParentId !== null ||
+      isTrackPlanet(p) ||
+      isStandaloneOrbiting(p) ||
+      orbitalHubIds.has(p.id) ||
+      p.kind === 'crumble' ||
+      p.kind === 'phase' ||
+      p.kind === 'orbiting' ||
+      springs.some((sp) => sp.planetId === p.id);
+
+    const buildReturnTargetCandidates = (host: Planet, w: WingRecord, branchRoot: Planet): Planet[] => {
+      const hostDepth = branchHopDepth.get(host.id) ?? 99;
+      const nearbyMain: Planet[] = [];
+      const farMain: Planet[] = [];
+      for (const mp of staticMainTargets) {
+        if (mp.id === host.id || mp.id === branchRoot.id) continue;
+        const d = Math.hypot(mp.baseX - host.baseX, mp.baseY - host.baseY);
+        if (d < branchSpringMinDist || d > branchSpringMaxDist) continue;
+        if (d <= branchSpringNearbyMainMax) {
+          nearbyMain.push(mp);
+        } else {
+          farMain.push(mp);
+        }
       }
+      const sortByRootProximity = (a: Planet, b: Planet): number => {
+        const da = Math.hypot(a.baseX - branchRoot.baseX, a.baseY - branchRoot.baseY);
+        const db = Math.hypot(b.baseX - branchRoot.baseX, b.baseY - branchRoot.baseY);
+        return da - db;
+      };
+      nearbyMain.sort(sortByRootProximity);
+      farMain.sort(sortByRootProximity);
 
-      // Return candidates: unobstructed main-route/hub planet or shallow junction at >= springMinDist!
-      const shallowJunctions = planets.filter(
-        (p) =>
-          p.orbitParentId === null &&
-          !isTrackPlanet(p) &&
-          p.id !== tip.id &&
-          p.id !== endPlanet.id &&
-          (branchHopDepth.get(p.id) ?? 99) <= maxJunctionDepth
-      );
-      const candidates = [...returnTargets, w.anchor, ...shallowJunctions]
-        .filter((t) => t.id !== tip.id && t.id !== endPlanet.id && !isTrackPlanet(t))
-        .filter((t) => Math.hypot(t.baseX - tip.baseX, t.baseY - tip.baseY) >= springMinDist)
-        .filter((t, idx, arr) => arr.findIndex((q) => q.id === t.id) === idx)
+      const shallowJunctions = planets
+        .filter((p) => {
+          if (
+            p.id === host.id ||
+            p.id === endPlanet.id ||
+            mainRouteIds.has(p.id) ||
+            p.orbitParentId !== null ||
+            isTrackPlanet(p) ||
+            isStandaloneOrbiting(p)
+          ) {
+            return false;
+          }
+          const d = Math.hypot(p.baseX - host.baseX, p.baseY - host.baseY);
+          if (d < branchSpringMinDist || d > branchSpringMaxDist) return false;
+          const pDepth = branchHopDepth.get(p.id) ?? 99;
+          return pDepth < hostDepth && (p.id === w.anchor.id || pDepth <= 2);
+        })
         .sort((a, b) => {
-          const aMain = mainRouteIds.has(a.id) ? 1 : 0;
-          const bMain = mainRouteIds.has(b.id) ? 1 : 0;
-          if (aMain !== bMain) return bMain - aMain;
-          return (
-            Math.hypot(b.baseX - tip.baseX, b.baseY - tip.baseY) -
-            Math.hypot(a.baseX - tip.baseX, a.baseY - tip.baseY)
-          );
+          const da = branchHopDepth.get(a.id) ?? 99;
+          const db = branchHopDepth.get(b.id) ?? 99;
+          if (da !== db) return da - db;
+          return sortByRootProximity(a, b);
         });
 
-      for (const target of candidates) {
-        if (tryAddSpringPad(tip, target, '#00f5d4', springMinDist, springMaxDist)) {
-          break;
+      const rootDist = Math.hypot(branchRoot.baseX - host.baseX, branchRoot.baseY - host.baseY);
+      const ordered: Planet[] = [];
+      if (
+        branchRoot.id !== host.id &&
+        branchRoot.id !== endPlanet.id &&
+        !isTrackPlanet(branchRoot) &&
+        !isStandaloneOrbiting(branchRoot) &&
+        branchRoot.orbitParentId === null &&
+        rootDist >= branchSpringMinDist &&
+        rootDist <= branchSpringMaxDist
+      ) {
+        ordered.push(branchRoot);
+      }
+      ordered.push(...nearbyMain, ...farMain, ...shallowJunctions);
+      return ordered.filter((t, idx, arr) => arr.findIndex((q) => q.id === t.id) === idx);
+    };
+
+    for (const w of deadEndWings) {
+      const branchRoot = findBranchMainRoot(w);
+      let placedForWing = false;
+
+      // Pass 1: Step back from branch tip to the farthest already-eligible static solid planet
+      for (let i = w.planets.length - 1; i >= 0 && !placedForWing; i--) {
+        const cand = w.planets[i];
+        if (isInvalidBranchHostBase(cand) || !isSpringEligiblePlanet(cand)) continue;
+        const targets = buildReturnTargetCandidates(cand, w, branchRoot);
+        for (const target of targets) {
+          if (
+            tryAddSpringPad(
+              cand,
+              target,
+              '#00f5d4',
+              branchSpringMinDist,
+              branchSpringMaxDist,
+              true
+            )
+          ) {
+            placedForWing = true;
+            break;
+          }
+        }
+      }
+
+      // Pass 2: If every planet near the tip was rotating/bounce/molten (or blocked), calm the farthest
+      // non-crumble/non-phase/non-orbiting/non-track static planet on this branch ONLY if placement succeeds
+      if (!placedForWing) {
+        for (let i = w.planets.length - 1; i >= 0 && !placedForWing; i--) {
+          const cand = w.planets[i];
+          if (isInvalidBranchHostBase(cand) || isSpringEligiblePlanet(cand)) continue;
+          const savedKind = cand.kind;
+          const savedSpin = cand.spinSpeed;
+          const savedConveyor = cand.conveyorDir;
+          const savedGravR = cand.gravityRadius;
+          makePlanetCalmStationary(cand);
+
+          const targets = buildReturnTargetCandidates(cand, w, branchRoot);
+          for (const target of targets) {
+            if (
+              tryAddSpringPad(
+                cand,
+                target,
+                '#00f5d4',
+                branchSpringMinDist,
+                branchSpringMaxDist,
+                true
+              )
+            ) {
+              placedForWing = true;
+              break;
+            }
+          }
+
+          if (!placedForWing) {
+            cand.kind = savedKind;
+            cand.spinSpeed = savedSpin;
+            if (savedConveyor !== undefined) {
+              cand.conveyorDir = savedConveyor;
+            } else {
+              delete cand.conveyorDir;
+            }
+            cand.gravityRadius = savedGravR;
+          }
         }
       }
     }

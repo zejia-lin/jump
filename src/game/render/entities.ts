@@ -78,41 +78,101 @@ function drawCharacterSilhouette(
   ctx.lineTo(rightLegX, player.radius - legLiftR);
   ctx.stroke();
 
-  if (charId === 'pulse') {
-    // PULSE: Bobbing cyan antenna + rounded explorer body + visor brow
-    const bob = Math.sin(time * 9 + player.runCycle * 0.5) * 2.4;
+  if (charId === 'zephyr') {
+    // ZEPHYR (流风 · 星风游侠): Streamlined hood/cowl + twin windswept scarves + curved cyan-gold visor + chest wind-chevron
+    const wave = Math.sin(time * 10 + player.runCycle * 0.7);
+    const wave2 = Math.cos(time * 8.5 + player.runCycle * 0.5);
 
-    ctx.strokeStyle = bodyInk;
-    ctx.lineWidth = 2.4;
+    // 1. Windswept twin scarf ribbons trailing behind
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Upper luminous cyan wind ribbon
     ctx.beginPath();
-    ctx.moveTo(0, -11);
-    ctx.quadraticCurveTo(-dir * 4 + bob * 0.4, -18, -dir * 2 + bob, -23);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(-dir * 2 + bob, -23.5, 4.2, 0, TWO_PI);
+    ctx.moveTo(-dir * 4, -2.5);
+    ctx.quadraticCurveTo(-dir * 13, -7 + wave * 2.2, -dir * 22, -3.5 + wave * 3.0);
+    ctx.quadraticCurveTo(-dir * 14, -1.5 + wave * 1.8, -dir * 5, 1.5);
+    ctx.closePath();
     ctx.fillStyle = accent;
     ctx.fill();
+    // Lower starlight-gold wind ribbon
     ctx.beginPath();
-    ctx.arc(-dir * 2 + bob, -23.5, 1.8, 0, TWO_PI);
-    ctx.fillStyle = '#ffffff';
+    ctx.moveTo(-dir * 3.5, 1.5);
+    ctx.quadraticCurveTo(-dir * 11, 2.5 + wave2 * 1.8, -dir * 18.5, 6.2 + wave2 * 2.5);
+    ctx.quadraticCurveTo(-dir * 11, 6.8 + wave2 * 1.3, -dir * 4, 4.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
     ctx.fill();
+    ctx.restore();
 
-    traceRoundedRect(ctx, -10.5, -13, 21, 21, 9.5);
+    // 2. Streamlined Ranger hood/cowl & tapered cloak silhouette
+    ctx.beginPath();
+    ctx.moveTo(dir * 2.5, -15.5);
+    ctx.quadraticCurveTo(-dir * 5.5, -16.8, -dir * 13.5, -12.5); // swept-back hood peak
+    ctx.quadraticCurveTo(-dir * 10.5, -7.5, -dir * 10.5, 4.5);
+    ctx.quadraticCurveTo(0, 10, dir * 10.5, 4.5);
+    ctx.quadraticCurveTo(dir * 11.2, -9.5, dir * 2.5, -15.5);
+    ctx.closePath();
     ctx.fillStyle = bodyInk;
     ctx.fill();
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.7;
     ctx.stroke();
 
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2;
+    // Sleek scarf collar band hugging the shoulders
     ctx.beginPath();
-    ctx.moveTo(-6 + dir * 2, -8.5);
-    ctx.lineTo(6 + dir * 2, -8.5);
+    ctx.moveTo(-9.5, 0.2);
+    ctx.quadraticCurveTo(0, 3.6, 9.5, 0.2);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    drawPlayerEyes(ctx, dir, -2.5, eyeColor, 3.2);
+    // 3. Luminous cyan-gold curved visor slit
+    ctx.save();
+    ctx.lineCap = 'round';
+    const vx = dir * 2.4;
+    const vy = -4.2;
+    // Outer cyan visor glow
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 3.8;
+    ctx.beginPath();
+    ctx.moveTo(vx - 5.2, vy + 0.4);
+    ctx.quadraticCurveTo(vx + dir * 1.2, vy - 2.4, vx + 5.6, vy + 0.2);
+    ctx.stroke();
+    // Crisp luminous gold-white visor core
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = eyeColor;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(vx - 4.6, vy + 0.3);
+    ctx.quadraticCurveTo(vx + dir * 1.2, vy - 2.1, vx + 5.0, vy + 0.1);
+    ctx.stroke();
+    // Forward visor glint dot
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(vx + dir * 2.8, vy - 0.6, 1.35, 0, TWO_PI);
+    ctx.fill();
+    ctx.restore();
+
+    // 4. Crisp gold wind-chevron emblem on the chest
+    ctx.save();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.7;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const cx = dir * 1.5;
+    const cy = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 3.6, cy - 1.4);
+    ctx.lineTo(cx, cy + 1.8);
+    ctx.lineTo(cx + 3.6, cy - 1.4);
+    ctx.stroke();
+    ctx.fillStyle = '#fff8d6';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 1.1, 1.1, 0, TWO_PI);
+    ctx.fill();
+    ctx.restore();
   } else if (charId === 'blade') {
     // BLADE: Swept twin horns + angular assassin body + flowing crimson scarf collar
     ctx.fillStyle = bodyInk;
@@ -2115,25 +2175,48 @@ function drawDashGhostSilhouette(
       ctx.closePath();
       ctx.fill();
     }
+  } else if (charId === 'zephyr') {
+    // Sleek hooded Star-Wind Ranger silhouette + swept scarf ribbon
+    ctx.beginPath();
+    ctx.moveTo(dir * 2.5, -15.5);
+    ctx.quadraticCurveTo(-dir * 5.5, -16.8, -dir * 13.5, -12.5);
+    ctx.quadraticCurveTo(-dir * 10.5, -7.5, -dir * 10.5, 4.5);
+    ctx.quadraticCurveTo(0, 10, dir * 10.5, 4.5);
+    ctx.quadraticCurveTo(dir * 11.2, -9.5, dir * 2.5, -15.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Swept trailing twin scarf streaks
+    ctx.beginPath();
+    ctx.moveTo(-dir * 4, -2);
+    ctx.quadraticCurveTo(-dir * 13, -6, -dir * 21, -2.5);
+    ctx.lineTo(-dir * 16, 4.5);
+    ctx.lineTo(-dir * 5, 3);
+    ctx.closePath();
+    ctx.fill();
   } else {
-    // Pulse / Singularity rounded explorer silhouette
+    // Singularity rounded explorer silhouette
     traceRoundedRect(ctx, -10.5, -13, 21, 21, 9);
     ctx.fill();
     ctx.stroke();
-    if (charId === 'pulse') {
-      ctx.beginPath();
-      ctx.arc(-dir * 2, -23, 3.8, 0, TWO_PI);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-    }
   }
 
-  // Crisp glowing eyes hint
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(-3 + dir * 2.4, -3, 2.2, 0, TWO_PI);
-  ctx.arc(3.4 + dir * 2.4, -3, 2.2, 0, TWO_PI);
-  ctx.fill();
+  // Crisp glowing eyes / Ranger visor hint
+  if (charId === 'zephyr') {
+    ctx.strokeStyle = '#fff8d6';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(dir * 2.4 - 4.5, -4);
+    ctx.quadraticCurveTo(dir * 3.6, -6.2, dir * 2.4 + 4.8, -4.1);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-3 + dir * 2.4, -3, 2.2, 0, TWO_PI);
+    ctx.arc(3.4 + dir * 2.4, -3, 2.2, 0, TWO_PI);
+    ctx.fill();
+  }
 
   // Subtle trailing feet motion stub
   ctx.strokeStyle = '#a8f9ff';
@@ -2268,6 +2351,109 @@ function renderDashAura(
   ctx.restore();
 }
 
+function renderZephyrEmpoweredAura(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  time: number,
+  bodyAngle: number
+): void {
+  const shots = player.evadeEmpoweredShots ?? 0;
+  const timer = player.evadeEmpoweredTimer ?? 0;
+  if (shots <= 0 || timer <= 0) return;
+
+  const fade = timer < 0.6 ? clamp(timer / 0.6, 0.25, 1) : 1;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 14);
+  const ringR = player.radius + 15 + pulse * 1.8;
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+
+  // 1. Soft golden-cyan energy aura halo
+  const halo = ctx.createRadialGradient(0, 0, player.radius * 0.5, 0, 0, ringR + 8);
+  halo.addColorStop(0, 'rgba(255, 209, 102, 0.16)');
+  halo.addColorStop(0.65, 'rgba(72, 245, 255, 0.16)');
+  halo.addColorStop(1, 'rgba(72, 245, 255, 0)');
+  ctx.fillStyle = halo;
+  ctx.globalAlpha = fade;
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR + 8, 0, TWO_PI);
+  ctx.fill();
+
+  // 2. Crisp orbiting golden-cyan ring (counter-rotating dual arcs)
+  ctx.lineCap = 'round';
+  ctx.save();
+  ctx.rotate(time * 3.8);
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2.3;
+  ctx.globalAlpha = (0.68 + pulse * 0.25) * fade;
+  ctx.setLineDash([12, 8]);
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, TWO_PI);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.rotate(-time * 2.9);
+  ctx.strokeStyle = '#48f5ff';
+  ctx.lineWidth = 1.6;
+  ctx.globalAlpha = (0.55 + pulse * 0.25) * fade;
+  ctx.setLineDash([7, 13]);
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR + 3.2, 0, TWO_PI);
+  ctx.stroke();
+  ctx.restore();
+  ctx.setLineDash([]);
+
+  // 3. Remaining empowered shot pips (1..3 glowing diamond arrowheads hovering gently above hero)
+  const count = clamp(Math.round(shots), 1, 3);
+  ctx.rotate(bodyAngle);
+  const pipRadius = player.radius + 23.5;
+  const spacing = 11.5;
+
+  for (let i = 0; i < count; i++) {
+    const offset = (i - (count - 1) / 2) * spacing;
+    const bob = Math.sin(time * 7.5 + i * 1.35) * 2.2;
+    const px = offset;
+    const py = -pipRadius - bob + Math.abs(offset) * 0.14;
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.globalAlpha = (0.85 + pulse * 0.15) * fade;
+
+    // Outer cyan glow halo
+    ctx.fillStyle = 'rgba(72, 245, 255, 0.35)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.8, 0, TWO_PI);
+    ctx.fill();
+
+    // Crisp diamond arrow pip pointing skyward
+    ctx.beginPath();
+    ctx.moveTo(0, -5.6);
+    ctx.lineTo(3.8, 0.4);
+    ctx.lineTo(0, 4.2);
+    ctx.lineTo(-3.8, 0.4);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = '#48f5ff';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    // Bright starlight white core
+    ctx.beginPath();
+    ctx.moveTo(0, -2.8);
+    ctx.lineTo(1.7, 0.3);
+    ctx.lineTo(0, 2.0);
+    ctx.lineTo(-1.7, 0.3);
+    ctx.closePath();
+    ctx.fillStyle = '#fff8d6';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderPlayer(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -2285,6 +2471,7 @@ export function renderPlayer(
   // 1. Scarf / Energy Ribbon Trail
   if (player.scarfTrail.length >= 2) {
     const isBlade = run.characterId === 'blade';
+    const isZephyr = run.characterId === 'zephyr';
     const ribbonColor = isBlade ? '#ff5e7e' : char.accentColor;
 
     ctx.save();
@@ -2297,9 +2484,9 @@ export function renderPlayer(
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = ribbonColor;
-      ctx.globalAlpha = frac * (isBlade ? 0.8 : 0.48);
-      ctx.lineWidth = Math.max(1.5, frac * (isBlade ? 8.5 : 5.6));
+      ctx.strokeStyle = isZephyr && i % 2 === 1 ? '#ffd166' : ribbonColor;
+      ctx.globalAlpha = frac * (isBlade ? 0.8 : isZephyr ? 0.66 : 0.48);
+      ctx.lineWidth = Math.max(1.5, frac * (isBlade ? 8.5 : isZephyr ? 6.6 : 5.6));
       ctx.stroke();
     }
     ctx.restore();
@@ -2482,6 +2669,9 @@ export function renderPlayer(
 
   // 6. Energy Shield & Aegis Hex Barrier
   renderPlayerShields(ctx, player, run, time);
+
+  // 6.5 Zephyr Ranger Empowered Attack Ring & Remaining Shot Pips (1..3)
+  renderZephyrEmpoweredAura(ctx, player, time, bodyAngle);
 
   // 7. Crisp parametric math-function enemy projectile silhouettes & trails
   renderMathPatternProjectileAccents(ctx, level);

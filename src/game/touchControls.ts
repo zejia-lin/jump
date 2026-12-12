@@ -58,7 +58,7 @@ interface WidgetMeta {
   hitHeight: number;
 }
 
-const LAYOUT_STORAGE_KEY = 'fed_rogue_touch_layout_v6';
+const LAYOUT_STORAGE_KEY = 'fed_rogue_touch_layout_v7';
 const MIN_X_PCT = 5;
 const MAX_X_PCT = 95;
 const MIN_Y_PCT = 12;
@@ -77,29 +77,30 @@ const WIDGET_IDS: readonly TouchWidgetId[] = [
   'pickup',
 ];
 
-// Visual face sizes (46-50px compact) vs generous invisible outer hit targets (+14-18px)
+// Visual face sizes (48-56px substantial & crisp) vs generous invisible outer hit targets (+14-16px)
 const WIDGET_META: Record<TouchWidgetId, WidgetMeta> = {
-  ccw: { displayName: '逆时针', baseWidth: 50, baseHeight: 46, hitWidth: 64, hitHeight: 60 },
-  cw: { displayName: '顺时针', baseWidth: 50, baseHeight: 46, hitWidth: 64, hitHeight: 60 },
-  attack: { displayName: '攻击', baseWidth: 50, baseHeight: 50, hitWidth: 66, hitHeight: 66 },
-  jump: { displayName: '跳跃', baseWidth: 48, baseHeight: 48, hitWidth: 64, hitHeight: 64 },
-  swap: { displayName: '切枪', baseWidth: 46, baseHeight: 46, hitWidth: 64, hitHeight: 64 },
-  skill: { displayName: '技能', baseWidth: 46, baseHeight: 46, hitWidth: 64, hitHeight: 64 },
-  pickup: { displayName: '交互', baseWidth: 46, baseHeight: 46, hitWidth: 64, hitHeight: 64 },
+  ccw: { displayName: '逆时针', baseWidth: 54, baseHeight: 50, hitWidth: 68, hitHeight: 64 },
+  cw: { displayName: '顺时针', baseWidth: 54, baseHeight: 50, hitWidth: 68, hitHeight: 64 },
+  attack: { displayName: '攻击', baseWidth: 56, baseHeight: 56, hitWidth: 70, hitHeight: 70 },
+  jump: { displayName: '跳跃', baseWidth: 52, baseHeight: 52, hitWidth: 66, hitHeight: 66 },
+  swap: { displayName: '切枪', baseWidth: 48, baseHeight: 48, hitWidth: 64, hitHeight: 64 },
+  skill: { displayName: '技能', baseWidth: 50, baseHeight: 50, hitWidth: 66, hitHeight: 66 },
+  pickup: { displayName: '交互', baseWidth: 48, baseHeight: 48, hitWidth: 64, hitHeight: 64 },
 };
 
-// Hand-tuned mobile v6 default layout:
-// Raised large left movement pair (CCW/CW) + large central-right Attack anchor with Jump tucked lower-right,
-// Swap & Skill curving cleanly around the upper-left / top of Attack, and contextual Pickup on the lower-left.
+// Hand-tuned mobile v7 default layout:
+// Larger buttons lifted higher & inward away from extreme corners:
+// Wide-separated left movement pair (CCW/CW, 15.4% separation) + large central-right Attack anchor
+// with Jump lower-right, Swap & Skill curving cleanly around upper-left/top of Attack, and contextual Pickup left.
 function createDefaultLayout(): TouchLayoutMap {
   return {
-    ccw: { xPct: 9.8, yPct: 70.0, scale: 1.25 },
-    cw: { xPct: 20.5, yPct: 70.0, scale: 1.25 },
-    attack: { xPct: 85.2, yPct: 70.5, scale: 1.25 },
-    jump: { xPct: 91.2, yPct: 85.5, scale: 1.04 },
-    swap: { xPct: 75.5, yPct: 63.0, scale: 0.98 },
-    skill: { xPct: 83.8, yPct: 45.5, scale: 1.02 },
-    pickup: { xPct: 66.8, yPct: 79.0, scale: 1.0 },
+    ccw: { xPct: 9.4, yPct: 64.0, scale: 1.24 },
+    cw: { xPct: 24.8, yPct: 64.0, scale: 1.24 },
+    attack: { xPct: 81.2, yPct: 63.5, scale: 1.26 },
+    jump: { xPct: 89.2, yPct: 80.0, scale: 1.12 },
+    swap: { xPct: 69.2, yPct: 57.5, scale: 1.06 },
+    skill: { xPct: 79.0, yPct: 40.5, scale: 1.08 },
+    pickup: { xPct: 59.5, yPct: 74.5, scale: 1.04 },
   };
 }
 
@@ -541,7 +542,7 @@ export class TouchControls {
     //    Each <button class="touch-btn"> is the larger invisible hit target;
     //    inner <span class="touch-btn-face"> renders the compact visible button.
 
-    // 3a. CCW (hit: 64x60, visual face: 50x46)
+    // 3a. CCW (hit: 68x64, visual face: 54x50)
     this.ccwBtn = el('button', 'touch-btn touch-dir-btn touch-dir-left');
     this.ccwBtn.type = 'button';
     this.ccwBtn.dataset.dir = '-1';
@@ -553,7 +554,7 @@ export class TouchControls {
     this.ccwBtn.append(ccwFace);
     this.bindLeftDirButton(this.ccwBtn, -1);
 
-    // 3b. CW (hit: 64x60, visual face: 50x46)
+    // 3b. CW (hit: 68x64, visual face: 54x50)
     this.cwBtn = el('button', 'touch-btn touch-dir-btn touch-dir-right');
     this.cwBtn.type = 'button';
     this.cwBtn.dataset.dir = '1';
@@ -565,7 +566,7 @@ export class TouchControls {
     this.cwBtn.append(cwFace);
     this.bindLeftDirButton(this.cwBtn, 1);
 
-    // 3c. Primary Attack - Main Central-Right Thumb Anchor (hit: 66x66, visual face: 50x50)
+    // 3c. Primary Attack - Main Central-Right Thumb Anchor (hit: 70x70, visual face: 56x56)
     this.attackBtn = el('button', 'touch-btn touch-btn-attack touch-attack-btn');
     this.attackBtn.type = 'button';
     this.attackBtn.setAttribute('aria-label', '攻击');
@@ -586,7 +587,7 @@ export class TouchControls {
       }
     );
 
-    // 3d. Jump - Tucked Lower-Right Below Attack (hit: 64x64, visual face: 48x48)
+    // 3d. Jump - Tucked Lower-Right Below Attack (hit: 66x66, visual face: 52x52)
     this.jumpBtn = el('button', 'touch-btn touch-btn-jump touch-jump-btn');
     this.jumpBtn.type = 'button';
     this.jumpBtn.setAttribute('aria-label', '跳跃');
@@ -606,7 +607,7 @@ export class TouchControls {
       }
     );
 
-    // 3e. Swap Weapon - Upper-Left of Arc (hit: 64x64, visual face: 46x46)
+    // 3e. Swap Weapon - Upper-Left of Arc (hit: 64x64, visual face: 48x48)
     this.swapBtn = el('button', 'touch-btn touch-btn-swap touch-swap-btn is-single-weapon');
     this.swapBtn.type = 'button';
     this.swapBtn.setAttribute('aria-label', '切枪');
@@ -629,7 +630,7 @@ export class TouchControls {
       }
     );
 
-    // 3f. Tactical Skill - Top of Arc (hit: 64x64, visual face: 46x46; numeric countdown ONLY while cooling down)
+    // 3f. Tactical Skill - Top of Arc (hit: 66x66, visual face: 50x50; numeric countdown ONLY while cooling down)
     this.skillBtn = el('button', 'touch-btn touch-btn-skill touch-skill-btn is-ready');
     this.skillBtn.type = 'button';
     this.skillBtn.setAttribute('aria-label', '技能');
@@ -651,7 +652,7 @@ export class TouchControls {
       }
     );
 
-    // 3g. Contextual Interact Icon Button (hit: 64x64, visual face: 46x46)
+    // 3g. Contextual Interact Icon Button (hit: 64x64, visual face: 48x48)
     this.pickupBtn = el('button', 'touch-btn touch-pickup-btn is-poi-pickup is-hidden');
     this.pickupBtn.type = 'button';
     this.pickupBtn.setAttribute('aria-label', '交互');
@@ -704,13 +705,13 @@ export class TouchControls {
     });
 
     const scaleGroup = el('div', 'touch-editor-scale-group');
-    this.scaleLabel = el('span', 'touch-editor-scale-label', '攻击 125%');
+    this.scaleLabel = el('span', 'touch-editor-scale-label', '攻击 126%');
     this.scaleSlider = el('input', 'touch-editor-scale-slider');
     this.scaleSlider.type = 'range';
     this.scaleSlider.min = String(Math.round(MIN_SCALE * 100));
     this.scaleSlider.max = String(Math.round(MAX_SCALE * 100));
     this.scaleSlider.step = '1';
-    this.scaleSlider.value = '125';
+    this.scaleSlider.value = '126';
     this.scaleSlider.setAttribute('aria-label', '按键缩放比例');
     this.scaleSlider.addEventListener('input', this.handleScaleInput);
     this.scaleSlider.addEventListener('change', this.handleScaleCommit);
@@ -1294,10 +1295,10 @@ export class TouchControls {
     const hitCcw = this.getWidgetHitPixelSize('ccw');
     const hitCw = this.getWidgetHitPixelSize('cw');
     const visCcw = this.getWidgetPixelSize('ccw');
-    const minHitGapPx = Math.max(8, Math.round(vw * 0.01));
+    const minHitGapPx = Math.max(18, Math.round(vw * 0.03));
     const minDxPct = ((hitCcw.w * 0.5 + hitCw.w * 0.5 + minHitGapPx) / vw) * 100;
-    const idealDxPct = Math.max(minDxPct, 10.0);
-    const maxComfortDxPct = Math.max(idealDxPct * 1.4, 15.0);
+    const idealDxPct = Math.max(minDxPct, 15.4);
+    const maxComfortDxPct = Math.max(idealDxPct * 1.35, 21.0);
 
     const curDx = this.layout.cw.xPct - this.layout.ccw.xPct;
     let leftX = this.layout.ccw.xPct;
@@ -1328,19 +1329,19 @@ export class TouchControls {
   private alignRightCluster(): void {
     const { vw, vh } = this.getViewportSize();
 
-    // Radial arc geometry around Attack's current position (in % of viewport):
-    // - jump tucked lower-right (+6.0% x, +15.0% y)
-    // - swap upper-left arc (-9.7% x, -7.5% y)
-    // - skill top arc (-1.4% x, -25.0% y)
-    // - pickup cleanly lower-left (-18.4% x, +8.5% y)
-    const JUMP_DX = 6.0;
-    const JUMP_DY = 15.0;
-    const SWAP_DX = -9.7;
-    const SWAP_DY = -7.5;
-    const SKILL_DX = -1.4;
-    const SKILL_DY = -25.0;
-    const PICKUP_DX = -18.4;
-    const PICKUP_DY = 8.5;
+    // Radial arc geometry around Attack's current position (v7, in % of viewport):
+    // - jump lower-right (+8.0% x, +16.5% y)
+    // - swap upper-left arc (-12.0% x, -6.0% y)
+    // - skill top arc (-2.2% x, -23.0% y)
+    // - pickup cleanly lower-left (-21.7% x, +11.0% y)
+    const JUMP_DX = 8.0;
+    const JUMP_DY = 16.5;
+    const SWAP_DX = -12.0;
+    const SWAP_DY = -6.0;
+    const SKILL_DX = -2.2;
+    const SKILL_DY = -23.0;
+    const PICKUP_DX = -21.7;
+    const PICKUP_DY = 11.0;
 
     const visJump = this.getWidgetPixelSize('jump');
     const visSkill = this.getWidgetPixelSize('skill');

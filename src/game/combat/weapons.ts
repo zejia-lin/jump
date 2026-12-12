@@ -48,6 +48,11 @@ import type {
 } from '../types';
 
 let combatIdSeq = 20000;
+const forceCritProjectiles = new WeakSet<Projectile>();
+
+export function isProjectileForceCrit(proj: Projectile): boolean {
+  return forceCritProjectiles.has(proj);
+}
 
 export function nextCombatId(): number {
   return ++combatIdSeq;
@@ -1392,7 +1397,9 @@ function getEffectiveFireRateMult(
 ): number {
   let mult = run.mods.fireRateMult;
   if (level.chronoTimer > 0) mult *= 1.35;
-  if (run.characterId === 'pulse' && player.pulseBoostTimer > 0) mult *= 1.2;
+  if ((player.evadeEmpoweredShots ?? 0) > 0 && (player.evadeEmpoweredTimer ?? 0) > 0) {
+    mult *= 1.25;
+  }
   if (run.characterId === 'stareye' && (!player.grounded || player.stareyeBoostTimer > 0)) {
     mult *= 1.25;
   }
@@ -2414,6 +2421,26 @@ export function fireWeapon(
     }
   }
 
+  // Zephyr passive (猎风追影): empowered attacks after successful dodge (+85% dmg, guaranteed crit!)
+  const evadeEmpowered =
+    (player.evadeEmpoweredShots ?? 0) > 0 && (player.evadeEmpoweredTimer ?? 0) > 0;
+  if (evadeEmpowered) {
+    const prevShots = player.evadeEmpoweredShots ?? 0;
+    player.evadeEmpoweredShots = Math.max(0, prevShots - 1);
+    if (player.evadeEmpoweredShots <= 0) {
+      player.evadeEmpoweredTimer = 0;
+    }
+    baseDmg = Math.round(baseDmg * 1.85);
+    forceCrit = true;
+    const mx = player.x + dir.x * 14;
+    const my = player.y + dir.y * 14;
+    spawnParticles(level, mx, my, 9, '#ffd166', 65, 215, 2.5, 5.8, 'diamond');
+    spawnParticles(level, mx, my, 7, '#48f5ff', 55, 195, 2.2, 5.0, 'diamond');
+    if (prevShots >= 3) {
+      addFloatingText(level, player.x, player.y - 34, '猎风强击!', '#ffd166', 1.16);
+    }
+  }
+
   // Split Chamber relic bonus on melee (+15% per stack)
   const meleeDmgMult = def.melee ? 1 + extra * 0.15 : 1;
   const meleeRangeMult = 1 + countMod(inst, 'pierce_prism') * 0.3;
@@ -2661,7 +2688,7 @@ export function fireWeapon(
           vx: Math.cos(a) * 720,
           vy: Math.sin(a) * 720,
           radius: 5.5,
-          damage: forceCrit ? Math.round(baseDmg * 1.5) : baseDmg,
+          damage: baseDmg,
           life: 0.85,
           maxLife: 0.85,
           gravityFactor: 0.12,
@@ -3194,6 +3221,24 @@ export function fireWeapon(
         dead: false,
       });
       break;
+    }
+  }
+
+  // Zephyr empowered shots & guaranteed-crit projectiles
+  if (evadeEmpowered) {
+    for (let i = projStartIdx; i < level.projectiles.length; i++) {
+      const p = level.projectiles[i];
+      if (!p.fromPlayer) continue;
+      forceCritProjectiles.add(p);
+      p.color = '#ffd166';
+      p.radius += 1.2;
+      p.trail.unshift({ x: player.x, y: player.y });
+    }
+  } else if (forceCrit) {
+    for (let i = projStartIdx; i < level.projectiles.length; i++) {
+      const p = level.projectiles[i];
+      if (!p.fromPlayer) continue;
+      forceCritProjectiles.add(p);
     }
   }
 
