@@ -45,12 +45,12 @@ interface BossConfig {
 }
 
 const BOSS_CONFIGS: BossConfig[] = [
-  { id: 'glutton_prime', name: '贪食原初巨兽', baseHp: 450, coreCount: 3, baseCoreHp: 115 },
-  { id: 'frost_whale', name: '冰冠巨鲸', baseHp: 465, coreCount: 4, baseCoreHp: 115 },
-  { id: 'forge_tyrant', name: '锻炉暴君', baseHp: 480, coreCount: 4, baseCoreHp: 115 },
-  { id: 'twin_seraphs', name: '双子星灵', baseHp: 430, coreCount: 4, baseCoreHp: 110 },
-  { id: 'prism_weaver', name: '棱镜织网者', baseHp: 445, coreCount: 4, baseCoreHp: 112 },
-  { id: 'void_god', name: '噬星古神', baseHp: 475, coreCount: 5, baseCoreHp: 108 },
+  { id: 'glutton_prime', name: '贪食原初巨兽', baseHp: 760, coreCount: 3, baseCoreHp: 175 },
+  { id: 'frost_whale', name: '冰冠巨鲸', baseHp: 790, coreCount: 4, baseCoreHp: 175 },
+  { id: 'forge_tyrant', name: '锻炉暴君', baseHp: 820, coreCount: 4, baseCoreHp: 180 },
+  { id: 'twin_seraphs', name: '双子星灵', baseHp: 730, coreCount: 4, baseCoreHp: 165 },
+  { id: 'prism_weaver', name: '棱镜织网者', baseHp: 750, coreCount: 4, baseCoreHp: 170 },
+  { id: 'void_god', name: '噬星古神', baseHp: 840, coreCount: 5, baseCoreHp: 175 },
 ];
 
 function selectBossConfig(

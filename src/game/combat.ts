@@ -575,10 +575,27 @@ function spawnEnemyProjectile(
   const scaledVx = base.vx * speedMult;
   const scaledVy = base.vy * speedMult;
   const rawSpd = Math.hypot(scaledVx, scaledVy);
+
+  // Enforce clean, finite enemy projectile lifetimes so stray shots ALWAYS auto-dissipate promptly
+  const rawLife = Number.isFinite(base.life) && base.life > 0 ? base.life : 2.2;
+  const isBossStage = level.nodeKind === 'boss';
+  const maxLifeCap =
+    base.kind === 'missile'
+      ? 3.1
+      : isBossStage
+        ? 3.0
+        : level.sectorIndex === 0
+          ? 2.25
+          : 2.65;
+  const sectorLifeTrim = !isBossStage && level.sectorIndex === 0 ? 0.88 : 1.0;
+  const clampedLife = clamp(rawLife * sectorLifeTrim, 0.4, maxLifeCap);
+
   level.projectiles.push({
     ...base,
     vx: scaledVx,
     vy: scaledVy,
+    life: clampedLife,
+    maxLife: clampedLife,
     baseAngle: base.baseAngle ?? Math.atan2(scaledVy, scaledVx),
     baseSpeed: base.baseSpeed !== undefined ? base.baseSpeed * speedMult : rawSpd,
     patternTime: base.patternTime ?? 0,
@@ -780,97 +797,102 @@ function updateEnemyAI(
         e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
       }
     } else if (e.kind === 'gravity_jelly') {
-      e.fireTimer -= eDt;
-      if (e.fireTimer <= 0.65) {
-        e.chargeProgress = clamp(1 - e.fireTimer / 0.65, 0, 1);
-      } else {
-        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 3);
-      }
-      if (e.fireTimer <= 0 && !player.eaten) {
-        e.fireTimer = e.fireInterval * 0.88;
-        e.chargeProgress = 0;
-        const pushSign = e.dir >= 0 ? 1 : -1;
-        e.dir = -e.dir; // Alternate push & pull gently!
-        level.slashes.push({
-          x: e.x,
-          y: e.y,
-          radius: 16,
-          maxRadius: 210,
-          timer: 0.4,
-          duration: 0.4,
-          color: pushSign > 0 ? ENEMY_HAZARD_ORANGE : '#c77dff',
-          kind: 'nova',
-        });
-        if (!player.grounded && player.dashTimer <= 0 && distPlayer < 240) {
-          const dir = normalize(player.x - e.x, player.y - e.y);
-          player.vx += dir.x * 155 * pushSign;
-          player.vy += dir.y * 155 * pushSign;
+      if (distPlayer < 620 && !player.eaten) {
+        e.fireTimer -= eDt;
+        if (e.fireTimer <= 0.65) {
+          e.chargeProgress = clamp(1 - e.fireTimer / 0.65, 0, 1);
+        } else {
+          e.chargeProgress = Math.max(0, e.chargeProgress - dt * 3);
         }
-        for (const p of level.projectiles) {
-          if (p.dead) continue;
-          const dp = Math.hypot(p.x - e.x, p.y - e.y);
-          if (dp < 210) {
-            const dir = normalize(p.x - e.x, p.y - e.y);
-            p.vx += dir.x * 120 * pushSign;
-            p.vy += dir.y * 120 * pushSign;
-          }
-        }
-        // Rotating spiral pinwheel around the jelly scaled by bulletDensityScale!
-        const baseA = Math.atan2(player.y - e.y, player.x - e.x);
-        const petals = scaleBulletCount(4, densityScale, 3, isHard ? 8 : 6);
-        for (let k = 0; k < petals; k++) {
-          const a = baseA + (k / petals) * Math.PI * 2;
-          spawnEnemyProjectile(level, {
-            kind: 'spread_orb',
-            x: e.x + Math.cos(a) * 16,
-            y: e.y + Math.sin(a) * 16,
-            vx: Math.cos(a) * 145,
-            vy: Math.sin(a) * 145,
-            radius: 6.5,
-            damage: diff.lightDmg,
-            life: 3.1,
-            maxLife: 3.1,
-            gravityFactor: 0,
-            homing: 0,
-            color: '#c77dff',
-            parryable: true,
-            pattern: 'spiral',
-            patternFreq: pushSign * 0.82,
-            patternAmp: 0.9,
-            patternPhase: 0,
-            baseAngle: a,
-            baseSpeed: 145,
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.fireInterval * 0.92;
+          e.chargeProgress = 0;
+          const pushSign = e.dir >= 0 ? 1 : -1;
+          e.dir = -e.dir; // Alternate push & pull gently!
+          level.slashes.push({
+            x: e.x,
+            y: e.y,
+            radius: 16,
+            maxRadius: 210,
+            timer: 0.4,
+            duration: 0.4,
+            color: pushSign > 0 ? ENEMY_HAZARD_ORANGE : '#c77dff',
+            kind: 'nova',
           });
-        }
-        if (isHard) {
-          // Counter-rotating inner spiral arms on Hard!
-          const innerArms = Math.min(4, Math.max(2, Math.round(petals * 0.5)));
-          for (let k = 0; k < innerArms; k++) {
-            const a = baseA + ((k + 0.5) / innerArms) * Math.PI * 2;
+          if (!player.grounded && player.dashTimer <= 0 && distPlayer < 240) {
+            const dir = normalize(player.x - e.x, player.y - e.y);
+            player.vx += dir.x * 155 * pushSign;
+            player.vy += dir.y * 155 * pushSign;
+          }
+          for (const p of level.projectiles) {
+            if (p.dead) continue;
+            const dp = Math.hypot(p.x - e.x, p.y - e.y);
+            if (dp < 210) {
+              const dir = normalize(p.x - e.x, p.y - e.y);
+              p.vx += dir.x * 120 * pushSign;
+              p.vy += dir.y * 120 * pushSign;
+            }
+          }
+          // Rotating spiral pinwheel around the jelly scaled by bulletDensityScale!
+          const baseA = Math.atan2(player.y - e.y, player.x - e.x);
+          const petals = scaleBulletCount(4, densityScale, 3, isHard ? 7 : 5);
+          for (let k = 0; k < petals; k++) {
+            const a = baseA + (k / petals) * Math.PI * 2;
             spawnEnemyProjectile(level, {
               kind: 'spread_orb',
-              x: e.x + Math.cos(a) * 14,
-              y: e.y + Math.sin(a) * 14,
-              vx: Math.cos(a) * 120,
-              vy: Math.sin(a) * 120,
-              radius: 6,
+              x: e.x + Math.cos(a) * 16,
+              y: e.y + Math.sin(a) * 16,
+              vx: Math.cos(a) * 145,
+              vy: Math.sin(a) * 145,
+              radius: 6.5,
               damage: diff.lightDmg,
-              life: 3.2,
-              maxLife: 3.2,
+              life: 2.35,
+              maxLife: 2.35,
               gravityFactor: 0,
               homing: 0,
-              color: ENEMY_HAZARD_ORANGE,
+              color: '#c77dff',
               parryable: true,
               pattern: 'spiral',
-              patternFreq: -pushSign * 0.92,
+              patternFreq: pushSign * 0.82,
               patternAmp: 0.9,
               patternPhase: 0,
               baseAngle: a,
-              baseSpeed: 120,
+              baseSpeed: 145,
             });
           }
+          if (isHard) {
+            // Counter-rotating inner spiral arms on Hard!
+            const innerArms = Math.min(4, Math.max(2, Math.round(petals * 0.5)));
+            for (let k = 0; k < innerArms; k++) {
+              const a = baseA + ((k + 0.5) / innerArms) * Math.PI * 2;
+              spawnEnemyProjectile(level, {
+                kind: 'spread_orb',
+                x: e.x + Math.cos(a) * 14,
+                y: e.y + Math.sin(a) * 14,
+                vx: Math.cos(a) * 120,
+                vy: Math.sin(a) * 120,
+                radius: 6,
+                damage: diff.lightDmg,
+                life: 2.45,
+                maxLife: 2.45,
+                gravityFactor: 0,
+                homing: 0,
+                color: ENEMY_HAZARD_ORANGE,
+                parryable: true,
+                pattern: 'spiral',
+                patternFreq: -pushSign * 0.92,
+                patternAmp: 0.9,
+                patternPhase: 0,
+                baseAngle: a,
+                baseSpeed: 120,
+              });
+            }
+          }
+          sfx.enemySpread();
         }
-        sfx.enemySpread();
+      } else {
+        e.fireTimer = Math.max(e.fireTimer, 0.75);
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 3);
       }
     } else if (e.kind === 'repair_bee') {
       // Find nearest allied enemy within 330px and project repair tether + temporary shield
@@ -1090,12 +1112,12 @@ function updateEnemyAI(
         const baseAim = Math.atan2(player.y - sy, player.x - sx);
         e.aimAngle = baseAim;
         // Breathing cosine fan scaled by bulletDensityScale!
-        const shardCount = scaleBulletCount(5, densityScale, 3, 7);
+        const shardCount = scaleBulletCount(4, densityScale, 2, 6);
         for (let k = 0; k < shardCount; k++) {
           const offset =
             shardCount === 1
               ? 0
-              : (k - (shardCount - 1) / 2) * (1.08 / Math.max(1, shardCount - 1));
+              : (k - (shardCount - 1) / 2) * (1.02 / Math.max(1, shardCount - 1));
           const a = baseAim + offset;
           spawnEnemyProjectile(level, {
             kind: 'frost_shard',
@@ -1105,8 +1127,8 @@ function updateEnemyAI(
             vy: Math.sin(a) * 185,
             radius: 6.5,
             damage: diff.lightDmg,
-            life: 2.9,
-            maxLife: 2.9,
+            life: 2.45,
+            maxLife: 2.45,
             gravityFactor: 0,
             homing: 0,
             color: ENEMY_DANGER_RED,
@@ -1321,7 +1343,7 @@ function updateEnemyAI(
   } else if (e.kind === 'spark_bug') {
     const emitRoseBurst = (bx: number, by: number): void => {
       const phaseOffset = level.timeElapsed * 0.9;
-      const petals = scaleBulletCount(5, densityScale, 3, 7);
+      const petals = scaleBulletCount(4, densityScale, 3, 6);
       for (let k = 0; k < petals; k++) {
         const a = phaseOffset + (k / petals) * Math.PI * 2;
         spawnEnemyProjectile(level, {
@@ -1332,8 +1354,8 @@ function updateEnemyAI(
           vy: Math.sin(a) * 155,
           radius: 6,
           damage: diff.lightDmg,
-          life: 2.75,
-          maxLife: 2.75,
+          life: 2.35,
+          maxLife: 2.35,
           gravityFactor: 0,
           homing: 0,
           color: k % 2 === 0 ? ENEMY_HAZARD_ORANGE : ENEMY_DANGER_RED,
@@ -1602,14 +1624,19 @@ function updateEnemyAI(
       if (e.aiTimer <= 0) e.aiState = 'idle';
     } else {
       e.angle += e.dir * e.speed * eDt;
-      e.fireTimer -= eDt;
-      if (e.fireTimer <= 0.6) e.chargeProgress = clamp(1 - e.fireTimer / 0.6, 0, 1);
-      if (e.fireTimer <= 0 && !player.eaten) {
-        e.fireTimer = e.fireInterval;
-        e.chargeProgress = 0;
-        e.aiState = 'rolling';
-        e.aiTimer = 2.2;
-        sfx.shoot('heavy');
+      if (distPlayer < 580 && !player.eaten) {
+        e.fireTimer -= eDt;
+        if (e.fireTimer <= 0.6) e.chargeProgress = clamp(1 - e.fireTimer / 0.6, 0, 1);
+        if (e.fireTimer <= 0) {
+          e.fireTimer = e.fireInterval;
+          e.chargeProgress = 0;
+          e.aiState = 'rolling';
+          e.aiTimer = 2.2;
+          sfx.shoot('heavy');
+        }
+      } else {
+        e.fireTimer = Math.max(e.fireTimer, 0.7);
+        e.chargeProgress = Math.max(0, e.chargeProgress - dt * 4);
       }
     }
   } else if (e.kind === 'elite_twin_oracle') {
@@ -2035,42 +2062,73 @@ function triggerStationaryAntiCampStrike(
     }
     spawnParticles(level, m.x, m.y, 12, ENEMY_HAZARD_ORANGE, 45, 160, 2.5, 5.5, 'diamond');
   } else if (m.bossId === 'prism_weaver') {
-    // Periodic Anti-Camp Strike: aimed player-locking converging prism sniper laser!
-    spawnBossBeamHelper(
-      level,
-      originX,
-      originY,
-      bossRim,
-      scaling,
-      aimToPlayer,
-      0,
-      780,
-      isP2 ? 18 : 16,
-      0.98,
-      '#00f5d4'
-    );
-    if (isP2 || diffLevel !== 'easy') {
-      // Converging twin flanking prism sniper beams scissoring onto the player's perch!
-      const pinchOffset = diffLevel === 'hard' ? 0.2 : 0.24;
-      const pinchSweep = diffLevel === 'hard' ? 0.16 : 0.12;
-      for (const side of [-1, 1]) {
-        spawnBossBeamHelper(
-          level,
-          originX,
-          originY,
-          bossRim,
-          scaling,
-          aimToPlayer + side * pinchOffset,
-          -side * pinchSweep,
-          760,
-          12,
-          1.05,
-          '#ff3ea5'
-        );
+    // Periodic Anti-Camp Strike: 2 out of 3 cycles fire a clean converging 3-orb lock;
+    // every 3rd cycle (ONLY if no boss beams are currently active) locks 1 crisp non-sweeping sniper beam!
+    const hasActiveBossBeam = level.beams.some((b) => !b.dead && b.sourceId < 0);
+    const useSniperBeam = aux.antiCampCycle % 3 === 2 && !hasActiveBossBeam;
+    if (useSniperBeam) {
+      spawnBossBeamHelper(
+        level,
+        originX,
+        originY,
+        bossRim,
+        scaling,
+        aimToPlayer,
+        0,
+        740,
+        isP2 ? 17 : 15,
+        1.16,
+        '#00f5d4'
+      );
+      if (isP2 && diffLevel === 'hard') {
+        // Hard Phase 2 only: narrow static flanking rails (0.5s fire, NEVER 2.8s sweeping lasers!)
+        for (const side of [-1, 1]) {
+          spawnBossBeamHelper(
+            level,
+            originX,
+            originY,
+            bossRim,
+            scaling,
+            aimToPlayer + side * 0.24,
+            0,
+            720,
+            11,
+            1.22,
+            '#ff3ea5'
+          );
+        }
       }
+      addFloatingText(level, m.x, m.y - 48, '棱镜锁狙!', '#00f5d4', 1.2);
+    } else {
+      const boltCount = isP2 || diffLevel === 'hard' ? 3 : 2;
+      for (let i = 0; i < boltCount; i++) {
+        const offset = boltCount === 1 ? 0 : (i - (boltCount - 1) / 2) * 0.22;
+        const oa = aimToPlayer + offset;
+        spawnEnemyProjectile(level, {
+          kind: 'sniper_shot',
+          x: originX + Math.cos(oa) * spawnR,
+          y: originY + Math.sin(oa) * spawnR,
+          vx: Math.cos(oa) * 195,
+          vy: Math.sin(oa) * 195,
+          radius: 6.5,
+          damage: diff.mediumDmg,
+          life: 2.35,
+          maxLife: 2.35,
+          gravityFactor: 0,
+          homing: 0,
+          color: i === Math.floor(boltCount / 2) ? '#00f5d4' : '#c77dff',
+          parryable: true,
+          pattern: Math.abs(offset) < 0.01 ? 'accel' : 'curve',
+          patternAmp: Math.abs(offset) < 0.01 ? 0.8 : offset > 0 ? -0.95 : 0.95,
+          patternFreq: 1.05,
+          patternPhase: 0.14,
+          baseAngle: oa,
+          baseSpeed: 195,
+        });
+      }
+      addFloatingText(level, m.x, m.y - 48, '棱镜锁弹!', '#00f5d4', 1.15);
     }
-    addFloatingText(level, m.x, m.y - 48, '棱镜锁狙!', '#00f5d4', 1.22);
-    spawnParticles(level, m.x, m.y, 12, '#00f5d4', 45, 160, 2.5, 5.5, 'diamond');
+    spawnParticles(level, m.x, m.y, 10, '#00f5d4', 45, 150, 2.5, 5.0, 'diamond');
     sfx.shoot('heavy');
   }
 
@@ -3499,78 +3557,82 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
       m.bossFireTimer = isP2 ? 1.95 : 2.35;
     }
   } else if (bossId === 'prism_weaver') {
-    // Stationary High-Threat Fortress 2: Prism Weaver (~1.28x density — HIGHEST geometric bullet-hell density!)
-    const prismDensity = densityScale * 1.28;
+    // Stationary Geometric Fortress: rhythmic rose/spiral patterns + spaced, readable prism lasers (NO constant laser spam!)
+    const prismDensity = densityScale * 1.0;
     const sub = m.bossSubAngle ?? 0;
     if (pattern === 0) {
-      // Pattern 0: Pure Mathematical Rose-Curve Bloom (r = cos(kθ): P1 k=3/4; P2 k=5/6!)
+      // Pattern 0: Mathematical Rose-Curve Bloom (r = cos(kθ): P1 k=3/4; P2 k=5/6!)
       m.bossTideSign = m.bossTideSign >= 0 ? -1 : 1;
       const petals = isP2 ? (m.bossTideSign > 0 ? 5 : 6) : m.bossTideSign > 0 ? 3 : 4;
-      const count = scaleBulletCount(isP2 ? 22 : 17, prismDensity, 12, 34);
+      const count = scaleBulletCount(isP2 ? 16 : 12, prismDensity, 8, 24);
       for (let i = 0; i < count; i++) {
         const oa = sub + (i / count) * Math.PI * 2;
         spawnEnemyProjectile(level, {
           kind: 'boss_orb',
           x: originX + Math.cos(oa) * spawnR,
           y: originY + Math.sin(oa) * spawnR,
-          vx: Math.cos(oa) * 168,
-          vy: Math.sin(oa) * 168,
+          vx: Math.cos(oa) * 164,
+          vy: Math.sin(oa) * 164,
           radius: 7,
           damage: diff.heavyDmg,
-          life: 3.6,
-          maxLife: 3.6,
+          life: 2.95,
+          maxLife: 2.95,
           gravityFactor: 0,
           homing: 0,
           color: i % 2 === 0 ? '#00f5d4' : '#c77dff',
           parryable: true,
           pattern: 'flower',
           patternFreq: petals,
-          patternAmp: 0.44,
+          patternAmp: 0.42,
           patternPhase: sub,
           baseAngle: oa,
-          baseSpeed: 168,
+          baseSpeed: 164,
         });
       }
       sfx.enemySpread();
-      m.bossFireTimer = isP2 ? 1.7 : 2.15;
+      m.bossFireTimer = isP2 ? 2.15 : 2.6;
     } else if (pattern === 1) {
-      // Pattern 1: Rotating Geometric Prism-Lattice Lasers + Dense Breathing Curtain!
-      const beamCount = isP2 ? 4 : 3;
-      const sweep = isP2 ? 0.48 : 0.28;
-      for (let i = 0; i < beamCount; i++) {
-        spawnBossBeam(sub + (i / beamCount) * Math.PI * 2, sweep, 680, 15, 1.02, ENEMY_DANGER_RED);
+      // Pattern 1: Spaced Rotating Prism-Lattice Lasers (2 in P1, 3 in P2) + Light Breathing Curtain!
+      const hasActiveBossBeam = level.beams.some((b) => !b.dead && b.sourceId < 0);
+      if (!hasActiveBossBeam) {
+        const beamCount = isP2 ? 3 : 2;
+        const sweep = (isP2 ? 0.32 : 0.22) * (m.bossTideSign >= 0 ? 1 : -1);
+        for (let i = 0; i < beamCount; i++) {
+          spawnBossBeam(sub + (i / beamCount) * Math.PI * 2, sweep, 660, 14, 1.18, ENEMY_DANGER_RED);
+        }
       }
-      const curtainCount = scaleBulletCount(isP2 ? 13 : 9, prismDensity, 6, 26);
+      const curtainCount = scaleBulletCount(isP2 ? 9 : 6, prismDensity, 4, 16);
       for (let i = 0; i < curtainCount; i++) {
         const oa = sub + ((i + 0.5) / curtainCount) * Math.PI * 2;
         spawnEnemyProjectile(level, {
           kind: 'spread_orb',
           x: originX + Math.cos(oa) * spawnR,
           y: originY + Math.sin(oa) * spawnR,
-          vx: Math.cos(oa) * 162,
-          vy: Math.sin(oa) * 162,
+          vx: Math.cos(oa) * 158,
+          vy: Math.sin(oa) * 158,
           radius: 6.5,
           damage: diff.mediumDmg,
-          life: 3.4,
-          maxLife: 3.4,
+          life: 2.8,
+          maxLife: 2.8,
           gravityFactor: 0,
           homing: 0,
           color: i % 2 === 0 ? '#00f5d4' : ENEMY_HAZARD_ORANGE,
           parryable: true,
           pattern: 'pulse',
-          patternFreq: 4.8,
+          patternFreq: 4.5,
           patternPhase: i * 0.4,
           baseAngle: oa,
-          baseSpeed: 162,
+          baseSpeed: 158,
         });
       }
-      m.bossFireTimer = isP2 ? 2.25 : 2.6;
+      // Generous cooldown so sweeping beams finish cleanly with a clear laser-free breather!
+      m.bossFireTimer = isP2 ? 3.1 : 3.55;
     } else {
-      // Pattern 2: Golden-Angle (137.508°) Fibonacci Spiral Fan + Geometric Octagon Prism Spikes!
-      const goldenCount = scaleBulletCount(isP2 ? 16 : 12, prismDensity, 8, 28);
+      // Pattern 2: Golden-Angle (137.508°) Fibonacci Spiral Fan + Geometric Prism Spikes!
+      const goldenCount = scaleBulletCount(isP2 ? 12 : 9, prismDensity, 6, 20);
       for (let i = 0; i < goldenCount; i++) {
         const oa = sub + i * GOLDEN_ANGLE_RAD;
-        const spd = 136 + (i / Math.max(1, goldenCount - 1)) * 68;
+        const spd = 136 + (i / Math.max(1, goldenCount - 1)) * 62;
         spawnEnemyProjectile(level, {
           kind: 'boss_orb',
           x: originX + Math.cos(oa) * spawnR,
@@ -3579,22 +3641,22 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           vy: Math.sin(oa) * spd,
           radius: 6.8,
           damage: diff.mediumDmg,
-          life: 3.5,
-          maxLife: 3.5,
+          life: 2.85,
+          maxLife: 2.85,
           gravityFactor: 0,
           homing: 0,
           color: i % 3 === 0 ? '#00f5d4' : i % 3 === 1 ? '#c77dff' : '#ffd166',
           parryable: true,
           pattern: 'spiral',
-          patternFreq: (isP2 ? 0.62 : 0.46) * (i % 2 === 0 ? 1 : -1),
-          patternAmp: 0.85,
+          patternFreq: (isP2 ? 0.56 : 0.42) * (i % 2 === 0 ? 1 : -1),
+          patternAmp: 0.82,
           patternPhase: 0,
           baseAngle: oa,
           baseSpeed: spd,
         });
       }
-      const spikeCount = scaleBulletCount(isP2 ? 9 : 7, prismDensity, 5, 18);
-      const ringR = spawnR + 50;
+      const spikeCount = scaleBulletCount(isP2 ? 6 : 5, prismDensity, 4, 12);
+      const ringR = spawnR + 48;
       for (let i = 0; i < spikeCount; i++) {
         const vertexAngle = sub + (i / spikeCount) * Math.PI * 2;
         const sx = originX + Math.cos(vertexAngle) * ringR;
@@ -3604,25 +3666,25 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
           kind: 'sniper_shot',
           x: sx,
           y: sy,
-          vx: Math.cos(launchAngle) * 204,
-          vy: Math.sin(launchAngle) * 204,
+          vx: Math.cos(launchAngle) * 194,
+          vy: Math.sin(launchAngle) * 194,
           radius: 7,
           damage: diff.mediumDmg,
-          life: 3.1,
-          maxLife: 3.1,
+          life: 2.6,
+          maxLife: 2.6,
           gravityFactor: 0,
           homing: 0,
           color: i % 2 === 0 ? '#c77dff' : ENEMY_DANGER_RED,
           parryable: true,
           pattern: 'accel',
-          patternFreq: 1.0,
-          patternPhase: (i % 2) * 0.26,
+          patternFreq: 0.95,
+          patternPhase: (i % 2) * 0.24,
           baseAngle: launchAngle,
-          baseSpeed: 204,
+          baseSpeed: 194,
         });
       }
       sfx.shoot('heavy');
-      m.bossFireTimer = isP2 ? 1.75 : 2.2;
+      m.bossFireTimer = isP2 ? 2.2 : 2.65;
     }
   } else {
     // Slow Drifter + Telegraphed Blink Sovereign: Void God (~0.84x stationary density — measured void-tide & spiral rings)
@@ -4162,15 +4224,19 @@ export function updateCombatAndWorld(
           const baseAntiCamp =
             m.bossId === 'prism_weaver'
               ? m.bossPhase === 2
-                ? 4.0
-                : 4.7
+                ? 5.6
+                : 6.4
               : m.bossPhase === 2
-                ? 4.2
-                : 4.9;
-          const antiCampCadence = clamp(baseAntiCamp / clamp(bossTempo, 0.78, 1.48), 2.8, 5.6);
+                ? 4.4
+                : 5.1;
+          const antiCampCadence = clamp(
+            baseAntiCamp / clamp(bossTempo, 0.78, 1.38),
+            m.bossId === 'prism_weaver' ? 4.2 : 3.1,
+            7.2
+          );
           if (!aux.initialized) {
             aux.initialized = true;
-            aux.antiCampTimer = clamp(antiCampCadence * 0.75, 2.4, 4.4);
+            aux.antiCampTimer = clamp(antiCampCadence * 0.85, 3.0, 5.4);
           }
           aux.antiCampTimer -= bDt;
           if (aux.antiCampTimer <= 0 && !player.eaten) {
@@ -4257,7 +4323,7 @@ export function updateCombatAndWorld(
     if (beam.phase === 'telegraph') {
       if (beam.timer <= 0) {
         const isSweep = Math.abs(beam.sweepSpeed) > 0.01;
-        const fireDur = isSweep ? 2.8 : beam.sourceId < 0 ? 0.5 : 0.46;
+        const fireDur = isSweep ? (beam.sourceId < 0 ? 1.95 : 2.2) : beam.sourceId < 0 ? 0.48 : 0.46;
         beam.phase = 'firing';
         beam.timer = fireDur;
         beam.maxTimer = fireDur;
@@ -4733,6 +4799,21 @@ export function updateCombatAndWorld(
     const pDt = p.fromPlayer ? dt : dt * worldScale;
     p.life -= pDt;
 
+    const outOfBounds =
+      !p.fromPlayer &&
+      (p.x < level.boundsMinX - 240 ||
+        p.x > level.boundsMaxX + 240 ||
+        p.y < level.boundsMinY - 240 ||
+        p.y > level.boundsMaxY + 240 ||
+        (level.nodeKind !== 'boss' && Math.hypot(p.x - player.x, p.y - player.y) > 980));
+    const invalidState =
+      !Number.isFinite(p.life) || !Number.isFinite(p.x) || !Number.isFinite(p.y);
+    if (invalidState || outOfBounds) {
+      p.dead = true;
+      level.projectiles.splice(i, 1);
+      continue;
+    }
+
     // Star Core Mod: orbit_wrap converts near-expiry player projectile into 2s planet orbit!
     if (
       p.fromPlayer &&
@@ -4832,8 +4913,8 @@ export function updateCombatAndWorld(
           p.vy = Math.sin(ang) * spd;
         } else if (p.pattern === 'accel') {
           // 二次加速突刺: hover slowly so geometry is readable, then zip sharply
-          const u = clamp(Math.max(0, t - Math.max(0, phase)) * freq, 0, 1.4);
-          const spd = baseSpd * (0.35 + 1.45 * u * u);
+          const u = clamp(Math.max(0, t - Math.max(0, phase)) * freq, 0, 1.15);
+          const spd = baseSpd * (0.35 + 1.35 * u * u);
           p.vx = Math.cos(baseA) * spd;
           p.vy = Math.sin(baseA) * spd;
         } else if (p.pattern === 'curve') {
@@ -5079,6 +5160,7 @@ export function updateCombatAndWorld(
           spawnSplitStardust(level, p.x, p.y, p.damage, p.color);
         }
         p.dead = true;
+        level.projectiles.splice(i, 1);
         continue;
       }
     }

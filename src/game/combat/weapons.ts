@@ -908,9 +908,9 @@ export function applyDamageToCore(
   );
   core.hp -= amount;
   core.hitFlash = 0.15;
-  // Spillover damage also chips Boss HP!
+  // Spillover damage gently chips Boss HP without skipping Phase 2!
   if (level.monster.isBoss && level.monster.bossHp > 0) {
-    level.monster.bossHp = Math.max(0, level.monster.bossHp - Math.round(amount * 0.45));
+    level.monster.bossHp = Math.max(0, level.monster.bossHp - Math.round(amount * 0.2));
     checkBossPhaseTransition(level);
   }
 
@@ -936,9 +936,9 @@ export function applyDamageToCore(
     spawnParticles(level, core.x, core.y, 22, '#ff6b81', 80, 280, 4, 9, 'diamond');
     registerKill(level, player, run, core.x, core.y, 1, 'normal', undefined, true);
 
-    // Core break deals chunk damage to Boss HP
+    // Core break deals rewarding chunk damage to Boss HP (6% per core so Phase 2 stays substantial)
     if (level.monster.isBoss && level.monster.bossHp > 0) {
-      const chunk = Math.round(level.monster.bossMaxHp * 0.12);
+      const chunk = Math.round(level.monster.bossMaxHp * 0.06);
       level.monster.bossHp = Math.max(0, level.monster.bossHp - chunk);
       addFloatingText(level, level.monster.x, level.monster.y - 36, `炉心击碎 -${chunk}`, '#ffd166', 1.2);
       checkBossPhaseTransition(level);
@@ -1002,9 +1002,9 @@ export function applyDamageToBossBody(
   const m = level.monster;
   if (!m.isBoss || m.vulnerable || m.fed || m.bossHp <= 0) return;
 
-  // If cores are still alive, body takes 75% damage (encourages breaking cores too!)
+  // While cores are still alive, body armor reduces direct hits to 55% (rewards breaking cores!)
   const aliveCores = m.cores.some((c) => !c.dead);
-  const mult = aliveCores ? 0.78 : 1.0;
+  const mult = aliveCores ? 0.55 : 1.0;
   const activeInst = getActiveWeapon(run);
   const { amount, crit } = rollDamage(
     baseDmg * mult,
