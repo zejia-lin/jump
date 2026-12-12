@@ -954,8 +954,10 @@ export function generateLevel(
         launchDir = normalize(padPt.nx * 0.78 + unitTan.x * 0.62, padPt.ny * 0.78 + unitTan.y * 0.62);
       }
 
-      // Check initial launch path & flight corridor against other planets
+      // Check FULL launch path & flight corridor against ALL other planets (including orbiting moons & tracks!)
+      // so spring trajectories cleanly clear intermediate planets and their gravity wells!
       let blocked = false;
+      let minPathClearance = Infinity;
       const shoulderLaunch = nDot < 0.62;
       const arcApex: Vec2 = {
         x: padPt.x + launchDir.x * 230,
@@ -963,57 +965,65 @@ export function generateLevel(
       };
       const flightA: Vec2 = { x: padPt.x, y: padPt.y };
       const flightB: Vec2 = { x: target.baseX, y: target.baseY };
+      const flightSegments: [Vec2, Vec2][] = shoulderLaunch
+        ? [
+            [flightA, arcApex],
+            [arcApex, flightB],
+          ]
+        : [[flightA, flightB]];
 
       for (const q of planets) {
-        if (q.id === host.id || q.id === target.id || q.orbitParentId !== null) continue;
+        if (q.id === host.id || q.id === target.id) continue;
         if (isTrackPlanet(q)) {
           const segs = getTrackSegments(q);
-          for (const [sa, sb] of segs) {
-            if (shoulderLaunch) {
-              if (segmentToSegmentDist(flightA, arcApex, sa, sb) < planetOuterRadius(q) + 28) {
+          for (const [fa, fb] of flightSegments) {
+            for (const [sa, sb] of segs) {
+              const d = segmentToSegmentDist(fa, fb, sa, sb);
+              const clear = d - planetOuterRadius(q);
+              if (clear < 68) {
                 blocked = true;
                 break;
               }
-            } else if (segmentToSegmentDist(flightA, flightB, sa, sb) < planetOuterRadius(q) + 34) {
+              if (clear < minPathClearance) minPathClearance = clear;
+            }
+            if (blocked) break;
+          }
+          if (blocked) break;
+        } else if (q.orbitParentId !== null) {
+          // Orbiting moon: ensure the spring flight corridor clears its swept orbit ring unless orbiting host/target
+          if (q.orbitParentId === host.id || q.orbitParentId === target.id) continue;
+          const orbitSweptR = q.orbitRadius + planetOuterRadius(q);
+          for (const [fa, fb] of flightSegments) {
+            const d = pointToSegmentDist(q.baseX, q.baseY, fa.x, fa.y, fb.x, fb.y);
+            const clear = d - orbitSweptR;
+            if (clear < 44) {
               blocked = true;
               break;
             }
+            if (clear < minPathClearance) minPathClearance = clear;
           }
           if (blocked) break;
-        } else if (shoulderLaunch) {
-          const launchSegDist = pointToSegmentDist(
-            q.baseX,
-            q.baseY,
-            flightA.x,
-            flightA.y,
-            arcApex.x,
-            arcApex.y
-          );
-          if (launchSegDist < sweptRadiusForPlanet(q) + 22) {
-            blocked = true;
-            break;
-          }
         } else {
-          const segDist = pointToSegmentDist(
-            q.baseX,
-            q.baseY,
-            flightA.x,
-            flightA.y,
-            flightB.x,
-            flightB.y
-          );
-          if (segDist < sweptRadiusForPlanet(q) + 26) {
-            blocked = true;
-            break;
+          const sweptR = sweptRadiusForPlanet(q);
+          for (const [fa, fb] of flightSegments) {
+            const d = pointToSegmentDist(q.baseX, q.baseY, fa.x, fa.y, fb.x, fb.y);
+            const clear = d - sweptR;
+            if (clear < 78) {
+              blocked = true;
+              break;
+            }
+            if (clear < minPathClearance) minPathClearance = clear;
           }
+          if (blocked) break;
         }
       }
       if (blocked) continue;
 
       const clearanceScore = Math.min(minNeighborGravityClearance, 420) * 1.45;
+      const pathScore = Math.min(minPathClearance, 360) * 1.15;
       const angleScore = nDot * 145;
-      const score = clearanceScore + angleScore;
-      const launchSpeed = clamp(500 + dist * 0.92, 680, 1220);
+      const score = clearanceScore + pathScore + angleScore;
+      const launchSpeed = clamp(620 + dist * 0.96, 780, 1280);
 
       if (!bestCandidate || score > bestCandidate.score) {
         bestCandidate = {
@@ -5237,7 +5247,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
     };
   };
 
-  // ===== 11-STAR LINEAR WEST-TO-EAST PROGRESSIVE HANDS-ON TUTORIAL =====
+  // ===== 12-STAR LINEAR WEST-TO-EAST PROGRESSIVE HANDS-ON TUTORIAL =====
   // Star 1: Start — Gravity & CCW/CW walking around a welcoming ring of gold coins
   const s1 = makeTutorialPlanet({
     x: 0,
@@ -5268,9 +5278,18 @@ export function generateTutorialLevel(run: RunState): LevelState {
     seed: 303,
   });
 
-  // Star 4: Bouncy Planet (edge gap ~100.5px from Star 3)
+  // Star 3b: Safe Normal Recovery Planet right after Crumbling Planet (edge gap ~100px from Star 3)
+  const s3b = makeTutorialPlanet({
+    x: 676,
+    y: -22,
+    radius: 60,
+    kind: 'normal',
+    seed: 355,
+  });
+
+  // Star 4: Bouncy Planet (edge gap ~98px from Star 3b)
   const s4 = makeTutorialPlanet({
-    x: 672,
+    x: 890,
     y: -18,
     radius: 56,
     kind: 'bounce',
@@ -5279,13 +5298,13 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
   // Star 5: Horizontal Moving Rail Planet (west endpoint 98px east of Star 4, glides 230px east)
   const s5 = makeTutorialPlanet({
-    x: 872,
+    x: 1090,
     y: -18,
     radius: 46,
     kind: 'normal',
     trackPoints: [
-      { x: 872, y: -18 },
-      { x: 1102, y: -18 },
+      { x: 1090, y: -18 },
+      { x: 1320, y: -18 },
     ],
     trackSpeed: 76,
     trackPauseDuration: 0.45,
@@ -5295,7 +5314,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
   // Star 6: Spring Launch Planet (98px east of Star 5's east endpoint, launches across a wide chasm to Star 7)
   const s6 = makeTutorialPlanet({
-    x: 1308,
+    x: 1526,
     y: -18,
     radius: 62,
     kind: 'normal',
@@ -5304,7 +5323,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
   // Star 7: First Combat Planet (across a dramatic ~440px chasm from Star 6, reached cleanly via Star 6's SpringPad!)
   const s7 = makeTutorialPlanet({
-    x: 1882,
+    x: 2100,
     y: -18,
     radius: 72,
     kind: 'normal',
@@ -5313,7 +5332,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
   // Star 8: Weapon Pickup Planet (easy ~100px hop from Star 7; epic Gravity Starbow on unobstructed top + 1 gentle spitter opposite)
   const s8 = makeTutorialPlanet({
-    x: 2126,
+    x: 2344,
     y: -24,
     radius: 72,
     kind: 'normal',
@@ -5322,7 +5341,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
   // Star 9: Star-Leap First-Hit Boost Practice Planet (easy ~100px hop from Star 8; 1 crawler + 1 spitter)
   const s9 = makeTutorialPlanet({
-    x: 2372,
+    x: 2590,
     y: -16,
     radius: 74,
     kind: 'normal',
@@ -5332,7 +5351,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
   // Star 10: Airborne Weapon Synergy + Wide Gentle Orbiting Moon Combat Playground
   // Closest-approach gap from Star 9 to Star 10's orbiting moon = ~103px; moon-to-Star-10 gap = 99px!
   const s10 = makeTutorialPlanet({
-    x: 2788,
+    x: 3006,
     y: -22,
     radius: 72,
     kind: 'normal',
@@ -5364,14 +5383,14 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
   // Star 11: Hungry Giant Monster Goal Planet (closest-approach gap ~103px east of Star 10's moon; strictly 0 enemies!)
   const s11 = makeTutorialPlanet({
-    x: 3208,
+    x: 3426,
     y: -18,
     radius: 78,
     kind: 'monster',
     seed: 1111,
   });
 
-  const planets: Planet[] = [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s10Moon, s11];
+  const planets: Planet[] = [s1, s2, s3, s3b, s4, s5, s6, s7, s8, s9, s10, s10Moon, s11];
 
   // ===== STAR 6 SPRING PAD POINTING CLEANLY ACROSS THE WIDE CHASM TO STAR 7 =====
   const springPadAngle = Math.atan2(s7.baseY - s6.baseY, s7.baseX - s6.baseX);
@@ -5805,36 +5824,38 @@ export function generateTutorialLevel(run: RunState): LevelState {
   addSurfacePickup(s2, 'diamond', -0.25, 24, 1);
   addSpacePickup(348, -48, 'diamond', 1);
 
-  // Star 3 -> Star 4 guiding arc
-  addSpacePickup(s3.baseX + 108, -50, 'diamond', 1);
+  // Star 3 -> Star 3b (safe recovery) -> Star 4 guiding arcs
+  addSpacePickup(s3.baseX + 109, -46, 'diamond', 1);
+  addSurfacePickup(s3b, 'diamond', -0.25, 24, 1);
+  addSpacePickup(s3b.baseX + 107, -46, 'diamond', 1);
 
   // Star 4 -> Star 5 high bouncy arc
-  addSpacePickup(768, -74, 'diamond', 1);
+  addSpacePickup(986, -74, 'diamond', 1);
 
   // Star 5: 3 guiding gold coins floating along the horizontal moving rail
-  addSpacePickup(922, -82, 'diamond', 1);
-  addSpacePickup(987, -82, 'diamond', 1);
-  addSpacePickup(1052, -82, 'diamond', 1);
+  addSpacePickup(1140, -82, 'diamond', 1);
+  addSpacePickup(1205, -82, 'diamond', 1);
+  addSpacePickup(1270, -82, 'diamond', 1);
 
   // Star 5 -> Star 6 exit coin
-  addSpacePickup(1196, -54, 'diamond', 1);
+  addSpacePickup(1414, -54, 'diamond', 1);
 
   // Star 6 -> Star 7 dramatic Spring launch trail of 3 gold coins across the chasm!
-  addSpacePickup(1500, -18, 'diamond', 1);
-  addSpacePickup(1620, -18, 'diamond', 1);
-  addSpacePickup(1740, -18, 'diamond', 1);
+  addSpacePickup(1718, -18, 'diamond', 1);
+  addSpacePickup(1838, -18, 'diamond', 1);
+  addSpacePickup(1958, -18, 'diamond', 1);
 
   // Star 7 -> Star 11: MP orbs for comfortable combat & weapon-synergy practice + guiding coins onward
   addSurfacePickup(s7, 'mp_orb', -2.25, 25, 18);
-  addSpacePickup(2004, -44, 'diamond', 1);
+  addSpacePickup(2222, -44, 'diamond', 1);
   addSurfacePickup(s8, 'mp_orb', 2.35, 25, 20);
-  addSpacePickup(2248, -48, 'diamond', 1);
+  addSpacePickup(2466, -48, 'diamond', 1);
   addSurfacePickup(s9, 'mp_orb', 2.25, 25, 20);
-  addSpacePickup(2498, -48, 'diamond', 1);
+  addSpacePickup(2716, -48, 'diamond', 1);
   addSurfacePickup(s10, 'mp_orb', 2.35, 25, 22);
   addSurfacePickup(s10Moon, 'diamond', -Math.PI / 2, 22, 1);
   addSurfacePickup(s10Moon, 'diamond', Math.PI / 2, 22, 1);
-  addSpacePickup(3078, -48, 'diamond', 1);
+  addSpacePickup(3296, -48, 'diamond', 1);
 
   // ===== FRIENDLY HUNGRY GIANT MONSTER ON STAR 11 (EAST SIDE, ANGLE 0; 0 ENEMIES) =====
   const monsterAngle = 0;
@@ -5897,6 +5918,16 @@ export function generateTutorialLevel(run: RunState): LevelState {
       desktopText: '落脚后会晃动，趁早起跳',
       touchText: '落脚后会晃动，趁早起跳',
       color: '#ff9f43',
+    },
+    {
+      id: nextId++,
+      planetId: s3b.id,
+      angle: -Math.PI / 2,
+      altitude: 62,
+      title: '稳步过渡',
+      desktopText: '落稳歇脚，准备体验弹力星',
+      touchText: '落稳歇脚，准备体验弹力星',
+      color: '#74b9ff',
     },
     {
       id: nextId++,
@@ -6018,7 +6049,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
     particles: [],
     floatingTexts: [],
     boundsMinX: -540,
-    boundsMaxX: 3780,
+    boundsMaxX: 4000,
     boundsMinY: -780,
     boundsMaxY: 720,
     chronoTimer: 0,

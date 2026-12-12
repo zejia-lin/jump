@@ -7,6 +7,7 @@ import {
   isPlanetSolid,
   lerp,
   normalize,
+  planetOuterRadius,
   pointOnPlanetAtAngle,
   samplePlanetSurface,
 } from './math';
@@ -46,7 +47,13 @@ const PHASE_FADE_DUR = 0.9;
 
 const springTargetByPlayer = new WeakMap<
   PlayerState,
-  { tx: number; ty: number; speed: number }
+  {
+    tx: number;
+    ty: number;
+    speed: number;
+    targetPlanetId: number | null;
+    hostPlanetId: number;
+  }
 >();
 const PHASE_GHOST_DUR = 2.1;
 
@@ -621,12 +628,17 @@ export function selectGravityPlanet(
     if (p.kind === 'singularity' && s.distance > 34 && inField) {
       score *= 0.84;
     }
-    // Favor planets the player is flying toward across sparse open gaps and avoid pulling back behind
+    // Favor planets the player is flying toward across sparse open gaps and avoid pulling back behind.
+    // Above planetary escape velocity (~540 px/s), passing planets exert minimal capture pull unless approached head-on!
     if (hasVel && s.distance > 30) {
       if (approach > 0.2) {
         score *= 1 - Math.min(1, (approach - 0.2) / 0.8) * 0.18;
       } else if (approach < -0.2 && s.distance > 65) {
         score *= 1 + Math.min(1, (-approach - 0.2) / 0.8) * 0.12;
+      }
+      if (speed > 560 && approach < 0.65 && s.distance > 22) {
+        const superEsc = clamp((speed - 560) / 420, 0, 1);
+        score *= 1 + superEsc * (1.35 - Math.max(0, approach));
       }
     }
 
@@ -973,15 +985,26 @@ export function updatePlayerPhysics(
   const maxSpeed = char.moveSpeed * speedMult;
   const jumpForce = char.jumpForce * jumpMult;
 
-  // Choose dominant gravity planet
-  const gravPlanet = selectGravityPlanet(
-    level,
-    player.x,
-    player.y,
-    player.gravityPlanetId,
-    player.vx,
-    player.vy
-  );
+  // Choose dominant gravity planet (during spring ballistic flight, lock onto destination planet instead of intermediate passersby!)
+  const activeSpringTarget =
+    player.springFlightTimer > 0 ? springTargetByPlayer.get(player) : undefined;
+  let gravPlanet: Planet | null = null;
+  if (activeSpringTarget && activeSpringTarget.targetPlanetId !== null) {
+    const destPl = findPlanetById(level, activeSpringTarget.targetPlanetId);
+    if (destPl && isPlanetSolid(destPl)) {
+      gravPlanet = destPl;
+    }
+  }
+  if (!gravPlanet) {
+    gravPlanet = selectGravityPlanet(
+      level,
+      player.x,
+      player.y,
+      player.gravityPlanetId,
+      player.vx,
+      player.vy
+    );
+  }
   player.gravityPlanetId = gravPlanet ? gravPlanet.id : null;
 
   const activeGround = player.grounded ? findPlanetById(level, player.planetId) : undefined;
@@ -1616,9 +1639,26 @@ export function updatePlayerPhysics(
       const baseGravity = Math.max(850, gravPlanet.gravityStrength);
       let gForce = baseGravity * singMult * distFactor * fallGravityMult;
 
-      // Zero-G smooth spring-pad return flight: 0.12x planetary gravity!
+      // Physical orbital escape-velocity attenuation:
+      // Above a planet's escape velocity v_esc = sqrt(2 * g * R_eff), a fast body executes a hyperbolic flyby
+      // rather than being captured into orbit unless heading directly into the planet.
+      const airSpeedNow = Math.hypot(player.vx, player.vy);
+      const vEscape = Math.sqrt(2 * baseGravity * Math.max(52, gravPlanet.gravityRadius * 0.42));
+      const spTargetInfo = isSpringFlight ? springTargetByPlayer.get(player) : undefined;
+      const isSpringDestPlanet =
+        spTargetInfo !== undefined &&
+        spTargetInfo.targetPlanetId !== null &&
+        gravPlanet.id === spTargetInfo.targetPlanetId;
+
       if (isSpringFlight) {
-        gForce *= 0.12;
+        // Ballistic spring flight: negligible gravity from non-destination planets; gentle capture only at destination!
+        gForce *= isSpringDestPlanet ? 0.14 : 0.04;
+      } else if (airSpeedNow > vEscape && gSample.distance > 18) {
+        const approachNow = dot(player.vx, player.vy, -gSample.normal.x, -gSample.normal.y) / airSpeedNow;
+        if (approachNow < 0.72) {
+          const captureRatio = clamp((vEscape / airSpeedNow) * (vEscape / airSpeedNow), 0.14, 1.0);
+          gForce *= captureRatio;
+        }
       }
 
       // Low-Grav Glide talent: passively slows descent while falling
@@ -1708,20 +1748,53 @@ export function updatePlayerPhysics(
       player.vx = gSample.normal.x * radVelAfterG + gSample.tangentCW.x * tanVel;
       player.vy = gSample.normal.y * radVelAfterG + gSample.tangentCW.y * tanVel;
 
-      // Gentle long-range guidance during spring return flight so 1,000px+ shots land squarely on hub!
+      // Guided ballistic spring flight: smoothly route around any grazing intermediate planet
+      // and release cleanly once approaching the destination planet!
       if (isSpringFlight) {
         const spTarget = springTargetByPlayer.get(player);
         if (spTarget) {
-          const dxT = spTarget.tx - player.x;
-          const dyT = spTarget.ty - player.y;
+          const destPl =
+            spTarget.targetPlanetId !== null ? findPlanetById(level, spTarget.targetPlanetId) : undefined;
+          const destX = destPl ? destPl.x : spTarget.tx;
+          const destY = destPl ? destPl.y : spTarget.ty;
+          const releaseDist = destPl ? planetOuterRadius(destPl) + 96 : 125;
+          const dxT = destX - player.x;
+          const dyT = destY - player.y;
           const distT = Math.hypot(dxT, dyT);
-          if (distT < 115) {
+          if (distT < releaseDist) {
+            // Smoothly slow down into comfortable landing speed at the destination planet
+            const curSpd = Math.hypot(player.vx, player.vy);
+            if (curSpd > 520) {
+              const s = 520 / curSpd;
+              player.vx *= s;
+              player.vy *= s;
+            }
             player.springFlightTimer = 0;
             springTargetByPlayer.delete(player);
           } else if (distT > 1) {
-            const desiredVx = (dxT / distT) * spTarget.speed;
-            const desiredVy = (dyT / distT) * spTarget.speed;
-            const steerT = Math.min(1, dt * 4.8);
+            let dirX = dxT / distT;
+            let dirY = dyT / distT;
+
+            // Repulsive hyperbolic corridor push around any non-destination planet near our flight line
+            for (const q of level.planets) {
+              if (!isPlanetSolid(q) || q.id === spTarget.targetPlanetId) {
+                continue;
+              }
+              const qs = samplePlanetSurface(q, player.x, player.y);
+              const safeBuffer =
+                q.id === spTarget.hostPlanetId
+                  ? 54
+                  : Math.max(92, q.gravityRadius * 0.42);
+              if (qs.distance < safeBuffer) {
+                const push = clamp(1 - qs.distance / safeBuffer, 0, 1);
+                dirX += qs.normal.x * push * 1.45;
+                dirY += qs.normal.y * push * 1.45;
+              }
+            }
+            const steeredDir = normalize(dirX, dirY);
+            const desiredVx = steeredDir.x * spTarget.speed;
+            const desiredVy = steeredDir.y * spTarget.speed;
+            const steerT = Math.min(1, dt * 5.6);
             player.vx = lerp(player.vx, desiredVx, steerT);
             player.vy = lerp(player.vy, desiredVy, steerT);
           }
@@ -1788,6 +1861,7 @@ export function updatePlayerPhysics(
     player.y += player.vy * dt;
 
     // Resolve landing against all solid planets
+    const spTargetLanding = isSpringFlight ? springTargetByPlayer.get(player) : undefined;
     for (const p of level.planets) {
       if (!isPlanetSolid(p)) continue;
       const sample = samplePlanetSurface(p, player.x, player.y);
@@ -1795,6 +1869,35 @@ export function updatePlayerPhysics(
         const pOrbVx = dt > 1e-5 ? (p.x - p.prevX) / dt : 0;
         const pOrbVy = dt > 1e-5 ? (p.y - p.prevY) / dt : 0;
         const vRad = dot(player.vx - pOrbVx, player.vy - pOrbVy, sample.normal.x, sample.normal.y);
+
+        // High-speed hyperbolic skim: during active spring flight, NEVER get captured by an intermediate or host planet!
+        // Deflect cleanly around the rim while maintaining escape speed toward the destination planet.
+        if (
+          isSpringFlight &&
+          spTargetLanding &&
+          spTargetLanding.targetPlanetId !== null &&
+          p.id !== spTargetLanding.targetPlanetId
+        ) {
+          player.x = sample.closest.x + sample.normal.x * (player.radius + 6);
+          player.y = sample.closest.y + sample.normal.y * (player.radius + 6);
+          const curSpd = Math.max(spTargetLanding.speed * 0.92, Math.hypot(player.vx, player.vy));
+          const tanSign =
+            dot(
+              spTargetLanding.tx - player.x,
+              spTargetLanding.ty - player.y,
+              sample.tangentCW.x,
+              sample.tangentCW.y
+            ) >= 0
+              ? 1
+              : -1;
+          const deflectDir = normalize(
+            sample.tangentCW.x * tanSign * 0.88 + sample.normal.x * 0.48,
+            sample.tangentCW.y * tanSign * 0.88 + sample.normal.y * 0.48
+          );
+          player.vx = deflectDir.x * curSpd;
+          player.vy = deflectDir.y * curSpd;
+          continue;
+        }
 
         player.x = sample.closest.x + sample.normal.x * player.radius;
         player.y = sample.closest.y + sample.normal.y * player.radius;
@@ -1912,15 +2015,28 @@ export function updatePlayerPhysics(
         player.coyoteTimer = 0;
         player.stayOnPlanetTimer = 0;
         const travelDist = Math.hypot(spring.targetX - spring.x, spring.targetY - spring.y);
+        // Resolve the intended destination planet so spring flight avoids capture by intermediate planets
+        let targetPlanetId: number | null = null;
+        let bestTargetD = Infinity;
+        for (const cand of level.planets) {
+          if (cand.id === spring.planetId) continue;
+          const dCand = Math.hypot(cand.baseX - spring.targetX, cand.baseY - spring.targetY);
+          if (dCand < bestTargetD && dCand < planetOuterRadius(cand) + 90) {
+            bestTargetD = dCand;
+            targetPlanetId = cand.id;
+          }
+        }
         player.springFlightTimer = clamp(
-          (travelDist / Math.max(300, spring.launchSpeed)) * 0.92,
-          0.36,
-          1.35
+          (travelDist / Math.max(360, spring.launchSpeed)) * 1.18,
+          0.42,
+          2.2
         );
         springTargetByPlayer.set(player, {
           tx: spring.targetX,
           ty: spring.targetY,
           speed: spring.launchSpeed,
+          targetPlanetId,
+          hostPlanetId: spring.planetId,
         });
         player.slingshotTimer = Math.max(player.slingshotTimer, 1.0);
         if (run.mods.slingshotAce) {

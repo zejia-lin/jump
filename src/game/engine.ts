@@ -1441,7 +1441,7 @@ export class GameEngine {
   }
 
   private startTutorialRun(): void {
-    const char = getCharacter('pulse');
+    const char = getCharacter('flare');
     const starterWeapon: WeaponInstance = createWeaponInstance(1, char.weaponId);
 
     const run: RunState = {
