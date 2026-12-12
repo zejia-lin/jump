@@ -295,16 +295,16 @@ export function generateLevel(
     x: number,
     y: number,
     outerR: number,
-    minClearance = 172,
+    minClearance = 224,
     ignorePlanetId: number | null = null
   ): boolean => {
     for (const p of planets) {
       if (p.orbitParentId !== null) continue; // accounted for via parent's sweptRadiusForPlanet
       if (ignorePlanetId !== null && p.id === ignorePlanetId) continue;
       if (isTrackPlanet(p)) {
-        // Reserve wide sparse cosmic void (>= 210px) around every rail-track swept path!
+        // Reserve wide sparse cosmic void (>= 245px) around every rail-track swept path!
         const d = pointToPlanetTrackDist(x, y, p);
-        const railMargin = Math.max(minClearance, 210);
+        const railMargin = Math.max(minClearance, 245);
         if (d < outerR + planetOuterRadius(p) + railMargin) return true;
       } else {
         const d = Math.hypot(x - p.baseX, y - p.baseY);
@@ -319,18 +319,18 @@ export function generateLevel(
     host: Planet,
     orbitRadius: number,
     moonRadius: number,
-    minClearance = 82
+    minClearance = 112
   ): boolean => {
     if (host.orbitParentId !== null || isTrackPlanet(host) || isStandaloneOrbiting(host)) {
       return false;
     }
-    if (orbitRadius < planetOuterRadius(host) + moonRadius + 38) return false;
+    if (orbitRadius < planetOuterRadius(host) + moonRadius + 56) return false;
     const moonSweptR = orbitRadius + moonRadius;
     for (const q of planets) {
       if (q.id === host.id || q.orbitParentId === host.id) continue;
       if (isTrackPlanet(q)) {
         const d = pointToPlanetTrackDist(host.baseX, host.baseY, q);
-        if (d < moonSweptR + planetOuterRadius(q) + Math.max(minClearance, 180)) return false;
+        if (d < moonSweptR + planetOuterRadius(q) + Math.max(minClearance, 215)) return false;
       } else if (q.orbitParentId !== null) {
         const d = Math.hypot(host.baseX - q.baseX, host.baseY - q.baseY);
         if (d < moonSweptR + q.orbitRadius + planetOuterRadius(q) + minClearance) return false;
@@ -2202,12 +2202,12 @@ export function generateLevel(
       parentHasMoons: boolean,
       candHasMoons: boolean
     ): [number, number] => {
-      if (parentHasMoons || candHasMoons) return [94, 122];
-      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [110, 140];
-      return [106, 138];
+      if (parentHasMoons || candHasMoons) return [128, 162];
+      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [180, 218];
+      return [136, 178];
     };
 
-    // Places a new planet jump-reachable from `parent` with airy gaps & wide >=166px non-adjacent clearance
+    // Places a new planet jump-reachable from `parent` with airy gaps & wide >=218px non-adjacent clearance
     const placeLinkedPlanet = (
       parent: Planet,
       desiredAngle: number,
@@ -2231,8 +2231,8 @@ export function generateLevel(
       const forceCircle = !!opts.forceCircle || attachMoons;
       const jitter = opts.angleJitter ?? 0.42;
       const minOtherClearance = attachMoons
-        ? Math.max(124, Math.min(144, opts.minOtherClearance ?? 138))
-        : Math.max(166, opts.minOtherClearance ?? 176);
+        ? Math.max(165, Math.min(198, opts.minOtherClearance ?? 182))
+        : Math.max(218, opts.minOtherClearance ?? 232);
 
       const parentHasMoons = orbitingMoons.some((m) => m.orbitParentId === parent.id);
       const parentSweptR = sweptRadiusForPlanet(parent);
@@ -2244,7 +2244,7 @@ export function generateLevel(
       const tryCandidate = (cand: Planet, ang: number, gap: number, clearance: number): boolean => {
         const baseOuter = planetOuterRadius(cand);
         const moonR = attachMoons ? 30 + Math.round(rng() * 6) : 0; // 30..36
-        const orbitR = attachMoons ? Math.round(baseOuter + 132 + rng() * 40) : 0; // parent.r + 132..172 (~96..136px gap)
+        const orbitR = attachMoons ? Math.round(baseOuter + 156 + rng() * 38) : 0; // parent.r + 156..194 (~120..164px gap)
         const candSwept = attachMoons ? orbitR + moonR : baseOuter;
 
         const dist = parentSweptR + candSwept + gap;
@@ -2261,11 +2261,11 @@ export function generateLevel(
           cand.isBranch = !!opts.isBranch;
           if (opts.lowGravity) {
             cand.gravityStrength = 920 + Math.round(rng() * 100);
-            cand.gravityRadius = Math.round(planetOuterRadius(cand) + 172);
+            cand.gravityRadius = Math.round(planetOuterRadius(cand) + 185);
           }
           planets.push(cand);
 
-          if (attachMoons && canPlaceOrbitingMoon(cand, orbitR, moonR, 76)) {
+          if (attachMoons && canPlaceOrbitingMoon(cand, orbitR, moonR, 110)) {
             const speed = (rng() < 0.5 ? 1 : -1) * (0.38 + rng() * 0.18); // ±0.38..0.56 rad/s
             const startAng = rng() * Math.PI * 2;
             const moonCount = opts.moonCount ?? (sizeTier === 'macro' ? 2 : rng() < 0.65 ? 2 : 1);
@@ -2307,7 +2307,7 @@ export function generateLevel(
       // Phase 2: Deterministic angular fan sweep around desiredAngle
       const fallbackCand = makePlanet(0, 0, safeKind, true, sizeTier);
       const midGap = (minGap + maxGap) * 0.5;
-      const phase2Clearance = attachMoons ? 96 : Math.max(152, minOtherClearance - 14);
+      const phase2Clearance = attachMoons ? 132 : Math.max(204, minOtherClearance - 18);
       for (let step = 0; step < 36; step++) {
         const offset = (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 18);
         const ang = desiredAngle + offset;
@@ -2320,25 +2320,35 @@ export function generateLevel(
     };
 
     // ===== MARIO-STYLE SPARSE FIXED-TRACK MOVING PLANET ZONES =====
+    let earlyRailShootersSpawned = 0;
     const pickRailHoverEnemyKind = (slotIdx: number, totalSlots: number): EnemyKind => {
       if (clampedSector === 0) {
         if (clampedStage === 0) {
-          // Gentle 1-1: floating crystals + 1 slow sniper_bee sentinel
-          return slotIdx === 0 ? 'sniper_bee' : 'crystal';
+          // Gentle 1-1: mostly crystal + at most 1 shooter across the stage
+          if (earlyRailShootersSpawned < 1 && rng() < 0.35) {
+            earlyRailShootersSpawned++;
+            return 'sniper_bee';
+          }
+          return 'crystal';
         }
         if (clampedStage === 1) {
-          return slotIdx % 2 === 0 ? 'sniper_bee' : 'crystal';
+          // Gentle 1-2: mostly crystal + at most 1 shooter across the stage
+          if (earlyRailShootersSpawned < 1 && rng() < 0.45) {
+            earlyRailShootersSpawned++;
+            return 'sniper_bee';
+          }
+          return 'crystal';
         }
         const r = rng();
-        if (r < 0.52) return 'sniper_bee';
-        if (r < 0.78) return 'crystal';
+        if (r < 0.48) return 'crystal';
+        if (r < 0.84) return 'sniper_bee';
         return 'gravity_jelly';
       }
       if (clampedSector === 1) {
         return slotIdx % 2 === 0 ? 'gravity_jelly' : 'sniper_bee';
       }
       if (clampedSector === 2) {
-        if (slotIdx === totalSlots - 1 && totalSlots >= 3 && rng() < 0.45) {
+        if (slotIdx === totalSlots - 1 && totalSlots >= 2 && rng() < 0.35) {
           return 'repair_bee';
         }
         return rng() < 0.58 ? 'sniper_bee' : 'gravity_jelly';
@@ -2378,25 +2388,25 @@ export function generateLevel(
         for (const q of planets) {
           if (q.id === anchor.id) {
             const dAnchor = pointToTrackSegmentsDist(q.baseX, q.baseY, tpSegs);
-            if (dAnchor < anchorOuter + tp.radius + 80) return false;
+            if (dAnchor < anchorOuter + tp.radius + 95) return false;
           } else if (isTrackPlanet(q)) {
             const qSegs = getTrackSegments(q);
             for (const [a1, a2] of tpSegs) {
               for (const [b1, b2] of qSegs) {
-                if (segmentToSegmentDist(a1, a2, b1, b2) < tp.radius + planetOuterRadius(q) + 210) {
+                if (segmentToSegmentDist(a1, a2, b1, b2) < tp.radius + planetOuterRadius(q) + 245) {
                   return false;
                 }
               }
             }
           } else if (q.orbitParentId !== null) {
             const dParent = pointToTrackSegmentsDist(q.baseX, q.baseY, tpSegs);
-            if (dParent < q.orbitRadius + planetOuterRadius(q) + tp.radius + 175) {
+            if (dParent < q.orbitRadius + planetOuterRadius(q) + tp.radius + 205) {
               return false;
             }
           } else {
-            // Strict >= 210px sparse cosmic void around the entire rail corridor!
+            // Strict >= 245px sparse cosmic void around the entire rail corridor!
             const dStatic = pointToTrackSegmentsDist(q.baseX, q.baseY, tpSegs);
-            if (dStatic < sweptRadiusForPlanet(q) + tp.radius + 210) return false;
+            if (dStatic < sweptRadiusForPlanet(q) + tp.radius + 245) return false;
           }
         }
       }
@@ -2411,7 +2421,7 @@ export function generateLevel(
           const segsB = getTrackSegments(b);
           for (const [a1, a2] of segsA) {
             for (const [b1, b2] of segsB) {
-              if (segmentToSegmentDist(a1, a2, b1, b2) < a.radius + b.radius + 72) {
+              if (segmentToSegmentDist(a1, a2, b1, b2) < a.radius + b.radius + 92) {
                 return false;
               }
             }
@@ -2424,15 +2434,15 @@ export function generateLevel(
         if (q.orbitParentId !== null) continue;
         if (isTrackPlanet(q)) {
           const d = pointToPlanetTrackDist(layout.exitX, layout.exitY, q);
-          if (d < layout.exitR + planetOuterRadius(q) + 210) return false;
+          if (d < layout.exitR + planetOuterRadius(q) + 245) return false;
         } else {
           const d = Math.hypot(layout.exitX - q.baseX, layout.exitY - q.baseY);
-          if (d < layout.exitR + sweptRadiusForPlanet(q) + 175) return false;
+          if (d < layout.exitR + sweptRadiusForPlanet(q) + 215) return false;
         }
       }
       for (const tp of layout.trackPlanets) {
         const d = pointToTrackSegmentsDist(layout.exitX, layout.exitY, getTrackSegments(tp));
-        if (d < layout.exitR + tp.radius + 80) return false;
+        if (d < layout.exitR + tp.radius + 95) return false;
       }
 
       return true;
@@ -2458,8 +2468,8 @@ export function generateLevel(
       if (kind === 'horizontal') {
         const count = isGentleEarly ? 2 : rng() < 0.58 ? 3 : 2;
         const r = 40 + Math.round(rng() * 4); // 40..44
-        const span = 158 + Math.round(rng() * 48); // 158..206
-        const gap = 94 + Math.round(rng() * 20); // 94..114 (<= 135!)
+        const span = 166 + Math.round(rng() * 48); // 166..214
+        const gap = 124 + Math.round(rng() * 24); // 124..148 airy rail hops!
         const baseY = anchor.baseY;
         let curFarX = anchor.baseX + signX * rA;
 
@@ -2492,10 +2502,10 @@ export function generateLevel(
             })
           );
 
-          // Floating enemies symmetrically ABOVE and BELOW the horizontal rail!
+          // Spacious floating sentinels well off the rail (178..204px) for clean dodging!
           const midX = (xNear + xFar) * 0.5;
-          hoverSpots.push({ x: midX, y: railY - (146 + Math.round(rng() * 24)) });
-          hoverSpots.push({ x: midX, y: railY + (146 + Math.round(rng() * 24)) });
+          const hoverSide = i % 2 === 0 ? -1 : 1;
+          hoverSpots.push({ x: midX, y: railY + hoverSide * (178 + Math.round(rng() * 26)) });
 
           // Floating jump-arc pickup leading onto this rail
           const gapMidX = curFarX + signX * (gap * 0.5);
@@ -2508,14 +2518,13 @@ export function generateLevel(
           curFarX = xFar + signX * r;
         }
 
-        // Trim hover spots cleanly by stage difficulty (always keeping >= 1 above & >= 1 below!)
+        // Strict low hover density: max 1 in Sector 1, max 1-2 in Sector 2+
         const maxHovers =
-          clampedSector === 0 && clampedStage === 0
-            ? 2
-            : clampedSector === 0 && clampedStage === 1
-              ? 3
-              : 4;
-        const trimmedHovers = hoverSpots.slice(0, Math.min(maxHovers, hoverSpots.length));
+          clampedSector === 0 ? 1 : count >= 3 || rng() < 0.55 ? 2 : 1;
+        const trimmedHovers =
+          maxHovers === 1 && hoverSpots.length > 1
+            ? [hoverSpots[Math.floor(hoverSpots.length / 2)]]
+            : hoverSpots.slice(0, Math.min(maxHovers, hoverSpots.length));
         const exitX = curFarX + signX * (gap + exitR);
         const exitY = baseY;
         pickupSpots.push({
@@ -2538,11 +2547,11 @@ export function generateLevel(
       if (kind === 'vertical') {
         const count = isGentleEarly ? 2 : rng() < 0.58 ? 3 : 2;
         const r = 40 + Math.round(rng() * 4);
-        const gap = 94 + Math.round(rng() * 20); // 94..114
+        const gap = 124 + Math.round(rng() * 24); // 124..148
 
         if (verticalClimb) {
-          // Vertical-climbing elevator shaft (oscillating straight up/down, enemies flanking left & right!)
-          const spanY = 165 + Math.round(rng() * 42);
+          // Vertical-climbing elevator shaft (oscillating straight up/down, sparse flanking sentinels!)
+          const spanY = 172 + Math.round(rng() * 42);
           let curFarY = anchor.baseY + signY * rA;
 
           for (let i = 0; i < count; i++) {
@@ -2575,10 +2584,7 @@ export function generateLevel(
 
             const midY = (yNear + yFar) * 0.5;
             const flankSide = i % 2 === 0 ? 1 : -1;
-            hoverSpots.push({ x: railX + flankSide * 156, y: midY });
-            if (!isGentleEarly && i === 0) {
-              hoverSpots.push({ x: railX - flankSide * 156, y: midY });
-            }
+            hoverSpots.push({ x: railX + flankSide * (180 + Math.round(rng() * 24)), y: midY });
             pickupSpots.push({
               x: anchor.baseX + (i % 2 === 0 ? -24 : 24),
               y: curFarY + signY * (gap * 0.5),
@@ -2588,6 +2594,7 @@ export function generateLevel(
             curFarY = yFar + signY * r;
           }
 
+          const maxVertHovers = clampedSector === 0 ? 1 : rng() < 0.5 ? 2 : 1;
           const exitX = anchor.baseX;
           const exitY = curFarY + signY * (gap + exitR);
           return {
@@ -2596,13 +2603,13 @@ export function generateLevel(
             exitY,
             exitR,
             exitDir: signY > 0 ? Math.PI / 2 : -Math.PI / 2,
-            hoverSpots: hoverSpots.slice(0, isGentleEarly ? 2 : 3),
+            hoverSpots: hoverSpots.slice(0, Math.min(maxVertHovers, hoverSpots.length)),
             pickupSpots: pickupSpots.slice(0, 3),
           };
         }
 
         // Classic Super Mario side-scrolling staggered vertical lifts (alternating up/down phase!)
-        const spanY = 176 + Math.round(rng() * 40); // 176..216
+        const spanY = 180 + Math.round(rng() * 40); // 180..220
         const stepY = signY * (18 + Math.round(rng() * 28)); // gentle rising/descending staircase
         let curEdgeX = anchor.baseX + signX * rA;
         let lastCy = anchor.baseY;
@@ -2636,10 +2643,11 @@ export function generateLevel(
             })
           );
 
-          // Hovering sentinels above the top & below the bottom of shafts
+          // Spacious hovering sentinels well above/below shafts (178..202px off endpoints)
+          const vertOffset = 178 + Math.round(rng() * 24);
           hoverSpots.push({
             x: cx,
-            y: i % 2 === 0 ? yTop - 138 : yBot + 138,
+            y: i % 2 === 0 ? yTop - vertOffset : yBot + vertOffset,
           });
           pickupSpots.push({
             x: curEdgeX + signX * (gap * 0.5),
@@ -2651,6 +2659,7 @@ export function generateLevel(
           lastCy = cy;
         }
 
+        const maxStaggerHovers = clampedSector === 0 ? 1 : rng() < 0.55 ? 2 : 1;
         const exitX = curEdgeX + signX * (gap + exitR);
         const exitY = lastCy;
         return {
@@ -2659,7 +2668,7 @@ export function generateLevel(
           exitY,
           exitR,
           exitDir: signX > 0 ? 0 : Math.PI,
-          hoverSpots: hoverSpots.slice(0, isGentleEarly ? 2 : 3),
+          hoverSpots: hoverSpots.slice(0, Math.min(maxStaggerHovers, hoverSpots.length)),
           pickupSpots: pickupSpots.slice(0, 3),
         };
       }
@@ -2668,11 +2677,11 @@ export function generateLevel(
         // 2 sequential interlocking 90° L-shaped rail planets turning cleanly across open void
         const r0 = 41 + Math.round(rng() * 3);
         const r1 = 41 + Math.round(rng() * 3);
-        const gap = 96 + Math.round(rng() * 16); // 96..112
-        const legX0 = 152 + Math.round(rng() * 36);
-        const legY0 = 142 + Math.round(rng() * 34);
-        const legY1 = 142 + Math.round(rng() * 34);
-        const legX1 = 152 + Math.round(rng() * 36);
+        const gap = 124 + Math.round(rng() * 22); // 124..146
+        const legX0 = 158 + Math.round(rng() * 36);
+        const legY0 = 148 + Math.round(rng() * 34);
+        const legY1 = 148 + Math.round(rng() * 34);
+        const legX1 = 158 + Math.round(rng() * 36);
 
         const p0Start: Vec2 = { x: anchor.baseX + signX * (rA + r0 + gap), y: anchor.baseY };
         const p0Corner: Vec2 = { x: p0Start.x + signX * legX0, y: p0Start.y };
@@ -2719,17 +2728,14 @@ export function generateLevel(
           })
         );
 
-        // Floating sentinels cleanly outside the L-bends (>= 140px off all segments)
+        // Sparse floating sentinels well outside the L-bends (180..202px off segments)
+        const offA = 180 + Math.round(rng() * 22);
+        const offB = 180 + Math.round(rng() * 22);
         hoverSpots.push(
-          { x: p0Corner.x + signX * 150, y: p0Corner.y - signY * 142 },
-          { x: p1Corner.x - signX * 150, y: p1Corner.y + signY * 142 }
+          { x: p0Corner.x + signX * offA, y: p0Corner.y - signY * offA },
+          { x: p1Corner.x - signX * offB, y: p1Corner.y + signY * offB }
         );
-        if (!isGentleEarly) {
-          hoverSpots.push({
-            x: (p0Start.x + p0Corner.x) * 0.5,
-            y: p0Start.y - signY * 152,
-          });
-        }
+        const maxLHovers = clampedSector === 0 ? 1 : rng() < 0.55 ? 2 : 1;
 
         pickupSpots.push(
           {
@@ -2757,16 +2763,16 @@ export function generateLevel(
           exitY,
           exitR,
           exitDir: signX > 0 ? 0 : Math.PI,
-          hoverSpots,
+          hoverSpots: hoverSpots.slice(0, maxLHovers),
           pickupSpots,
         };
       }
 
       // Mario Conveyor Belt Closed Loop (3-4 evenly-spaced small planets gliding continuously!)
       const r = 38 + Math.round(rng() * 5); // 38..43
-      const loopW = 450 + Math.round(rng() * 110); // 450..560
-      const loopH = 156 + Math.round(rng() * 14); // 156..170 (>= 2*r + 70px clear top<->bottom!)
-      const gap = 94 + Math.round(rng() * 18); // 94..112
+      const loopW = 460 + Math.round(rng() * 110); // 460..570
+      const loopH = 166 + Math.round(rng() * 16); // 166..182 (wide airy vertical clearance!)
+      const gap = 124 + Math.round(rng() * 22); // 124..146
       const count = isGentleEarly ? 3 : rng() < 0.65 ? 4 : 3;
 
       const xNear = anchor.baseX + signX * (rA + r + gap);
@@ -2806,23 +2812,18 @@ export function generateLevel(
         );
       }
 
-      // Floating space sentinels symmetrically ABOVE & BELOW the conveyor belt!
+      // Sparse floating space sentinels well outside the conveyor belt (178..204px off rails!)
       const xQ1 = xNear + signX * (loopW * 0.3);
       const xQ2 = xNear + signX * (loopW * 0.7);
       const xMid = (xNear + xFar) * 0.5;
-      if (isGentleEarly) {
-        hoverSpots.push(
-          { x: xMid, y: yTop - 144 },
-          { x: xMid, y: yBot + 144 }
-        );
+      const loopOffTop = 178 + Math.round(rng() * 26);
+      const loopOffBot = 178 + Math.round(rng() * 26);
+      if (clampedSector === 0) {
+        hoverSpots.push({ x: xMid, y: rng() < 0.5 ? yTop - loopOffTop : yBot + loopOffBot });
       } else {
-        hoverSpots.push(
-          { x: xQ1, y: yTop - 148 },
-          { x: xQ2, y: yBot + 148 },
-          { x: xQ2, y: yTop - 148 }
-        );
-        if (clampedSector >= 1 || clampedStage >= 2) {
-          hoverSpots.push({ x: xQ1, y: yBot + 148 });
+        hoverSpots.push({ x: xQ1, y: yTop - loopOffTop });
+        if (rng() < 0.6) {
+          hoverSpots.push({ x: xQ2, y: yBot + loopOffBot });
         }
       }
 
@@ -3089,8 +3090,9 @@ export function generateLevel(
           forceCircle: isLast || isMacro || kind === 'bounce' || kind === 'rotating',
           isBranch: !!config.isBranch,
           angleJitter: 0.18,
-          customGapRange: [114, 140],
-          minOtherClearance: 174,
+          customGapRange:
+            cur.kind === 'bounce' || cur.kind === 'rotating' ? [184, 218] : [144, 180],
+          minOtherClearance: 228,
           lowGravity: lowGrav,
         });
         if (!placed) break;
@@ -3719,7 +3721,7 @@ export function generateLevel(
           sizeTier: 'medium',
           isBranch: true,
           angleJitter: 0.55,
-          minOtherClearance: 168,
+          minOtherClearance: 220,
         });
         if (first) {
           const newForkPlanets: Planet[] = [first];
@@ -3729,7 +3731,7 @@ export function generateLevel(
               sizeTier: 'medium',
               isBranch: true,
               angleJitter: 0.45,
-              minOtherClearance: 168,
+              minOtherClearance: 220,
             });
             if (second) newForkPlanets.push(second);
           }
@@ -3762,7 +3764,7 @@ export function generateLevel(
         sizeTier: 'medium',
         isBranch: true,
         angleJitter: 0.6,
-        minOtherClearance: 168,
+        minOtherClearance: 220,
       });
       if (placed) {
         const parentWing = wings.find(
@@ -3835,8 +3837,8 @@ export function generateLevel(
       for (const mh of moonHosts) {
         if (orbitalHubIds.size >= desiredOrbitalHubs) break;
         const mR = 30 + Math.round(rng() * 6); // 30..36
-        const oR = Math.round(planetOuterRadius(mh) + 132 + rng() * 40); // parent.r + 132..172 (~96..136px gap)
-        if (canPlaceOrbitingMoon(mh, oR, mR, 76)) {
+        const oR = Math.round(planetOuterRadius(mh) + 156 + rng() * 38); // parent.r + 156..194 (~120..164px gap)
+        if (canPlaceOrbitingMoon(mh, oR, mR, 112)) {
           const spd = (rng() < 0.5 ? 1 : -1) * (0.38 + rng() * 0.18); // ±0.38..0.56 rad/s
           const ang = rng() * Math.PI * 2;
           const moonCount = mh.radius >= 90 || rng() < 0.65 ? 2 : 1;
@@ -3885,7 +3887,7 @@ export function generateLevel(
           attachMoons: true,
           moonCount: rng() < 0.7 ? 2 : 1,
           angleJitter: 0.85,
-          minOtherClearance: 132,
+          minOtherClearance: 175,
         });
         if (hubPlaced) {
           wings.push({ direction: outward, anchor, planets: [hubPlaced] });
@@ -3909,16 +3911,16 @@ export function generateLevel(
       for (const q of planets) {
         if (isTrackPlanet(q)) {
           const d = pointToPlanetTrackDist(cx, cy, q);
-          if (d < planetOuterRadius(q) + sweptR + 155) return false;
+          if (d < planetOuterRadius(q) + sweptR + 195) return false;
         } else if (q.orbitParentId !== null) {
           const d = Math.hypot(cx - q.baseX, cy - q.baseY);
-          if (d < q.orbitRadius + planetOuterRadius(q) + sweptR + 62) return false;
+          if (d < q.orbitRadius + planetOuterRadius(q) + sweptR + 100) return false;
         } else if (q.id === anchorId) {
           const d = Math.hypot(cx - q.baseX, cy - q.baseY);
-          if (d < sweptRadiusForPlanet(q) + sweptR + 58) return false;
+          if (d < sweptRadiusForPlanet(q) + sweptR + 96) return false;
         } else {
           const d = Math.hypot(cx - q.baseX, cy - q.baseY);
-          if (d < sweptRadiusForPlanet(q) + sweptR + 66) return false;
+          if (d < sweptRadiusForPlanet(q) + sweptR + 115) return false;
         }
       }
       return true;
@@ -3976,7 +3978,7 @@ export function generateLevel(
         for (let step = 0; step < 36; step++) {
           const offset = (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 18);
           const dir = outward + offset;
-          const gap = 64 + (step % 3) * 10; // closest approach 64..84px (>= 58px clearance, crisp jump!)
+          const gap = 104 + (step % 3) * 14; // closest approach 104..132px (airy & crisp jump!)
           const dist = anchorSwept + sweptR + gap;
           const cx = anchor.baseX + Math.cos(dir) * dist;
           const cy = anchor.baseY + Math.sin(dir) * dist;
@@ -4000,17 +4002,14 @@ export function generateLevel(
         usedOrbiterAnchorIds.add(anchor.id);
         markSafe(anchor.id, placedDir - anchor.rotation);
 
-        // Queue 1-2 hovering space enemies nearby so riding the revolving planet while fighting feels awesome!
-        const hoverCount = clampedSector === 0 && clampedStage === 0 ? 1 : 2;
+        // Low-density hovering sentinel around standalone orbiting planets: 0 on 1-1, 1 on 1-2..4-4
+        const hoverCount = clampedSector === 0 && clampedStage === 0 ? 0 : 1;
         for (let h = 0; h < hoverCount; h++) {
-          const hAng = placedDir + (h === 0 ? 0.55 : -0.55) + (rng() - 0.5) * 0.3;
-          const hDist = placedSweptR + 82 + rng() * 24;
+          const hAng = placedDir + (rng() < 0.5 ? 0.55 : -0.55) + (rng() - 0.5) * 0.3;
+          const hDist = placedSweptR + 108 + rng() * 24;
           const hx = placedCenterX + Math.cos(hAng) * hDist;
           const hy = placedCenterY + Math.sin(hAng) * hDist;
-          const hKind: EnemyKind =
-            clampedSector === 0 && clampedStage === 0
-              ? 'sniper_bee'
-              : pickHoverThreat(clampedSector, clampedStage, rng);
+          const hKind: EnemyKind = pickHoverThreat(clampedSector, clampedStage, rng);
           pendingOrbiterHoverEnemies.push({ x: hx, y: hy, kind: hKind });
         }
       }
@@ -4400,8 +4399,8 @@ export function generateLevel(
           : rng() < 0.45
             ? 2
             : 1;
-    const springMinDist = isHugeMap ? 900 : 880;
-    const springMaxDist = isHugeMap ? 3200 : isNormalMap ? 2550 : 1850;
+    const springMinDist = isHugeMap ? 960 : 900;
+    const springMaxDist = isHugeMap ? 4200 : isNormalMap ? 3350 : 2450;
     const maxJunctionDepth = isHugeMap || isNormalMap ? 2 : 1;
 
     for (const w of scoredDeepWings) {
@@ -5257,19 +5256,19 @@ export function generateTutorialLevel(run: RunState): LevelState {
     seed: 101,
   });
 
-  // Star 2: Rotating Planet (edge gap ~100.5px from Star 1)
+  // Star 2: Rotating Planet (airy ~146.5px edge gap from Star 1; brisk spinSpeed 0.96 for true slingshot!)
   const s2 = makeTutorialPlanet({
-    x: 232,
+    x: 278,
     y: -16,
     radius: 64,
     kind: 'rotating',
-    spinSpeed: 0.72,
+    spinSpeed: 0.96,
     seed: 202,
   });
 
-  // Star 3: Crumbling Planet (edge gap ~104.5px from Star 2, generous shake & quick respawn)
+  // Star 3: Crumbling Planet (wide ~264px slingshot edge gap from Star 2 — requires running WITH spin to escape!)
   const s3 = makeTutorialPlanet({
-    x: 458,
+    x: 664,
     y: -32,
     radius: 58,
     kind: 'crumble',
@@ -5278,43 +5277,43 @@ export function generateTutorialLevel(run: RunState): LevelState {
     seed: 303,
   });
 
-  // Star 3b: Safe Normal Recovery Planet right after Crumbling Planet (edge gap ~100px from Star 3)
+  // Star 3b: Safe Normal Recovery Planet right after Crumbling Planet (airy ~146.2px edge gap from Star 3)
   const s3b = makeTutorialPlanet({
-    x: 676,
+    x: 928,
     y: -22,
     radius: 60,
     kind: 'normal',
     seed: 355,
   });
 
-  // Star 4: Bouncy Planet (edge gap ~98px from Star 3b)
+  // Star 4: Bouncy Planet (airy ~146.0px edge gap from Star 3b)
   const s4 = makeTutorialPlanet({
-    x: 890,
+    x: 1190,
     y: -18,
     radius: 56,
     kind: 'bounce',
     seed: 404,
   });
 
-  // Star 5: Horizontal Moving Rail Planet (west endpoint 98px east of Star 4, glides 230px east)
+  // Star 5: Horizontal Moving Rail Planet (wide ~252px bounce-launch gap from Star 4 to west endpoint, glides 240px east at 105px/s)
   const s5 = makeTutorialPlanet({
-    x: 1090,
+    x: 1544,
     y: -18,
     radius: 46,
     kind: 'normal',
     trackPoints: [
-      { x: 1090, y: -18 },
-      { x: 1320, y: -18 },
+      { x: 1544, y: -18 },
+      { x: 1784, y: -18 },
     ],
-    trackSpeed: 76,
+    trackSpeed: 105,
     trackPauseDuration: 0.45,
     trackKind: 'horizontal',
     seed: 505,
   });
 
-  // Star 6: Spring Launch Planet (98px east of Star 5's east endpoint, launches across a wide chasm to Star 7)
+  // Star 6: Spring Launch Planet (wide ~238px momentum-leap gap east of Star 5's east endpoint, launches across a wide chasm to Star 7)
   const s6 = makeTutorialPlanet({
-    x: 1526,
+    x: 2130,
     y: -18,
     radius: 62,
     kind: 'normal',
@@ -5323,25 +5322,25 @@ export function generateTutorialLevel(run: RunState): LevelState {
 
   // Star 7: First Combat Planet (across a dramatic ~440px chasm from Star 6, reached cleanly via Star 6's SpringPad!)
   const s7 = makeTutorialPlanet({
-    x: 2100,
+    x: 2704,
     y: -18,
     radius: 72,
     kind: 'normal',
     seed: 707,
   });
 
-  // Star 8: Weapon Pickup Planet (easy ~100px hop from Star 7; epic Gravity Starbow on unobstructed top + 1 gentle spitter opposite)
+  // Star 8: Weapon Pickup Planet (airy ~146.1px hop from Star 7; epic Gravity Starbow on unobstructed top + 1 gentle spitter opposite)
   const s8 = makeTutorialPlanet({
-    x: 2344,
+    x: 2994,
     y: -24,
     radius: 72,
     kind: 'normal',
     seed: 808,
   });
 
-  // Star 9: Star-Leap First-Hit Boost Practice Planet (easy ~100px hop from Star 8; 1 crawler + 1 spitter)
+  // Star 9: Star-Leap First-Hit Boost Practice Planet (airy ~146.1px hop from Star 8; 1 crawler + 1 spitter)
   const s9 = makeTutorialPlanet({
-    x: 2590,
+    x: 3286,
     y: -16,
     radius: 74,
     kind: 'normal',
@@ -5349,16 +5348,16 @@ export function generateTutorialLevel(run: RunState): LevelState {
   });
 
   // Star 10: Airborne Weapon Synergy + Wide Gentle Orbiting Moon Combat Playground
-  // Closest-approach gap from Star 9 to Star 10's orbiting moon = ~103px; moon-to-Star-10 gap = 99px!
+  // Closest-approach gap from Star 9 to Star 10's orbiting moon = ~136px; moon-to-Star-10 gap = 126px!
   const s10 = makeTutorialPlanet({
-    x: 3006,
+    x: 3762,
     y: -22,
     radius: 72,
     kind: 'normal',
     seed: 1010,
   });
 
-  const s10MoonOrbitR = 205;
+  const s10MoonOrbitR = 232;
   const s10MoonR = 34;
   const s10MoonStartAng = -Math.PI * 0.72;
   const s10MoonX = s10.baseX + Math.cos(s10MoonStartAng) * s10MoonOrbitR;
@@ -5381,9 +5380,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
     gravityStrength: 1180,
   };
 
-  // Star 11: Hungry Giant Monster Goal Planet (closest-approach gap ~103px east of Star 10's moon; strictly 0 enemies!)
+  // Star 11: Hungry Giant Monster Goal Planet (closest-approach gap ~138px east of Star 10's moon; strictly 0 enemies!)
   const s11 = makeTutorialPlanet({
-    x: 3426,
+    x: 4244,
     y: -18,
     radius: 78,
     kind: 'monster',
@@ -5437,10 +5436,10 @@ export function generateTutorialLevel(run: RunState): LevelState {
   // Star 10: Airborne weapon synergy & orbiting-moon playground (1 ground spitter + 2 elevated hovering sentinels clear of moon orbit)
   const s10SpitterAng = 0.42;
   const s10SpitterPt = pointOnPlanetAtAngle(s10, s10SpitterAng, 14);
-  const s10HoverWestX = s10.baseX - 96;
-  const s10HoverWestY = s10.baseY - 266;
-  const s10HoverEastX = s10.baseX + 96;
-  const s10HoverEastY = s10.baseY - 266;
+  const s10HoverWestX = s10.baseX - 104;
+  const s10HoverWestY = s10.baseY - 298;
+  const s10HoverEastX = s10.baseX + 104;
+  const s10HoverEastY = s10.baseY - 298;
 
   const enemies: Enemy[] = [
     {
@@ -5818,44 +5817,47 @@ export function generateTutorialLevel(run: RunState): LevelState {
   }
 
   // Guiding coin arc: Star 1 -> Star 2
-  addSpacePickup(118, -32, 'diamond', 1);
+  addSpacePickup(141, -40, 'diamond', 1);
 
-  // Star 2 -> Star 3 guiding arc
+  // Star 2 -> Star 3 wide slingshot guiding arc
   addSurfacePickup(s2, 'diamond', -0.25, 24, 1);
-  addSpacePickup(348, -48, 'diamond', 1);
+  addSpacePickup(430, -82, 'diamond', 1);
+  addSpacePickup(520, -86, 'diamond', 1);
 
   // Star 3 -> Star 3b (safe recovery) -> Star 4 guiding arcs
-  addSpacePickup(s3.baseX + 109, -46, 'diamond', 1);
+  addSpacePickup(795, -52, 'diamond', 1);
   addSurfacePickup(s3b, 'diamond', -0.25, 24, 1);
-  addSpacePickup(s3b.baseX + 107, -46, 'diamond', 1);
+  addSpacePickup(1061, -48, 'diamond', 1);
 
-  // Star 4 -> Star 5 high bouncy arc
-  addSpacePickup(986, -74, 'diamond', 1);
+  // Star 4 -> Star 5 wide high bouncy arc
+  addSpacePickup(1328, -96, 'diamond', 1);
+  addSpacePickup(1420, -88, 'diamond', 1);
 
   // Star 5: 3 guiding gold coins floating along the horizontal moving rail
-  addSpacePickup(1140, -82, 'diamond', 1);
-  addSpacePickup(1205, -82, 'diamond', 1);
-  addSpacePickup(1270, -82, 'diamond', 1);
+  addSpacePickup(1596, -84, 'diamond', 1);
+  addSpacePickup(1664, -84, 'diamond', 1);
+  addSpacePickup(1732, -84, 'diamond', 1);
 
-  // Star 5 -> Star 6 exit coin
-  addSpacePickup(1414, -54, 'diamond', 1);
+  // Star 5 -> Star 6 wide momentum exit arc
+  addSpacePickup(1912, -74, 'diamond', 1);
+  addSpacePickup(1990, -68, 'diamond', 1);
 
   // Star 6 -> Star 7 dramatic Spring launch trail of 3 gold coins across the chasm!
-  addSpacePickup(1718, -18, 'diamond', 1);
-  addSpacePickup(1838, -18, 'diamond', 1);
-  addSpacePickup(1958, -18, 'diamond', 1);
+  addSpacePickup(2302, -18, 'diamond', 1);
+  addSpacePickup(2412, -18, 'diamond', 1);
+  addSpacePickup(2522, -18, 'diamond', 1);
 
   // Star 7 -> Star 11: MP orbs for comfortable combat & weapon-synergy practice + guiding coins onward
   addSurfacePickup(s7, 'mp_orb', -2.25, 25, 18);
-  addSpacePickup(2222, -44, 'diamond', 1);
+  addSpacePickup(2849, -48, 'diamond', 1);
   addSurfacePickup(s8, 'mp_orb', 2.35, 25, 20);
-  addSpacePickup(2466, -48, 'diamond', 1);
+  addSpacePickup(3139, -50, 'diamond', 1);
   addSurfacePickup(s9, 'mp_orb', 2.25, 25, 20);
-  addSpacePickup(2716, -48, 'diamond', 1);
+  addSpacePickup(3428, -52, 'diamond', 1);
   addSurfacePickup(s10, 'mp_orb', 2.35, 25, 22);
   addSurfacePickup(s10Moon, 'diamond', -Math.PI / 2, 22, 1);
   addSurfacePickup(s10Moon, 'diamond', Math.PI / 2, 22, 1);
-  addSpacePickup(3296, -48, 'diamond', 1);
+  addSpacePickup(4096, -52, 'diamond', 1);
 
   // ===== FRIENDLY HUNGRY GIANT MONSTER ON STAR 11 (EAST SIDE, ANGLE 0; 0 ENEMIES) =====
   const monsterAngle = 0;
@@ -5904,9 +5906,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       planetId: s2.id,
       angle: -Math.PI / 2,
       altitude: 64,
-      title: '旋转星球',
-      desktopText: '顺着自转起跳，飞得更远',
-      touchText: '顺着自转起跳，飞得更远',
+      title: '旋转星球 · 引力弹弓',
+      desktopText: '顺着旋转方向助跑起跳，借弹弓飞跃！',
+      touchText: '顺着旋转方向助跑起跳，借弹弓飞跃！',
       color: '#c77dff',
     },
     {
@@ -5935,8 +5937,8 @@ export function generateTutorialLevel(run: RunState): LevelState {
       angle: -Math.PI / 2,
       altitude: 62,
       title: '弹力星球',
-      desktopText: '落地自动高弹，借力跃空',
-      touchText: '落地自动高弹，借力跃空',
+      desktopText: '落地高弹，借弹力飞越宽距',
+      touchText: '落地高弹，借弹力飞越宽距',
       color: '#38ef7d',
     },
     {
@@ -5945,8 +5947,8 @@ export function generateTutorialLevel(run: RunState): LevelState {
       angle: -Math.PI / 2,
       altitude: 58,
       title: '移动星球',
-      desktopText: '乘轨道前行，顺势跳离',
-      touchText: '乘轨道前行，顺势跳离',
+      desktopText: '乘轨道顺势加速，趁势起跳飞跃',
+      touchText: '乘轨道顺势加速，趁势起跳飞跃',
       color: '#48dbfb',
     },
     {
@@ -6049,7 +6051,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
     particles: [],
     floatingTexts: [],
     boundsMinX: -540,
-    boundsMaxX: 4000,
+    boundsMaxX: 4860,
     boundsMinY: -780,
     boundsMaxY: 720,
     chronoTimer: 0,

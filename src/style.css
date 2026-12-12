@@ -375,7 +375,7 @@ body.has-touch-controls .dev-panel {
 }
 
 /* ============================================================================
-   Dead Cells Style Dual-Weapon Cartoon Bold-Ink Multi-Touch Controls & Editor
+   Cartoon Bold-Ink Multi-Touch Controls v6 & Custom Layout Editor
    Outer <button class="touch-btn"> = generous invisible hit target
    Inner <span class="touch-btn-face"> = compact visible cartoon button
    ============================================================================ */
@@ -576,19 +576,19 @@ body.has-touch-controls .dev-panel {
   pointer-events: none;
 }
 
-/* Left Directional Orbit Buttons: hit 68x64, visual face 50x46 */
+/* Left Directional Orbit Buttons: hit 64x60, visual face 50x46 */
 .touch-dir-btn {
-  width: 68px;
-  height: 64px;
-  border-radius: 28px;
+  width: 64px;
+  height: 60px;
+  border-radius: 26px;
 }
 
 .touch-dir-left {
-  border-radius: 32px 18px 18px 32px;
+  border-radius: 30px 18px 18px 30px;
 }
 
 .touch-dir-right {
-  border-radius: 18px 32px 32px 18px;
+  border-radius: 18px 30px 30px 18px;
 }
 
 .touch-dir-face {
@@ -624,94 +624,57 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.2px #ffffff;
 }
 
-/* Direct Dual-Weapon Buttons (weaponA / weaponB): hit 66x66, visual face 46x46 */
-.touch-weapon-btn {
-  --weapon-rarity-color: #5cf2ff;
+/* Primary Attack (Main Large Right Anchor): hit 66x66, visual face 50x50, Active Weapon Rarity Rim */
+.touch-btn-attack,
+.touch-attack-btn {
+  --attack-rarity-color: #5cf2ff;
   width: 66px;
   height: 66px;
 }
 
-.touch-weapon-face {
-  width: 46px;
-  height: 46px;
-  opacity: 0.82;
-  background: linear-gradient(155deg, #3d3674 0%, #231e4a 64%, #151130 100%);
+.touch-attack-face {
+  width: 50px;
+  height: 50px;
+  opacity: 0.9;
+  background: linear-gradient(155deg, #4b428c 0%, #2b235c 58%, #181238 100%);
   box-shadow:
     0 4px 0 #140c24,
-    0 6px 14px rgba(10, 6, 22, 0.5),
-    0 0 11px color-mix(in srgb, var(--weapon-rarity-color) 36%, transparent),
-    inset 0 0 0 2.4px var(--weapon-rarity-color),
-    inset 0 -2.5px 0 rgba(10, 6, 26, 0.42);
+    0 6px 15px rgba(10, 6, 22, 0.54),
+    0 0 14px color-mix(in srgb, var(--attack-rarity-color) 48%, transparent),
+    inset 0 0 0 2.6px var(--attack-rarity-color),
+    inset 0 -3px 0 rgba(10, 6, 26, 0.44);
 }
 
-.touch-weapon-svg {
-  width: 68%;
-  height: 68%;
+.touch-attack-svg {
+  width: 70%;
+  height: 70%;
 }
 
-/* Currently Active / Equipped Weapon Luminous Rim */
-.touch-weapon-btn.is-equipped .touch-weapon-face {
-  opacity: 0.92;
-  background: linear-gradient(155deg, #4b428c 0%, #2c245e 62%, #19143b 100%);
-  box-shadow:
-    0 4px 0 #140c24,
-    0 6px 14px rgba(10, 6, 22, 0.52),
-    0 0 0 2px rgba(255, 244, 198, 0.88),
-    0 0 14px rgba(255, 214, 102, 0.56),
-    inset 0 0 0 2.4px var(--weapon-rarity-color),
-    inset 0 -2.5px 0 rgba(10, 6, 26, 0.4);
-}
-
-.touch-weapon-btn.is-active .touch-weapon-face {
+.touch-attack-btn.is-active .touch-attack-face {
   opacity: 1;
-  background: linear-gradient(155deg, #584ea3 0%, #342b6e 100%);
+  background: linear-gradient(155deg, #6256b0 0%, #382e78 62%, #20194b 100%);
   box-shadow:
     0 1.5px 0 #140c24,
-    0 3px 14px var(--weapon-rarity-color),
-    0 0 0 2px rgba(255, 250, 224, 0.92),
-    inset 0 0 0 2.6px #ffffff;
+    0 3px 16px var(--attack-rarity-color),
+    0 0 0 2px rgba(255, 250, 224, 0.9),
+    inset 0 0 0 2.8px #ffffff;
 }
 
-/* Empty Weapon Slot (single-weapon state: subtle translucent dark slot) */
-.touch-weapon-btn.is-empty-slot .touch-weapon-face {
-  opacity: 0.52;
-  border-color: rgba(20, 12, 36, 0.78);
-  background: radial-gradient(circle at 50% 42%, rgba(34, 30, 68, 0.72), rgba(14, 12, 30, 0.78));
-  box-shadow:
-    0 3px 0 rgba(20, 12, 36, 0.75),
-    0 4px 10px rgba(8, 5, 18, 0.35),
-    inset 0 0 0 1.5px rgba(186, 196, 238, 0.22);
-}
-
-.touch-weapon-btn.is-empty-slot .touch-weapon-face::before {
-  opacity: 0.32;
-}
-
-.touch-controls-root.is-editing .touch-weapon-btn.is-empty-slot .touch-weapon-face {
-  opacity: 1;
-  border-color: #140c24;
-  background: linear-gradient(155deg, #353064 0%, #201c44 100%);
-  box-shadow:
-    0 4px 0 #140c24,
-    0 6px 14px rgba(10, 6, 22, 0.5),
-    inset 0 0 0 2.2px rgba(162, 155, 254, 0.75);
-}
-
-/* Primary Jump (Right Column Bottom): hit 70x70, visual face 50x50, Mint-Emerald */
+/* Jump (Tucked Lower-Right Below Attack): hit 64x64, visual face 48x48, Mint-Emerald */
 .touch-btn-jump,
 .touch-jump-btn {
-  width: 70px;
-  height: 70px;
+  width: 64px;
+  height: 64px;
 }
 
 .touch-jump-face {
-  width: 50px;
-  height: 50px;
+  width: 48px;
+  height: 48px;
   background: linear-gradient(155deg, #55efc4 0%, #2ed573 56%, #00b894 100%);
   box-shadow:
     0 4px 0 #140c24,
     0 6px 14px rgba(10, 6, 22, 0.5),
-    0 0 13px rgba(46, 213, 115, 0.3),
+    0 0 13px rgba(46, 213, 115, 0.32),
     inset 0 0 0 2.1px rgba(232, 255, 245, 0.68),
     inset 0 -3px 0 rgba(10, 88, 62, 0.34);
 }
@@ -729,150 +692,96 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 2.3px #ffffff;
 }
 
-/* Kinetic Invulnerable Dash (Right Column Above Jump): hit 68x68, visual face 48x48, Electric Cyan-Gold */
-.touch-btn-dash,
-.touch-dash-btn {
-  width: 68px;
-  height: 68px;
+/* Swap Weapon (Upper-Left of Arc): hit 64x64, visual face 46x46 */
+.touch-btn-swap,
+.touch-swap-btn {
+  --swap-rarity-color: #ffd166;
+  width: 64px;
+  height: 64px;
 }
 
-.touch-dash-face {
-  width: 48px;
-  height: 48px;
-  background: linear-gradient(155deg, #7ef9ff 0%, #00c8ff 52%, #0077e6 100%);
+.touch-swap-face {
+  width: 46px;
+  height: 46px;
+  opacity: 0.86;
+  background: linear-gradient(155deg, #3c3676 0%, #221e4c 62%, #141132 100%);
   box-shadow:
     0 4px 0 #140c24,
     0 6px 14px rgba(10, 6, 22, 0.5),
-    0 0 13px rgba(0, 216, 255, 0.36),
-    inset 0 0 0 2.2px rgba(255, 238, 168, 0.84),
-    inset 0 -2.5px 0 rgba(8, 56, 128, 0.38);
+    0 0 12px color-mix(in srgb, var(--swap-rarity-color) 38%, transparent),
+    inset 0 0 0 2.3px var(--swap-rarity-color),
+    inset 0 -2.5px 0 rgba(10, 6, 26, 0.42);
 }
 
-.touch-dash-svg {
-  width: 68%;
-  height: 68%;
+.touch-swap-svg {
+  width: 66%;
+  height: 66%;
 }
 
-.touch-btn-dash.is-ready .touch-dash-face {
-  box-shadow:
-    0 4px 0 #140c24,
-    0 6px 14px rgba(10, 6, 22, 0.5),
-    0 0 15px rgba(92, 242, 255, 0.48),
-    inset 0 0 0 2.2px rgba(255, 238, 168, 0.9),
-    inset 0 -2.5px 0 rgba(8, 56, 128, 0.38);
-}
-
-.touch-btn-dash.is-active .touch-dash-face,
-.touch-btn-dash.is-ready.is-active .touch-dash-face {
-  background: linear-gradient(155deg, #fff5b8 0%, #6ef7ff 48%, #00b8ff 100%);
-  box-shadow:
-    0 1.5px 0 #140c24,
-    0 3px 16px rgba(92, 242, 255, 0.72),
-    inset 0 0 0 2.4px #ffffff;
-}
-
-.touch-btn-dash.is-cooldown .touch-dash-face {
-  opacity: 0.72;
-  filter: saturate(0.6);
-  box-shadow:
-    0 3px 0 #140c24,
-    0 5px 11px rgba(10, 6, 22, 0.44),
-    inset 0 0 0 1.8px rgba(255, 255, 255, 0.28);
-}
-
-.touch-btn-dash.is-cooldown .touch-dash-svg {
-  opacity: 0.36;
-}
-
-.touch-btn-dash.is-ready-pop .touch-dash-face {
-  animation: touch-dash-ready-pop 0.38s cubic-bezier(0.22, 1.35, 0.36, 1);
-}
-
-@keyframes touch-dash-ready-pop {
-  0% {
-    transform: scale(0.92);
-    box-shadow:
-      0 4px 0 #140c24,
-      0 0 0 0 rgba(255, 234, 167, 0.92),
-      0 0 16px rgba(92, 242, 255, 0.85),
-      inset 0 0 0 2.5px #ffffff;
-  }
-  52% {
-    transform: scale(1.12);
-    box-shadow:
-      0 4px 0 #140c24,
-      0 0 0 7px rgba(92, 242, 255, 0.22),
-      0 0 24px rgba(255, 214, 102, 0.9),
-      inset 0 0 0 2.6px #fff8d6;
-  }
-  100% {
-    transform: scale(1);
-    box-shadow:
-      0 4px 0 #140c24,
-      0 6px 14px rgba(10, 6, 22, 0.5),
-      0 0 15px rgba(92, 242, 255, 0.48),
-      inset 0 0 0 2.2px rgba(255, 238, 168, 0.9);
-  }
-}
-
-.touch-dash-cd-overlay {
-  --cd-deg: 0deg;
+.touch-swap-badge {
   position: absolute;
-  inset: 0;
-  z-index: 2;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 0deg,
-    rgba(14, 10, 32, 0.78) var(--cd-deg),
-    transparent 0deg
-  );
-  pointer-events: none;
-}
-
-.touch-dash-cd-text {
-  position: absolute;
-  inset: 0;
+  right: -4px;
+  bottom: -4px;
   z-index: 3;
-  display: flex;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 2px solid #140c24;
+  background: linear-gradient(160deg, #2d3874 0%, #15183c 100%);
+  box-shadow:
+    0 2px 0 #140c24,
+    0 0 8px rgba(92, 242, 255, 0.42);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  font-weight: 900;
-  color: #ffffff;
-  letter-spacing: 0.2px;
-  text-shadow:
-    -1.4px -1.4px 0 #140c24,
-    1.4px -1.4px 0 #140c24,
-    -1.4px 1.4px 0 #140c24,
-    1.4px 1.4px 0 #140c24,
-    0 2px 4px rgba(0, 0, 0, 0.65);
   pointer-events: none;
 }
 
-.touch-controls-root.is-editing .touch-btn-dash.is-cooldown .touch-dash-face,
-.touch-controls-root.is-editing .touch-skill-btn.is-cooldown .touch-skill-face {
-  opacity: 1;
-  filter: none;
+.touch-swap-badge-svg {
+  display: block;
+  width: 13px;
+  height: 13px;
 }
 
-.touch-controls-root.is-editing .touch-btn-dash.is-cooldown .touch-dash-svg,
-.touch-controls-root.is-editing .touch-skill-btn.is-cooldown .touch-skill-svg {
-  opacity: 1;
-}
-
-.touch-controls-root.is-editing .touch-dash-cd-overlay,
-.touch-controls-root.is-editing .touch-dash-cd-text,
-.touch-controls-root.is-editing .touch-skill-cd-overlay,
-.touch-controls-root.is-editing .touch-skill-cd-text {
+.touch-swap-btn.is-single-weapon .touch-swap-badge {
   display: none;
 }
 
-/* Tactical Skill (Top of Left Arc): hit 66x66, visual face 46x46, Electric Violet-Cyan */
+.touch-swap-btn.is-single-weapon .touch-swap-face {
+  opacity: 0.54;
+  border-color: rgba(20, 12, 36, 0.82);
+  background: radial-gradient(circle at 50% 42%, rgba(42, 38, 82, 0.78), rgba(16, 14, 34, 0.82));
+  box-shadow:
+    0 3px 0 rgba(20, 12, 36, 0.78),
+    0 4px 10px rgba(8, 5, 18, 0.36),
+    inset 0 0 0 1.6px rgba(186, 196, 238, 0.32);
+}
+
+.touch-controls-root.is-editing .touch-swap-btn.is-single-weapon .touch-swap-face {
+  opacity: 1;
+  border-color: #140c24;
+  background: linear-gradient(155deg, #3c3676 0%, #221e4c 100%);
+  box-shadow:
+    0 4px 0 #140c24,
+    0 6px 14px rgba(10, 6, 22, 0.5),
+    inset 0 0 0 2.2px rgba(92, 242, 255, 0.78);
+}
+
+.touch-swap-btn.is-active .touch-swap-face {
+  opacity: 1;
+  background: linear-gradient(155deg, #564ca6 0%, #31286c 100%);
+  box-shadow:
+    0 1.5px 0 #140c24,
+    0 3px 14px var(--swap-rarity-color),
+    inset 0 0 0 2.5px #ffffff;
+}
+
+/* Tactical Skill (Top of Arc): hit 64x64, visual face 46x46, Electric Violet-Cyan */
 .touch-btn-skill,
 .touch-skill-btn {
   --skill-accent: #a29bfe;
-  width: 66px;
-  height: 66px;
+  width: 64px;
+  height: 64px;
 }
 
 .touch-skill-face {
@@ -916,13 +825,53 @@ body.has-touch-controls .dev-panel {
     inset 0 0 0 1.8px rgba(255, 255, 255, 0.28);
 }
 
+.touch-skill-btn.is-cooldown .touch-skill-svg {
+  opacity: 0.36;
+}
+
+.touch-skill-btn.is-ready-pop .touch-skill-face {
+  animation: touch-skill-ready-pop 0.38s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+@keyframes touch-skill-ready-pop {
+  0% {
+    transform: scale(0.92);
+    box-shadow:
+      0 4px 0 #140c24,
+      0 0 0 0 rgba(255, 234, 167, 0.92),
+      0 0 16px rgba(92, 242, 255, 0.85),
+      inset 0 0 0 2.5px #ffffff;
+  }
+  52% {
+    transform: scale(1.12);
+    box-shadow:
+      0 4px 0 #140c24,
+      0 0 0 7px rgba(92, 242, 255, 0.22),
+      0 0 24px var(--skill-accent),
+      inset 0 0 0 2.6px #fff8d6;
+  }
+  100% {
+    transform: scale(1);
+    box-shadow:
+      0 4px 0 #140c24,
+      0 6px 14px rgba(10, 6, 22, 0.5),
+      0 0 14px var(--skill-accent),
+      inset 0 0 0 2.1px rgba(242, 250, 255, 0.74);
+  }
+}
+
 .touch-controls-root.is-editing .touch-skill-btn.is-cooldown .touch-skill-face {
   opacity: 1;
   filter: none;
 }
 
-.touch-skill-btn.is-cooldown .touch-skill-svg {
-  opacity: 0.36;
+.touch-controls-root.is-editing .touch-skill-btn.is-cooldown .touch-skill-svg {
+  opacity: 1;
+}
+
+.touch-controls-root.is-editing .touch-skill-cd-overlay,
+.touch-controls-root.is-editing .touch-skill-cd-text {
+  display: none;
 }
 
 .touch-skill-cd-overlay {
@@ -959,10 +908,10 @@ body.has-touch-controls .dev-panel {
   pointer-events: none;
 }
 
-/* Contextual Nearby Interact Comic Icon Button: hit 66x66, visual face 46x46 */
+/* Contextual Nearby Interact Comic Icon Button: hit 64x64, visual face 46x46 */
 .touch-pickup-btn {
-  width: 66px;
-  height: 66px;
+  width: 64px;
+  height: 64px;
 }
 
 .touch-pickup-face {

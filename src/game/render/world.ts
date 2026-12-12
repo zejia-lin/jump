@@ -3367,11 +3367,14 @@ export function renderSpringPads(
   }
 }
 
+const beaconFocusState = new WeakMap<TutorialBeacon, { focus: number; lastTime: number }>();
+
 export function renderTutorialBeacons(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
   planetMap: Map<number, Planet>,
-  isTouchUi = false
+  isTouchUi = false,
+  player?: PlayerState
 ): void {
   const beacons = level.tutorialBeacons;
   if (!beacons || beacons.length === 0) return;
@@ -3381,13 +3384,48 @@ export function renderTutorialBeacons(
   const isCompactMobile =
     isTouchUi || (viewport !== undefined && viewport.height > 0 && viewport.height < 520);
 
+  // Update per-beacon smooth focus state (~0.18s transition) and sort so focused beacon draws LAST on top!
+  const drawQueue: Array<{ beacon: TutorialBeacon; host: Planet; eased: number }> = [];
   for (const beacon of beacons) {
     const host = planetMap.get(beacon.planetId);
     if (!host || !isPlanetSolid(host)) continue;
 
+    const isFocused =
+      player !== undefined &&
+      ((player.grounded && player.planetId === beacon.planetId) ||
+        player.planetId === beacon.planetId ||
+        player.gravityPlanetId === beacon.planetId);
+
+    const prev = beaconFocusState.get(beacon);
+    const dt =
+      prev !== undefined && time >= prev.lastTime
+        ? clamp(time - prev.lastTime, 0, 0.05)
+        : 1 / 60;
+    const targetFocus = isFocused ? 1 : 0;
+    let focus = prev !== undefined ? prev.focus : targetFocus;
+    const step = dt / 0.18;
+    if (focus < targetFocus) {
+      focus = Math.min(targetFocus, focus + step);
+    } else if (focus > targetFocus) {
+      focus = Math.max(targetFocus, focus - step);
+    }
+    beaconFocusState.set(beacon, { focus, lastTime: time });
+    const eased = focus * focus * (3 - 2 * focus);
+    drawQueue.push({ beacon, host, eased });
+  }
+
+  // Draw unfocused beacons first and the active/focused beacon LAST so it sits cleanly on top of everything
+  drawQueue.sort((a, b) => a.eased - b.eased);
+
+  const titleFont = '900 13.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
+  const subFont = '700 11.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
+
+  for (const { beacon, host, eased } of drawQueue) {
+    const scale = 1 + 0.42 * eased;
+
     // Follow live host position smoothly (including moving track & orbiting planets) while
     // keeping signpost anchored stably upright at world-space beacon.angle even on rotating planets.
-    const effectiveAltitude = beacon.altitude + (isCompactMobile ? 6 : 0);
+    const effectiveAltitude = beacon.altitude + (isCompactMobile ? 6 : 0) + 12 * eased;
     const anchor = pointOnPlanetAtAngle(host, beacon.angle - host.rotation, effectiveAltitude);
     const bob = Math.sin(time * 2.5 + beacon.id * 1.4) * (isCompactMobile ? 1.8 : 2.4);
     const pulse = 0.5 + 0.5 * Math.sin(time * 3.8 + beacon.id * 1.1);
@@ -3398,106 +3436,103 @@ export function renderTutorialBeacons(
     const subText = isTouchUi ? beacon.touchText : beacon.desktopText;
 
     ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(scale, scale);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-
-    const titleFont = isCompactMobile
-      ? '900 10.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif'
-      : '900 11.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
-    const subFont = isCompactMobile
-      ? '700 9px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif'
-      : '700 9.5px "PingFang SC", "Microsoft YaHei", "Inter", system-ui, sans-serif';
 
     ctx.font = titleFont;
     const titleW = ctx.measureText(beacon.title).width;
     ctx.font = subFont;
     const subW = subText ? ctx.measureText(subText).width : 0;
 
-    const pillW = isCompactMobile
-      ? Math.max(titleW + 22, subW + 18, 96)
-      : Math.max(titleW + 28, subW + 22, 114);
-    const pillH = subText ? (isCompactMobile ? 32 : 38) : isCompactMobile ? 22 : 26;
-    const left = px - pillW * 0.5;
-    const top = py - pillH * 0.5;
-    const radius = isCompactMobile ? 9.5 : 11;
+    const pillW = Math.max(titleW + 30, subW + 26, 126);
+    const pillH = subText ? 44 : 30;
+    const left = -pillW * 0.5;
+    const top = -pillH * 0.5;
+    const radius = 12;
 
     // Subtle short stem tick + glowing anchor dot pointing toward host planet surface
-    const stemLen = isCompactMobile ? 8 : 10;
+    const stemLen = 9.5;
     const stemDirX = -anchor.nx;
     const stemDirY = -anchor.ny;
-    const stemStartX = px + stemDirX * (pillH * 0.5 + 1);
-    const stemStartY = py + stemDirY * (pillH * 0.5 + 1);
-    const stemEndX = px + stemDirX * (pillH * 0.5 + stemLen);
-    const stemEndY = py + stemDirY * (pillH * 0.5 + stemLen);
+    const stemStartX = stemDirX * (pillH * 0.5 + 1);
+    const stemStartY = stemDirY * (pillH * 0.5 + 1);
+    const stemEndX = stemDirX * (pillH * 0.5 + stemLen);
+    const stemEndY = stemDirY * (pillH * 0.5 + stemLen);
 
     ctx.beginPath();
     ctx.moveTo(stemStartX, stemStartY);
     ctx.lineTo(stemEndX, stemEndY);
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.45 + pulse * 0.2;
-    ctx.lineWidth = isCompactMobile ? 1.4 : 1.6;
+    ctx.globalAlpha = 0.48 + pulse * 0.2 + eased * 0.22;
+    ctx.lineWidth = 1.6 + eased * 0.35;
     ctx.lineCap = 'round';
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(stemEndX, stemEndY, isCompactMobile ? 2.2 : 2.6, 0, TWO_PI);
+    ctx.arc(stemEndX, stemEndY, 2.6 + eased * 0.4, 0, TWO_PI);
     ctx.fillStyle = accent;
-    ctx.globalAlpha = 0.78 + pulse * 0.22;
+    ctx.globalAlpha = 0.8 + pulse * 0.2;
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(stemEndX, stemEndY, 1.1, 0, TWO_PI);
+    ctx.arc(stemEndX, stemEndY, 1.15, 0, TWO_PI);
     ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = 0.92;
     ctx.fill();
 
-    // Soft outer accent glow behind glass pill
+    // Soft outer accent glow behind glass pill (brighter when focused!)
     ctx.save();
     ctx.shadowColor = accent;
-    ctx.shadowBlur = (isCompactMobile ? 9 : 12) + pulse * 3.5;
-    ctx.globalAlpha = 0.24;
+    ctx.shadowBlur = 11 + eased * 8 + pulse * (3.5 + eased * 2);
+    ctx.globalAlpha = 0.24 + eased * 0.2;
     traceRoundedRect(ctx, left, top, pillW, pillH, radius);
     ctx.fillStyle = accent;
     ctx.fill();
     ctx.restore();
 
-    // Translucent warm cosmic glass body
+    // Translucent cosmic glass body (richer dark glass rgba(16, 10, 32, 0.90) when focused)
     ctx.globalAlpha = 1;
     traceRoundedRect(ctx, left, top, pillW, pillH, radius);
-    ctx.fillStyle = isCompactMobile ? 'rgba(20, 12, 36, 0.78)' : 'rgba(20, 12, 36, 0.80)';
+    const bgR = Math.round(20 - 4 * eased);
+    const bgG = Math.round(12 - 2 * eased);
+    const bgB = Math.round(36 - 4 * eased);
+    const bgA = (0.8 + 0.1 * eased).toFixed(3);
+    ctx.fillStyle = `rgba(${bgR}, ${bgG}, ${bgB}, ${bgA})`;
     ctx.fill();
 
     // Subtle warm top glass sheen highlight
     ctx.save();
     traceRoundedRect(ctx, left + 1, top + 1, pillW - 2, pillH * 0.48, radius - 1);
-    ctx.fillStyle = 'rgba(255, 250, 240, 0.06)';
+    ctx.fillStyle = `rgba(255, 250, 240, ${(0.06 + 0.04 * eased).toFixed(3)})`;
     ctx.fill();
     ctx.restore();
 
     // Crisp dark ink outer contour (#140c24)
     traceRoundedRect(ctx, left, top, pillW, pillH, radius);
     ctx.strokeStyle = '#140c24';
-    ctx.lineWidth = isCompactMobile ? 2.6 : 3.0;
+    ctx.lineWidth = 2.8 + eased * 0.4;
     ctx.stroke();
 
-    // Soft glowing accent rim
+    // Glowing accent rim (brighter & slightly thicker when focused)
     traceRoundedRect(ctx, left + 0.6, top + 0.6, pillW - 1.2, pillH - 1.2, radius - 0.5);
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.78 + pulse * 0.16;
-    ctx.lineWidth = isCompactMobile ? 1.2 : 1.35;
+    ctx.globalAlpha = Math.min(1, 0.78 + pulse * 0.14 + eased * 0.18);
+    ctx.lineWidth = 1.35 + eased * 0.55;
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // Line 1: Bold signpost title
+    // Line 1: Bold signpost title (13.5px base -> ~19.2px focused)
     ctx.font = titleFont;
     ctx.fillStyle = accent;
-    const titleY = subText ? py - (isCompactMobile ? 6.2 : 7.5) : py + 0.5;
-    ctx.fillText(beacon.title, px, titleY);
+    const titleY = subText ? -8.8 : 0.5;
+    ctx.fillText(beacon.title, 0, titleY);
 
-    // Line 2: Crisp input-aware subtitle (never shows keyboard keys on touch UI)
+    // Line 2: Crisp input-aware subtitle (11.5px base -> ~16.3px focused; never shows keyboard keys on touch UI)
     if (subText) {
       ctx.font = subFont;
-      ctx.fillStyle = 'rgba(246, 242, 255, 0.92)';
-      ctx.fillText(subText, px, py + (isCompactMobile ? 7.2 : 8.5));
+      ctx.fillStyle = eased > 0.5 ? 'rgba(255, 252, 255, 0.97)' : 'rgba(246, 242, 255, 0.92)';
+      ctx.fillText(subText, 0, 9.2);
     }
 
     ctx.restore();
@@ -3509,7 +3544,8 @@ export function renderSpikes(
   level: LevelState,
   planetMap: Map<number, Planet>,
   palette: BiomePalette,
-  isTouchUi = false
+  isTouchUi = false,
+  player?: PlayerState
 ): void {
   touchUiByCtx.set(ctx, isTouchUi);
 
@@ -3530,7 +3566,7 @@ export function renderSpikes(
   renderStagePois(ctx, level, planetMap, isTouchUi);
 
   // Gentle World-Space Tutorial Signposts (only active in tutorial levels)
-  renderTutorialBeacons(ctx, level, planetMap, isTouchUi);
+  renderTutorialBeacons(ctx, level, planetMap, isTouchUi, player);
 }
 
 // ============================================================================

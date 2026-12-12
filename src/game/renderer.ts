@@ -80,7 +80,7 @@ export function renderWorld(
   renderGravityFieldsAndTracks(ctx, level, player, planetMap, palette);
   renderPlanets(ctx, level, palette);
   renderSurfaceWaves(ctx, level, planetMap);
-  renderSpikes(ctx, level, planetMap, palette, isTouchUi);
+  renderSpikes(ctx, level, planetMap, palette, isTouchUi, player);
 
   // 3. Pickups & Dropped Weapons (rarity pillars + badges)
   renderPickups(ctx, level, palette);
