@@ -113,7 +113,7 @@ export const CHARACTERS: CharacterDef[] = [
     tacticalSkillCooldown: 7.0,
     tacticalSkillDesc: '放6秒大范围引力信标，吸弹并群电',
     passiveName: '跃星工坊',
-    passiveDesc: '落上新星或放技能生成随身浮游球(上限3)，自动电击并挡弹',
+    passiveDesc: '落上新星或放技能生成护盾浮游球(上限2)，受击消耗1颗削弱该次伤害',
   },
   {
     id: 'stareye',

@@ -780,11 +780,28 @@ export function damagePlayer(
 ): boolean {
   if (player.eaten || player.dashTimer > 0 || player.invulnTimer > 0 || amount <= 0) return false;
 
+  let remaining = amount;
+
+  // 0. Singularity defensive orb: consumes 1 orb to weaken this single attack's damage, then vanishes!
+  const defenseOrb = level.summons.find((s) => !s.dead && s.kind === 'defense_orb');
+  if (defenseOrb && remaining > 0) {
+    defenseOrb.dead = true;
+    const mitigation = Math.max(1, Math.floor(remaining * 0.5));
+    remaining = Math.max(0, remaining - mitigation);
+    sfx.shieldBlock();
+    spawnParticles(level, defenseOrb.x, defenseOrb.y, 12, '#ff9f43', 55, 185, 2.5, 5.5, 'diamond');
+    if (remaining <= 0) {
+      player.invulnTimer = 0.25;
+      addScreenShake(level, 4, 0.12);
+      addFloatingText(level, player.x, player.y - 24, `浮游减伤 -${mitigation}`, '#ff9f43', 1.05);
+      return false;
+    }
+    addFloatingText(level, player.x, player.y - 34, `浮游减伤 -${mitigation}`, '#ff9f43', 1.0);
+  }
+
   // Reset shield regeneration delay (Volt faster)
   run.shieldRegenDelay = run.characterId === 'volt' ? 1.8 : 2.8;
   run.shieldRegenAccum = 0;
-
-  let remaining = amount;
 
   // 1. Absorb with Volt's temporary Aegis Overdrive shield first
   if (player.aegisShieldHp > 0 && remaining > 0) {

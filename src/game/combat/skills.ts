@@ -38,20 +38,16 @@ const lastShieldBurstTimeByLevel = new WeakMap<LevelState, number>();
 
 function spawnSingularityDefenseOrb(level: LevelState, player: PlayerState): void {
   const existing = level.summons.filter((s) => !s.dead && s.kind === 'defense_orb');
-  if (existing.length >= 3) {
-    // At max 3 drones: refresh all drone durations & trigger an immediate synchronized zap burst!
+  if (existing.length >= 2) {
+    // At max 2 orbs: refresh durations cleanly without offensive burst
     for (const orb of existing) {
       orb.timer = orb.maxTimer;
-      orb.fireTimer = Math.min(orb.fireTimer, 0.06);
     }
-    sfx.orbitFlow();
-    spawnParticles(level, player.x, player.y, 10, '#ff9f43', 40, 145, 2.2, 5, 'diamond');
-    addFloatingText(level, player.x, player.y - 26, '工坊过载!', '#ffd166', 0.94);
     return;
   }
 
   const baseAngle = existing.length > 0 ? existing[0].orbitAngle : 0;
-  const orbitRadius = 44;
+  const orbitRadius = 42;
   const newCount = existing.length + 1;
   const orbitAngle = baseAngle + ((Math.PI * 2) / newCount) * existing.length;
   const x = player.x + Math.cos(orbitAngle) * orbitRadius;
@@ -65,16 +61,16 @@ function spawnSingularityDefenseOrb(level: LevelState, player: PlayerState): voi
     planetId: -1,
     orbitAngle,
     orbitRadius,
-    timer: 22,
-    maxTimer: 22,
-    fireTimer: 0.28 + existing.length * 0.16,
-    radius: 13,
-    damage: 28,
+    timer: 20,
+    maxTimer: 20,
+    fireTimer: 0,
+    radius: 12,
+    damage: 0,
     color: '#ff9f43',
     dead: false,
   });
 
-  // Re-space active drones evenly around the player
+  // Re-space active shield orbs evenly around the player
   const updated = level.summons.filter((s) => !s.dead && s.kind === 'defense_orb');
   for (let i = 0; i < updated.length; i++) {
     updated[i].orbitAngle = baseAngle + (i / updated.length) * Math.PI * 2;
@@ -82,7 +78,7 @@ function spawnSingularityDefenseOrb(level: LevelState, player: PlayerState): voi
 
   sfx.orbitFlow();
   spawnParticles(level, x, y, 8, '#ff9f43', 35, 115, 2, 5, 'diamond');
-  addFloatingText(level, player.x, player.y - 26, `随身浮游球 (${updated.length}/3)`, '#ff9f43', 0.92);
+  addFloatingText(level, player.x, player.y - 26, `护盾浮游球 (${updated.length}/2)`, '#ff9f43', 0.9);
 }
 
 /**
@@ -691,117 +687,16 @@ export function updatePlayerSummons(
         spawnParticles(level, s.x, s.y, 10, s.color, 40, 140, 2, 5, 'diamond');
       }
     } else if (s.kind === 'defense_orb') {
-      // Smoothly orbit & follow the player across all jumps and planets (never left behind!)
-      s.orbitAngle += dt * 2.8;
-      const orbR = s.orbitRadius > 0 ? s.orbitRadius : 44;
+      // Pure defensive orbiting shield orb: follows the player smoothly, never attacks enemies;
+      // consumed inside damagePlayer() to weaken 1 incoming hit and disappear.
+      s.orbitAngle += dt * 2.6;
+      const orbR = s.orbitRadius > 0 ? s.orbitRadius : 42;
       const tx = player.x + Math.cos(s.orbitAngle) * orbR;
       const ty = player.y + Math.sin(s.orbitAngle) * orbR;
       s.x = lerp(s.x, tx, Math.min(1, dt * 15));
       s.y = lerp(s.y, ty, Math.min(1, dt * 15));
 
-      // Periodically auto-zap the nearest enemy/boss target within 265px with a crisp workshop arc!
-      s.fireTimer -= dt;
-      if (s.fireTimer <= 0 && !player.eaten) {
-        const zapRange = 265;
-        const zapDmg = Math.round((14 + level.sectorIndex * 3) * run.mods.damageMult);
-        let bestKind: 'enemy' | 'core' | 'boss' | null = null;
-        let bestId = -1;
-        let bestX = 0;
-        let bestY = 0;
-        let bestD = zapRange;
-
-        for (const e of level.enemies) {
-          if (e.dead || e.aiState === 'phased') continue;
-          const d = Math.hypot(e.x - s.x, e.y - s.y);
-          if (d < bestD) {
-            bestD = d;
-            bestKind = 'enemy';
-            bestId = e.id;
-            bestX = e.x;
-            bestY = e.y;
-          }
-        }
-        if (level.monster.isBoss && !level.monster.vulnerable) {
-          for (const c of level.monster.cores) {
-            if (c.dead) continue;
-            const d = Math.hypot(c.x - s.x, c.y - s.y);
-            if (d < bestD) {
-              bestD = d;
-              bestKind = 'core';
-              bestId = c.id;
-              bestX = c.x;
-              bestY = c.y;
-            }
-          }
-          if (level.monster.bossHp > 0) {
-            const d = Math.hypot(level.monster.x - s.x, level.monster.y - s.y) - level.monster.radius * 0.4;
-            if (d < bestD) {
-              bestD = d;
-              bestKind = 'boss';
-              bestId = -1;
-              bestX = level.monster.x;
-              bestY = level.monster.y;
-            }
-          }
-        }
-
-        if (bestKind !== null) {
-          if (bestKind === 'enemy') {
-            applyDamageToEnemy(level, player, run, bestId, zapDmg, { sourceX: s.x, sourceY: s.y });
-          } else if (bestKind === 'core') {
-            applyDamageToCore(level, player, run, bestId, zapDmg);
-          } else {
-            applyDamageToBossBody(level, player, run, zapDmg);
-          }
-          level.lightnings.push({
-            points: [
-              { x: s.x, y: s.y },
-              { x: bestX, y: bestY },
-            ],
-            timer: 0.16,
-            duration: 0.16,
-            color: '#ffd166',
-          });
-          spawnParticles(level, bestX, bestY, 5, '#ffd166', 35, 115, 2, 4.5, 'diamond');
-          sfx.shoot('arc');
-          s.fireTimer = 0.92;
-        } else {
-          s.fireTimer = 0.18;
-        }
-      }
-
-      // Block (or reflect with parryReflect) 1 incoming enemy projectile
-      let consumed = false;
-      for (const p of level.projectiles) {
-        if (p.dead || p.fromPlayer || !p.parryable) continue;
-        if (Math.hypot(p.x - s.x, p.y - s.y) <= s.radius + p.radius + 7) {
-          if (run.mods.parryReflect) {
-            reflectEnemyProjectile(level, p, run, 24, 1.45, 1.6);
-            run.mp = Math.min(run.maxMp, run.mp + 4);
-            sfx.parry();
-            addFloatingText(level, s.x, s.y - 20, '浮游反弹!', '#00f5d4', 0.88);
-          } else {
-            p.dead = true;
-            sfx.shieldBlock();
-          }
-          consumed = true;
-          spawnParticles(level, s.x, s.y, 10, s.color, 45, 160, 2, 5, 'diamond');
-          break;
-        }
-      }
-      // Or ram a close-range enemy on direct contact
-      if (!consumed) {
-        for (const e of level.enemies) {
-          if (e.dead || e.aiState === 'phased') continue;
-          if (Math.hypot(e.x - s.x, e.y - s.y) <= s.radius + e.radius + 4) {
-            applyDamageToEnemy(level, player, run, e.id, s.damage, { stunDur: 0.35, sourceX: s.x, sourceY: s.y });
-            consumed = true;
-            spawnParticles(level, s.x, s.y, 10, s.color, 50, 170, 3, 6, 'diamond');
-            break;
-          }
-        }
-      }
-      if (consumed || s.timer <= 0) {
+      if (s.timer <= 0) {
         s.dead = true;
       }
     } else if (s.kind === 'wingman') {
