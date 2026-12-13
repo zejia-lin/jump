@@ -2684,6 +2684,8 @@ function renderMathPatternProjectileAccent(
 ): void {
   const pat = p.pattern;
   if (!pat) return;
+  const fade = clamp(p.life / 0.26, 0, 1);
+  if (fade <= 0.01) return;
 
   const r = Math.max(5.5, p.radius);
   const pt = p.patternTime ?? time;
@@ -2724,12 +2726,12 @@ function renderMathPatternProjectileAccent(
     }
     ctx.lineTo(p.x, p.y);
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.42;
+    ctx.globalAlpha = 0.42 * fade;
     ctx.lineWidth = Math.max(1.8, r * 0.42);
     ctx.stroke();
 
     ctx.strokeStyle = secondary;
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = 0.55 * fade;
     ctx.lineWidth = 1.0;
     ctx.stroke();
     ctx.restore();
@@ -2738,6 +2740,11 @@ function renderMathPatternProjectileAccent(
   // Distinct geometric silhouette framing each parametric bullet pattern
   ctx.save();
   ctx.translate(p.x, p.y);
+  if (fade < 1) {
+    const sc = 0.35 + 0.65 * fade;
+    ctx.globalAlpha = fade;
+    ctx.scale(sc, sc);
+  }
 
   if (pat === 'sine') {
     // Sleek twin-wing diamond wave fins oriented along travel vector
@@ -2899,7 +2906,7 @@ function renderMathPatternProjectileAccents(
 ): void {
   const time = level.timeElapsed;
   for (const p of level.projectiles) {
-    if (p.dead || p.fromPlayer || !p.pattern) continue;
+    if (p.dead || p.life <= 0 || p.fromPlayer || !p.pattern) continue;
     renderMathPatternProjectileAccent(ctx, p, time);
   }
 }

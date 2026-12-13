@@ -1968,6 +1968,9 @@ function renderProjectile(
   p: Projectile,
   time: number
 ): void {
+  const enemyFade = !p.fromPlayer ? clamp(p.life / 0.26, 0, 1) : 1;
+  if (enemyFade <= 0.01) return;
+
   // Unified faction-coded projectile ribbon trail
   if (p.trail.length >= 2) {
     ctx.save();
@@ -2001,12 +2004,12 @@ function renderProjectile(
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
         ctx.strokeStyle = ENEMY_INK;
-        ctx.globalAlpha = frac * 0.34;
+        ctx.globalAlpha = frac * 0.34 * enemyFade;
         ctx.lineWidth = Math.max(2.6, p.radius * 1.05 * frac + 1.8);
         ctx.stroke();
 
         ctx.strokeStyle = frac > 0.6 ? ENEMY_ORANGE : ENEMY_CRIMSON;
-        ctx.globalAlpha = frac * 0.62;
+        ctx.globalAlpha = frac * 0.62 * enemyFade;
         ctx.lineWidth = Math.max(1.6, p.radius * 0.86 * frac);
         ctx.stroke();
       }
@@ -2021,6 +2024,11 @@ function renderProjectile(
   if (p.fromPlayer) {
     renderPlayerProjectile(ctx, p, time, velAngle);
   } else {
+    if (enemyFade < 1) {
+      const scale = 0.35 + 0.65 * enemyFade;
+      ctx.globalAlpha = enemyFade;
+      ctx.scale(scale, scale);
+    }
     renderEnemyProjectile(ctx, p, time, velAngle);
   }
   ctx.restore();
@@ -2030,12 +2038,12 @@ export function renderProjectiles(ctx: CanvasRenderingContext2D, level: LevelSta
   const time = level.timeElapsed;
   // Pass 1: Friendly player projectiles underneath
   for (const p of level.projectiles) {
-    if (p.dead || !p.fromPlayer) continue;
+    if (p.dead || p.life <= 0 || !p.fromPlayer) continue;
     renderProjectile(ctx, p, time);
   }
   // Pass 2: Hostile enemy projectiles ALWAYS rendered on top for crystal-clear dodge readability!
   for (const p of level.projectiles) {
-    if (p.dead || p.fromPlayer) continue;
+    if (p.dead || p.life <= 0 || p.fromPlayer) continue;
     renderProjectile(ctx, p, time);
   }
 }

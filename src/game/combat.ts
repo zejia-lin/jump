@@ -593,6 +593,11 @@ export function findLockTarget(
   return best;
 }
 
+const enemyProjRangeByProj = new WeakMap<
+  Projectile,
+  { originX: number; originY: number; maxRange: number }
+>();
+
 function spawnEnemyProjectile(
   level: LevelState,
   base: Omit<Projectile, 'id' | 'fromPlayer' | 'pierce' | 'hitIds' | 'spin' | 'trail' | 'dead'>
@@ -605,21 +610,33 @@ function spawnEnemyProjectile(
   const scaledVy = base.vy * speedMult;
   const rawSpd = Math.hypot(scaledVx, scaledVy);
 
-  // Enforce clean, finite enemy projectile lifetimes so stray shots ALWAYS auto-dissipate promptly
-  const rawLife = Number.isFinite(base.life) && base.life > 0 ? base.life : 2.2;
+  // Enforce clean, finite enemy projectile lifetimes AND travel-range caps so stray shots ALWAYS dissipate promptly
+  const rawLife = Number.isFinite(base.life) && base.life > 0 ? base.life : 1.9;
   const isBossStage = level.nodeKind === 'boss';
   const maxLifeCap =
     base.kind === 'missile'
-      ? 3.1
+      ? 2.85
       : isBossStage
-        ? 3.0
-        : level.sectorIndex === 0
-          ? 2.25
-          : 2.65;
-  const sectorLifeTrim = !isBossStage && level.sectorIndex === 0 ? 0.88 : 1.0;
+        ? 2.75
+        : level.isTutorial
+          ? 1.7
+          : level.sectorIndex === 0
+            ? 1.85
+            : 2.25;
+  const sectorLifeTrim = !isBossStage && level.sectorIndex === 0 ? 0.82 : 0.94;
   const clampedLife = clamp(rawLife * sectorLifeTrim, 0.4, maxLifeCap);
+  const maxRange =
+    level.isTutorial
+      ? 460
+      : isBossStage
+        ? 820
+        : base.kind === 'missile'
+          ? 680
+          : level.sectorIndex === 0
+            ? 520
+            : 620;
 
-  level.projectiles.push({
+  const proj: Projectile = {
     ...base,
     vx: scaledVx,
     vy: scaledVy,
@@ -635,7 +652,9 @@ function spawnEnemyProjectile(
     spin: 0,
     trail: [],
     dead: false,
-  });
+  };
+  enemyProjRangeByProj.set(proj, { originX: base.x, originY: base.y, maxRange });
+  level.projectiles.push(proj);
 }
 
 function spawnMiniSlimeForBoss(level: LevelState, planetId: number, angle: number): void {
@@ -4873,18 +4892,26 @@ export function updateCombatAndWorld(
     }
 
     const pDt = p.fromPlayer ? dt : dt * worldScale;
-    p.life -= pDt;
+    // Enemy bullets always lose lifetime at >= 45% real-time speed so Chrono Field never leaves bullets hanging for 10+s
+    p.life -= p.fromPlayer ? pDt : Math.max(pDt, dt * 0.45);
 
+    const rangeInfo = !p.fromPlayer ? enemyProjRangeByProj.get(p) : undefined;
+    const exceededRange =
+      rangeInfo !== undefined &&
+      Math.hypot(p.x - rangeInfo.originX, p.y - rangeInfo.originY) > rangeInfo.maxRange;
     const outOfBounds =
       !p.fromPlayer &&
-      (p.x < level.boundsMinX - 240 ||
-        p.x > level.boundsMaxX + 240 ||
-        p.y < level.boundsMinY - 240 ||
-        p.y > level.boundsMaxY + 240 ||
-        (level.nodeKind !== 'boss' && Math.hypot(p.x - player.x, p.y - player.y) > 980));
+      (p.x < level.boundsMinX - 220 ||
+        p.x > level.boundsMaxX + 220 ||
+        p.y < level.boundsMinY - 220 ||
+        p.y > level.boundsMaxY + 220 ||
+        (level.nodeKind !== 'boss' && Math.hypot(p.x - player.x, p.y - player.y) > 780));
     const invalidState =
       !Number.isFinite(p.life) || !Number.isFinite(p.x) || !Number.isFinite(p.y);
-    if (invalidState || outOfBounds) {
+    if (invalidState || outOfBounds || exceededRange) {
+      if (exceededRange && !invalidState) {
+        spawnParticles(level, p.x, p.y, 4, p.color, 25, 95, 2, 4.2, 'circle');
+      }
       p.dead = true;
       level.projectiles.splice(i, 1);
       continue;
@@ -5178,10 +5205,12 @@ export function updateCombatAndWorld(
         }
       }
 
+      const prevX = p.x;
+      const prevY = p.y;
       p.x += p.vx * pDt;
       p.y += p.vy * pDt;
 
-      // Collide with solid planets
+      // Collide with solid planets (point check + swept segment anti-tunnel guard for fast/enemy shots)
       let hitPlanet = false;
       for (const pl of level.planets) {
         if (!isPlanetSolid(pl)) continue;
@@ -5224,6 +5253,36 @@ export function updateCombatAndWorld(
             }
           }
           break;
+        }
+      }
+      if (
+        !hitPlanet &&
+        !isGravitySkimmer &&
+        p.kind !== 'flame' &&
+        p.kind !== 'katana_wave' &&
+        (!p.fromPlayer || p.kind === 'meteor')
+      ) {
+        const stepDx = p.x - prevX;
+        const stepDy = p.y - prevY;
+        const stepDist = Math.hypot(stepDx, stepDy);
+        if (stepDist > 1.5) {
+          const swept = raycastPlanets(
+            level.planets,
+            prevX,
+            prevY,
+            stepDx,
+            stepDy,
+            stepDist + p.radius * 0.5,
+            null
+          );
+          if (swept) {
+            p.x = swept.point.x;
+            p.y = swept.point.y;
+            hitPlanet = true;
+            if (p.kind !== 'mortar' && p.kind !== 'firework' && p.kind !== 'rocket') {
+              spawnParticles(level, p.x, p.y, 4, p.color, 30, 100, 2, 4);
+            }
+          }
         }
       }
       if (hitPlanet) {
@@ -5481,22 +5540,28 @@ export function updateCombatAndWorld(
       }
       if (
         player.dashTimer <= 0 &&
-        player.invulnTimer <= 0 &&
         distToPlayer <= p.radius + player.radius - 2
       ) {
         p.dead = true;
-        if (p.chill) {
-          if (run.mods.allTerrain) {
-            player.chillTimer = 0;
-          } else {
-            player.chillTimer = Math.max(player.chillTimer, 1.6);
+        level.projectiles.splice(i, 1);
+        if (player.invulnTimer <= 0) {
+          if (p.chill) {
+            if (run.mods.allTerrain) {
+              player.chillTimer = 0;
+            } else {
+              player.chillTimer = Math.max(player.chillTimer, 1.6);
+            }
           }
-        }
-        if (p.kind === 'mortar') {
-          detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+          if (p.kind === 'mortar') {
+            detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+          } else {
+            damagePlayer(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+          }
         } else {
-          damagePlayer(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+          // Harmlessly dissipate bullets contacting the player during invulnerability frames
+          spawnParticles(level, p.x, p.y, 5, '#74f2ff', 30, 105, 2, 4.2, 'diamond');
         }
+        continue;
       } else if (
         run.mods.grazeCharge &&
         player.grazeCooldown <= 0 &&

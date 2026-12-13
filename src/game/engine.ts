@@ -1775,6 +1775,11 @@ export class GameEngine {
   // ==========================================================================
 
   private openPoiShop(poi: StagePoi, run: RunState): void {
+    if (this.level && this.level.nodeKind !== 'boss') {
+      for (const proj of this.level.projectiles) {
+        if (!proj.fromPlayer) proj.dead = true;
+      }
+    }
     if (!poi.shopItems) {
       poi.shopItems = this.generateShopItems(run);
     }
@@ -1837,6 +1842,11 @@ export class GameEngine {
   }
 
   private openPoiSacrifice(poi: StagePoi, run: RunState): void {
+    if (this.level && this.level.nodeKind !== 'boss') {
+      for (const proj of this.level.projectiles) {
+        if (!proj.fromPlayer) proj.dead = true;
+      }
+    }
     if (
       !poi.sacrificeOffer ||
       poi.sacrificeOffer.costKind === 'gold_cost' ||

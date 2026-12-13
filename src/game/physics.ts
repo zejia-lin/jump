@@ -338,174 +338,6 @@ export function findClearSurfaceAngle(
   return bestAngle;
 }
 
-function findPairedReturnSpringAngle(
-  level: LevelState,
-  planet: Planet,
-  tipPlanet: Planet,
-  desiredAngle: number,
-  avoidPlayerAngle: number,
-  avoidPlayerX: number,
-  avoidPlayerY: number
-): number {
-  const obstacles = collectSurfaceObstacles(level, planet, 56);
-  // Also forbid spawning right under the player's landing spot so the paired spring rises cleanly BESIDE them!
-  const minPlayerClearPx = Math.max(58, planetOuterRadius(planet) * 0.65);
-  let bestOpenSkyAngle: number | null = null;
-  let bestOpenSkyScore = -Infinity;
-  let bestFallbackAngle: number | null = null;
-  let bestFallbackScore = -Infinity;
-
-  // Prefer flanking side angles (~0.85..1.65 rad beside the landing spot) before falling back to wider offsets
-  const sideOffsets = [
-    0.85, -0.85, 1.15, -1.15, 1.48, -1.48, 1.85, -1.85, 2.25, -2.25, 2.65, -2.65, Math.PI,
-  ];
-  for (const offset of sideOffsets) {
-    const angle = avoidPlayerAngle + offset;
-    const padPt = pointOnPlanetAtAngle(planet, angle, 10);
-    const distFromPlayer = Math.hypot(padPt.x - avoidPlayerX, padPt.y - avoidPlayerY);
-    if (distFromPlayer < minPlayerClearPx) continue;
-
-    let obsClear = true;
-    for (const obs of obstacles) {
-      if (Math.hypot(padPt.x - obs.x, padPt.y - obs.y) < obs.requiredDist) {
-        obsClear = false;
-        break;
-      }
-    }
-    if (!obsClear) continue;
-
-    const toTip = normalize(tipPlanet.baseX - padPt.x, tipPlanet.baseY - padPt.y);
-    const nDot = dot(toTip.x, toTip.y, padPt.nx, padPt.ny);
-    const besideBonus = Math.abs(offset) <= 1.35 ? 45 : 0;
-
-    const apexPt = pointOnPlanetAtAngle(planet, angle, 95);
-    let minGravClear = Infinity;
-    for (const q of level.planets) {
-      if (q.id === planet.id) continue;
-      const dPad = Math.hypot(padPt.x - q.x, padPt.y - q.y) - q.gravityRadius;
-      const dApex = Math.hypot(apexPt.x - q.x, apexPt.y - q.y) - q.gravityRadius;
-      const margin = Math.min(dPad, dApex);
-      if (margin < minGravClear) {
-        minGravClear = margin;
-      }
-    }
-
-    const score = Math.min(minGravClear, 320) * 1.15 + nDot * 165 + besideBonus;
-    if (minGravClear >= 20 && score > bestOpenSkyScore) {
-      bestOpenSkyScore = score;
-      bestOpenSkyAngle = angle;
-    }
-    if (score > bestFallbackScore) {
-      bestFallbackScore = score;
-      bestFallbackAngle = angle;
-    }
-  }
-
-  if (bestOpenSkyAngle !== null) return bestOpenSkyAngle;
-  if (bestFallbackAngle !== null) return bestFallbackAngle;
-  // Last-resort offset cleanly 90° beside the player
-  return findClearSurfaceAngle(level, planet, avoidPlayerAngle + 1.3, 10, 56);
-}
-
-function maybeSpawnPairedReturnSpring(
-  level: LevelState,
-  player: PlayerState,
-  landedPlanet: Planet
-): void {
-  const spTarget = springTargetByPlayer.get(player);
-  if (!spTarget) return;
-  springTargetByPlayer.delete(player);
-
-  if (landedPlanet.id === spTarget.sourcePlanetId) return;
-
-  const sourceSpring = level.springs.find((s) => s.id === spTarget.sourceSpringId);
-  const tipPlanet = findPlanetById(level, spTarget.sourcePlanetId);
-  if (
-    !sourceSpring ||
-    !sourceSpring.isBranchReturn ||
-    sourceSpring.pairedReturnSpawned ||
-    !tipPlanet
-  ) {
-    return;
-  }
-
-  sourceSpring.pairedReturnSpawned = true;
-
-  const playerLandAngle =
-    Math.atan2(player.y - landedPlanet.y, player.x - landedPlanet.x) - landedPlanet.rotation;
-  const desiredAngle =
-    Math.atan2(tipPlanet.baseY - landedPlanet.y, tipPlanet.baseX - landedPlanet.x) -
-    landedPlanet.rotation;
-  const chosenAngle = findPairedReturnSpringAngle(
-    level,
-    landedPlanet,
-    tipPlanet,
-    desiredAngle,
-    playerLandAngle,
-    player.x,
-    player.y
-  );
-  const padPt = pointOnPlanetAtAngle(landedPlanet, chosenAngle, 6);
-  const dist = Math.hypot(tipPlanet.baseX - padPt.x, tipPlanet.baseY - padPt.y);
-  const rawDir = normalize(tipPlanet.baseX - padPt.x, tipPlanet.baseY - padPt.y);
-  const nDot = dot(rawDir.x, rawDir.y, padPt.nx, padPt.ny);
-
-  let launchDir: Vec2;
-  if (nDot >= 0.62) {
-    launchDir = rawDir;
-  } else {
-    const tanX = rawDir.x - padPt.nx * nDot;
-    const tanY = rawDir.y - padPt.ny * nDot;
-    const tanLen = Math.hypot(tanX, tanY);
-    const unitTan: Vec2 =
-      tanLen > 0.08
-        ? { x: tanX / tanLen, y: tanY / tanLen }
-        : { x: -padPt.ny, y: padPt.nx };
-    launchDir = normalize(
-      padPt.nx * 0.78 + unitTan.x * 0.62,
-      padPt.ny * 0.78 + unitTan.y * 0.62
-    );
-  }
-
-  const launchSpeed = clamp(620 + dist * 0.96, 780, 1280);
-  const maxExistingId = level.springs.reduce((maxId, s) => Math.max(maxId, s.id), 90000);
-
-  level.springs.push({
-    id: maxExistingId + 1,
-    planetId: landedPlanet.id,
-    angle: chosenAngle,
-    x: padPt.x,
-    y: padPt.y,
-    nx: padPt.nx,
-    ny: padPt.ny,
-    targetX: tipPlanet.baseX,
-    targetY: tipPlanet.baseY,
-    launchDirX: launchDir.x,
-    launchDirY: launchDir.y,
-    launchSpeed,
-    color: '#ffd166',
-    compressAnim: 0,
-    spawnAnim: 1.0,
-    isBranchReturn: false,
-    pairedReturnSpawned: true,
-  });
-
-  sfx.orbitFlow();
-  level.slashes.push({
-    x: padPt.x,
-    y: padPt.y,
-    radius: 8,
-    maxRadius: 48,
-    timer: 0.48,
-    duration: 0.48,
-    color: '#ffd166',
-    kind: 'jump_pulse',
-  });
-  spawnParticles(level, padPt.x, padPt.y, 16, '#ffd166', 65, 220, 3, 6.5, 'diamond');
-  spawnParticles(level, padPt.x, padPt.y, 10, '#00f5d4', 55, 190, 2.5, 5.5, 'circle');
-  addFloatingText(level, padPt.x, padPt.y - 26, '回程弹簧展开!', '#ffd166', 1.15);
-}
-
 /**
  * Shared dash maneuver helper (used by keyboard/touch Dash and Zephyr's Phase Evade tactical skill).
  * - Grounded on a solid planet: dashes rapidly along the planet's surface tangent in `moveDir || player.facing`.
@@ -1484,7 +1316,7 @@ export function updatePlayerPhysics(
             } else if (intoDot <= -0.35) {
               // Direct impact into a solid planet: land cleanly (preserving remaining invulnTimer!)
               player.springFlightTimer = 0;
-              maybeSpawnPairedReturnSpring(level, player, p);
+              springTargetByPlayer.delete(player);
               const peakAlt = player.peakAltitude;
               if (p.id !== player.lastLandedPlanetId) {
                 player.lastLandedPlanetId = p.id;
@@ -2126,9 +1958,9 @@ export function updatePlayerPhysics(
         player.gravityPlanetId = p.id;
 
         if (vRad <= 40) {
-          // Cancel spring flight cleanly on landing & spawn paired return spring if completing branch-return flight
+          // Cancel spring flight cleanly on landing
           player.springFlightTimer = 0;
-          maybeSpawnPairedReturnSpring(level, player, p);
+          springTargetByPlayer.delete(player);
 
           // Orbit Flow: landed on a different planet!
           const peakAlt = player.peakAltitude;

@@ -38,40 +38,51 @@ const lastShieldBurstTimeByLevel = new WeakMap<LevelState, number>();
 
 function spawnSingularityDefenseOrb(level: LevelState, player: PlayerState): void {
   const existing = level.summons.filter((s) => !s.dead && s.kind === 'defense_orb');
-  if (existing.length >= 2) return;
+  if (existing.length >= 3) {
+    // At max 3 drones: refresh all drone durations & trigger an immediate synchronized zap burst!
+    for (const orb of existing) {
+      orb.timer = orb.maxTimer;
+      orb.fireTimer = Math.min(orb.fireTimer, 0.06);
+    }
+    sfx.orbitFlow();
+    spawnParticles(level, player.x, player.y, 10, '#ff9f43', 40, 145, 2.2, 5, 'diamond');
+    addFloatingText(level, player.x, player.y - 26, '工坊过载!', '#ffd166', 0.94);
+    return;
+  }
 
-  const host =
-    findPlanetById(level, player.planetId ?? player.gravityPlanetId) ??
-    selectGravityPlanet(level, player.x, player.y, null);
-  const planetId = host ? host.id : -1;
-  const orbitRadius = host ? planetOuterRadius(host) + 34 : 38;
-  const orbitAngle =
-    host !== null
-      ? Math.atan2(player.y - host.y, player.x - host.x) + existing.length * Math.PI
-      : existing.length * Math.PI;
-  const x = host ? host.x + Math.cos(orbitAngle) * orbitRadius : player.x + 36;
-  const y = host ? host.y + Math.sin(orbitAngle) * orbitRadius : player.y;
+  const baseAngle = existing.length > 0 ? existing[0].orbitAngle : 0;
+  const orbitRadius = 44;
+  const newCount = existing.length + 1;
+  const orbitAngle = baseAngle + ((Math.PI * 2) / newCount) * existing.length;
+  const x = player.x + Math.cos(orbitAngle) * orbitRadius;
+  const y = player.y + Math.sin(orbitAngle) * orbitRadius;
 
   level.summons.push({
     id: nextCombatId(),
     kind: 'defense_orb',
     x,
     y,
-    planetId,
+    planetId: -1,
     orbitAngle,
     orbitRadius,
-    timer: 18,
-    maxTimer: 18,
-    fireTimer: 0,
-    radius: 12,
-    damage: 26,
+    timer: 22,
+    maxTimer: 22,
+    fireTimer: 0.28 + existing.length * 0.16,
+    radius: 13,
+    damage: 28,
     color: '#ff9f43',
     dead: false,
   });
 
+  // Re-space active drones evenly around the player
+  const updated = level.summons.filter((s) => !s.dead && s.kind === 'defense_orb');
+  for (let i = 0; i < updated.length; i++) {
+    updated[i].orbitAngle = baseAngle + (i / updated.length) * Math.PI * 2;
+  }
+
   sfx.orbitFlow();
-  spawnParticles(level, x, y, 8, '#ff9f43', 35, 110, 2, 5, 'diamond');
-  addFloatingText(level, x, y - 20, '防御浮游球!', '#ff9f43', 0.9);
+  spawnParticles(level, x, y, 8, '#ff9f43', 35, 115, 2, 5, 'diamond');
+  addFloatingText(level, player.x, player.y - 26, `随身浮游球 (${updated.length}/3)`, '#ff9f43', 0.92);
 }
 
 /**
@@ -506,6 +517,11 @@ export function handlePlayerLandNewPlanet(
     spawnParticles(level, player.x, player.y, 7, '#00f5d4', 40, 120, 2, 4, 'diamond');
   }
 
+  // Singularity passive (跃星工坊): landing on a new planet deploys a player-following workshop drone (max 3)!
+  if (run.characterId === 'singularity') {
+    spawnSingularityDefenseOrb(level, player);
+  }
+
   // Quake Hammer Jump Synergy: landing from high altitude slams dual surface shockwaves!
   if (active.weaponId === 'quake_hammer' && peakAltitude >= 48) {
     const altScale = clamp(peakAltitude / 130, 0.35, 1.85);
@@ -580,15 +596,6 @@ export function updateCharacterPassives(
   if (player.dashTimer <= 0 && player.evadeDodgedThisDash) {
     player.evadeDodgedThisDash = false;
   }
-
-  // Singularity passive: staying grounded on a planet for 1.5s spawns orbiting defense_orb (max 2)
-  // (physics.ts increments player.stayOnPlanetTimer while grounded)
-  if (run.characterId === 'singularity' && player.grounded && !player.eaten && player.planetId !== null) {
-    if (player.stayOnPlanetTimer >= 1.5) {
-      player.stayOnPlanetTimer = 0;
-      spawnSingularityDefenseOrb(level, player);
-    }
-  }
 }
 
 export function updatePlayerSummons(
@@ -619,7 +626,7 @@ export function updatePlayerSummons(
         if (p.dead || p.fromPlayer || !p.parryable) continue;
         const d = Math.hypot(p.x - s.x, p.y - s.y);
         if (d <= s.radius) {
-          if (d <= 32) {
+          if (d <= 44) {
             if (run.mods.parryReflect) {
               reflectEnemyProjectile(level, p, run, 24, 1.45, 1.6);
               run.mp = Math.min(run.maxMp, run.mp + 4);
@@ -630,11 +637,12 @@ export function updatePlayerSummons(
               spawnParticles(level, p.x, p.y, 6, s.color, 35, 120, 2, 5, 'diamond');
             }
           } else {
-            // Pull & curve bullets away from player into the beacon!
+            // Pull & damp tangential velocity so bullets spiral straight into the beacon core instead of orbiting forever!
             p.pattern = undefined;
             const pull = normalize(s.x - p.x, s.y - p.y);
-            p.vx += pull.x * 520 * dt;
-            p.vy += pull.y * 520 * dt;
+            const damp = Math.pow(0.18, dt);
+            p.vx = p.vx * damp + pull.x * 640 * dt;
+            p.vy = p.vy * damp + pull.y * 640 * dt;
           }
         }
       }
@@ -683,33 +691,105 @@ export function updatePlayerSummons(
         spawnParticles(level, s.x, s.y, 10, s.color, 40, 140, 2, 5, 'diamond');
       }
     } else if (s.kind === 'defense_orb') {
-      const host = findPlanetById(level, s.planetId);
-      s.orbitAngle += dt * 2.4;
-      if (host && isPlanetSolid(host)) {
-        const tx = host.x + Math.cos(s.orbitAngle) * s.orbitRadius;
-        const ty = host.y + Math.sin(s.orbitAngle) * s.orbitRadius;
-        s.x = lerp(s.x, tx, Math.min(1, dt * 12));
-        s.y = lerp(s.y, ty, Math.min(1, dt * 12));
-      } else {
-        const tx = player.x + Math.cos(s.orbitAngle) * 42;
-        const ty = player.y + Math.sin(s.orbitAngle) * 42;
-        s.x = lerp(s.x, tx, Math.min(1, dt * 12));
-        s.y = lerp(s.y, ty, Math.min(1, dt * 12));
+      // Smoothly orbit & follow the player across all jumps and planets (never left behind!)
+      s.orbitAngle += dt * 2.8;
+      const orbR = s.orbitRadius > 0 ? s.orbitRadius : 44;
+      const tx = player.x + Math.cos(s.orbitAngle) * orbR;
+      const ty = player.y + Math.sin(s.orbitAngle) * orbR;
+      s.x = lerp(s.x, tx, Math.min(1, dt * 15));
+      s.y = lerp(s.y, ty, Math.min(1, dt * 15));
+
+      // Periodically auto-zap the nearest enemy/boss target within 265px with a crisp workshop arc!
+      s.fireTimer -= dt;
+      if (s.fireTimer <= 0 && !player.eaten) {
+        const zapRange = 265;
+        const zapDmg = Math.round((14 + level.sectorIndex * 3) * run.mods.damageMult);
+        let bestKind: 'enemy' | 'core' | 'boss' | null = null;
+        let bestId = -1;
+        let bestX = 0;
+        let bestY = 0;
+        let bestD = zapRange;
+
+        for (const e of level.enemies) {
+          if (e.dead || e.aiState === 'phased') continue;
+          const d = Math.hypot(e.x - s.x, e.y - s.y);
+          if (d < bestD) {
+            bestD = d;
+            bestKind = 'enemy';
+            bestId = e.id;
+            bestX = e.x;
+            bestY = e.y;
+          }
+        }
+        if (level.monster.isBoss && !level.monster.vulnerable) {
+          for (const c of level.monster.cores) {
+            if (c.dead) continue;
+            const d = Math.hypot(c.x - s.x, c.y - s.y);
+            if (d < bestD) {
+              bestD = d;
+              bestKind = 'core';
+              bestId = c.id;
+              bestX = c.x;
+              bestY = c.y;
+            }
+          }
+          if (level.monster.bossHp > 0) {
+            const d = Math.hypot(level.monster.x - s.x, level.monster.y - s.y) - level.monster.radius * 0.4;
+            if (d < bestD) {
+              bestD = d;
+              bestKind = 'boss';
+              bestId = -1;
+              bestX = level.monster.x;
+              bestY = level.monster.y;
+            }
+          }
+        }
+
+        if (bestKind !== null) {
+          if (bestKind === 'enemy') {
+            applyDamageToEnemy(level, player, run, bestId, zapDmg, { sourceX: s.x, sourceY: s.y });
+          } else if (bestKind === 'core') {
+            applyDamageToCore(level, player, run, bestId, zapDmg);
+          } else {
+            applyDamageToBossBody(level, player, run, zapDmg);
+          }
+          level.lightnings.push({
+            points: [
+              { x: s.x, y: s.y },
+              { x: bestX, y: bestY },
+            ],
+            timer: 0.16,
+            duration: 0.16,
+            color: '#ffd166',
+          });
+          spawnParticles(level, bestX, bestY, 5, '#ffd166', 35, 115, 2, 4.5, 'diamond');
+          sfx.shoot('arc');
+          s.fireTimer = 0.92;
+        } else {
+          s.fireTimer = 0.18;
+        }
       }
 
-      // Block 1 enemy projectile
+      // Block (or reflect with parryReflect) 1 incoming enemy projectile
       let consumed = false;
       for (const p of level.projectiles) {
         if (p.dead || p.fromPlayer || !p.parryable) continue;
-        if (Math.hypot(p.x - s.x, p.y - s.y) <= s.radius + p.radius + 6) {
-          p.dead = true;
+        if (Math.hypot(p.x - s.x, p.y - s.y) <= s.radius + p.radius + 7) {
+          if (run.mods.parryReflect) {
+            reflectEnemyProjectile(level, p, run, 24, 1.45, 1.6);
+            run.mp = Math.min(run.maxMp, run.mp + 4);
+            sfx.parry();
+            addFloatingText(level, s.x, s.y - 20, '浮游反弹!', '#00f5d4', 0.88);
+          } else {
+            p.dead = true;
+            sfx.shieldBlock();
+          }
           consumed = true;
-          sfx.shieldBlock();
           spawnParticles(level, s.x, s.y, 10, s.color, 45, 160, 2, 5, 'diamond');
           break;
         }
       }
-      // Or ram an enemy
+      // Or ram a close-range enemy on direct contact
       if (!consumed) {
         for (const e of level.enemies) {
           if (e.dead || e.aiState === 'phased') continue;
