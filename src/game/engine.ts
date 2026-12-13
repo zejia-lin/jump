@@ -24,7 +24,6 @@ import {
   ALL_STAR_CORE_MOD_IDS,
   createWeaponInstance,
   getWeaponDef,
-  getWeaponSellPrice,
   RARITY_META,
   rollHighRarityWeaponInstance,
   rollWeaponInstance,
@@ -634,10 +633,9 @@ export class GameEngine {
           e.code === 'ShiftLeft' ||
           e.code === 'ShiftRight' ||
           e.code === 'KeyL' ||
-          e.code === 'KeyC'
+          e.code === 'KeyQ' ||
+          e.code === 'Tab'
         ) {
-          this.dashJustPressed = true;
-        } else if (e.code === 'KeyQ' || e.code === 'Tab') {
           this.swapWeaponJustPressed = true;
         } else if (e.code === 'Digit1') {
           this.pendingSelectWeaponSlot = 0;
@@ -661,6 +659,7 @@ export class GameEngine {
         (this.screen === 'PAUSED' && this.ui.pauseConfirmAction === null)) &&
       (e.code === 'ShiftLeft' ||
         e.code === 'ShiftRight' ||
+        e.code === 'KeyL' ||
         e.code === 'KeyQ' ||
         e.code === 'Tab')
     ) {
@@ -905,10 +904,6 @@ export class GameEngine {
           } else {
             sfx.hurt();
           }
-        } else if (id === 'shop:sell' || id === 'shop_action:sell') {
-          this.sellActiveWeapon();
-        } else if (id === 'shop_reroll_talent' || id === 'shop:reroll_talent') {
-          this.rerollTalentFromShop();
         } else if (id === 'shop:reroll' || id === 'shop_action:reroll') {
           this.rerollShop();
         } else if (id === 'shop:leave' || id === 'shop_action:leave' || id === 'shop_leave') {
@@ -1842,7 +1837,11 @@ export class GameEngine {
   }
 
   private openPoiSacrifice(poi: StagePoi, run: RunState): void {
-    if (!poi.sacrificeOffer) {
+    if (
+      !poi.sacrificeOffer ||
+      poi.sacrificeOffer.costKind === 'gold_cost' ||
+      poi.sacrificeOffer.costKind === 'sacrifice_weapon'
+    ) {
       poi.sacrificeOffer = this.generateRandomSacrificeOffer(run);
     }
     const refreshed = this.refreshSacrificeOffer(poi.sacrificeOffer, run);
@@ -1904,23 +1903,6 @@ export class GameEngine {
       max_mp_25__boost_shield_2: { title: '凝能成壳', icon: '🛡', color: '#74f2ff' },
       max_mp_25__boost_hp_2: { title: '灵泉润血', icon: '♥', color: '#2ed573' },
       max_mp_25__gold_jackpot: { title: '星能涌金', icon: '🪙', color: '#ffd166' },
-
-      gold_cost__star_core_mod: { title: '星金换核', icon: '❖', color: '#5cf2ff' },
-      gold_cost__talent_pick: { title: '重金启星', icon: '✦', color: '#c77dff' },
-      gold_cost__forge_epic_weapon: { title: '千金神铸', icon: '⚔', color: '#ffd166' },
-      gold_cost__forge_weapon: { title: '星金献锻', icon: '⚒', color: '#ffd166' },
-      gold_cost__boost_shield_2: { title: '金甲赐福', icon: '🛡', color: '#74f2ff' },
-      gold_cost__boost_hp_2: { title: '秘金续命', icon: '♥', color: '#2ed573' },
-      gold_cost__boost_mp_45: { title: '星金开泉', icon: '💧', color: '#54a0ff' },
-
-      sacrifice_weapon__star_core_mod: { title: '断刃凝核', icon: '❖', color: '#ff6b81' },
-      sacrifice_weapon__talent_pick: { title: '焚兵悟道', icon: '✦', color: '#c77dff' },
-      sacrifice_weapon__forge_epic_weapon: { title: '融兵神铸', icon: '⚔', color: '#ff9f43' },
-      sacrifice_weapon__forge_weapon: { title: '断刃铸星', icon: '⚒', color: '#ffd166' },
-      sacrifice_weapon__boost_shield_2: { title: '熔刃为盾', icon: '🛡', color: '#74f2ff' },
-      sacrifice_weapon__boost_hp_2: { title: '焚锋献血', icon: '♥', color: '#2ed573' },
-      sacrifice_weapon__boost_mp_45: { title: '化兵入渊', icon: '💧', color: '#54a0ff' },
-      sacrifice_weapon__gold_jackpot: { title: '熔兵炼金', icon: '🪙', color: '#ffd166' },
     };
 
     return (
@@ -1933,21 +1915,23 @@ export class GameEngine {
   }
 
   private generateRandomSacrificeOffer(run: RunState): SacrificeChoice {
-    const costCandidates: SacrificeCostKind[] = ['hp_2', 'gold_cost'];
+    // Strictly allow ONLY vitality/shield/MP sacrifices (NEVER gold or weapons!)
+    const costCandidates: SacrificeCostKind[] = [];
+    if (run.hp >= 3) costCandidates.push('hp_2');
     if (run.maxHp >= 3) costCandidates.push('max_hp_1');
     if (run.maxShield >= 2) costCandidates.push('max_shield_1');
-    if (run.maxMp >= 55) costCandidates.push('max_mp_25');
-    if (run.weapons.length >= 2) costCandidates.push('sacrifice_weapon');
+    if (run.maxMp >= 60) costCandidates.push('max_mp_25');
+    if (costCandidates.length === 0) {
+      costCandidates.push('hp_2');
+    }
 
     const costKind = costCandidates[Math.floor(Math.random() * costCandidates.length)];
     const costAmount =
       costKind === 'hp_2'
         ? 2
-        : costKind === 'max_hp_1' || costKind === 'max_shield_1' || costKind === 'sacrifice_weapon'
+        : costKind === 'max_hp_1' || costKind === 'max_shield_1'
           ? 1
-          : costKind === 'max_mp_25'
-            ? 25
-            : 5 + Math.floor(Math.random() * 4); // 5~8 🪙
+          : 25;
 
     const unownedTalentCount = RELICS.filter((r) => (run.relicCounts[r.id] ?? 0) === 0).length;
 
@@ -1969,7 +1953,6 @@ export class GameEngine {
       if ((costKind === 'hp_2' || costKind === 'max_hp_1') && kind === 'boost_hp_2') return false;
       if (costKind === 'max_shield_1' && kind === 'boost_shield_2') return false;
       if (costKind === 'max_mp_25' && kind === 'boost_mp_45') return false;
-      if (costKind === 'gold_cost' && kind === 'gold_jackpot') return false;
       return true;
     });
 
@@ -1994,11 +1977,7 @@ export class GameEngine {
           ? '生命上限 -1'
           : costKind === 'max_shield_1'
             ? '护盾上限 -1'
-            : costKind === 'max_mp_25'
-              ? '蓝量上限 -25'
-              : costKind === 'gold_cost'
-                ? `-${costAmount} 金币`
-                : '献祭副武器';
+            : '蓝量上限 -25';
 
     const rewardText =
       rewardKind === 'star_core_mod'
@@ -2037,9 +2016,6 @@ export class GameEngine {
   private refreshSacrificeOffer(offer: SacrificeChoice, run: RunState): SacrificeChoice {
     const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
     const activeDef = activeWeapon ? getWeaponDef(activeWeapon.weaponId) : null;
-    const offIdx = run.weapons.length >= 2 ? (run.activeWeaponIdx === 0 ? 1 : 0) : -1;
-    const offWeapon = offIdx >= 0 ? run.weapons[offIdx] : null;
-    const offDef = offWeapon ? getWeaponDef(offWeapon.weaponId) : null;
     const unownedTalentCount = RELICS.filter((r) => (run.relicCounts[r.id] ?? 0) === 0).length;
 
     let canAfford = true;
@@ -2065,22 +2041,14 @@ export class GameEngine {
         }
         break;
       case 'max_mp_25':
-        if (run.maxMp < 55) {
+        if (run.maxMp < 60) {
           canAfford = false;
           disabledReason = '蓝量上限不足';
         }
         break;
-      case 'gold_cost':
-        if (run.diamonds < offer.costAmount) {
-          canAfford = false;
-          disabledReason = `金币不足（差 ${offer.costAmount - run.diamonds}）`;
-        }
-        break;
-      case 'sacrifice_weapon':
-        if (run.weapons.length < 2) {
-          canAfford = false;
-          disabledReason = '需持有两把武器';
-        }
+      default:
+        canAfford = false;
+        disabledReason = '契约已失效';
         break;
     }
 
@@ -2119,10 +2087,6 @@ export class GameEngine {
 
     return {
       ...offer,
-      costText:
-        offer.costKind === 'sacrifice_weapon' && offDef
-          ? `献祭「${offDef.name}」`
-          : offer.costText,
       desc: shortDesc,
       canAfford,
       disabledReason,
@@ -2171,7 +2135,7 @@ export class GameEngine {
     const fxX = this.player?.x ?? poi?.x ?? 0;
     const fxY = this.player?.y ?? poi?.y ?? 0;
 
-    // 1. Pay Sacrifice Cost
+    // 1. Pay Sacrifice Cost (vitality/shield/MP only — never gold or weapons)
     switch (choice.costKind) {
       case 'hp_2':
         run.hp = Math.max(1, run.hp - 2);
@@ -2187,16 +2151,6 @@ export class GameEngine {
       case 'max_mp_25':
         run.maxMp = Math.max(30, run.maxMp - 25);
         run.mp = Math.min(run.mp, run.maxMp);
-        break;
-      case 'gold_cost':
-        run.diamonds = Math.max(0, run.diamonds - choice.costAmount);
-        break;
-      case 'sacrifice_weapon':
-        if (run.weapons.length >= 2) {
-          const offIdx = run.activeWeaponIdx === 0 ? 1 : 0;
-          run.weapons.splice(offIdx, 1);
-          run.activeWeaponIdx = 0;
-        }
         break;
     }
 
@@ -2485,6 +2439,20 @@ export class GameEngine {
     sfx.weaponSwap();
   }
 
+  private getLatestOwnedTalentId(run: RunState): string | null {
+    const ownedKeys = Object.keys(run.relicCounts).filter((k) => (run.relicCounts[k] ?? 0) > 0);
+    if (ownedKeys.length === 0) return null;
+    if (Array.isArray(run.relicOrder)) {
+      for (let i = run.relicOrder.length - 1; i >= 0; i--) {
+        const cand = run.relicOrder[i];
+        if (cand && (run.relicCounts[cand] ?? 0) > 0) {
+          return cand;
+        }
+      }
+    }
+    return ownedKeys[ownedKeys.length - 1] ?? null;
+  }
+
   private generateShopItems(run: RunState): ShopItem[] {
     const ownedWeaponIds = run.weapons.map((w) => w.weaponId);
     const pickedWeaponIds: WeaponId[] = [...ownedWeaponIds];
@@ -2532,7 +2500,9 @@ export class GameEngine {
       };
     };
 
-    // Mixed cosmic merchant pool (NO Star Core Mods sold in shop!)
+    // Mixed cosmic merchant pool:
+    // - NEVER sells Star Core Mods, Max HP, or Max Shield (those come ONLY from Talents or Sacrifice!)
+    // - Keeps Weapons, Heal (current HP), MP Refill, Max MP, and refreshable Talent Reroll!
     const pool: (() => ShopItem)[] = [
       () => makeWeaponShopItem(false),
       () => makeWeaponShopItem(true),
@@ -2563,19 +2533,6 @@ export class GameEngine {
         supplyKind: 'mp_refill',
       }),
       () => ({
-        id: 'shop_supply_shield',
-        shelf: 'supply',
-        name: '护盾扩容',
-        desc: '护盾上限 +1 并补满',
-        subText: `护盾上限 ${run.maxShield}`,
-        price: 9 + run.sectorIndex * 2,
-        color: '#74f2ff',
-        icon: '🛡',
-        tag: '扩容',
-        sold: false,
-        supplyKind: 'max_shield',
-      }),
-      () => ({
         id: 'shop_supply_mp',
         shelf: 'supply',
         name: '星能扩容',
@@ -2588,19 +2545,6 @@ export class GameEngine {
         sold: false,
         supplyKind: 'max_mp',
       }),
-      () => ({
-        id: 'shop_supply_max_hp',
-        shelf: 'supply',
-        name: '生命容器',
-        desc: '生命上限 +1 并回血',
-        subText: `生命上限 ${run.maxHp}`,
-        price: 10 + run.sectorIndex * 2,
-        color: '#2ed573',
-        icon: '🍏',
-        tag: '扩容',
-        sold: false,
-        supplyKind: 'max_hp',
-      }),
     ];
 
     // Fisher-Yates shuffle
@@ -2611,11 +2555,37 @@ export class GameEngine {
       pool[j] = tmp;
     }
 
+    // Roll refreshable 「重选天赋」 with ~60% chance whenever player owns >= 1 replaceable talent
+    const latestTalentId = this.getLatestOwnedTalentId(run);
+    const hasReplaceableTalent =
+      latestTalentId !== null &&
+      RELICS.some((r) => r.id !== latestTalentId && (run.relicCounts[r.id] ?? 0) === 0);
+    const includeTalentReroll = hasReplaceableTalent && Math.random() < 0.6;
+
     // Stock ONLY 3 or 4 random items per shop visit
     const stockCount = 3 + (Math.random() < 0.55 ? 1 : 0);
-    const items = pool.slice(0, stockCount).map((build) => build());
+    const baseCount = includeTalentReroll ? Math.max(2, stockCount - 1) : stockCount;
+    const items = pool.slice(0, baseCount).map((build) => build());
 
-    // Keep weapons neatly grouped on the left, supplies on the right
+    if (includeTalentReroll && latestTalentId) {
+      const latestTalentDef = RELICS.find((r) => r.id === latestTalentId);
+      const latestTalentName = latestTalentDef?.name ?? latestTalentId;
+      items.push({
+        id: 'shop_supply_talent_reroll',
+        shelf: 'supply',
+        supplyKind: 'talent_reroll',
+        name: '重选天赋',
+        tag: '天赋重塑',
+        icon: '✦',
+        color: '#c77dff',
+        price: run.shopTalentRerollCost ?? 8,
+        desc: '替换最新获得的天赋，重新三选一',
+        subText: `当前将替换「${latestTalentName}」`,
+        sold: false,
+      });
+    }
+
+    // Keep weapons neatly grouped first, supplies after
     items.sort((a, b) => (a.shelf === b.shelf ? 0 : a.shelf === 'weapon' ? -1 : 1));
     return items;
   }
@@ -2638,24 +2608,84 @@ export class GameEngine {
 
   private purchaseShopItem(index: number): void {
     if (!this.run) return;
+    const run = this.run;
     const item = this.ui.shopItems[index];
-    if (!item || item.sold || this.run.diamonds < item.price) {
+    if (!item || item.sold || run.diamonds < item.price) {
       sfx.hurt();
       return;
     }
 
-    this.run.diamonds -= item.price;
+    if (item.shelf === 'supply' && item.supplyKind === 'talent_reroll') {
+      const removedId = this.getLatestOwnedTalentId(run);
+      if (!removedId) {
+        sfx.hurt();
+        this.ui.saveToastText = '当前没有可替换的天赋';
+        this.ui.saveToastTimer = 2.0;
+        return;
+      }
+      const eligible = RELICS.filter(
+        (r) => r.id !== removedId && (run.relicCounts[r.id] ?? 0) === 0
+      );
+      if (eligible.length === 0) {
+        sfx.hurt();
+        this.ui.saveToastText = '已集齐全部天赋，无可替换项';
+        this.ui.saveToastTimer = 2.0;
+        return;
+      }
+
+      const pool = [...eligible];
+      const choices: typeof RELICS = [];
+      while (choices.length < 3 && pool.length > 0) {
+        const pickIdx = Math.floor(Math.random() * pool.length);
+        choices.push(pool[pickIdx]);
+        pool.splice(pickIdx, 1);
+      }
+
+      run.diamonds -= item.price;
+      item.sold = true;
+      run.shopTalentRerollCost = (run.shopTalentRerollCost ?? 8) + 4;
+
+      if (Array.isArray(run.relicOrder)) {
+        for (let i = run.relicOrder.length - 1; i >= 0; i--) {
+          if (run.relicOrder[i] === removedId) {
+            run.relicOrder.splice(i, 1);
+            break;
+          }
+        }
+      }
+
+      const nextCount = (run.relicCounts[removedId] ?? 1) - 1;
+      if (nextCount <= 0) {
+        delete run.relicCounts[removedId];
+      } else {
+        run.relicCounts[removedId] = nextCount;
+      }
+
+      this.recomputeRunModifiersFromRelics(run, removedId);
+
+      const removedDef = RELICS.find((r) => r.id === removedId);
+      const removedName = removedDef?.name ?? removedId;
+      this.ui.rewardChoices = choices;
+      this.ui.rewardTitle = '重选天赋';
+      this.ui.rewardSubtitle = `替换「${removedName}」· 请挑选新天赋`;
+      this.pendingAfterReward = 'RETURN_TO_SHOP';
+      sfx.uiConfirm();
+      this.setScreen('REWARD');
+      return;
+    }
+
+    run.diamonds -= item.price;
     item.sold = true;
 
     if (item.shelf === 'weapon' && item.weapon) {
-      if (this.run.weapons.length < 2) {
-        this.run.weapons.push(item.weapon);
-        this.run.activeWeaponIdx = this.run.weapons.length - 1;
+      if (run.weapons.length < 2) {
+        run.weapons.push(item.weapon);
+        run.activeWeaponIdx = run.weapons.length - 1;
       } else {
-        const slot = clamp(this.run.activeWeaponIdx, 0, this.run.weapons.length - 1);
-        const replacedWeapon = this.run.weapons[slot];
-        this.run.weapons[slot] = item.weapon;
-        this.run.activeWeaponIdx = slot;
+        const slot = clamp(run.activeWeaponIdx, 0, run.weapons.length - 1);
+        const replacedWeapon = run.weapons[slot];
+        run.weapons[slot] = item.weapon;
+        run.activeWeaponIdx = slot;
         this.dropWeaponOutsidePoi(replacedWeapon, this.activePoi);
         const replacedDef = getWeaponDef(replacedWeapon.weaponId);
         const newDef = getWeaponDef(item.weapon.weaponId);
@@ -2684,41 +2714,19 @@ export class GameEngine {
     if (item.shelf === 'supply') {
       switch (item.supplyKind) {
         case 'heal':
-          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 3);
+          run.hp = Math.min(run.maxHp, run.hp + 3);
           break;
         case 'mp_refill':
-          this.run.mp = this.run.maxMp;
-          break;
-        case 'max_shield':
-          this.run.maxShield += 1;
-          this.run.shield = this.run.maxShield;
+          run.mp = run.maxMp;
           break;
         case 'max_mp':
-          this.run.maxMp += 30;
-          this.run.mp = Math.min(this.run.maxMp, this.run.mp + 30);
-          break;
-        case 'max_hp':
-          this.run.maxHp += 1;
-          this.run.hp = Math.min(this.run.maxHp, this.run.hp + 1);
+          run.maxMp += 30;
+          run.mp = Math.min(run.maxMp, run.mp + 30);
           break;
       }
       sfx.uiConfirm();
       this.selectNextUnsoldShopItem(index + 1);
     }
-  }
-
-  private sellActiveWeapon(): void {
-    if (!this.run || this.run.weapons.length <= 1) {
-      sfx.hurt();
-      return;
-    }
-    const idx = clamp(this.run.activeWeaponIdx, 0, this.run.weapons.length - 1);
-    const active = this.run.weapons[idx];
-    const sellPrice = getWeaponSellPrice(active);
-    this.run.diamonds += sellPrice;
-    this.run.weapons.splice(idx, 1);
-    this.run.activeWeaponIdx = 0;
-    sfx.diamond();
   }
 
   private rerollShop(): void {
@@ -2771,84 +2779,6 @@ export class GameEngine {
     if (removedRelicId === 'vampire_spice' && run.mods.vampireKills === 0) {
       run.vampireCounter = 0;
     }
-  }
-
-  private rerollTalentFromShop(): void {
-    if (!this.run) return;
-    const run = this.run;
-    const cost = run.shopTalentRerollCost ?? 8;
-    const ownedKeys = Object.keys(run.relicCounts).filter((k) => (run.relicCounts[k] ?? 0) > 0);
-    if (ownedKeys.length === 0 || run.diamonds < cost) {
-      sfx.hurt();
-      return;
-    }
-
-    let removedId: string | null = null;
-    if (Array.isArray(run.relicOrder)) {
-      for (let i = run.relicOrder.length - 1; i >= 0; i--) {
-        const cand = run.relicOrder[i];
-        if (cand && (run.relicCounts[cand] ?? 0) > 0) {
-          removedId = cand;
-          break;
-        }
-      }
-    }
-    if (!removedId) {
-      removedId = ownedKeys[ownedKeys.length - 1] ?? null;
-    }
-    if (!removedId) {
-      sfx.hurt();
-      return;
-    }
-
-    // Roll up to 3 fresh unowned choices excluding the just-removed talent
-    const eligible = RELICS.filter(
-      (r) => r.id !== removedId && (run.relicCounts[r.id] ?? 0) === 0
-    );
-    if (eligible.length === 0) {
-      sfx.hurt();
-      this.ui.saveToastText = '已集齐全部天赋，无可替换项';
-      this.ui.saveToastTimer = 2.0;
-      return;
-    }
-
-    const pool = [...eligible];
-    const choices: typeof RELICS = [];
-    while (choices.length < 3 && pool.length > 0) {
-      const pickIdx = Math.floor(Math.random() * pool.length);
-      choices.push(pool[pickIdx]);
-      pool.splice(pickIdx, 1);
-    }
-
-    run.diamonds -= cost;
-    run.shopTalentRerollCost = cost + 4;
-
-    if (Array.isArray(run.relicOrder)) {
-      for (let i = run.relicOrder.length - 1; i >= 0; i--) {
-        if (run.relicOrder[i] === removedId) {
-          run.relicOrder.splice(i, 1);
-          break;
-        }
-      }
-    }
-
-    const nextCount = (run.relicCounts[removedId] ?? 1) - 1;
-    if (nextCount <= 0) {
-      delete run.relicCounts[removedId];
-    } else {
-      run.relicCounts[removedId] = nextCount;
-    }
-
-    this.recomputeRunModifiersFromRelics(run, removedId);
-
-    const removedDef = RELICS.find((r) => r.id === removedId);
-    const removedName = removedDef?.name ?? removedId;
-    this.ui.rewardChoices = choices;
-    this.ui.rewardTitle = '重选天赋';
-    this.ui.rewardSubtitle = `替换「${removedName}」· 请挑选新天赋`;
-    this.pendingAfterReward = 'RETURN_TO_SHOP';
-    sfx.uiConfirm();
-    this.setScreen('REWARD');
   }
 
   // ==========================================================================

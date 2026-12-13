@@ -398,6 +398,102 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function ensureTouchRarityAuraStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById('touch-rarity-aura-style')) return;
+  const style = document.createElement('style');
+  style.id = 'touch-rarity-aura-style';
+  style.textContent = `
+@keyframes touch-epic-aura {
+  0%, 100% {
+    box-shadow:
+      0 4px 0 #140c24,
+      0 6px 16px rgba(10, 6, 22, 0.56),
+      0 0 18px rgba(199, 125, 255, 0.72),
+      0 0 0 1.5px rgba(243, 184, 255, 0.52),
+      inset 0 0 0 2.7px #c77dff,
+      inset 0 -3px 0 rgba(42, 10, 74, 0.55);
+  }
+  50% {
+    box-shadow:
+      0 4px 0 #140c24,
+      0 6px 18px rgba(10, 6, 22, 0.58),
+      0 0 26px rgba(224, 86, 253, 0.92),
+      0 0 0 2.4px rgba(247, 214, 255, 0.75),
+      inset 0 0 0 2.9px #e5b3ff,
+      inset 0 -3px 0 rgba(42, 10, 74, 0.55);
+  }
+}
+
+@keyframes touch-legendary-aura {
+  0%, 100% {
+    box-shadow:
+      0 4px 0 #140c24,
+      0 6px 18px rgba(14, 7, 22, 0.62),
+      0 0 22px rgba(255, 159, 67, 0.85),
+      0 0 0 2px rgba(255, 241, 184, 0.78),
+      inset 0 0 0 2.8px #ffd166,
+      inset 0 0 12px rgba(255, 209, 102, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 4px 0 #140c24,
+      0 6px 20px rgba(14, 7, 22, 0.66),
+      0 0 32px rgba(255, 209, 102, 1),
+      0 0 0 3px rgba(255, 250, 218, 0.96),
+      inset 0 0 0 3.1px #fff4b8,
+      inset 0 0 16px rgba(255, 234, 167, 0.68);
+  }
+}
+
+.touch-attack-btn[data-rarity="uncommon"] .touch-attack-face,
+.touch-swap-btn.is-dual-weapon[data-rarity="uncommon"] .touch-swap-face {
+  background: linear-gradient(155deg, #275a5e 0%, #1c3a4c 58%, #121c34 100%);
+  box-shadow:
+    0 4px 0 #140c24,
+    0 6px 15px rgba(10, 6, 22, 0.54),
+    0 0 15px rgba(46, 213, 115, 0.54),
+    inset 0 0 0 2.5px #2ed573,
+    inset 0 -3px 0 rgba(10, 36, 28, 0.48);
+}
+
+.touch-attack-btn[data-rarity="rare"] .touch-attack-face,
+.touch-swap-btn.is-dual-weapon[data-rarity="rare"] .touch-swap-face {
+  background: linear-gradient(155deg, #26598f 0%, #1d366d 58%, #12183a 100%);
+  box-shadow:
+    0 4px 0 #140c24,
+    0 6px 15px rgba(10, 6, 22, 0.54),
+    0 0 19px rgba(72, 219, 251, 0.68),
+    0 0 0 1.2px rgba(168, 249, 255, 0.48),
+    inset 0 0 0 2.6px #48dbfb,
+    inset 0 -3px 0 rgba(10, 24, 58, 0.5);
+}
+
+.touch-attack-btn[data-rarity="epic"]:not(.is-active) .touch-attack-face,
+.touch-swap-btn.is-dual-weapon[data-rarity="epic"]:not(.is-active) .touch-swap-face {
+  background: radial-gradient(circle at 50% 34%, #6a32a8 0%, #3a1a6e 58%, #1b0d3a 100%);
+  animation: touch-epic-aura 2.2s ease-in-out infinite;
+}
+
+.touch-attack-btn[data-rarity="legendary"]:not(.is-active) .touch-attack-face,
+.touch-swap-btn.is-dual-weapon[data-rarity="legendary"]:not(.is-active) .touch-swap-face {
+  background: radial-gradient(circle at 50% 34%, #9a5418 0%, #582816 56%, #241022 100%);
+  animation: touch-legendary-aura 1.75s ease-in-out infinite;
+}
+
+.touch-attack-btn[data-rarity="legendary"] .touch-svg-icon,
+.touch-swap-btn.is-dual-weapon[data-rarity="legendary"] .touch-svg-icon {
+  filter: drop-shadow(0 0 5px rgba(255, 214, 102, 0.85));
+}
+
+.touch-attack-btn[data-rarity="epic"] .touch-svg-icon,
+.touch-swap-btn.is-dual-weapon[data-rarity="epic"] .touch-svg-icon {
+  filter: drop-shadow(0 0 4px rgba(199, 125, 255, 0.78));
+}
+`;
+  document.head.appendChild(style);
+}
+
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
 }
@@ -505,6 +601,7 @@ export class TouchControls {
   private syncTimerId: number | null = null;
 
   constructor(engine: GameEngine) {
+    ensureTouchRarityAuraStyles();
     this.engine = engine;
     this.coarseQuery =
       typeof window.matchMedia === 'function'
@@ -1663,6 +1760,7 @@ export class TouchControls {
     const activeRarityColor =
       (activeRarity && RARITY_META[activeRarity]?.color) || '#5cf2ff';
 
+    this.attackBtn.dataset.rarity = activeRarity ?? 'common';
     this.attackBtn.style.setProperty('--attack-rarity-color', activeRarityColor);
     if (this.lastAttackRenderKey !== activeWeaponId) {
       this.lastAttackRenderKey = activeWeaponId;
@@ -1684,6 +1782,7 @@ export class TouchControls {
     if (hasTwoWeapons && otherWeaponId) {
       const otherRarityColor =
         (otherRarity && RARITY_META[otherRarity]?.color) || '#ffd166';
+      this.swapBtn.dataset.rarity = otherRarity ?? 'common';
       this.swapBtn.style.setProperty('--swap-rarity-color', otherRarityColor);
       this.swapBtn.classList.add('is-dual-weapon');
       this.swapBtn.classList.remove('is-single-weapon');
@@ -1692,6 +1791,7 @@ export class TouchControls {
         this.swapIconWrap.innerHTML = getWeaponSvgIcon(otherWeaponId);
       }
     } else {
+      this.swapBtn.dataset.rarity = 'none';
       this.swapBtn.style.setProperty('--swap-rarity-color', '#8c96c8');
       this.swapBtn.classList.remove('is-dual-weapon');
       this.swapBtn.classList.add('is-single-weapon');

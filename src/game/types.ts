@@ -270,6 +270,7 @@ export interface SpringPad {
   compressAnim: number;
   isBranchReturn?: boolean; // true on dead-end branch-tip return springs
   pairedReturnSpawned?: boolean; // true once landing has spawned the return spring back to that branch tip
+  spawnAnim?: number; // 1..0 pop-in rise animation when newly spawned beside player
 }
 
 export interface SurfaceSample {
@@ -785,7 +786,7 @@ export interface ShopItem {
   tag: string;
   sold: boolean;
   weapon?: WeaponInstance;
-  supplyKind?: 'heal' | 'mp_refill' | 'max_shield' | 'max_mp' | 'max_hp';
+  supplyKind?: 'heal' | 'mp_refill' | 'max_shield' | 'max_mp' | 'max_hp' | 'talent_reroll';
 }
 
 export interface PlayerState {

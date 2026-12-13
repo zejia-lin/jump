@@ -13,9 +13,9 @@ import type {
   StagePoi,
   TutorialBeacon,
   Vec2,
-  WeaponCategory,
   WormholePortal,
 } from '../types';
+import { drawWeaponIcon } from '../ui/weaponIcons';
 
 export interface RenderCamera {
   x: number;
@@ -200,6 +200,10 @@ const backdropViewportCache = new WeakMap<
 >();
 
 const touchUiByCtx = new WeakMap<CanvasRenderingContext2D, boolean>();
+
+export function getTouchUiForCtx(ctx: CanvasRenderingContext2D): boolean | undefined {
+  return touchUiByCtx.get(ctx);
+}
 
 export function renderBackdrop(
   ctx: CanvasRenderingContext2D,
@@ -3097,6 +3101,16 @@ function renderSpringPad(
   const color = spring.color || '#38ef7d';
   const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + spring.id * 1.7);
 
+  // Paired return spring spawn-in animation (spring.spawnAnim: 1.0 -> 0 over ~0.55s)
+  const spawnAnim = clamp(spring.spawnAnim ?? 0, 0, 1);
+  const isSpawning = spawnAnim > 0.001;
+  const spawnT = 1 - spawnAnim; // 0 -> 1
+  const spawnScale = isSpawning
+    ? spawnT < 0.7
+      ? (spawnT / 0.7) * 1.18
+      : 1.18 - ((spawnT - 0.7) / 0.3) * 0.18
+    : 1;
+
   // Normalize surface normal & launch direction with safe fallbacks
   const nLen = Math.hypot(spring.nx, spring.ny);
   const nx = nLen > 0.001 ? spring.nx / nLen : 0;
@@ -3106,6 +3120,45 @@ function renderSpringPad(
   const ldx = lLen > 0.001 ? spring.launchDirX / lLen : nx;
   const ldy = lLen > 0.001 ? spring.launchDirY / lLen : ny;
 
+  // 0. Expanding golden-cyan warp ring around base while newly materializing
+  if (isSpawning) {
+    const ringAlpha = clamp(1 - spawnT, 0, 1);
+    const outerR = 8 + spawnT * 34;
+    const innerR = 5 + spawnT * 24;
+
+    ctx.save();
+    ctx.translate(spring.x, spring.y);
+    ctx.rotate(normalAngle(nx, ny));
+
+    // Soft golden-cyan radial flash at the planet surface
+    const flashGrad = ctx.createRadialGradient(0, -4, 1, 0, -4, outerR);
+    flashGrad.addColorStop(0, `rgba(255, 245, 196, ${0.72 * ringAlpha})`);
+    flashGrad.addColorStop(0.55, `rgba(92, 242, 255, ${0.38 * ringAlpha})`);
+    flashGrad.addColorStop(1, 'rgba(92, 242, 255, 0)');
+    ctx.fillStyle = flashGrad;
+    ctx.beginPath();
+    ctx.arc(0, -4, outerR, 0, TWO_PI);
+    ctx.fill();
+
+    // Expanding golden outer warp ring
+    ctx.beginPath();
+    ctx.arc(0, -4, outerR, 0, TWO_PI);
+    ctx.strokeStyle = '#ffd166';
+    ctx.globalAlpha = 0.92 * ringAlpha;
+    ctx.lineWidth = Math.max(1.2, 3.4 * (1 - spawnT * 0.55));
+    ctx.stroke();
+
+    // Expanding cyan inner warp ring
+    ctx.beginPath();
+    ctx.arc(0, -4, innerR, 0, TWO_PI);
+    ctx.strokeStyle = '#5cf2ff';
+    ctx.globalAlpha = 0.85 * ringAlpha;
+    ctx.lineWidth = Math.max(1.0, 2.2 * (1 - spawnT * 0.45));
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   // 1. Dashed Arc / Sightline Preview (marching ants + 3 moving chevrons)
   const startX = spring.x + ldx * 18;
   const startY = spring.y + ldy * 18;
@@ -3113,8 +3166,9 @@ function renderSpringPad(
   const rawDx = hasTarget ? spring.targetX - startX : ldx * 220;
   const rawDy = hasTarget ? spring.targetY - startY : ldy * 220;
   const dist = Math.hypot(rawDx, rawDy);
+  const sightlineAlpha = isSpawning ? clamp(spawnT * 1.25, 0, 1) : 1;
 
-  if (dist > 20) {
+  if (dist > 20 && sightlineAlpha > 0.02) {
     const endX = hasTarget ? spring.targetX : startX + ldx * 220;
     const endY = hasTarget ? spring.targetY : startY + ldy * 220;
     const ctrlReach = clamp(dist * 0.52, 48, 240);
@@ -3130,7 +3184,7 @@ function renderSpringPad(
     ctx.moveTo(startX, startY);
     ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
     ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.11 + pulse * 0.04;
+    ctx.globalAlpha = (0.11 + pulse * 0.04) * sightlineAlpha;
     ctx.lineWidth = 6.2;
     ctx.stroke();
 
@@ -3139,7 +3193,7 @@ function renderSpringPad(
     ctx.moveTo(startX, startY);
     ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
     ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.42 + pulse * 0.16;
+    ctx.globalAlpha = (0.42 + pulse * 0.16) * sightlineAlpha;
     ctx.lineWidth = 2.0;
     ctx.setLineDash([8, 9]);
     ctx.lineDashOffset = -time * 38;
@@ -3157,7 +3211,7 @@ function renderSpringPad(
       const tx = 2 * inv * (ctrlX - startX) + 2 * t * (endX - ctrlX);
       const ty = 2 * inv * (ctrlY - startY) + 2 * t * (endY - ctrlY);
       const ang = Math.atan2(ty, tx);
-      const fade = Math.sin(t * Math.PI);
+      const fade = Math.sin(t * Math.PI) * sightlineAlpha;
 
       ctx.save();
       ctx.translate(px, py);
@@ -3188,7 +3242,7 @@ function renderSpringPad(
       ctx.beginPath();
       ctx.arc(endX, endY, 7 + pulse * 2.5, 0, TWO_PI);
       ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.24 + pulse * 0.14;
+      ctx.globalAlpha = (0.24 + pulse * 0.14) * sightlineAlpha;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
@@ -3209,6 +3263,9 @@ function renderSpringPad(
   ctx.save();
   ctx.translate(spring.x, spring.y);
   ctx.rotate(normalAngle(nx, ny));
+  if (isSpawning) {
+    ctx.scale(spawnScale, spawnScale);
+  }
 
   // Subtle ambient neon underglow on surface
   const baseGlow = ctx.createRadialGradient(0, -4, 3, 0, -4, 24 + ca * 10);
@@ -3247,8 +3304,11 @@ function renderSpringPad(
 
   // 2b. Directional zig-zag neon coil spring + curved launch bumper along (ldx, ldy)
   ctx.save();
-  ctx.translate(spring.x + nx * 3.5, spring.y + ny * 3.5);
+  ctx.translate(spring.x + nx * 3.5 * spawnScale, spring.y + ny * 3.5 * spawnScale);
   ctx.rotate(normalAngle(ldx, ldy));
+  if (isSpawning) {
+    ctx.scale(spawnScale, spawnScale);
+  }
 
   // Zig-zag neon coil spring connecting base pivot (0, 0) to bumper bottom (0, -springHeight)
   const coils = 4;
@@ -3917,74 +3977,8 @@ export function renderPickups(
 }
 
 // ============================================================================
-// 6. DROPPED WEAPONS (Rarity Light Pillar + Bobbing Silhouette + Floating Pill)
+// 6. DROPPED WEAPONS (Rarity Light Pillar + Unique Weapon Icon + Floating Pill)
 // ============================================================================
-
-function drawWeaponCategoryGlyph(
-  ctx: CanvasRenderingContext2D,
-  category: WeaponCategory,
-  color: string
-): void {
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 2;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  if (category === 'melee') {
-    // Sleek angled energy blade
-    ctx.beginPath();
-    ctx.moveTo(-7, 7);
-    ctx.lineTo(8, -8);
-    ctx.lineTo(3, -1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-7, 7);
-    ctx.lineTo(8, -8);
-    ctx.moveTo(-6, 2);
-    ctx.lineTo(-2, 6);
-    ctx.stroke();
-  } else if (category === 'rapid') {
-    // Twin pulse barrel rifle
-    traceRoundedRect(ctx, -8, -3.5, 14, 5.5, 2);
-    ctx.fill();
-    ctx.fillRect(-5, 2, 4, 4.5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(5, -2.2, 4.5, 2.8);
-  } else if (category === 'blast') {
-    // Heavy cannon / rocket pod
-    traceRoundedRect(ctx, -8, -4.5, 13, 9, 2.5);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(5, -5.5);
-    ctx.lineTo(9.5, 0);
-    ctx.lineTo(5, 5.5);
-    ctx.closePath();
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-  } else if (category === 'laser') {
-    // Prism beam emitter
-    drawRegularPolygon(ctx, -3, 0, 5.5, 4);
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(2, 0);
-    ctx.lineTo(9.5, 0);
-    ctx.stroke();
-  } else {
-    // Gravity ringed orb
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, TWO_PI);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 9.5, 4, -0.45, 0, TWO_PI);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-  }
-}
 
 function renderDroppedWeapon(
   ctx: CanvasRenderingContext2D,
@@ -4042,14 +4036,14 @@ function renderDroppedWeapon(
   ctx.globalAlpha = 1;
 
   // Crisp hexagon weapon badge
-  drawRegularPolygon(ctx, 0, 0, 15, 6, Math.PI / 6);
+  drawRegularPolygon(ctx, 0, 0, isNearby ? 16.5 : 15, 6, Math.PI / 6);
   ctx.fillStyle = '#150e24';
   ctx.fill();
   ctx.strokeStyle = rarity.color;
   ctx.lineWidth = isNearby ? 2.8 : 2.2;
   ctx.stroke();
 
-  drawWeaponCategoryGlyph(ctx, def.category, def.color);
+  drawWeaponIcon(ctx, dw.weapon.weaponId, dw.weapon.rarity, 0, 0, isNearby ? 28 : 24, time);
 
   // Installed Star Core Mod indicator dots along bottom of medallion
   if (dw.weapon.mods.length > 0) {

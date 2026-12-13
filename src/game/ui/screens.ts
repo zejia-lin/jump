@@ -7,7 +7,6 @@ import {
   getWeaponDamage,
   getWeaponDef,
   getWeaponFireRate,
-  getWeaponSellPrice,
   RARITY_META,
   STAR_CORE_MODS,
 } from '../data/weapons';
@@ -32,7 +31,9 @@ import type {
   SacrificeChoice,
   SaveSlotData,
   ShopItem,
+  WeaponId,
   WeaponInstance,
+  WeaponRarity,
 } from '../types';
 import type { ClickRect, UiState } from '../ui';
 import {
@@ -48,6 +49,7 @@ import {
   FONT_SANS,
   roundRectPath,
 } from './hud';
+import { drawWeaponIcon } from './weaponIcons';
 
 function pushRect(ui: UiState, rect: ClickRect): void {
   ui.clickRects.push(rect);
@@ -116,6 +118,36 @@ function drawCoinText(
   }
   ctx.restore();
   return totalW;
+}
+
+function drawWeaponBadgePill(
+  ctx: CanvasRenderingContext2D,
+  weaponId: WeaponId,
+  rarity: WeaponRarity,
+  label: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fontSize: number,
+  time: number,
+  fillOverride?: string
+): void {
+  const rar = RARITY_META[rarity];
+  drawPill(ctx, x, y, w, h, fillOverride ?? `${rar.color}1e`, rar.color, 1.15);
+  const iconSz = clamp(h - 4, 11, 22);
+  const iconPadL = Math.max(4, Math.round(h * 0.22));
+  const iconCx = x + iconPadL + iconSz * 0.5;
+  const midY = y + h * 0.5;
+  drawWeaponIcon(ctx, weaponId, rarity, iconCx, midY, iconSz, time);
+
+  const textX = iconCx + iconSz * 0.5 + Math.max(4, Math.round(h * 0.2));
+  const textMaxW = Math.max(18, x + w - textX - Math.max(5, Math.round(h * 0.24)));
+  ctx.font = `800 ${fontSize}px ${FONT_SANS}`;
+  ctx.fillStyle = rar.color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, textX, midY + 0.5, textMaxW);
 }
 
 function formatModeTag(
@@ -1603,7 +1635,7 @@ function renderTitleScreen(
       ctx,
       width,
       height,
-      'A/D 移动 · Space 跳跃 · J 攻击 · K 技能 · Q 切武 · Enter 开始 · M 静音'
+      'A/D 移动 · Space 跳跃 · J/左键 攻击 · K/右键 角色技能 · Shift/L/Q 切换武器 · M 静音'
     );
   }
 }
@@ -1862,12 +1894,27 @@ function renderSavesScreen(
         const wd = getWeaponDef(w.weaponId);
         const rar = RARITY_META[w.rarity];
         const wx = x + pad + wi * (pillW + wGap);
-        drawPill(ctx, wx, y, pillW, weapH, `${rar.color}1e`, rar.color, 1.1);
-        ctx.font = `800 ${mobile ? 9 : 11.5}px ${FONT_SANS}`;
-        ctx.fillStyle = rar.color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(wd.name, wx + pillW / 2, y + weapH / 2 + 0.5, pillW - 8);
+        if (pillW >= 72) {
+          drawWeaponBadgePill(
+            ctx,
+            w.weaponId,
+            w.rarity,
+            wd.name,
+            wx,
+            y,
+            pillW,
+            weapH,
+            mobile ? 9 : 11.5,
+            time
+          );
+        } else {
+          drawPill(ctx, wx, y, pillW, weapH, `${rar.color}1e`, rar.color, 1.1);
+          ctx.font = `800 ${mobile ? 9 : 11.5}px ${FONT_SANS}`;
+          ctx.fillStyle = rar.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(wd.name, wx + pillW / 2, y + weapH / 2 + 0.5, pillW - 8);
+        }
       }
       y += weapH + (mobile ? 4 : 10);
     }
@@ -2268,13 +2315,9 @@ function renderHistoryScreen(
         ctx.font = `800 9.5px ${FONT_SANS}`;
         for (const w of rec.weapons.slice(0, 2)) {
           const wd = getWeaponDef(w.weaponId);
-          const rar = RARITY_META[w.rarity];
-          const wpW = Math.min(88, ctx.measureText(wd.name).width + 10);
+          const wpW = Math.min(104, ctx.measureText(wd.name).width + 24);
           if (curX + wpW > weapMaxX) break;
-          drawPill(ctx, curX, midY - 7.5, wpW, 15, `${rar.color}1e`, rar.color, 1);
-          ctx.fillStyle = rar.color;
-          ctx.textAlign = 'center';
-          ctx.fillText(wd.name, curX + wpW / 2, midY + 0.5, wpW - 6);
+          drawWeaponBadgePill(ctx, w.weaponId, w.rarity, wd.name, curX, midY - 8, wpW, 16, 9.5, time);
           curX += wpW + 5;
         }
       } else {
@@ -2332,17 +2375,14 @@ function renderHistoryScreen(
         // Bottom Row
         let wx = contentX + padX;
         const shownWeapons = rec.weapons.slice(0, 2);
-        ctx.font = `800 ${mobile ? 9.5 : 11.5}px ${FONT_SANS}`;
+        const wpH = mobile ? 16 : 22;
+        const wpFont = mobile ? 9.5 : 11.5;
+        ctx.font = `800 ${wpFont}px ${FONT_SANS}`;
         for (let wi = 0; wi < shownWeapons.length; wi++) {
           const w = shownWeapons[wi];
           const wd = getWeaponDef(w.weaponId);
-          const rar = RARITY_META[w.rarity];
-          const wpW = Math.min(mobile ? 105 : 165, ctx.measureText(wd.name).width + (mobile ? 10 : 16));
-          const wpH = mobile ? 15 : 20;
-          drawPill(ctx, wx, botRowY - wpH / 2, wpW, wpH, `${rar.color}1e`, rar.color, 1);
-          ctx.fillStyle = rar.color;
-          ctx.textAlign = 'center';
-          ctx.fillText(wd.name, wx + wpW / 2, botRowY + 0.5, wpW - 6);
+          const wpW = Math.min(mobile ? 120 : 185, ctx.measureText(wd.name).width + (mobile ? 26 : 36));
+          drawWeaponBadgePill(ctx, w.weaponId, w.rarity, wd.name, wx, botRowY - wpH / 2, wpW, wpH, wpFont, time);
           wx += wpW + (mobile ? 5 : 8);
         }
 
@@ -2769,12 +2809,13 @@ function renderCharSelectScreen(
     ctx.textBaseline = 'middle';
     ctx.fillText('出发启航', ix + innerW / 2, ctaY + ctaH / 2 + 0.5);
 
-    // 2. Starting Weapon Row (1 clean compact card)
+    // 2. Starting Weapon Row (1 clean compact card with unique weapon icon!)
     const blockGap = compactPane ? (tiny ? 6 : 8) : 12;
     const bodyAvailH = Math.max(92, ctaY - blockGap - cy);
     const weapH = compactPane
-      ? clamp(Math.floor(bodyAvailH * 0.28), 30, 44)
-      : clamp(Math.floor(bodyAvailH * 0.25), 50, 64);
+      ? clamp(Math.floor(bodyAvailH * 0.28), 32, 44)
+      : clamp(Math.floor(bodyAvailH * 0.25), 52, 66);
+    const starterRar = RARITY_META[starterDef.rarity];
 
     roundRectPath(ctx, ix, cy, innerW, weapH, compactPane ? 9 : 12);
     ctx.fillStyle = 'rgba(255, 209, 102, 0.1)';
@@ -2783,31 +2824,74 @@ function renderCharSelectScreen(
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    const wPadX = compactPane ? 9 : 14;
+    const wPadX = compactPane ? 8 : 12;
     if (weapH < 40) {
-      // Ultra-compact single-row weapon pill
+      // Ultra-compact single-row weapon pill with icon
       const midY = cy + weapH / 2;
+      const iconSz = clamp(weapH - 8, 20, 28);
+      const iconCx = ix + wPadX + iconSz / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(iconCx, midY, iconSz * 0.52, 0, Math.PI * 2);
+      ctx.fillStyle = `${starterRar.color}20`;
+      ctx.fill();
+      ctx.strokeStyle = `${starterRar.color}88`;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+      drawWeaponIcon(ctx, starterDef.id, starterDef.rarity, iconCx, midY, iconSz * 0.88, time);
+
+      const textStartX = iconCx + iconSz / 2 + 7;
+      const availTextW = Math.max(80, ix + innerW - wPadX - textStartX);
       const wLabel = `初始武器 · ${starterDef.name}`;
       ctx.font = `900 ${tiny ? 10.5 : 11.5}px ${FONT_SANS}`;
       ctx.fillStyle = '#ffd166';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(wLabel, ix + wPadX, midY + 0.5, innerW * 0.48);
-      const wlw = Math.min(innerW * 0.48, ctx.measureText(wLabel).width);
+      ctx.fillText(wLabel, textStartX, midY + 0.5, availTextW * 0.52);
+      const wlw = Math.min(availTextW * 0.52, ctx.measureText(wLabel).width);
 
       ctx.font = `700 ${tiny ? 10 : 11}px ${FONT_SANS}`;
       ctx.fillStyle = '#fff3cf';
-      ctx.fillText(starterDef.desc, ix + wPadX + wlw + 8, midY + 0.5, Math.max(40, innerW - wPadX * 2 - wlw - 8));
+      ctx.fillText(
+        starterDef.desc,
+        textStartX + wlw + 7,
+        midY + 0.5,
+        Math.max(40, availTextW - wlw - 7)
+      );
     } else {
+      const badgeSz = Math.min(weapH - 10, compactPane ? 34 : 46);
+      const bx = ix + wPadX;
+      const by = cy + (weapH - badgeSz) / 2;
+      ctx.save();
+      roundRectPath(ctx, bx, by, badgeSz, badgeSz, compactPane ? 8 : 10);
+      ctx.fillStyle = 'rgba(14, 9, 28, 0.78)';
+      ctx.fill();
+      ctx.strokeStyle = `${starterRar.color}aa`;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+      drawWeaponIcon(
+        ctx,
+        starterDef.id,
+        starterDef.rarity,
+        bx + badgeSz / 2,
+        by + badgeSz / 2,
+        badgeSz * 0.84,
+        time
+      );
+
+      const textStartX = bx + badgeSz + (compactPane ? 9 : 13);
+      const availTextW = Math.max(80, ix + innerW - wPadX - textStartX);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.font = `900 ${compactPane ? 11.5 : 14}px ${FONT_SANS}`;
       ctx.fillStyle = '#ffd166';
-      ctx.fillText(`初始武器 · ${starterDef.name}`, ix + wPadX, cy + (compactPane ? 6 : 10), innerW - wPadX * 2);
+      ctx.fillText(`初始武器 · ${starterDef.name}`, textStartX, cy + (compactPane ? 6 : 10), availTextW);
 
       ctx.font = `700 ${compactPane ? 10.5 : 13}px ${FONT_SANS}`;
       ctx.fillStyle = '#fff5d8';
-      ctx.fillText(starterDef.desc, ix + wPadX, cy + (compactPane ? 22 : 33), innerW - wPadX * 2);
+      ctx.fillText(starterDef.desc, textStartX, cy + (compactPane ? 22 : 34), availTextW);
     }
 
     cy += weapH + blockGap;
@@ -3967,9 +4051,23 @@ function renderShopScreen(
         );
         ctx.font = `800 ${compactStrip ? (tiny ? 9.5 : 10.5) : 11.5}px ${FONT_SANS}`;
         ctx.fillStyle = isAct ? '#ffffff' : rar.color;
-        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(isAct ? `★${wd.name}` : wd.name, wx + slotW / 2, sy + sh / 2 + 0.5, slotW - 8);
+        if (slotW >= 82) {
+          const miniSz = clamp(sh - 6, 13, 19);
+          const miniCx = wx + 7 + miniSz / 2;
+          drawWeaponIcon(ctx, inst.weaponId, inst.rarity, miniCx, sy + sh / 2, miniSz, time);
+          const lblX = miniCx + miniSz / 2 + 5;
+          ctx.textAlign = 'left';
+          ctx.fillText(
+            isAct ? `★${wd.name}` : wd.name,
+            lblX,
+            sy + sh / 2 + 0.5,
+            Math.max(24, wx + slotW - lblX - 6)
+          );
+        } else {
+          ctx.textAlign = 'center';
+          ctx.fillText(isAct ? `★${wd.name}` : wd.name, wx + slotW / 2, sy + sh / 2 + 0.5, slotW - 8);
+        }
       } else {
         drawPill(ctx, wx, sy, slotW, sh, 'rgba(16, 10, 30, 0.45)', 'rgba(255, 255, 255, 0.14)', 1);
         ctx.font = `700 ${compactStrip ? 9.5 : 10.5}px ${FONT_SANS}`;
@@ -4237,11 +4335,26 @@ function renderShopScreen(
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      ctx.font = `900 ${Math.round(iconR * 1.05)}px ${FONT_SANS}`;
-      ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.35)' : '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(item.icon, iconCx, midY + 0.5);
+      if (item.shelf === 'weapon' && item.weapon) {
+        ctx.save();
+        if (item.sold) ctx.globalAlpha = 0.35;
+        drawWeaponIcon(
+          ctx,
+          item.weapon.weaponId,
+          item.weapon.rarity,
+          iconCx,
+          midY,
+          iconR * 1.55,
+          time
+        );
+        ctx.restore();
+      } else {
+        ctx.font = `900 ${Math.round(iconR * 1.05)}px ${FONT_SANS}`;
+        ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.35)' : '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.icon, iconCx, midY + 0.5);
+      }
 
       // Right price pill (with unified drawGoldCoinIcon) or 已售罄 + selection chevron
       const chevReserve = isSel ? (compactList ? 14 : 18) : 0;
@@ -4300,7 +4413,7 @@ function renderShopScreen(
       // Middle: Short item name + tiny type/rarity tag (ZERO descriptions!)
       const textX = iconCx + iconR + (compactList ? 8 : 12);
       const textMaxW = Math.max(48, priceX - textX - 8);
-      const typeTag = item.shelf === 'weapon' ? (item.tag || '武器') : '补给';
+      const typeTag = item.tag || (item.shelf === 'weapon' ? '武器' : '补给');
 
       if (rowH >= 50) {
         ctx.font = `900 ${compactList ? (tiny ? 12.5 : 13.5) : 16}px ${FONT_SANS}`;
@@ -4354,157 +4467,14 @@ function renderShopScreen(
       true
     );
 
-    const pad = compactPane ? (tiny ? 9 : 12) : 20;
+    const pad = compactPane ? (tiny ? 10 : 13) : 20;
     const innerW = dw - pad * 2;
     const ix = dx + pad;
 
-    // Bottom Action Zone: Full-width Buy CTA + 2-Column Utility Bar (Sell Weapon | Reroll Talent)
-    const sellH = compactPane ? (tiny ? 30 : 34) : 40;
-    const buyH = compactPane ? (tiny ? 36 : 42) : 50;
-    const btnGap = compactPane ? 6 : 10;
-    const actionGap = compactPane ? 6 : 10;
-    const actionRowY = dy + dh - pad - sellH;
-    const buyY = actionRowY - btnGap - buyH;
+    // Bottom Action Zone: Clean single prominent Buy/Confirm CTA (`shop:buy`)
+    const buyH = compactPane ? (tiny ? 38 : 44) : 52;
+    const buyY = dy + dh - pad - buyH;
 
-    const sellW = Math.floor((innerW - actionGap) * 0.48);
-    const rerollTX = ix + sellW + actionGap;
-    const rerollTW = innerW - actionGap - sellW;
-
-    // Left bottom action: Sell active weapon (`shop:sell`)
-    const sellPrice = activeWeapon ? getWeaponSellPrice(activeWeapon) : 0;
-    const canSell = run.weapons.length > 1 && activeWeapon !== undefined;
-
-    pushRect(ui, { id: 'shop:sell', x: ix, y: actionRowY, w: sellW, h: sellH });
-    const sellHov = ui.hoveredId === 'shop:sell';
-    drawPanel(
-      ctx,
-      ix,
-      actionRowY,
-      sellW,
-      sellH,
-      sellH / 2,
-      !canSell
-        ? 'rgba(18, 12, 30, 0.55)'
-        : sellHov
-          ? '#ff9f43'
-          : 'rgba(255, 159, 67, 0.14)',
-      !canSell ? 'rgba(255, 255, 255, 0.16)' : sellHov ? '#ffffff' : '#ff9f43',
-      sellHov && canSell ? 2 : 1.3,
-      false
-    );
-    ctx.font = `900 ${compactPane ? (tiny ? 10.5 : 11.5) : 13.5}px ${FONT_SANS}`;
-    if (canSell) {
-      drawCoinText(
-        ctx,
-        `+${sellPrice}`,
-        ix + sellW / 2,
-        actionRowY + sellH / 2,
-        compactPane ? 4.8 : 5.8,
-        sellHov ? '#140d21' : '#ffd166',
-        'center',
-        {
-          prefix: compactPane ? '卖出' : '卖出武器',
-          prefixColor: sellHov ? '#140d21' : '#ffffff',
-          gap: compactPane ? 4 : 6,
-          maxWidth: sellW - 14,
-        }
-      );
-    } else {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(
-        compactPane ? '卖出(留1把)' : '卖出武器(留1把)',
-        ix + sellW / 2,
-        actionRowY + sellH / 2 + 0.5,
-        sellW - 12
-      );
-    }
-
-    // Right bottom action: Paid Shop Talent Reroll (`shop_reroll_talent`)
-    const ownedTalentCount = Object.values(run.relicCounts).reduce(
-      (acc, count) => acc + (count > 0 ? 1 : 0),
-      0
-    );
-    const talentRerollCost = run.shopTalentRerollCost ?? 8;
-    const hasTalents = ownedTalentCount > 0;
-    const canAffordTalentReroll = hasTalents && run.diamonds >= talentRerollCost;
-
-    pushRect(ui, {
-      id: 'shop_reroll_talent',
-      x: rerollTX,
-      y: actionRowY,
-      w: rerollTW,
-      h: sellH,
-    });
-    const rerollTHov = ui.hoveredId === 'shop_reroll_talent';
-    drawPanel(
-      ctx,
-      rerollTX,
-      actionRowY,
-      rerollTW,
-      sellH,
-      sellH / 2,
-      !hasTalents
-        ? 'rgba(18, 12, 30, 0.55)'
-        : !canAffordTalentReroll
-          ? 'rgba(255, 71, 87, 0.12)'
-          : rerollTHov
-            ? '#c77dff'
-            : 'rgba(199, 125, 255, 0.18)',
-      !hasTalents
-        ? 'rgba(255, 255, 255, 0.16)'
-        : !canAffordTalentReroll
-          ? 'rgba(255, 107, 129, 0.45)'
-          : rerollTHov
-            ? '#ffffff'
-            : '#c77dff',
-      rerollTHov && canAffordTalentReroll ? 2 : 1.3,
-      rerollTHov && canAffordTalentReroll
-    );
-    ctx.font = `900 ${compactPane ? (tiny ? 10.5 : 11.5) : 13.5}px ${FONT_SANS}`;
-    if (!hasTalents) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(
-        '重选天赋',
-        rerollTX + rerollTW / 2,
-        actionRowY + sellH / 2 + 0.5,
-        rerollTW - 12
-      );
-    } else {
-      ctx.save();
-      if (!canAffordTalentReroll) {
-        ctx.globalAlpha = 0.62;
-      }
-      drawCoinText(
-        ctx,
-        `${talentRerollCost}`,
-        rerollTX + rerollTW / 2,
-        actionRowY + sellH / 2,
-        compactPane ? 4.8 : 5.8,
-        !canAffordTalentReroll
-          ? '#ff9eb5'
-          : rerollTHov
-            ? '#140d21'
-            : '#ffeaa7',
-        'center',
-        {
-          prefix: compactPane ? '重选天赋' : '✦ 重选天赋',
-          prefixColor: !canAffordTalentReroll
-            ? '#ffb8c4'
-            : rerollTHov
-              ? '#140d21'
-              : '#ffffff',
-          gap: compactPane ? 4 : 6,
-          maxWidth: rerollTW - 14,
-        }
-      );
-      ctx.restore();
-    }
-
-    // Dedicated Prominent Buy/Confirm Button (`shop:buy`)
     pushRect(ui, { id: 'shop:buy', x: ix, y: buyY, w: innerW, h: buyH });
     const buyHov = ui.hoveredId === 'shop:buy';
     const isSold = !selectedItem || selectedItem.sold;
@@ -4564,53 +4534,109 @@ function renderShopScreen(
       );
     }
 
-    // Selected Item Body (Strictly above `buyY - btnGap`)
-    const bodyLimitY = buyY - (compactPane ? 7 : 12);
+    // Selected Item Body (Strictly above `buyY - gap`)
+    const bodyLimitY = buyY - (compactPane ? 9 : 14);
     if (!selectedItem) return;
 
     let cy = dy + pad;
 
-    // Header: Icon Circle + Name + Rarity/Category Pill
-    const iconR = compactPane ? (tiny ? 18 : 22) : 28;
+    // Header: Large Crisp Weapon Showcase Pedestal OR Supply Icon Circle + Name + Rarity/Category Pill
+    const isWeaponItem = selectedItem.shelf === 'weapon' && selectedItem.weapon !== undefined;
+    const showcaseSize = isWeaponItem
+      ? compactPane
+        ? tiny
+          ? 44
+          : 52
+        : 70
+      : compactPane
+        ? tiny
+          ? 38
+          : 46
+        : 60;
+    const iconR = showcaseSize / 2;
     const iconCx = ix + iconR;
     const iconCy = cy + iconR;
-    ctx.beginPath();
-    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
-    ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.06)' : `${selectedItem.color}24`;
-    ctx.fill();
-    ctx.strokeStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.2)' : selectedItem.color;
-    ctx.lineWidth = 2;
-    ctx.stroke();
 
-    ctx.font = `900 ${Math.round(iconR * 1.05)}px ${FONT_SANS}`;
-    ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.4)' : '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(selectedItem.icon, iconCx, iconCy + 1);
+    if (isWeaponItem && selectedItem.weapon) {
+      // Sleek rarity-glow pedestal for the weapon icon showcase
+      ctx.save();
+      if (!selectedItem.sold) {
+        const glow = ctx.createRadialGradient(iconCx, iconCy, iconR * 0.15, iconCx, iconCy, iconR * 1.15);
+        glow.addColorStop(0, `${selectedItem.color}48`);
+        glow.addColorStop(1, 'rgba(18, 11, 36, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(iconCx, iconCy, iconR * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      roundRectPath(ctx, ix, cy, showcaseSize, showcaseSize, compactPane ? 11 : 15);
+      ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.05)' : 'rgba(12, 8, 26, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.2)' : selectedItem.color;
+      ctx.lineWidth = selectedItem.sold ? 1.5 : 2.2;
+      ctx.stroke();
 
-    const hInfoX = ix + iconR * 2 + (compactPane ? 10 : 14);
+      if (selectedItem.sold) ctx.globalAlpha = 0.36;
+      drawWeaponIcon(
+        ctx,
+        selectedItem.weapon.weaponId,
+        selectedItem.weapon.rarity,
+        iconCx,
+        iconCy,
+        showcaseSize * 0.82,
+        time
+      );
+      ctx.restore();
+    } else {
+      ctx.save();
+      if (!selectedItem.sold) {
+        const glow = ctx.createRadialGradient(iconCx, iconCy, iconR * 0.1, iconCx, iconCy, iconR * 1.1);
+        glow.addColorStop(0, `${selectedItem.color}38`);
+        glow.addColorStop(1, 'rgba(18, 11, 36, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(iconCx, iconCy, iconR * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+      ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.06)' : `${selectedItem.color}24`;
+      ctx.fill();
+      ctx.strokeStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.2)' : selectedItem.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.font = `900 ${Math.round(iconR * 1.05)}px ${FONT_SANS}`;
+      ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.4)' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(selectedItem.icon, iconCx, iconCy + 1);
+      ctx.restore();
+    }
+
+    const hInfoX = ix + showcaseSize + (compactPane ? 10 : 16);
     const hInfoW = Math.max(70, ix + innerW - hInfoX);
-    ctx.font = `900 ${compactPane ? (tiny ? 15 : 17) : 22}px ${FONT_SANS}`;
+    ctx.font = `900 ${compactPane ? (tiny ? 15.5 : 17.5) : 23}px ${FONT_SANS}`;
     ctx.fillStyle = selectedItem.sold ? 'rgba(255, 255, 255, 0.5)' : '#ffffff';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(selectedItem.name, hInfoX, cy + 1, hInfoW);
+    ctx.fillText(selectedItem.name, hInfoX, cy + (compactPane ? 2 : 5), hInfoW);
 
     const catTag =
       selectedItem.shelf === 'weapon' && selectedItem.weapon
         ? `${selectedItem.tag} · ${CATEGORY_LABEL[getWeaponDef(selectedItem.weapon.weaponId).category]}`
         : selectedItem.tag;
-    ctx.font = `800 ${compactPane ? 10 : 11.5}px ${FONT_SANS}`;
+    ctx.font = `800 ${compactPane ? 10 : 12}px ${FONT_SANS}`;
     const catW = Math.min(hInfoW, ctx.measureText(catTag).width + 16);
-    const catH = compactPane ? 18 : 22;
-    const catY = cy + (compactPane ? (tiny ? 21 : 24) : 31);
+    const catH = compactPane ? 18 : 23;
+    const catY = cy + (compactPane ? (tiny ? 22 : 26) : 36);
     drawPill(ctx, hInfoX, catY, catW, catH, `${selectedItem.color}26`, selectedItem.color, 1.1);
     ctx.fillStyle = selectedItem.color;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(catTag, hInfoX + catW / 2, catY + catH / 2 + 0.5, catW - 8);
 
-    cy += iconR * 2 + (compactPane ? (tiny ? 8 : 11) : 18);
+    cy += showcaseSize + (compactPane ? (tiny ? 9 : 12) : 18);
 
     if (selectedItem.shelf === 'weapon' && selectedItem.weapon) {
       // Crisp 2x2 Stat Comparison Grid (攻, 速, 暴, 蓝 with ▲/▼ diff vs activeWeapon)
@@ -4745,21 +4771,41 @@ function renderShopScreen(
         drawWrappedText(ctx, wd.desc || selectedItem.desc, ix + 2, cy, innerW - 4, lh, 'left', maxL);
       }
     } else {
-      // Supply item: 1 crisp effect card + compact live status
+      // Supply item (heal, mp_refill, max_mp, talent_reroll): 1 crisp effect card + compact live status
+      const getLatestTalentName = (): string | null => {
+        const ownedKeys = Object.keys(run.relicCounts).filter((k) => (run.relicCounts[k] ?? 0) > 0);
+        if (ownedKeys.length === 0) return null;
+        let latestId: string | null = null;
+        if (Array.isArray(run.relicOrder)) {
+          for (let i = run.relicOrder.length - 1; i >= 0; i--) {
+            const cand = run.relicOrder[i];
+            if (cand && (run.relicCounts[cand] ?? 0) > 0) {
+              latestId = cand;
+              break;
+            }
+          }
+        }
+        latestId = latestId ?? ownedKeys[ownedKeys.length - 1] ?? null;
+        if (!latestId) return null;
+        return getRelicById(latestId)?.name ?? latestId;
+      };
+
       const liveStatus =
         selectedItem.supplyKind === 'heal'
           ? `当前生命 ${run.hp}/${run.maxHp}`
           : selectedItem.supplyKind === 'mp_refill'
             ? `当前蓝量 ${Math.floor(run.mp)}/${run.maxMp}`
-            : selectedItem.supplyKind === 'max_shield'
-              ? `护盾上限 ${run.maxShield}`
-              : selectedItem.supplyKind === 'max_mp'
-                ? `蓝量上限 ${run.maxMp}`
-                : selectedItem.supplyKind === 'max_hp'
-                  ? `生命上限 ${run.maxHp}`
-                  : '';
+            : selectedItem.supplyKind === 'max_mp'
+              ? `当前蓝量上限 ${run.maxMp}`
+              : selectedItem.supplyKind === 'talent_reroll'
+                ? selectedItem.sold
+                  ? '本次天赋重塑已完成'
+                  : getLatestTalentName()
+                    ? `当前将替换「${getLatestTalentName()}」`
+                    : (selectedItem.subText ?? '')
+                : (selectedItem.subText ?? '');
 
-      const boxH = Math.min(compactPane ? 74 : 112, Math.max(44, bodyLimitY - cy));
+      const boxH = Math.min(compactPane ? 88 : 126, Math.max(48, bodyLimitY - cy));
       roundRectPath(ctx, ix, cy, innerW, boxH, compactPane ? 10 : 14);
       ctx.fillStyle = `${selectedItem.color}14`;
       ctx.fill();
@@ -4774,12 +4820,12 @@ function renderShopScreen(
       ctx.fillText(
         selectedItem.desc,
         ix + (compactPane ? 12 : 16),
-        cy + (liveStatus ? boxH * 0.36 : boxH * 0.5),
+        cy + (liveStatus ? boxH * 0.35 : boxH * 0.5),
         innerW - (compactPane ? 24 : 32)
       );
 
       if (liveStatus) {
-        ctx.font = `800 ${compactPane ? 11 : 13}px ${FONT_SANS}`;
+        ctx.font = `800 ${compactPane ? 11 : 13.5}px ${FONT_SANS}`;
         ctx.fillStyle = selectedItem.color;
         ctx.fillText(
           liveStatus,
@@ -4826,8 +4872,8 @@ function renderShopScreen(
       width,
       height,
       isIntermission
-        ? '↑ / ↓ 选货 · Enter 购买 · Q 切武 · Esc 出发下一关'
-        : '↑ / ↓ 选货 · Enter 购买 · Q 切武 · Esc 离开'
+        ? '↑ / ↓ 选货 · Enter 购买 · Shift / L / Q 切换武器 · Esc 出发下一关'
+        : '↑ / ↓ 选货 · Enter 购买 · Shift / L / Q 切换武器 · Esc 离开'
     );
   }
 }
@@ -5213,7 +5259,7 @@ function renderPausedOverlay(
     ctx.fillStyle = 'rgba(205, 224, 255, 0.78)';
     ctx.textAlign = 'right';
     ctx.fillText(
-      showKeyHints ? '点击武器卡切武 · Esc 继续' : '点击武器卡切换手持',
+      showKeyHints ? 'Shift / L / Q 或点击切武 · Esc 继续' : '点击武器卡切换手持',
       boxX + boxW - headPadX,
       boxY + headerH / 2 + 0.5
     );
@@ -5329,15 +5375,30 @@ function renderPausedOverlay(
       const rarBadgeW = mobile ? 26 : 40;
       const rightBadgesW = rarBadgeW + (isActive ? activeBadgeW + 3 : 0) + 4;
 
+      const iconSz = mobile ? 16 : 24;
+      const iconCx = wx + cp + iconSz / 2;
+      const iconCy = cy + (mobile ? 7.5 : 10);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, iconSz * 0.54, 0, Math.PI * 2);
+      ctx.fillStyle = `${rar.color}22`;
+      ctx.fill();
+      ctx.strokeStyle = `${rar.color}aa`;
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+      ctx.restore();
+      drawWeaponIcon(ctx, inst.weaponId, inst.rarity, iconCx, iconCy, iconSz * 0.9, time);
+
+      const titleOffset = iconSz + (mobile ? 5 : 8);
       ctx.font = `900 ${mobile ? 11 : 15}px ${FONT_SANS}`;
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(
-        `${wd.melee ? '⚔' : '🔫'}${wd.name}`,
-        wx + cp,
-        cy + (mobile ? 7 : 9),
-        Math.max(40, wCardW - cp * 2 - rightBadgesW)
+        wd.name,
+        wx + cp + titleOffset,
+        iconCy + 0.5,
+        Math.max(36, wCardW - cp * 2 - rightBadgesW - titleOffset)
       );
 
       const badgeH = mobile ? 14 : 18;
@@ -5358,7 +5419,7 @@ function renderPausedOverlay(
       ctx.textAlign = 'center';
       ctx.fillText(rar.label, rx + rarBadgeW / 2, cy + badgeH / 2 + 0.5);
 
-      cy += mobile ? 17 : 25;
+      cy += mobile ? 18 : 26;
 
       const statBarH = mobile ? 16 : 24;
       roundRectPath(ctx, wx + cp, cy, wCardW - cp * 2, statBarH, 5);
@@ -5887,7 +5948,7 @@ function renderPausedOverlay(
       ctx,
       width,
       height,
-      confirmActive ? 'Enter 确认 · Esc 取消' : '↑ / ↓ 选择 · Enter 确认 · Esc 继续'
+      confirmActive ? 'Enter 确认 · Esc 取消' : '↑ / ↓ 选择 · Enter 确认 · Shift / L / Q 切换武器 · Esc 继续'
     );
   }
   void compact;
@@ -6069,12 +6130,19 @@ function renderEndScreen(
             ? ` [${w.mods.map((m) => STAR_CORE_MODS[m].icon + STAR_CORE_MODS[m].name.slice(0, 2)).join(' ')}]`
             : '';
         const txt = `${wd.name} (${rar.label})${modTxt}`;
-        drawPill(ctx, rightX, ry, rightW, wPillH, `${rar.color}18`, rar.color, 1.2);
-        ctx.font = `800 ${tiny ? 10.5 : 11.5}px ${FONT_SANS}`;
-        ctx.fillStyle = rar.color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(txt, rightX + rightW / 2, ry + wPillH / 2 + 0.5, rightW - 14);
+        drawWeaponBadgePill(
+          ctx,
+          w.weaponId,
+          w.rarity,
+          txt,
+          rightX,
+          ry,
+          rightW,
+          wPillH,
+          tiny ? 10.5 : 11.5,
+          time,
+          `${rar.color}18`
+        );
         ry += wPillH + 5;
       }
 
@@ -6222,12 +6290,19 @@ function renderEndScreen(
       for (const w of run.weapons.slice(0, 2)) {
         const wd = getWeaponDef(w.weaponId);
         const rar = RARITY_META[w.rarity];
-        drawPill(ctx, padX + 14, wy, innerW - 28, 26, `${rar.color}18`, rar.color, 1.2);
-        ctx.font = `800 12px ${FONT_SANS}`;
-        ctx.fillStyle = rar.color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`${wd.name} (${rar.label})`, cx, wy + 13.5, innerW - 44);
+        drawWeaponBadgePill(
+          ctx,
+          w.weaponId,
+          w.rarity,
+          `${wd.name} (${rar.label})`,
+          padX + 14,
+          wy,
+          innerW - 28,
+          26,
+          12,
+          time,
+          `${rar.color}18`
+        );
         wy += 32;
       }
 
@@ -6340,12 +6415,20 @@ function renderEndScreen(
           : '';
       const txt = `${wd.name} (${rar.label})${modTxt}`;
       ctx.font = `800 12px ${FONT_SANS}`;
-      const pw = Math.min(cardW / 2 - 30, ctx.measureText(txt).width + 20);
-      drawPill(ctx, wx, cardY + 226, pw, 26, 'rgba(255, 255, 255, 0.08)', rar.color, 1.3);
-      ctx.fillStyle = rar.color;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(txt, wx + pw / 2, cardY + 239.5, pw - 10);
+      const pw = Math.min(cardW / 2 - 26, ctx.measureText(txt).width + 42);
+      drawWeaponBadgePill(
+        ctx,
+        w.weaponId,
+        w.rarity,
+        txt,
+        wx,
+        cardY + 225,
+        pw,
+        28,
+        12,
+        time,
+        'rgba(255, 255, 255, 0.08)'
+      );
       wx += pw + 10;
     }
 

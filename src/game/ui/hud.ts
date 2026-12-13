@@ -3,14 +3,17 @@ import { getCharacter } from '../data/characters';
 import { getWeaponDef, RARITY_META } from '../data/weapons';
 import { formatStageCode } from '../mapGen';
 import { clamp } from '../math';
+import { getTouchUiForCtx } from '../render/world';
 import type {
   LevelState,
   Planet,
   PlayerState,
   RunState,
+  TacticalSkillId,
   WeaponCategory,
 } from '../types';
 import type { ClickRect } from '../ui';
+import { drawWeaponIcon } from './weaponIcons';
 
 export const FONT_SANS =
   '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif';
@@ -611,24 +614,29 @@ function renderTopLeftHud(
     row3Y + mpH * 0.5 + 0.5
   );
 
-  // Row 4: Tiny 1-line active weapon indicator (dot + short name only)
+  // Row 4: Tiny 1-line active weapon indicator (mini unique weapon icon + short name)
   const activeWeapon = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
   if (activeWeapon) {
     const def = getWeaponDef(activeWeapon.weaponId);
-    const rarity = RARITY_META[def.rarity];
+    const rarity = RARITY_META[activeWeapon.rarity] ?? RARITY_META[def.rarity];
     const row4Y = row3Y + mpH + (isCompact ? 7.5 : 9.5);
 
-    ctx.beginPath();
-    ctx.arc(x + pad + 4.5, row4Y, 3.1, 0, Math.PI * 2);
-    ctx.fillStyle = rarity.color;
-    ctx.fill();
+    drawWeaponIcon(
+      ctx,
+      activeWeapon.weaponId,
+      activeWeapon.rarity,
+      x + pad + 7,
+      row4Y,
+      isCompact ? 13 : 15,
+      nowSec
+    );
 
     ctx.font = `800 ${isCompact ? 9.5 : 10.5}px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(245, 240, 255, 0.9)';
+    ctx.fillStyle = 'rgba(245, 240, 255, 0.92)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const slotsW = run.weapons.length > 1 ? 18 : 0;
-    ctx.fillText(def.name, x + pad + 11, row4Y + 0.5, innerW - 13 - slotsW);
+    ctx.fillText(def.name, x + pad + 16, row4Y + 0.5, innerW - 18 - slotsW);
 
     if (run.weapons.length > 1) {
       for (let i = 0; i < 2; i++) {
@@ -1467,6 +1475,598 @@ function renderStarClusterMinimap(
 }
 
 // ============================================================================
+// Desktop / Web Tactical Dock (Primary + Off-Hand Weapons & Skill Cooldown)
+// ============================================================================
+
+function drawTacticalSkillIcon(
+  ctx: CanvasRenderingContext2D,
+  skillId: TacticalSkillId,
+  cx: number,
+  cy: number,
+  r: number,
+  accent: string,
+  nowSec: number
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (skillId === 'phase_evade') {
+    // Sweeping twin wind-dash chevrons
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.62, -r * 0.45);
+    ctx.lineTo(-r * 0.05, 0);
+    ctx.lineTo(-r * 0.62, r * 0.45);
+    ctx.moveTo(-r * 0.05, -r * 0.52);
+    ctx.lineTo(r * 0.6, 0);
+    ctx.lineTo(-r * 0.05, r * 0.52);
+    ctx.stroke();
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.46);
+    ctx.lineTo(r * 0.54, 0);
+    ctx.lineTo(0, r * 0.46);
+    ctx.stroke();
+  } else if (skillId === 'phantom_slash') {
+    // 360-degree twin crescent blade ring
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.68, -2.5, 0.35);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.68, 0.65, 3.5);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    drawStarIcon(ctx, 0, 0, r * 0.34, r * 0.14, 4, '#ffffff');
+  } else if (skillId === 'chrono_field') {
+    // Cosmic clock / time-dilation dial
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 209, 102, 0.16)';
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.48);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(r * 0.38, r * 0.22);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+  } else if (skillId === 'aegis_overdrive') {
+    // Layered hexagonal energy shield + spark
+    drawShieldIcon(ctx, 0, 0, r * 1.45, accent, true);
+    ctx.beginPath();
+    ctx.moveTo(r * 0.12, -r * 0.36);
+    ctx.lineTo(-r * 0.18, r * 0.04);
+    ctx.lineTo(r * 0.08, r * 0.04);
+    ctx.lineTo(-r * 0.12, r * 0.4);
+    ctx.strokeStyle = '#fff9db';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  } else if (skillId === 'singularity_beacon') {
+    // Gravity vortex beacon + orbital rings
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.82, r * 0.34, -0.4, 0, Math.PI * 2);
+    ctx.strokeStyle = '#5cf2ff';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  } else if (skillId === 'wingman_salvo') {
+    // Twin angled drone wingmen + salvo rays
+    for (const dir of [-1, 1]) {
+      const dx = dir * r * 0.38;
+      ctx.beginPath();
+      ctx.moveTo(dx, -r * 0.56);
+      ctx.lineTo(dx + dir * r * 0.32, r * 0.32);
+      ctx.lineTo(dx - dir * r * 0.18, r * 0.12);
+      ctx.closePath();
+      ctx.fillStyle = accent;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, r * 0.42, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+  } else {
+    // Supernova blast (8-point cosmic burst)
+    ctx.rotate(nowSec * 0.45);
+    drawStarIcon(ctx, 0, 0, r * 0.82, r * 0.34, 8, accent);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function renderDesktopTacticalDock(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  nowSec: number
+): void {
+  const isCompact = width < 920 || height < 560;
+  const marginX = isCompact ? 10 : 14;
+  const marginY = isCompact ? 10 : 14;
+  const gap = isCompact ? 7 : 9;
+  const dockH = isCompact ? 62 : 70;
+
+  let primaryW = isCompact ? 164 : 192;
+  let offhandW = isCompact ? 144 : 168;
+  let skillW = isCompact ? 156 : 182;
+
+  const maxTotalW = Math.max(320, width - marginX * 2);
+  const rawTotalW = primaryW + offhandW + skillW + gap * 2;
+  if (rawTotalW > maxTotalW) {
+    const shrink = (maxTotalW - gap * 2) / (primaryW + offhandW + skillW);
+    primaryW = Math.floor(primaryW * shrink);
+    offhandW = Math.floor(offhandW * shrink);
+    skillW = Math.floor(skillW * shrink);
+  }
+
+  const baseY = height - dockH - marginY;
+  const primaryX = marginX;
+  const offhandX = primaryX + primaryW + gap;
+  const skillX = offhandX + offhandW + gap;
+
+  const activeIdx = run.activeWeaponIdx === 1 && run.weapons.length > 1 ? 1 : 0;
+  const primaryWeapon = run.weapons[activeIdx] ?? run.weapons[0];
+  const offhandWeapon =
+    run.weapons.length > 1 ? run.weapons[activeIdx === 0 ? 1 : 0] : null;
+  const mpFlashing = level.mpFlashTimer > 0;
+
+  // =========================================================================
+  // 1. Primary Active Weapon Slot (主武器)
+  // =========================================================================
+  if (primaryWeapon) {
+    const def = getWeaponDef(primaryWeapon.weaponId);
+    const rarity = RARITY_META[primaryWeapon.rarity] ?? RARITY_META[def.rarity];
+
+    // Glowing rarity-bordered glass card
+    ctx.save();
+    if (primaryWeapon.rarity === 'epic' || primaryWeapon.rarity === 'legendary') {
+      ctx.shadowColor = rarity.color;
+      ctx.shadowBlur = primaryWeapon.rarity === 'legendary' ? 14 : 9;
+    }
+    roundRectPath(ctx, primaryX, baseY, primaryW, dockH, 11);
+    ctx.fillStyle = 'rgba(14, 9, 28, 0.88)';
+    ctx.fill();
+    ctx.restore();
+
+    // Subtle rarity top sheen clipped inside card
+    ctx.save();
+    roundRectPath(ctx, primaryX, baseY, primaryW, dockH, 11);
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(primaryX, baseY, primaryX, baseY + dockH);
+    sheen.addColorStop(0, `${rarity.color}30`);
+    sheen.addColorStop(0.55, `${rarity.color}0a`);
+    sheen.addColorStop(1, 'rgba(14, 9, 28, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(primaryX, baseY, primaryW, dockH);
+    ctx.restore();
+
+    // Crisp rarity border + active accent left bar
+    roundRectPath(ctx, primaryX, baseY, primaryW, dockH, 11);
+    ctx.strokeStyle = rarity.color;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Icon well on left
+    const wellSize = isCompact ? 42 : 48;
+    const wellX = primaryX + (isCompact ? 8 : 10);
+    const wellY = baseY + (dockH - wellSize) * 0.5;
+    roundRectPath(ctx, wellX, wellY, wellSize, wellSize, 9);
+    ctx.fillStyle = 'rgba(10, 6, 22, 0.84)';
+    ctx.fill();
+    ctx.strokeStyle = `${rarity.color}88`;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    drawWeaponIcon(
+      ctx,
+      primaryWeapon.weaponId,
+      primaryWeapon.rarity,
+      wellX + wellSize * 0.5,
+      wellY + wellSize * 0.5,
+      isCompact ? 34 : 40,
+      nowSec
+    );
+
+    // Right info column
+    const infoX = wellX + wellSize + (isCompact ? 8 : 10);
+    const infoW = primaryX + primaryW - infoX - 8;
+
+    // Top row: active 主武器 pill + MP cost pill
+    const topY = baseY + (isCompact ? 7 : 8);
+    const tagH = isCompact ? 14 : 15;
+    const activePillW = isCompact ? 38 : 42;
+    drawPill(ctx, infoX, topY, activePillW, tagH, `${rarity.color}2e`, rarity.color, 1.0);
+    ctx.font = `900 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('主武器', infoX + activePillW * 0.5, topY + tagH * 0.5 + 0.5);
+
+    // MP cost pill right-aligned
+    const mpLabel = def.mpCost <= 0 ? '0 MP' : `${def.mpCost} MP`;
+    ctx.font = `900 ${isCompact ? 8.5 : 9.5}px ${FONT_DISPLAY}`;
+    const mpPillW = Math.max(32, ctx.measureText(mpLabel).width + 10);
+    const mpPillX = primaryX + primaryW - 8 - mpPillW;
+    const mpPillFill = mpFlashing
+      ? 'rgba(255, 71, 87, 0.35)'
+      : def.mpCost <= 0
+        ? 'rgba(46, 213, 115, 0.22)'
+        : 'rgba(92, 242, 255, 0.18)';
+    const mpPillStroke = mpFlashing
+      ? '#ff4757'
+      : def.mpCost <= 0
+        ? '#55efc4'
+        : '#5cf2ff';
+    drawPill(ctx, mpPillX, topY, mpPillW, tagH, mpPillFill, mpPillStroke, 1.0);
+    ctx.fillStyle = mpFlashing ? '#ffd6dc' : def.mpCost <= 0 ? '#a8ffdf' : '#d8fcff';
+    ctx.fillText(mpLabel, mpPillX + mpPillW * 0.5, topY + tagH * 0.5 + 0.5);
+
+    // Middle row: Weapon Name
+    const nameY = baseY + (isCompact ? 33 : 37);
+    ctx.font = `900 ${isCompact ? 11.5 : 13}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(def.name, infoX, nameY, infoW);
+
+    // Bottom row: Rarity · Category + installed Star Core mod dots
+    const subY = baseY + dockH - (isCompact ? 11 : 12.5);
+    ctx.font = `800 ${isCompact ? 9 : 10}px ${FONT_SANS}`;
+    ctx.fillStyle = rarity.color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${rarity.label} · ${CATEGORY_LABEL[def.category]}`, infoX, subY, infoW - 22);
+
+    if (primaryWeapon.mods.length > 0) {
+      for (let i = 0; i < primaryWeapon.mods.length; i++) {
+        const dx = primaryX + primaryW - 12 - i * 8;
+        ctx.beginPath();
+        ctx.arc(dx, subY, 2.7, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd166';
+        ctx.fill();
+        ctx.strokeStyle = '#140c24';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+  }
+
+  // =========================================================================
+  // 2. Off-Hand Weapon Slot (副武器)
+  // =========================================================================
+  if (offhandWeapon) {
+    const def = getWeaponDef(offhandWeapon.weaponId);
+    const rarity = RARITY_META[offhandWeapon.rarity] ?? RARITY_META[def.rarity];
+
+    drawPanel(
+      ctx,
+      offhandX,
+      baseY,
+      offhandW,
+      dockH,
+      11,
+      'rgba(14, 9, 28, 0.78)',
+      `${rarity.color}b8`,
+      1.5,
+      false
+    );
+
+    const wellSize = isCompact ? 38 : 44;
+    const wellX = offhandX + (isCompact ? 7 : 9);
+    const wellY = baseY + (dockH - wellSize) * 0.5;
+    roundRectPath(ctx, wellX, wellY, wellSize, wellSize, 8);
+    ctx.fillStyle = 'rgba(10, 6, 22, 0.76)';
+    ctx.fill();
+    ctx.strokeStyle = `${rarity.color}66`;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    drawWeaponIcon(
+      ctx,
+      offhandWeapon.weaponId,
+      offhandWeapon.rarity,
+      wellX + wellSize * 0.5,
+      wellY + wellSize * 0.5,
+      isCompact ? 30 : 35,
+      nowSec
+    );
+
+    const infoX = wellX + wellSize + (isCompact ? 7 : 9);
+    const infoW = offhandX + offhandW - infoX - 7;
+    const topY = baseY + (isCompact ? 7 : 8);
+
+    ctx.font = `800 ${isCompact ? 9 : 9.5}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(218, 212, 240, 0.8)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('副武器', infoX, topY + 7);
+
+    // Off-hand weapon name
+    const nameY = baseY + (isCompact ? 32 : 36);
+    ctx.font = `800 ${isCompact ? 11 : 12}px ${FONT_SANS}`;
+    ctx.fillStyle = '#f2eeff';
+    ctx.fillText(def.name, infoX, nameY, infoW);
+
+    // Keycap hint: Shift / L 切换
+    const hintY = baseY + dockH - (isCompact ? 17 : 19);
+    const kw = drawKeycap(ctx, 'Shift/L', infoX, hintY, isCompact ? 13 : 14);
+    ctx.font = `700 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(215, 228, 255, 0.78)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('切换', infoX + kw + 4, hintY + (isCompact ? 6.8 : 7.3));
+  } else {
+    // Clean subtle hollow slot when player only has 1 weapon
+    ctx.save();
+    roundRectPath(ctx, offhandX, baseY, offhandW, dockH, 11);
+    ctx.fillStyle = 'rgba(14, 9, 28, 0.52)';
+    ctx.fill();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = 'rgba(210, 218, 245, 0.28)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const cx = offhandX + offhandW * 0.5;
+    ctx.font = `800 ${isCompact ? 10.5 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(210, 214, 240, 0.58)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('副武器位 (空)', cx, baseY + dockH * 0.38);
+
+    ctx.font = `700 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(180, 192, 232, 0.48)';
+    ctx.fillText('Shift / L 切换', cx, baseY + dockH * 0.68);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 3. Tactical Skill Cooldown Slot (技能)
+  // =========================================================================
+  const char = getCharacter(run.characterId);
+  const accent = char.accentColor || '#5cf2ff';
+  const cd = Math.max(0, player.tacticalCooldown);
+  const maxCd = Math.max(0.1, player.tacticalMaxCooldown || char.tacticalSkillCooldown || 1);
+  const onCooldown = cd > 0.05;
+  const cdRatio = clamp(cd / maxCd, 0, 1);
+  const readyPulse = onCooldown ? 0 : 0.5 + 0.5 * Math.sin(nowSec * 5.6);
+
+  // Skill card backdrop with pulsing ready glow
+  ctx.save();
+  if (!onCooldown) {
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 9 + readyPulse * 7;
+  }
+  roundRectPath(ctx, skillX, baseY, skillW, dockH, 11);
+  ctx.fillStyle = onCooldown ? 'rgba(14, 9, 28, 0.8)' : 'rgba(16, 10, 32, 0.9)';
+  ctx.fill();
+  ctx.restore();
+
+  if (!onCooldown) {
+    ctx.save();
+    roundRectPath(ctx, skillX, baseY, skillW, dockH, 11);
+    ctx.clip();
+    const skillSheen = ctx.createLinearGradient(skillX, baseY, skillX, baseY + dockH);
+    skillSheen.addColorStop(0, `${accent}34`);
+    skillSheen.addColorStop(0.6, `${accent}0c`);
+    skillSheen.addColorStop(1, 'rgba(14, 9, 28, 0)');
+    ctx.fillStyle = skillSheen;
+    ctx.fillRect(skillX, baseY, skillW, dockH);
+    ctx.restore();
+  }
+
+  roundRectPath(ctx, skillX, baseY, skillW, dockH, 11);
+  ctx.strokeStyle = onCooldown ? 'rgba(180, 186, 220, 0.34)' : accent;
+  ctx.lineWidth = onCooldown ? 1.4 : 1.85 + readyPulse * 0.45;
+  ctx.stroke();
+
+  // Circular skill icon socket on left
+  const sockR = isCompact ? 19 : 22;
+  const sockCx = skillX + (isCompact ? 9 : 11) + sockR;
+  const sockCy = baseY + dockH * 0.5;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sockCx, sockCy, sockR, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(10, 6, 22, 0.88)';
+  ctx.fill();
+
+  if (!onCooldown) {
+    const innerGlow = ctx.createRadialGradient(sockCx, sockCy, 2, sockCx, sockCy, sockR);
+    innerGlow.addColorStop(0, `${accent}44`);
+    innerGlow.addColorStop(1, `${accent}00`);
+    ctx.fillStyle = innerGlow;
+    ctx.fill();
+  }
+
+  // Skill vector icon (dimmed while cooling down)
+  ctx.save();
+  if (onCooldown) ctx.globalAlpha = 0.42;
+  drawTacticalSkillIcon(ctx, char.tacticalSkillId, sockCx, sockCy, sockR * 0.82, accent, nowSec);
+  ctx.restore();
+
+  // Live radial cooldown sweep + bold countdown digits over socket
+  if (onCooldown) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sockCx, sockCy, sockR, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.beginPath();
+    ctx.moveTo(sockCx, sockCy);
+    ctx.arc(
+      sockCx,
+      sockCy,
+      sockR + 2,
+      -Math.PI / 2,
+      -Math.PI / 2 + cdRatio * Math.PI * 2,
+      false
+    );
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(8, 4, 20, 0.72)';
+    ctx.fill();
+    ctx.restore();
+
+    // Active sweep edge arc
+    ctx.beginPath();
+    ctx.arc(
+      sockCx,
+      sockCy,
+      sockR,
+      -Math.PI / 2,
+      -Math.PI / 2 + (1 - cdRatio) * Math.PI * 2
+    );
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Crisp countdown seconds inside socket
+    const cdText = cd >= 10 ? `${Math.ceil(cd)}` : cd.toFixed(1);
+    ctx.font = `900 ${isCompact ? 12 : 13.5}px ${FONT_DISPLAY}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(cdText, sockCx, sockCy + 0.5);
+  } else {
+    // Pulsing ready ring around socket
+    ctx.beginPath();
+    ctx.arc(sockCx, sockCy, sockR, 0, Math.PI * 2);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.9 + readyPulse * 0.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Skill right column: Header + Name + Ready/CD bar
+  const sInfoX = sockCx + sockR + (isCompact ? 8 : 10);
+  const sInfoW = skillX + skillW - sInfoX - 8;
+  const sTopY = baseY + (isCompact ? 7 : 8);
+
+  // Keycap hint: K / 右击
+  const kw = drawKeycap(ctx, 'K / 右击', sInfoX, sTopY, isCompact ? 14 : 15);
+  ctx.font = `800 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
+  ctx.fillStyle = 'rgba(220, 218, 245, 0.78)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('技能', sInfoX + kw + 5, sTopY + (isCompact ? 7.3 : 7.8));
+
+  // Hero Tactical Skill Name
+  const sNameY = baseY + (isCompact ? 33 : 37);
+  ctx.font = `900 ${isCompact ? 11.5 : 12.5}px ${FONT_SANS}`;
+  ctx.fillStyle = onCooldown ? 'rgba(230, 228, 248, 0.75)' : '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(char.tacticalSkillName, sInfoX, sNameY, sInfoW);
+
+  // Bottom status: Ready glowing pill OR live cooldown fill bar
+  const sBotY = baseY + dockH - (isCompact ? 15 : 17);
+  if (onCooldown) {
+    const barH = 6.5;
+    const barW = Math.max(36, sInfoW - 28);
+    roundRectPath(ctx, sInfoX, sBotY + 2, barW, barH, barH * 0.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.fill();
+
+    const readyFrac = 1 - cdRatio;
+    if (readyFrac > 0.01) {
+      ctx.save();
+      roundRectPath(ctx, sInfoX, sBotY + 2, barW, barH, barH * 0.5);
+      ctx.clip();
+      ctx.fillStyle = accent;
+      ctx.fillRect(sInfoX, sBotY + 2, Math.max(3, barW * readyFrac), barH);
+      ctx.restore();
+    }
+
+    ctx.font = `800 ${isCompact ? 9 : 10}px ${FONT_DISPLAY}`;
+    ctx.fillStyle = '#dbe4ff';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${cd.toFixed(1)}s`, skillX + skillW - 8, sBotY + 5.5);
+  } else {
+    const readyW = isCompact ? 42 : 48;
+    const readyH = isCompact ? 13 : 14;
+    drawPill(
+      ctx,
+      sInfoX,
+      sBotY - 1,
+      readyW,
+      readyH,
+      `${accent}${readyPulse > 0.5 ? '42' : '2c'}`,
+      accent,
+      1.15
+    );
+    ctx.font = `900 ${isCompact ? 9 : 9.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('就绪', sInfoX + readyW * 0.5, sBotY - 1 + readyH * 0.5 + 0.5);
+  }
+
+  // Zephyr Empowered Crit Shots Golden Badge (强化 xN)
+  const empoweredShots = player.evadeEmpoweredShots ?? 0;
+  if (empoweredShots > 0) {
+    const empPulse = 0.5 + 0.5 * Math.sin(nowSec * 10);
+    const badgeText = `强化 x${empoweredShots}`;
+    ctx.font = `900 ${isCompact ? 10 : 11}px ${FONT_SANS}`;
+    const bw = Math.max(54, ctx.measureText(badgeText).width + 16);
+    const bh = isCompact ? 18 : 20;
+    const bx = skillX + skillW - bw - 4;
+    const by = baseY - bh - 5;
+
+    ctx.save();
+    ctx.shadowColor = '#ffd166';
+    ctx.shadowBlur = 8 + empPulse * 6;
+    drawPill(ctx, bx, by, bw, bh, 'rgba(34, 20, 6, 0.92)', '#ffd166', 1.6);
+    ctx.restore();
+
+    ctx.fillStyle = '#fff3b0';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeText, bx + bw * 0.5, by + bh * 0.5 + 0.5);
+  }
+}
+
+// ============================================================================
 // Main HUD Entrypoint
 // ============================================================================
 
@@ -1478,11 +2078,17 @@ export function renderHud(
   player: PlayerState,
   run: RunState,
   muted: boolean,
-  clickRects?: ClickRect[]
+  clickRects?: ClickRect[],
+  isTouchUi?: boolean
 ): void {
   void muted;
   ctx.save();
   const nowSec = performance.now() / 1000;
+  const effectiveTouchUi =
+    isTouchUi ??
+    getTouchUiForCtx(ctx) ??
+    (typeof document !== 'undefined' &&
+      document.body?.classList?.contains('has-touch-controls') === true);
 
   const leftLayout = renderTopLeftHud(ctx, width, height, level, player, run, nowSec);
   const pauseLayout = renderPauseButton(ctx, width, height, clickRects);
@@ -1502,6 +2108,11 @@ export function renderHud(
     run,
     nowSec
   );
+
+  // Desktop / Web Tactical Dock: Primary & Off-Hand Weapons + Skill Cooldown
+  if (!effectiveTouchUi) {
+    renderDesktopTacticalDock(ctx, width, height, level, player, run, nowSec);
+  }
 
   ctx.restore();
 }

@@ -4485,13 +4485,42 @@ export function generateLevel(
       return ordered.filter((t, idx, arr) => arr.findIndex((q) => q.id === t.id) === idx);
     };
 
-    for (const w of deadEndWings) {
+    // Only deploy return springs at the TRUE farthest tip of each real side branch (>= 3 hops off main path,
+    // >= 540px from main hub, and >= 540px apart from any other spring so springs NEVER cluster 1-2 planets apart!)
+    const minDistBetweenSprings = 540;
+    const minTipHopDepth = 3;
+    const minTipDistFromMain = 540;
+    const isNearExistingSpring = (p: Planet): boolean =>
+      springs.some((sp) => Math.hypot(sp.x - p.baseX, sp.y - p.baseY) < minDistBetweenSprings);
+    const isFarEnoughFromMain = (p: Planet): boolean => {
+      let minMainD = Infinity;
+      for (const mp of mainRoute) {
+        const d = Math.hypot(mp.baseX - p.baseX, mp.baseY - p.baseY);
+        if (d < minMainD) minMainD = d;
+      }
+      return minMainD >= minTipDistFromMain;
+    };
+
+    // Sort dead-end wings farthest-first so the deepest tip of each branch cluster gets the spring!
+    const sortedDeadEndWings = [...deadEndWings].sort((a, b) => {
+      const tipA = a.planets[a.planets.length - 1];
+      const tipB = b.planets[b.planets.length - 1];
+      const dA = tipA ? (branchHopDepth.get(tipA.id) ?? 0) : 0;
+      const dB = tipB ? (branchHopDepth.get(tipB.id) ?? 0) : 0;
+      return dB - dA;
+    });
+
+    for (const w of sortedDeadEndWings) {
+      if (w.planets.length === 0) continue;
       const branchRoot = findBranchMainRoot(w);
       let placedForWing = false;
+      const minStepIdx = Math.max(0, w.planets.length - 2);
 
-      // Pass 1: Step back from branch tip to the farthest already-eligible static solid planet
-      for (let i = w.planets.length - 1; i >= 0 && !placedForWing; i--) {
+      // Pass 1: Strictly inspect the branch's farthest tip (or 1 step back if tip is ineligible)
+      for (let i = w.planets.length - 1; i >= minStepIdx && !placedForWing; i--) {
         const cand = w.planets[i];
+        if ((branchHopDepth.get(cand.id) ?? 0) < minTipHopDepth) continue;
+        if (!isFarEnoughFromMain(cand) || isNearExistingSpring(cand)) continue;
         if (isInvalidBranchHostBase(cand) || !isSpringEligiblePlanet(cand)) continue;
         const targets = buildReturnTargetCandidates(cand, w, branchRoot);
         for (const target of targets) {
@@ -4500,7 +4529,7 @@ export function generateLevel(
               cand,
               target,
               '#00f5d4',
-              branchSpringMinDist,
+              Math.max(branchSpringMinDist, 540),
               branchSpringMaxDist,
               true
             )
@@ -4511,11 +4540,12 @@ export function generateLevel(
         }
       }
 
-      // Pass 2: If every planet near the tip was rotating/bounce/molten (or blocked), calm the farthest
-      // non-crumble/non-phase/non-orbiting/non-track static planet on this branch ONLY if placement succeeds
+      // Pass 2: If the farthest tip was rotating/bounce/molten, calm that tip planet ONLY if placement succeeds
       if (!placedForWing) {
-        for (let i = w.planets.length - 1; i >= 0 && !placedForWing; i--) {
+        for (let i = w.planets.length - 1; i >= minStepIdx && !placedForWing; i--) {
           const cand = w.planets[i];
+          if ((branchHopDepth.get(cand.id) ?? 0) < minTipHopDepth) continue;
+          if (!isFarEnoughFromMain(cand) || isNearExistingSpring(cand)) continue;
           if (isInvalidBranchHostBase(cand) || isSpringEligiblePlanet(cand)) continue;
           const savedKind = cand.kind;
           const savedSpin = cand.spinSpeed;
@@ -4530,7 +4560,7 @@ export function generateLevel(
                 cand,
                 target,
                 '#00f5d4',
-                branchSpringMinDist,
+                Math.max(branchSpringMinDist, 540),
                 branchSpringMaxDist,
                 true
               )

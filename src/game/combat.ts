@@ -1485,9 +1485,9 @@ function updateEnemyAI(
         sfx.enemySpread();
       }
     } else if (e.fireTimer <= 0 && distPlayer < 520 && !player.eaten) {
-      e.fireTimer = e.fireInterval * 0.88;
+      e.fireTimer = Math.max(2.6, e.fireInterval * 1.15);
       e.aiState = 'phased';
-      e.aiTimer = 1.35;
+      e.aiTimer = 0.55;
       spawnParticles(level, e.x, e.y, 8, '#c77dff', 30, 110, 2, 5, 'diamond');
     }
   } else if (e.kind === 'shadow_blink') {

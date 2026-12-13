@@ -206,9 +206,9 @@ export function triggerTacticalSkill(level: LevelState, player: PlayerState, run
         orbitRadius,
         timer: 6.0,
         maxTimer: 6.0,
-        fireTimer: 0.3,
-        radius: 118,
-        damage: 22,
+        fireTimer: 0.25,
+        radius: 178,
+        damage: 24,
         color: '#ff9f43',
         dead: false,
       });
@@ -639,16 +639,16 @@ export function updatePlayerSummons(
         }
       }
 
-      // Periodically zap nearby enemies with chain arc!
+      // Periodically zap nearby enemies with wide-range chain arc!
       s.fireTimer -= dt;
       if (s.fireTimer <= 0) {
-        s.fireTimer = 0.82;
+        s.fireTimer = 0.62;
         const hits: { x: number; y: number }[] = [{ x: s.x, y: s.y }];
-        let remaining = 2;
+        let remaining = 4;
         for (const e of level.enemies) {
           if (e.dead || e.aiState === 'phased' || remaining <= 0) continue;
-          if (Math.hypot(e.x - s.x, e.y - s.y) <= 230) {
-            applyDamageToEnemy(level, player, run, e.id, s.damage, { stunDur: 0.2, sourceX: s.x, sourceY: s.y });
+          if (Math.hypot(e.x - s.x, e.y - s.y) <= 395) {
+            applyDamageToEnemy(level, player, run, e.id, s.damage, { stunDur: 0.22, sourceX: s.x, sourceY: s.y });
             hits.push({ x: e.x, y: e.y });
             remaining -= 1;
           }
@@ -656,15 +656,24 @@ export function updatePlayerSummons(
         if (remaining > 0 && level.monster.isBoss && !level.monster.vulnerable) {
           for (const c of level.monster.cores) {
             if (c.dead || remaining <= 0) continue;
-            if (Math.hypot(c.x - s.x, c.y - s.y) <= 240) {
+            if (Math.hypot(c.x - s.x, c.y - s.y) <= 410) {
               applyDamageToCore(level, player, run, c.id, s.damage);
               hits.push({ x: c.x, y: c.y });
               remaining -= 1;
             }
           }
+          if (
+            remaining > 0 &&
+            level.monster.bossHp > 0 &&
+            Math.hypot(level.monster.x - s.x, level.monster.y - s.y) <= 410 + level.monster.radius
+          ) {
+            applyDamageToBossBody(level, player, run, s.damage);
+            hits.push({ x: level.monster.x, y: level.monster.y });
+            remaining -= 1;
+          }
         }
         if (hits.length > 1) {
-          level.lightnings.push({ points: hits, timer: 0.18, duration: 0.18, color: s.color });
+          level.lightnings.push({ points: hits, timer: 0.2, duration: 0.2, color: s.color });
           sfx.shoot('arc');
         }
       }
