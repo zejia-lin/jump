@@ -23,6 +23,7 @@ export interface TankInitOptions {
   team: TankTeam;
   playerId?: PlayerId | null;
   enemyType?: EnemyType | null;
+  colorVariant?: number;
   x: number;
   y: number;
   direction?: Direction;
@@ -43,6 +44,7 @@ export class Tank {
   readonly team: TankTeam;
   readonly playerId: PlayerId | null;
   readonly enemyType: EnemyType | null;
+  readonly colorVariant: number;
   readonly width: number = TANK_SIZE;
   readonly height: number = TANK_SIZE;
 
@@ -86,6 +88,7 @@ export class Tank {
     this.team = opts.team;
     this.playerId = opts.playerId ?? null;
     this.enemyType = opts.enemyType ?? null;
+    this.colorVariant = Math.max(0, Math.floor(opts.colorVariant ?? 0));
     this.x = opts.x;
     this.y = opts.y;
     this.spawnX = opts.x;
@@ -93,7 +96,8 @@ export class Tank {
     this.direction = opts.direction ?? (opts.team === 'PLAYER' ? 'UP' : 'DOWN');
     this.lives = opts.lives ?? (opts.team === 'PLAYER' ? PLAYER_INITIAL_LIVES : 1);
     this.maxShield = opts.maxShield ?? PLAYER_MAX_SHIELD;
-    this.shield = Math.min(this.maxShield, Math.max(0, opts.shield ?? PLAYER_INITIAL_SHIELD));
+    const defaultShield = opts.team === 'PLAYER' ? PLAYER_INITIAL_SHIELD : 0;
+    this.shield = Math.min(this.maxShield, Math.max(0, opts.shield ?? defaultShield));
     this.invulnerableTimer =
       opts.invulnerableTimer ?? (opts.team === 'PLAYER' ? SPAWN_INVULNERABLE_DURATION : 0);
     this.primaryLevel = Math.max(0, Math.min(3, opts.primaryLevel ?? 0));
@@ -105,13 +109,28 @@ export class Tank {
   getMoveSpeed(): number {
     let base = this.team === 'PLAYER' ? PLAYER_BASE_SPEED : ENEMY_BASE_SPEED;
     if (this.team === 'ENEMY') {
-      if (this.enemyType === 'RAPID') {
-        base *= 1.35;
-      } else if (
-        this.enemyType === 'DEMOLITION' ||
-        this.enemyType === 'ARMOR_PIERCING'
-      ) {
-        base *= 0.78;
+      switch (this.enemyType) {
+        case 'RAPID':
+          base *= 1.42;
+          break;
+        case 'ASSAULT':
+          base *= 1.2;
+          break;
+        case 'FLAME':
+          base *= 0.98;
+          break;
+        case 'MINELAYER':
+          base *= 0.95;
+          break;
+        case 'ARMOR_PIERCING':
+          base *= 0.62;
+          break;
+        case 'DEMOLITION':
+          base *= 0.58;
+          break;
+        case 'STANDARD':
+        default:
+          break;
       }
     }
     const clampedLevel = Math.max(
@@ -217,6 +236,7 @@ export class Tank {
       team: this.team,
       playerId: this.playerId,
       enemyType: this.enemyType,
+      colorVariant: this.colorVariant,
       x: this.x,
       y: this.y,
       width: this.width,

@@ -104,8 +104,36 @@ export class BasicEnemyAI {
 
       if (enemy.aiFireTimer <= 0) {
         combat.tryFirePrimary(enemy, projectiles, events);
-        const minCd = enemy.enemyType === 'RAPID' ? 0.55 : 1.0;
-        const maxCd = enemy.enemyType === 'RAPID' ? 1.2 : 2.2;
+        let minCd = 1.05;
+        let maxCd = 2.1;
+        switch (enemy.enemyType) {
+          case 'ASSAULT':
+            minCd = 0.34;
+            maxCd = 0.72;
+            break;
+          case 'RAPID':
+            minCd = 0.48;
+            maxCd = 0.92;
+            break;
+          case 'FLAME':
+            minCd = 0.85;
+            maxCd = 1.55;
+            break;
+          case 'ARMOR_PIERCING':
+            minCd = 1.0;
+            maxCd = 1.85;
+            break;
+          case 'DEMOLITION':
+            minCd = 1.35;
+            maxCd = 2.35;
+            break;
+          case 'MINELAYER':
+            minCd = 1.2;
+            maxCd = 2.2;
+            break;
+          default:
+            break;
+        }
         enemy.aiFireTimer = this.rng.range(minCd, maxCd);
       }
 
@@ -149,6 +177,7 @@ export class BasicEnemyAI {
         id: `enemy_${this.nextEnemySeq}`,
         team: 'ENEMY',
         enemyType: entry.enemyType,
+        colorVariant: entry.colorVariant ?? 0,
         x,
         y,
         direction: 'DOWN',

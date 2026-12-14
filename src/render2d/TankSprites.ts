@@ -14,6 +14,8 @@ function getTankAssetKey(tank: TankState): AssetKey {
   switch (tank.enemyType) {
     case 'RAPID':
       return 'tank_enemy_rapid';
+    case 'ASSAULT':
+      return 'tank_enemy_assault';
     case 'FLAME':
       return 'tank_enemy_flame';
     case 'DEMOLITION':
@@ -25,6 +27,31 @@ function getTankAssetKey(tank: TankState): AssetKey {
     case 'STANDARD':
     default:
       return 'tank_enemy_standard';
+  }
+}
+
+/** Per-class visual render span so tiny grunts, sleek rushers, and massive heavy juggernauts are unmistakable at a glance. */
+function getTankSpriteSpan(tank: TankState): number {
+  if (tank.team === 'PLAYER') {
+    return 70;
+  }
+  switch (tank.enemyType) {
+    case 'STANDARD':
+      return 54; // Noticeably smaller, simpler plain grunt
+    case 'RAPID':
+      return 63; // Sleek nimble needle-nose speed racer
+    case 'MINELAYER':
+      return 66; // Industrial yellow/black minelayer
+    case 'ASSAULT':
+      return 70; // Broad fierce twin-cannon armored rapid striker
+    case 'FLAME':
+      return 74; // Prominent oversized twin pressurized fuel canisters
+    case 'ARMOR_PIERCING':
+      return 78; // Heavy wide twin-railgun super-destroyer
+    case 'DEMOLITION':
+      return 82; // Massive widest heavy siege juggernaut
+    default:
+      return 56;
   }
 }
 
@@ -104,22 +131,24 @@ interface ChassisMetrics {
 
 function getChassisMetrics(tank: TankState): ChassisMetrics {
   if (tank.team === 'PLAYER') {
-    return { trackOuter: 30, trackW: 11, trackLen: 56, shadowW: 60, shadowH: 58 };
+    return { trackOuter: 30, trackW: 11, trackLen: 56, shadowW: 54, shadowH: 58 };
   }
   switch (tank.enemyType) {
     case 'RAPID':
-      return { trackOuter: 22.5, trackW: 8.5, trackLen: 56, shadowW: 45, shadowH: 60 };
+      return { trackOuter: 21, trackW: 8, trackLen: 52, shadowW: 36, shadowH: 54 };
+    case 'ASSAULT':
+      return { trackOuter: 27, trackW: 10, trackLen: 56, shadowW: 48, shadowH: 60 };
     case 'FLAME':
-      return { trackOuter: 28, trackW: 10.5, trackLen: 52, shadowW: 58, shadowH: 54 };
+      return { trackOuter: 30, trackW: 10.5, trackLen: 56, shadowW: 62, shadowH: 56 };
     case 'DEMOLITION':
-      return { trackOuter: 32, trackW: 13.5, trackLen: 56, shadowW: 64, shadowH: 58 };
+      return { trackOuter: 35, trackW: 14, trackLen: 64, shadowW: 70, shadowH: 66 };
     case 'ARMOR_PIERCING':
-      return { trackOuter: 27.5, trackW: 10.5, trackLen: 56, shadowW: 55, shadowH: 58 };
+      return { trackOuter: 31, trackW: 11.5, trackLen: 62, shadowW: 56, shadowH: 66 };
     case 'MINELAYER':
-      return { trackOuter: 29, trackW: 10.5, trackLen: 54, shadowW: 58, shadowH: 56 };
+      return { trackOuter: 28, trackW: 10, trackLen: 52, shadowW: 50, shadowH: 54 };
     case 'STANDARD':
     default:
-      return { trackOuter: 26, trackW: 10, trackLen: 48, shadowW: 52, shadowH: 50 };
+      return { trackOuter: 21, trackW: 8.5, trackLen: 42, shadowW: 38, shadowH: 44 };
   }
 }
 
@@ -142,7 +171,13 @@ export function drawTank(
   const scale = tank.width / 64;
   const rot = directionToAngle(tank.direction);
   const metrics = getChassisMetrics(tank);
-  const hdSprite = assets ? assets.get(getTankAssetKey(tank)) : null;
+  const spriteSpan = getTankSpriteSpan(tank);
+  const assetKey = getTankAssetKey(tank);
+  const hdSprite = assets
+    ? tank.team === 'ENEMY'
+      ? assets.getTankVariant(assetKey, tank.colorVariant)
+      : assets.get(assetKey)
+    : null;
 
   // Camouflage stealth translucency inside dense forest (unless recently fired)
   const isCamoStealth =
@@ -196,7 +231,6 @@ export function drawTank(
   if (hdSprite) {
     // Subtle engine vibration & sliding ice-skid feedback
     const rumbleY = tank.moving ? Math.sin(tank.treadFrame * 3.8) * 0.55 : 0;
-    const spriteSpan = 68; // Tight-centered HD sprite fills the 64x64 corridor crisply without wall clipping
     ctx.drawImage(
       hdSprite,
       -spriteSpan * 0.5,
@@ -204,6 +238,41 @@ export function drawTank(
       spriteSpan,
       spriteSpan,
     );
+
+    // Subtle live class motion accents so key roles pop immediately in action
+    if (tank.team === 'ENEMY') {
+      if (tank.enemyType === 'FLAME') {
+        // Live flickering pilot flame at the flamethrower nozzle tip
+        const flick = 0.8 + 0.35 * Math.sin(timeSec * 22 + tank.x);
+        const ny = -spriteSpan * 0.44 + rumbleY;
+        const g = ctx.createRadialGradient(0, ny, 0.5, 0, ny, 7.5 * flick);
+        g.addColorStop(0, 'rgba(255, 254, 210, 0.95)');
+        g.addColorStop(0.45, 'rgba(249, 115, 22, 0.82)');
+        g.addColorStop(1, 'rgba(220, 38, 38, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, ny, 7.5 * flick, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (tank.enemyType === 'RAPID' && tank.moving) {
+        // Twin bright blue speed-thruster plumes behind the fast needle-nose rusher
+        const jet = 0.75 + 0.3 * Math.sin(timeSec * 28);
+        const ty = spriteSpan * 0.45 + rumbleY;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.78)';
+        for (const jx of [-5.5, 5.5]) {
+          ctx.beginPath();
+          ctx.moveTo(jx - 2.4, ty);
+          ctx.lineTo(jx + 2.4, ty);
+          ctx.lineTo(jx, ty + 8.5 * jet);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (tank.enemyType === 'ARMOR_PIERCING') {
+        // Subtle pulsing cyan electromagnetic rail charge along the long sniper barrel
+        const charge = 0.35 + 0.35 * Math.sin(timeSec * 5.2);
+        ctx.fillStyle = `rgba(125, 211, 252, ${charge.toFixed(2)})`;
+        ctx.fillRect(-2.2, -spriteSpan * 0.45 + rumbleY, 4.4, spriteSpan * 0.32);
+      }
+    }
 
     if (tank.sliding) {
       ctx.fillStyle = 'rgba(125, 211, 252, 0.65)';
@@ -256,9 +325,9 @@ export function drawTank(
 
   ctx.restore();
 
-  // 3. Shield outer energy ring (layers 1..3)
+  // 3. Shield outer energy ring (layers 1..3, sized cleanly to tank chassis)
   if (tank.shield > 0) {
-    drawShieldRing(ctx, tank.shield, tank.maxShield, timeSec);
+    drawShieldRing(ctx, tank.shield, tank.maxShield, timeSec, spriteSpan * 0.5 + 3.5);
   }
 
   // 4. Invulnerability flashing hexagonal energy halo
@@ -704,6 +773,7 @@ function drawEnemyVehicle(
 ): void {
   switch (tank.enemyType) {
     case 'RAPID':
+    case 'ASSAULT':
       drawRapidEnemy(ctx, timeSec);
       break;
     case 'FLAME':
@@ -1579,16 +1649,25 @@ function drawShieldRing(
   shield: number,
   maxShield: number,
   timeSec: number,
+  radius = 36.5,
 ): void {
   const layers = Math.max(1, Math.min(3, shield));
   const cap = Math.max(layers, maxShield, 3);
-  const pulse = 0.8 + 0.2 * Math.sin(timeSec * 5.8);
-  const r = 36.5;
-  const spin = timeSec * 1.25;
+  const pulse = 0.84 + 0.16 * Math.sin(timeSec * 4.5);
+  const r = Math.max(30, Math.min(44, radius));
+  const spin = timeSec * 1.05;
+
+  // Color-coded shield intensity: 3=Gold-Cyan, 2=Bright Electric Cyan, 1=Warm Sky-Amber warning
+  const activeColor =
+    layers >= 3
+      ? `rgba(250, 204, 21, ${pulse.toFixed(2)})`
+      : layers === 2
+        ? `rgba(56, 189, 248, ${pulse.toFixed(2)})`
+        : `rgba(125, 211, 252, ${(pulse * 0.92).toFixed(2)})`;
 
   ctx.save();
   const span = (Math.PI * 2) / cap;
-  const gap = 0.24;
+  const gap = 0.28;
 
   for (let i = 0; i < cap; i++) {
     const start = spin + i * span + gap * 0.5;
@@ -1598,20 +1677,20 @@ function drawShieldRing(
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 6.2;
+      ctx.lineWidth = 6.4;
       ctx.lineCap = 'round';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
-      ctx.strokeStyle = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
-      ctx.lineWidth = 3.6;
+      ctx.strokeStyle = activeColor;
+      ctx.lineWidth = 3.8;
       ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
-      ctx.strokeStyle = 'rgba(28, 35, 49, 0.22)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(28, 35, 49, 0.18)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
     }
   }
@@ -1784,6 +1863,7 @@ export const EQUIPMENT_COLORS: Record<EquipmentType, string> = {
 export const ENEMY_CLASS_ORDER: readonly EnemyType[] = [
   'STANDARD',
   'RAPID',
+  'ASSAULT',
   'FLAME',
   'DEMOLITION',
   'ARMOR_PIERCING',

@@ -21,7 +21,7 @@ export const SNOW_SLIDE_DISTANCE_PX = 24;
 // Combat & durability (GDD 5.2)
 export const PLAYER_INITIAL_LIVES = 3;
 export const PLAYER_MAX_SHIELD = 3;
-export const PLAYER_INITIAL_SHIELD = 0;
+export const PLAYER_INITIAL_SHIELD = 2;
 export const PLAYER_RESPAWN_DELAY = 1.2;
 export const SPAWN_INVULNERABLE_DURATION = 3.0;
 export const FIRE_EXPOSE_DURATION = 0.8;

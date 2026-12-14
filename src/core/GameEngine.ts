@@ -4,6 +4,7 @@ import {
   HALF_TILE_SIZE,
   MAX_FRAME_DT,
   PLAYER_INITIAL_LIVES,
+  PLAYER_INITIAL_SHIELD,
   PLAYER_RESPAWN_DELAY,
   SCORE_PER_ENEMY,
 } from './config/constants.ts';
@@ -386,7 +387,7 @@ export class GameEngine {
         y: sp.row * HALF_TILE_SIZE,
         direction: 'UP',
         lives: prev ? Math.max(1, prev.lives) : PLAYER_INITIAL_LIVES,
-        shield: prev ? prev.shield : 0,
+        shield: prev ? prev.shield : PLAYER_INITIAL_SHIELD,
         primaryLevel: prev ? prev.primaryLevel : 0,
         speedLevel: prev ? prev.speedLevel : 0,
         secondary: prev?.secondary ?? null,

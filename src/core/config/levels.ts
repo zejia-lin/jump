@@ -10,6 +10,7 @@ export interface EnemyWaveEntry {
   shield?: number;
   speedLevel?: number;
   primaryLevel?: number;
+  colorVariant?: number;
 }
 
 export interface LevelDefinition {
@@ -109,24 +110,65 @@ class GridBuilder {
 const ALL_ENEMY_CLASSES: readonly EnemyType[] = [
   'STANDARD',
   'RAPID',
+  'ASSAULT',
   'FLAME',
   'DEMOLITION',
   'ARMOR_PIERCING',
   'MINELAYER',
 ];
 
-function makeWave(count: number, shieldedEvery = 5): EnemyWaveEntry[] {
+function getDefaultEnemyStats(enemyType: EnemyType): {
+  shield: number;
+  speedLevel: number;
+  primaryLevel: number;
+} {
+  switch (enemyType) {
+    case 'STANDARD':
+      // Compact basic grunt: 1 shield (2 primary hits), baseline speed & fire rate
+      return { shield: 1, speedLevel: 0, primaryLevel: 0 };
+    case 'RAPID':
+      // Light high-speed blitz striker: 1 shield, fastest speed, rapid fire
+      return { shield: 1, speedLevel: 1, primaryLevel: 1 };
+    case 'ASSAULT':
+      // Armored dual-cannon assault striker: 2 shields, fast speed, highest sustained rapid fire (2 active shots)
+      return { shield: 2, speedLevel: 0, primaryLevel: 2 };
+    case 'FLAME':
+      // Flamethrower: 2 shields, medium speed
+      return { shield: 2, speedLevel: 0, primaryLevel: 0 };
+    case 'MINELAYER':
+      // Minelayer engineer: 2 shields, medium speed
+      return { shield: 2, speedLevel: 0, primaryLevel: 0 };
+    case 'DEMOLITION':
+      // Heavy siege juggernaut: 3 shields (4 primary hits), slow heavy movement
+      return { shield: 3, speedLevel: 0, primaryLevel: 0 };
+    case 'ARMOR_PIERCING':
+      // Heavy railgun destroyer: 3 shields (4 primary hits), slow movement, high-velocity shots
+      return { shield: 3, speedLevel: 0, primaryLevel: 2 };
+  }
+}
+
+function makeWave(count: number, bonusShieldEvery = 7): EnemyWaveEntry[] {
   const wave: EnemyWaveEntry[] = [];
+  const classCounts: Record<EnemyType, number> = {
+    STANDARD: 0,
+    RAPID: 0,
+    ASSAULT: 0,
+    FLAME: 0,
+    DEMOLITION: 0,
+    ARMOR_PIERCING: 0,
+    MINELAYER: 0,
+  };
   for (let i = 0; i < count; i++) {
     const enemyType = ALL_ENEMY_CLASSES[i % ALL_ENEMY_CLASSES.length];
-    const isHeavy = enemyType === 'DEMOLITION' || enemyType === 'ARMOR_PIERCING';
-    const isRapid = enemyType === 'RAPID';
-    const bonusShield = shieldedEvery > 0 && (i + 1) % shieldedEvery === 0 ? 1 : 0;
+    const base = getDefaultEnemyStats(enemyType);
+    const seen = classCounts[enemyType]++;
+    const bonus = bonusShieldEvery > 0 && (i + 1) % bonusShieldEvery === 0 ? 1 : 0;
     wave.push({
       enemyType,
-      shield: isHeavy ? Math.max(1, bonusShield) : bonusShield,
-      speedLevel: isRapid ? 1 : 0,
-      primaryLevel: isRapid || enemyType === 'ARMOR_PIERCING' ? 1 : 0,
+      shield: Math.min(3, base.shield + bonus),
+      speedLevel: base.speedLevel,
+      primaryLevel: base.primaryLevel,
+      colorVariant: seen % 3,
     });
   }
   return wave;
@@ -317,8 +359,8 @@ export const LEVELS: readonly LevelDefinition[] = [
     baseGrid: STAGE_1_BASE,
     playerSpawns: STAGE_1_PLAYER_SPAWNS,
     enemySpawns: STAGE_1_ENEMY_SPAWNS,
-    maxActiveEnemies: 6,
-    enemyWave: makeWave(24, 5),
+    maxActiveEnemies: 7,
+    enemyWave: makeWave(28, 7),
   },
   {
     id: 'stage-2',
@@ -330,8 +372,8 @@ export const LEVELS: readonly LevelDefinition[] = [
     baseGrid: STAGE_2_BASE,
     playerSpawns: STAGE_2_PLAYER_SPAWNS,
     enemySpawns: STAGE_2_ENEMY_SPAWNS,
-    maxActiveEnemies: 7,
-    enemyWave: makeWave(30, 4),
+    maxActiveEnemies: 8,
+    enemyWave: makeWave(35, 6),
   },
 ];
 

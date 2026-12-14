@@ -718,15 +718,15 @@ export function drawEnergyWallHD(
   if (hdImg) {
     ctx.drawImage(hdImg, x, y, size, size);
 
-    // Subtle electric-sapphire & cyan core breathing pulse over HD tech block
+    // Subtle full-bleed electric-cyan crystal breathing shimmer (frameless energy block)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const glow = ctx.createRadialGradient(cx, cy, size * 0.04, cx, cy, size * 0.4);
-    glow.addColorStop(0, `rgba(186, 240, 255, ${(0.22 + pulse * 0.2).toFixed(3)})`);
-    glow.addColorStop(0.55, `rgba(14, 165, 233, ${(0.14 + pulse * 0.14).toFixed(3)})`);
+    const glow = ctx.createRadialGradient(cx, cy, size * 0.05, cx, cy, size * 0.56);
+    glow.addColorStop(0, `rgba(186, 240, 255, ${(0.14 + pulse * 0.16).toFixed(3)})`);
+    glow.addColorStop(0.6, `rgba(14, 165, 233, ${(0.09 + pulse * 0.1).toFixed(3)})`);
     glow.addColorStop(1, 'rgba(2, 132, 199, 0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(x + size * 0.1, y + size * 0.1, size * 0.8, size * 0.8);
+    ctx.fillRect(x, y, size, size);
     ctx.restore();
     return;
   }
@@ -924,18 +924,18 @@ export function drawRiverHD(
   ctx.clip();
 
   if (hdRiver) {
-    // Seamless gentle water current scroll using the tileable HD turquoise water texture
-    const drift = ((timeSec * 3.8) % size + size) % size;
+    // Calm, gentle water current scroll using the tileable HD turquoise water texture
+    const drift = ((timeSec * 1.45) % size + size) % size;
     ctx.drawImage(hdRiver, x + drift - size, y, size + 0.4, size + 0.4);
     ctx.drawImage(hdRiver, x + drift, y, size + 0.4, size + 0.4);
 
-    // Subtle sunlit surface glint diamonds
-    const glint = Math.sin(timeSec * 2.8 + col * 1.9 + row * 2.5);
-    if (glint > 0.72) {
+    // Low-frequency, sparse sunlit surface glints (calm & easy on the eyes)
+    const glint = Math.sin(timeSec * 0.72 + col * 2.1 + row * 2.9);
+    if (glint > 0.935) {
       const gx = x + size * (0.22 + hash2D(col, row, 41) * 0.56);
       const gy = y + size * (0.22 + hash2D(col, row, 42) * 0.56);
-      const r = size * 0.1 * ((glint - 0.72) / 0.28);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      const r = size * 0.085 * ((glint - 0.935) / 0.065);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
       ctx.beginPath();
       ctx.moveTo(gx, gy - r);
       ctx.lineTo(gx + r * 0.65, gy);

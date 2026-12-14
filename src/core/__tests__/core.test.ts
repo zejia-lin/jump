@@ -128,32 +128,65 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
       checkSpawn(`Level ${level.id} enemy spawn #${i} (${sp.col},${sp.row})`, sp);
     }
 
-    // Verify all 6 enemy classes appear in the stage wave (including right in the opening 6)
+    // Verify all 7 enemy classes appear in the stage wave (including right in the opening 7)
     const allEnemyClasses = [
       'STANDARD',
       'RAPID',
+      'ASSAULT',
       'FLAME',
       'DEMOLITION',
       'ARMOR_PIERCING',
       'MINELAYER',
     ] as const;
-    const openingSix = new Set(level.enemyWave.slice(0, 6).map((e) => e.enemyType));
+    const openingSeven = new Set(level.enemyWave.slice(0, 7).map((e) => e.enemyType));
     for (const cls of allEnemyClasses) {
       assert.ok(
-        openingSix.has(cls),
+        openingSeven.has(cls),
         `Level ${level.id} opening wave should showcase enemy class ${cls}`,
       );
     }
+
+    // Every stage wave enemy must have shield >= 1 so 1 primary bullet only strips 1 shield layer
+    for (const entry of level.enemyWave) {
+      assert.ok(
+        (entry.shield ?? 0) >= 1,
+        `Level ${level.id} enemy ${entry.enemyType} must start with shield >= 1`,
+      );
+      if (entry.enemyType === 'DEMOLITION' || entry.enemyType === 'ARMOR_PIERCING') {
+        assert.equal(
+          entry.shield,
+          3,
+          `Heavy enemy ${entry.enemyType} must have 3 shield layers`,
+        );
+      }
+    }
+
+    // Same-class enemies should vary colorVariant across the wave
+    const standardColors = new Set(
+      level.enemyWave
+        .filter((e) => e.enemyType === 'STANDARD')
+        .map((e) => e.colorVariant ?? 0),
+    );
+    assert.ok(standardColors.size >= 3, 'Same enemy class should have multiple color variants');
   }
 
-  // Verify GDD 6.1 enemy speed tiers: RAPID > STANDARD/FLAME/MINELAYER > DEMOLITION/ARMOR_PIERCING
-  const speedOf = (enemyType: 'STANDARD' | 'RAPID' | 'FLAME' | 'DEMOLITION' | 'ARMOR_PIERCING' | 'MINELAYER') =>
-    new Tank({ id: `e_${enemyType}`, team: 'ENEMY', enemyType, x: 0, y: 0 }).getMoveSpeed();
-  assert.ok(speedOf('RAPID') > speedOf('STANDARD'));
-  assert.equal(speedOf('FLAME'), speedOf('STANDARD'));
-  assert.equal(speedOf('MINELAYER'), speedOf('STANDARD'));
-  assert.ok(speedOf('DEMOLITION') < speedOf('STANDARD'));
-  assert.ok(speedOf('ARMOR_PIERCING') < speedOf('STANDARD'));
+  // Verify enemy speed tiers: RAPID > ASSAULT > STANDARD > ARMOR_PIERCING > DEMOLITION
+  const speedOf = (
+    enemyType:
+      | 'STANDARD'
+      | 'RAPID'
+      | 'ASSAULT'
+      | 'FLAME'
+      | 'DEMOLITION'
+      | 'ARMOR_PIERCING'
+      | 'MINELAYER',
+  ) => new Tank({ id: `e_${enemyType}`, team: 'ENEMY', enemyType, x: 0, y: 0 }).getMoveSpeed();
+  assert.ok(speedOf('RAPID') > speedOf('ASSAULT'));
+  assert.ok(speedOf('ASSAULT') > speedOf('STANDARD'));
+  assert.ok(speedOf('FLAME') <= speedOf('STANDARD'));
+  assert.ok(speedOf('MINELAYER') <= speedOf('STANDARD'));
+  assert.ok(speedOf('ARMOR_PIERCING') < speedOf('STANDARD') * 0.7);
+  assert.ok(speedOf('DEMOLITION') < speedOf('ARMOR_PIERCING'));
 });
 
 test('GDD v1.1 weapon config invariants: primary never breaks steel & secondary ammo caps', () => {

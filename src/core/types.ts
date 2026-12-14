@@ -63,6 +63,7 @@ export type TankTeam = 'PLAYER' | 'ENEMY';
 export type EnemyType =
   | 'STANDARD'
   | 'RAPID'
+  | 'ASSAULT'
   | 'FLAME'
   | 'DEMOLITION'
   | 'ARMOR_PIERCING'
@@ -73,6 +74,7 @@ export interface TankState {
   team: TankTeam;
   playerId: PlayerId | null;
   enemyType: EnemyType | null;
+  colorVariant: number;
   x: number;
   y: number;
   width: number;
