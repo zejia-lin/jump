@@ -874,13 +874,21 @@ export class GameEngine {
           ) {
             this.ui.activeMutators = rollRandomMutators(2);
           }
+          this.ui.mutatorInfoExpanded = this.ui.mutatorsEnabled;
           this.persistUserRunPrefs();
           sfx.uiMove();
         } else if (id === 'title:mutator:reroll') {
           this.ui.mutatorsEnabled = true;
           this.ui.activeMutators = rollRandomMutators(2, this.ui.activeMutators);
+          this.ui.mutatorInfoExpanded = true;
           this.persistUserRunPrefs();
           sfx.uiConfirm();
+        } else if (id === 'title:mutator:info') {
+          this.ui.mutatorInfoExpanded = !this.ui.mutatorInfoExpanded;
+          sfx.uiMove();
+        } else if (id === 'title:mutator:info_close') {
+          this.ui.mutatorInfoExpanded = false;
+          sfx.uiMove();
         } else if (id.startsWith('title:diff:')) {
           const raw = id.slice('title:diff:'.length);
           if (raw === 'easy' || raw === 'normal' || raw === 'hard' || raw === 'hell') {

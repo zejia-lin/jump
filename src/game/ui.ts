@@ -55,6 +55,7 @@ export interface UiState {
   selectedMapComplexity: MapComplexity;
   mutatorsEnabled?: boolean;
   activeMutators?: MutatorId[];
+  mutatorInfoExpanded?: boolean;
   chromaticEnabled?: boolean;
   codexTab?: 'weapons' | 'relics' | 'enemies' | 'achievements';
   codexPage?: number;

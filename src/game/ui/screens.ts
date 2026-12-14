@@ -412,53 +412,216 @@ function drawTitleModeSelectors(
     ctx.textBaseline = 'middle';
     ctx.fillText('↻ 刷新', rerollX + rerollW / 2, mutRowY + rowH / 2 + 0.5, rerollW - 4);
 
-    // Middle active mutator names display chip
+    // Middle active mutator names clickable chip (expands detailed descriptions!)
     const infoX = segStartX + toggleW + segGap;
     const infoW = Math.max(40, rerollX - segGap - infoX);
     const activeIds = ui.activeMutators && ui.activeMutators.length > 0
       ? ui.activeMutators
       : MUTATORS.slice(0, 2).map((m) => m.id);
-    const namesText = activeIds.map((id) => getMutatorDef(id).name).join(' · ');
+    const expanded = Boolean(ui.mutatorInfoExpanded);
+    const infoId = 'title:mutator:info';
+    const infoHov = ui.hoveredId === infoId;
+    const namesText = `${activeIds.map((id) => getMutatorDef(id).name).join(' · ')} ${expanded ? '▴' : '▾'}`;
 
+    pushRect(ui, { id: infoId, x: infoX, y: mutRowY, w: infoW, h: rowH });
     drawPill(
       ctx,
       infoX,
       mutRowY,
       infoW,
       rowH,
-      'rgba(199, 125, 255, 0.16)',
-      'rgba(255, 209, 102, 0.52)',
-      1.1
+      expanded
+        ? 'rgba(199, 125, 255, 0.34)'
+        : infoHov
+          ? 'rgba(199, 125, 255, 0.26)'
+          : 'rgba(199, 125, 255, 0.16)',
+      expanded || infoHov ? '#ffd166' : 'rgba(255, 209, 102, 0.52)',
+      expanded || infoHov ? 1.6 : 1.1
     );
     ctx.font = `800 ${compact ? 9.5 : 11.5}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffeaa7';
+    ctx.fillStyle = expanded || infoHov ? '#ffffff' : '#ffeaa7';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(namesText, infoX + infoW / 2, mutRowY + rowH / 2 + 0.5, infoW - 8);
   } else {
     const hintX = segStartX + toggleW + segGap;
     const hintW = Math.max(40, x + w - padX - hintX);
+    const expanded = Boolean(ui.mutatorInfoExpanded);
+    const infoId = 'title:mutator:info';
+    const infoHov = ui.hoveredId === infoId;
+    pushRect(ui, { id: infoId, x: hintX, y: mutRowY, w: hintW, h: rowH });
     drawPill(
       ctx,
       hintX,
       mutRowY,
       hintW,
       rowH,
-      'rgba(255, 255, 255, 0.03)',
-      'rgba(255, 255, 255, 0.1)',
-      1
+      expanded
+        ? 'rgba(199, 125, 255, 0.22)'
+        : infoHov
+          ? 'rgba(255, 255, 255, 0.08)'
+          : 'rgba(255, 255, 255, 0.03)',
+      expanded || infoHov ? '#c77dff' : 'rgba(255, 255, 255, 0.14)',
+      expanded || infoHov ? 1.3 : 1
     );
     ctx.font = `700 ${compact ? 9 : 11}px ${FONT_SANS}`;
-    ctx.fillStyle = 'rgba(205, 210, 235, 0.56)';
+    ctx.fillStyle = expanded || infoHov ? '#f0d9ff' : 'rgba(205, 210, 235, 0.68)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(
-      compact ? '开启随机双突变规则' : '开启后随机 2 项趣味规则 · 可随时刷新',
+      compact
+        ? `随机双突变规则 ${expanded ? '▴' : '▾'}`
+        : `开启后随机 2 项趣味规则 · 点击查看说明 ${expanded ? '▴' : '▾'}`,
       hintX + hintW / 2,
       mutRowY + rowH / 2 + 0.5,
       hintW - 8
     );
   }
+}
+
+function drawTitleMutatorPopover(
+  ctx: CanvasRenderingContext2D,
+  anchorX: number,
+  anchorY: number,
+  anchorW: number,
+  ui: UiState,
+  compact: boolean
+): void {
+  if (!ui.mutatorInfoExpanded) return;
+
+  const mutEnabled = Boolean(ui.mutatorsEnabled);
+  const activeIds =
+    ui.activeMutators && ui.activeMutators.length > 0
+      ? ui.activeMutators
+      : MUTATORS.slice(0, 2).map((m) => m.id);
+  const list = mutEnabled ? activeIds.map((id) => getMutatorDef(id)) : MUTATORS;
+
+  const padX = compact ? 8 : 14;
+  const padY = compact ? 7 : 11;
+  const headH = compact ? 18 : 24;
+  const itemGap = compact ? 4 : 7;
+  const itemH = mutEnabled ? (compact ? 32 : 42) : compact ? 24 : 30;
+  const cols = mutEnabled ? 1 : 2;
+  const rows = Math.ceil(list.length / cols);
+  const footerH = mutEnabled ? (compact ? 13 : 17) : 0;
+
+  const cardW = Math.max(compact ? 220 : 320, anchorW);
+  const idealH = padY * 2 + headH + rows * itemH + Math.max(0, rows - 1) * itemGap + footerH + 4;
+  const cardH = Math.min(idealH, Math.max(82, anchorY - 14));
+  const cardX = anchorX + (anchorW - cardW) / 2;
+  const cardY = Math.max(8, anchorY - 6 - cardH);
+
+  ctx.save();
+  drawPanel(
+    ctx,
+    cardX,
+    cardY,
+    cardW,
+    cardH,
+    compact ? 11 : 15,
+    'rgba(15, 9, 32, 0.96)',
+    mutEnabled ? '#ffd166' : '#c77dff',
+    1.8,
+    true
+  );
+
+  // Header + Close button (positioned cleanly inside the popover, over diorama space)
+  const titleText = mutEnabled ? '✦ 当前生效突变说明' : '✦ 突变规则一览（开启后随机2项）';
+  ctx.font = `900 ${compact ? 10 : 12.5}px ${FONT_SANS}`;
+  ctx.fillStyle = mutEnabled ? '#ffd166' : '#e0aaff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(titleText, cardX + padX, cardY + padY + headH / 2, cardW - padX * 2 - 48);
+
+  const closeW = compact ? 40 : 48;
+  const closeH = compact ? 16 : 20;
+  const closeX = cardX + cardW - padX - closeW;
+  const closeY = cardY + padY + (headH - closeH) / 2;
+  const closeId = 'title:mutator:info_close';
+  const closeHov = ui.hoveredId === closeId;
+  pushRect(ui, { id: closeId, x: closeX, y: closeY, w: closeW, h: closeH });
+  drawPill(
+    ctx,
+    closeX,
+    closeY,
+    closeW,
+    closeH,
+    closeHov ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.08)',
+    closeHov ? '#ffffff' : 'rgba(255, 255, 255, 0.28)',
+    1.1
+  );
+  ctx.font = `800 ${compact ? 8.5 : 10}px ${FONT_SANS}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('收起 ✕', closeX + closeW / 2, closeY + closeH / 2 + 0.5, closeW - 4);
+
+  // Content area (clipped inside card)
+  const contentY = cardY + padY + headH + 4;
+  const contentW = cardW - padX * 2;
+  const contentH = Math.max(24, cardY + cardH - padY - footerH - contentY);
+  const effRowH = Math.max(18, Math.floor((contentH - Math.max(0, rows - 1) * itemGap) / rows));
+  const colGap = compact ? 5 : 8;
+  const colW = Math.floor((contentW - (cols - 1) * colGap) / cols);
+
+  roundRectPath(ctx, cardX + 2, contentY, cardW - 4, contentH + footerH + 2, 6);
+  ctx.clip();
+
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const ix = cardX + padX + col * (colW + colGap);
+    const iy = contentY + row * (effRowH + itemGap);
+
+    roundRectPath(ctx, ix, iy, colW, effRowH, compact ? 6 : 8);
+    ctx.fillStyle = `${m.color}18`;
+    ctx.fill();
+    ctx.strokeStyle = `${m.color}70`;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    if (mutEnabled) {
+      ctx.font = `900 ${compact ? 10 : 12.5}px ${FONT_SANS}`;
+      ctx.fillStyle = m.color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`${m.icon} ${m.name}`, ix + (compact ? 6 : 10), iy + (compact ? 3 : 5), colW - 14);
+
+      ctx.font = `700 ${compact ? 9 : 11.2}px ${FONT_SANS}`;
+      ctx.fillStyle = '#eef4ff';
+      ctx.fillText(
+        m.desc,
+        ix + (compact ? 6 : 10),
+        iy + (compact ? 17 : 23),
+        colW - (compact ? 12 : 20)
+      );
+    } else {
+      ctx.font = `900 ${compact ? 8.5 : 10.5}px ${FONT_SANS}`;
+      ctx.fillStyle = m.color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`${m.icon}${m.name}`, ix + 5, iy + 2, colW - 10);
+
+      ctx.font = `700 ${compact ? 7.8 : 9.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#dfe8ff';
+      ctx.fillText(m.desc, ix + 5, iy + (compact ? 12 : 15), colW - 10);
+    }
+  }
+
+  if (mutEnabled && footerH > 0) {
+    ctx.font = `700 ${compact ? 8.5 : 10.5}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(255, 234, 167, 0.78)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      '点击「↻ 刷新」可免费更换随机词条 · 局内暂停可随时查看',
+      cardX + cardW / 2,
+      cardY + cardH - padY - footerH / 2 + 1,
+      contentW
+    );
+  }
+  ctx.restore();
 }
 
 function drawMenuBackdrop(
@@ -1580,6 +1743,8 @@ function renderTitleScreen(
       ctx.fillText(recText, leftCx, bestY + bestH / 2 + 0.5, rw - 10);
     }
 
+    drawTitleMutatorPopover(ctx, padX, selY, leftW, ui, true);
+
     // Right Column: Clean vertical stack of action buttons centered below mute pill
     const rightAvailH = height - topY - botPad;
     const gapY = tiny ? 7 : 9;
@@ -1773,6 +1938,8 @@ function renderTitleScreen(
       ctx.textBaseline = 'middle';
       ctx.fillText(recText, cx, bestY + bestH / 2 + 0.5, rw - 14);
     }
+
+    drawTitleMutatorPopover(ctx, padX, selY, innerW, ui, false);
 
     const pairGap = 10;
     const halfW = Math.floor((innerW - pairGap) / 2);
@@ -1969,6 +2136,8 @@ function renderTitleScreen(
     ctx.textBaseline = 'middle';
     ctx.fillText(recText, cx, ry + bestPillH / 2 + 0.5, rw - 14);
   }
+
+  drawTitleMutatorPopover(ctx, Math.floor(cx - selW / 2), selY, selW, ui, false);
 
   if (recentSave) {
     const priGap = 16;
@@ -5888,16 +6057,24 @@ function renderPausedOverlay(
   const rightH = portrait ? bodyH - leftH - 10 : bodyH;
 
   // =========================================================================
-  // BACKPACK AREA (Weapons / Skills / Talents)
+  // BACKPACK AREA (Weapons / Skills / Active Mutators / Talents)
   // =========================================================================
+  const activeRunMutators =
+    run && run.activeMutators && run.activeMutators.length > 0
+      ? run.activeMutators.map((id) => getMutatorDef(id))
+      : [];
+  const hasRunMutators = activeRunMutators.length > 0;
   const secGap = mobile ? 5 : 10;
-  const weaponsSecH = Math.floor(leftH * (mobile ? 0.43 : 0.37));
-  const charSecH = Math.floor(leftH * (mobile ? 0.29 : 0.25));
-  const talentSecH = Math.max(40, leftH - weaponsSecH - charSecH - secGap * 2);
+  const mutSecH = hasRunMutators ? (mobile ? (tiny ? 34 : 40) : 64) : 0;
+  const availLeftH = leftH - (hasRunMutators ? mutSecH + secGap : 0);
+  const weaponsSecH = Math.floor(availLeftH * (mobile ? 0.43 : 0.38));
+  const charSecH = Math.floor(availLeftH * (mobile ? 0.29 : 0.25));
+  const talentSecH = Math.max(38, availLeftH - weaponsSecH - charSecH - secGap * 2);
 
   const weaponsY = bodyY;
   const charY = weaponsY + weaponsSecH + secGap;
-  const talentY = charY + charSecH + secGap;
+  const mutY = charY + charSecH + secGap;
+  const talentY = hasRunMutators ? mutY + mutSecH + secGap : charY + charSecH + secGap;
 
   if (run) {
     // Section 1: Equipped Weapons + Active Dual-Weapon Synergy Pill
@@ -6196,6 +6373,78 @@ function renderPausedOverlay(
       drawWrappedText(ctx, ch.passiveDesc, skillStartX, r2Y + 12, skillsW, 11, 'left', maxDescLines);
     }
     ctx.restore();
+
+    // Section 2.5: Active Mutators Explanation (when run has active mutators!)
+    if (hasRunMutators) {
+      drawPanel(
+        ctx,
+        bodyX,
+        mutY,
+        leftW,
+        mutSecH,
+        mobile ? 9 : 13,
+        'rgba(24, 12, 46, 0.9)',
+        'rgba(199, 125, 255, 0.62)',
+        1.4,
+        false
+      );
+      ctx.save();
+      roundRectPath(ctx, bodyX + 1, mutY + 1, leftW - 2, mutSecH - 2, mobile ? 8 : 12);
+      ctx.clip();
+
+      const mPadX = mobile ? 7 : 12;
+      const mHeadH = mobile ? 13 : 20;
+      ctx.font = `900 ${mobile ? 9 : 11.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#e0aaff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✦ 本局生效突变', bodyX + mPadX, mutY + mHeadH / 2 + 1.5);
+
+      const mCols = Math.min(2, activeRunMutators.length);
+      const mGap = mobile ? 5 : 10;
+      const mCardY = mutY + mHeadH + (mobile ? 1 : 2);
+      const mCardH = Math.max(16, mutSecH - mHeadH - (mobile ? 4 : 7));
+      const mCardW = Math.floor((leftW - mPadX * 2 - mGap * (mCols - 1)) / mCols);
+
+      for (let i = 0; i < activeRunMutators.length; i++) {
+        const mut = activeRunMutators[i];
+        const mx = bodyX + mPadX + i * (mCardW + mGap);
+        roundRectPath(ctx, mx, mCardY, mCardW, mCardH, mobile ? 5 : 8);
+        ctx.fillStyle = `${mut.color}18`;
+        ctx.fill();
+        ctx.strokeStyle = `${mut.color}66`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        if (mobile) {
+          ctx.font = `900 8.8px ${FONT_SANS}`;
+          ctx.fillStyle = mut.color;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          const titleStr = `${mut.icon}${mut.name}`;
+          ctx.fillText(titleStr, mx + 5, mCardY + mCardH * 0.5 + 0.5, mCardW * 0.42);
+          const titleW = Math.min(mCardW * 0.42, ctx.measureText(titleStr).width);
+          ctx.font = `700 8px ${FONT_SANS}`;
+          ctx.fillStyle = '#eef4ff';
+          ctx.fillText(
+            `· ${mut.desc}`,
+            mx + 5 + titleW + 3,
+            mCardY + mCardH * 0.5 + 0.5,
+            Math.max(24, mCardW - titleW - 12)
+          );
+        } else {
+          ctx.font = `900 11.5px ${FONT_SANS}`;
+          ctx.fillStyle = mut.color;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText(`${mut.icon} ${mut.name}`, mx + 8, mCardY + 4, mCardW - 16);
+          ctx.font = `700 10.5px ${FONT_SANS}`;
+          ctx.fillStyle = '#eef4ff';
+          ctx.fillText(mut.desc, mx + 8, mCardY + 20, mCardW - 16);
+        }
+      }
+      ctx.restore();
+    }
 
     // Section 3: Awakened Talents (safely clipped inside panel!)
     drawPanel(ctx, bodyX, talentY, leftW, talentSecH, mobile ? 9 : 14, 'rgba(18, 11, 34, 0.86)', 'rgba(162, 155, 254, 0.42)', 1.3, false);
