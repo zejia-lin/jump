@@ -1,0 +1,196 @@
+import type {
+  EquipmentType,
+  PlayerId,
+  SecondaryWeaponType,
+} from '../core/types.ts';
+
+const STROKE = '#141e27';
+
+export function playerTankSvg(playerId: PlayerId): string {
+  const hull = playerId === 1 ? '#f5a623' : '#10b981';
+  const turret = playerId === 1 ? '#ffe078' : '#6ee7b7';
+  const tread = '#3b4754';
+  return `<svg viewBox="0 0 28 28" class="t2004-svg-icon t2004-svg-tank" aria-hidden="true">
+    <rect x="3" y="6" width="5" height="17" rx="1.5" fill="${tread}" stroke="${STROKE}" stroke-width="1.8"/>
+    <rect x="20" y="6" width="5" height="17" rx="1.5" fill="${tread}" stroke="${STROKE}" stroke-width="1.8"/>
+    <path d="M7 7 L21 7 L22 22 L6 22 Z" fill="${hull}" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+    <rect x="12.2" y="1.5" width="3.6" height="11" rx="1" fill="${turret}" stroke="${STROKE}" stroke-width="1.6"/>
+    <polygon points="14,9 19,13 17.5,19 10.5,19 9,13" fill="${turret}" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
+    <circle cx="14" cy="14.5" r="2" fill="#ffffff" stroke="${STROKE}" stroke-width="1.2"/>
+  </svg>`;
+}
+
+export function enemyTankSvg(): string {
+  return `<svg viewBox="0 0 28 28" class="t2004-svg-icon t2004-svg-enemy" aria-hidden="true">
+    <rect x="3" y="5" width="5" height="17" rx="1.5" fill="#475569" stroke="${STROKE}" stroke-width="1.8"/>
+    <rect x="20" y="5" width="5" height="17" rx="1.5" fill="#475569" stroke="${STROKE}" stroke-width="1.8"/>
+    <rect x="7" y="6" width="14" height="15" rx="2" fill="#ef4444" stroke="${STROKE}" stroke-width="1.8"/>
+    <rect x="12.3" y="15" width="3.4" height="11" rx="1" fill="#fca5a5" stroke="${STROKE}" stroke-width="1.6"/>
+    <rect x="9.5" y="9" width="9" height="8" rx="1.5" fill="#fca5a5" stroke="${STROKE}" stroke-width="1.7"/>
+  </svg>`;
+}
+
+export function stageFlagSvg(): string {
+  return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-flag" aria-hidden="true">
+    <path d="M6 3 L6 23" stroke="${STROKE}" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M6 3 L6 23" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M7 4 L22 7.5 L18.5 11.5 L22 15.5 L7 15.5 Z" fill="#f59e0b" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M9 6.8 L17.5 8.5 L15.2 11.2 L9 11.2 Z" fill="#fef08a"/>
+  </svg>`;
+}
+
+export function eagleSvg(state: 'secure' | 'fortified' | 'destroyed'): string {
+  if (state === 'destroyed') {
+    return `<svg viewBox="0 0 32 32" class="t2004-svg-icon t2004-svg-eagle is-destroyed" aria-hidden="true">
+      <path d="M16 5 L19 10 L28 9 L24 16 L26 21 L19 20 L16 26 L13 20 L6 21 L8 16 L4 9 L13 10 Z" fill="#64748b" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M7 7 L25 25 M25 7 L7 25" stroke="${STROKE}" stroke-width="4.8" stroke-linecap="round"/>
+      <path d="M7 7 L25 25 M25 7 L7 25" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round"/>
+    </svg>`;
+  }
+
+  const shieldHalo =
+    state === 'fortified'
+      ? `<polygon points="16,2 28,7 26,21 16,30 6,21 4,7" fill="rgba(56,189,248,0.34)" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round"/>`
+      : '';
+
+  return `<svg viewBox="0 0 32 32" class="t2004-svg-icon t2004-svg-eagle is-${state}" aria-hidden="true">
+    ${shieldHalo}
+    <path d="M16 5 L19 10 L28 9 L24 16 L26 21 L19 20 L16 26 L13 20 L6 21 L8 16 L4 9 L13 10 Z" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+    <polygon points="16,9 19,14 16,21 13,14" fill="#fef3c7" stroke="${STROKE}" stroke-width="1.2" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+export function shieldPipSvg(filled: boolean, invuln = false): string {
+  const fill = filled
+    ? invuln
+      ? '#fde047'
+      : '#38bdf8'
+    : 'rgba(255, 255, 255, 0.14)';
+  const stroke = filled ? STROKE : 'rgba(20, 30, 39, 0.55)';
+  const inner = filled
+    ? `<path d="M12 5 L17 7.2 L16.2 13.5 L12 17.5" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.6" stroke-linecap="round"/>`
+    : '';
+  return `<svg viewBox="0 0 24 24" class="t2004-svg-pip ${filled ? 'is-filled' : 'is-empty'}" aria-hidden="true">
+    <path d="M12 2.5 L20 6 L19 14 C18.5 18 15.5 20.5 12 22 C8.5 20.5 5.5 18 5 14 L4 6 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.9" stroke-linejoin="round"/>
+    ${inner}
+  </svg>`;
+}
+
+export function cannonStarSvg(): string {
+  return `<svg viewBox="0 0 24 24" class="t2004-svg-icon t2004-svg-sm" aria-hidden="true">
+    <polygon points="12,2.2 15,8.3 21.8,9.2 16.8,14 18,20.8 12,17.5 6,20.8 7.2,14 2.2,9.2 9,8.3" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="12" cy="12" r="2.2" fill="#fffbeb"/>
+  </svg>`;
+}
+
+export function speedBoltSvg(): string {
+  return `<svg viewBox="0 0 24 24" class="t2004-svg-icon t2004-svg-sm" aria-hidden="true">
+    <polygon points="14.2,2 4.5,13.5 11.2,13.5 9.6,22 19.5,10.5 12.8,10.5" fill="#34d399" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+export function secondaryWeaponSvg(type: SecondaryWeaponType | null): string {
+  if (!type) {
+    return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot is-empty" aria-hidden="true">
+      <rect x="4" y="5" width="18" height="16" rx="3" fill="rgba(255,255,255,0.12)" stroke="${STROKE}" stroke-width="1.8" stroke-dasharray="3 2.5"/>
+      <circle cx="13" cy="13" r="2.5" fill="none" stroke="${STROKE}" stroke-width="1.6"/>
+    </svg>`;
+  }
+
+  switch (type) {
+    case 'MACHINE_GUN':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <path d="M6 21 L6 10 Q6 5 8 5 Q10 5 10 10 L10 21 Z" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.7"/>
+        <path d="M11 21 L11 10 Q11 5 13 5 Q15 5 15 10 L15 21 Z" fill="#f59e0b" stroke="${STROKE}" stroke-width="1.7"/>
+        <path d="M16 21 L16 10 Q16 5 18 5 Q20 5 20 10 L20 21 Z" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.7"/>
+      </svg>`;
+    case 'AP_SHELL':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <polygon points="13,2 19,12 16,12 16,23 10,23 10,12 7,12" fill="#38bdf8" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+        <polygon points="13,5.5 15.8,11 10.2,11" fill="#e0f2fe"/>
+      </svg>`;
+    case 'HE_SHELL':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <polygon points="13,2 15.8,8 22,6 18.5,12 24,16 17.5,17.5 18,24 13,19.5 8,24 8.5,17.5 2,16 7.5,12 4,6 10.2,8" fill="#fb923c" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
+        <circle cx="13" cy="13.5" r="4" fill="#fef08a" stroke="${STROKE}" stroke-width="1.2"/>
+      </svg>`;
+    case 'FLAME_SHELL':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <path d="M13 2.5 C17 7.5 21 11.5 20.5 16.5 C20 20.8 16.8 23.5 13 23.5 C9.2 23.5 6 20.8 5.5 16.5 C5 12.5 8 9.2 9.5 7.5 C9.8 10 11 10.8 11.5 10.2 C10.5 7.5 11.5 4.8 13 2.5 Z" fill="#f97316" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M13 11.5 C15 14 16.5 16 16 18.5 C15.6 20.4 14.4 21.3 13 21.3 C11.6 21.3 10.4 20.4 10 18.5 C9.6 16 11 14 13 11.5 Z" fill="#fde047"/>
+      </svg>`;
+    case 'MINE_NORMAL':
+    case 'MINE_HEAVY':
+    case 'MINE_SUPER': {
+      const cap =
+        type === 'MINE_SUPER'
+          ? '#ef4444'
+          : type === 'MINE_HEAVY'
+            ? '#f59e0b'
+            : '#a3e635';
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <circle cx="13" cy="13" r="9.5" fill="#64748b" stroke="${STROKE}" stroke-width="1.9"/>
+        <circle cx="13" cy="13" r="5" fill="${cap}" stroke="${STROKE}" stroke-width="1.5"/>
+        <circle cx="13" cy="13" r="1.8" fill="#ffffff"/>
+      </svg>`;
+    }
+  }
+}
+
+export function equipmentSvg(type: EquipmentType | null): string {
+  if (!type) {
+    return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot is-empty" aria-hidden="true">
+      <polygon points="13,3 22,8 22,18 13,23 4,18 4,8" fill="rgba(255,255,255,0.12)" stroke="${STROKE}" stroke-width="1.8" stroke-dasharray="3 2.5" stroke-linejoin="round"/>
+    </svg>`;
+  }
+
+  switch (type) {
+    case 'AMPHIBIOUS':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <circle cx="13" cy="13" r="10" fill="#0ea5e9" stroke="${STROKE}" stroke-width="1.8"/>
+        <path d="M5.5 12 Q9 8.5 13 12 T20.5 12" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M5.5 17 Q9 13.5 13 17 T20.5 17" fill="none" stroke="#bae6fd" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>`;
+    case 'SNOW_TREADS':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <circle cx="13" cy="13" r="10" fill="#e0f2fe" stroke="${STROKE}" stroke-width="1.8"/>
+        <path d="M13 5.5 L13 20.5 M6.5 9.2 L19.5 16.8 M19.5 9.2 L6.5 16.8" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="13" cy="13" r="2.2" fill="#0369a1"/>
+      </svg>`;
+    case 'FRONTAL_ARMOR':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <path d="M4 11 L13 4 L22 11 L20 20 L13 15 L6 20 Z" fill="#cbd5e1" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M8 11.5 L13 7.8 L18 11.5" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+      </svg>`;
+    case 'CAMOUFLAGE':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <path d="M5 21 C5 11 11 5 21 5 C21 15 15 21 5 21 Z" fill="#22c55e" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M6.5 19.5 L18 8" stroke="#dcfce7" stroke-width="2" stroke-linecap="round"/>
+      </svg>`;
+  }
+}
+
+export function keyboardActionSvg(): string {
+  return `<svg viewBox="0 0 30 24" class="t2004-svg-action" aria-hidden="true">
+    <rect x="2" y="4" width="26" height="16" rx="3" fill="#f8fafc" stroke="${STROKE}" stroke-width="2"/>
+    <rect x="5.5" y="7.5" width="3" height="2.6" rx="0.6" fill="${STROKE}"/>
+    <rect x="10.2" y="7.5" width="3" height="2.6" rx="0.6" fill="${STROKE}"/>
+    <rect x="14.8" y="7.5" width="3" height="2.6" rx="0.6" fill="${STROKE}"/>
+    <rect x="19.5" y="7.5" width="5" height="2.6" rx="0.6" fill="${STROKE}"/>
+    <rect x="5.5" y="12" width="4" height="2.6" rx="0.6" fill="${STROKE}"/>
+    <rect x="11" y="12" width="8" height="2.6" rx="0.6" fill="#d97706"/>
+    <rect x="20.5" y="12" width="4" height="2.6" rx="0.6" fill="${STROKE}"/>
+  </svg>`;
+}
+
+export function pauseActionSvg(paused: boolean): string {
+  if (paused) {
+    return `<svg viewBox="0 0 26 26" class="t2004-svg-action" aria-hidden="true">
+      <polygon points="7,4.5 22,13 7,21.5" fill="#34d399" stroke="${STROKE}" stroke-width="2" stroke-linejoin="round"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 26 26" class="t2004-svg-action" aria-hidden="true">
+    <rect x="6" y="4.5" width="5" height="17" rx="1.4" fill="#f8fafc" stroke="${STROKE}" stroke-width="2"/>
+    <rect x="15" y="4.5" width="5" height="17" rx="1.4" fill="#f8fafc" stroke="${STROKE}" stroke-width="2"/>
+  </svg>`;
+}

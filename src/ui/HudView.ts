@@ -6,79 +6,70 @@ import type {
   SecondaryWeaponType,
   TankState,
 } from '../core/types.ts';
-import type { KeyBindingsConfig } from '../input/KeyBindings.ts';
-import { KeyBindingsManager, formatKeyCode } from '../input/KeyBindings.ts';
+import type { KeyBindingsManager } from '../input/KeyBindings.ts';
+import {
+  cannonStarSvg,
+  eagleSvg,
+  enemyTankSvg,
+  equipmentSvg,
+  keyboardActionSvg,
+  pauseActionSvg,
+  playerTankSvg,
+  secondaryWeaponSvg,
+  shieldPipSvg,
+  speedBoltSvg,
+  stageFlagSvg,
+} from './HudIcons.ts';
 
 export interface HudViewOptions {
   onPauseClick?: () => void;
   onKeySettingsClick?: () => void;
 }
 
-const SECONDARY_LABELS: Record<SecondaryWeaponType, string> = {
-  MACHINE_GUN: 'Machine Gun',
-  AP_SHELL: 'AP Shell',
-  HE_SHELL: 'HE Shell',
-  FLAME_SHELL: 'Flame Shell',
-  MINE_NORMAL: 'Mine Lv.1',
-  MINE_HEAVY: 'Mine Lv.2',
-  MINE_SUPER: 'Mine Lv.3',
-};
-
-const EQUIPMENT_LABELS: Record<EquipmentType, string> = {
-  AMPHIBIOUS: 'Amphibious',
-  SNOW_TREADS: 'Snow Treads',
-  FRONTAL_ARMOR: 'Front Armor',
-  CAMOUFLAGE: 'Camouflage',
-};
-
-interface PlayerPanelRefs {
+interface PlayerHudRefs {
   root: HTMLElement;
-  statusBadge: HTMLSpanElement;
-  scoreValue: HTMLSpanElement;
-  livesValue: HTMLSpanElement;
-  shieldPips: HTMLDivElement;
-  shieldNote: HTMLSpanElement;
-  primaryLevel: HTMLSpanElement;
-  primaryPips: HTMLDivElement;
-  speedLevel: HTMLSpanElement;
+  tankIconWrap: HTMLSpanElement;
+  livesNum: HTMLSpanElement;
+  shieldHost: HTMLDivElement;
+  cannonNum: HTMLSpanElement;
+  cannonPips: HTMLDivElement;
+  speedNum: HTMLSpanElement;
   speedPips: HTMLDivElement;
-  secondaryName: HTMLDivElement;
-  secondaryAmmo: HTMLSpanElement;
-  secondaryBarFill: HTMLDivElement;
-  equipmentName: HTMLDivElement;
-  equipmentBadge: HTMLSpanElement;
-  keyHint: HTMLDivElement;
+  secondaryGroup: HTMLDivElement;
+  secondaryIconWrap: HTMLSpanElement;
+  secondaryNum: HTMLSpanElement;
+  equipmentIconWrap: HTMLSpanElement;
+  lastSecondaryType: SecondaryWeaponType | null | undefined;
+  lastEquipmentType: EquipmentType | null | undefined;
 }
 
 export class HudView {
   private readonly container: HTMLElement;
-  private readonly keyBindings: KeyBindingsManager;
   private readonly options: HudViewOptions;
 
   private readonly shell: HTMLDivElement;
-  private readonly stageTitle: HTMLSpanElement;
-  private readonly modeBadge: HTMLSpanElement;
-  private readonly enemyCountText: HTMLSpanElement;
-  private readonly enemyGrid: HTMLDivElement;
-  private readonly baseStatusBadge: HTMLSpanElement;
-  private readonly pauseBtn: HTMLButtonElement;
   private readonly canvasHost: HTMLDivElement;
   private readonly overlayHost: HTMLDivElement;
-  private readonly playerPanels: Record<PlayerId, PlayerPanelRefs>;
 
-  private readonly unsubscribeBindings: () => void;
-  private lastEnemyMatrixKey = '';
-  private lastSignature: Record<PlayerId, string> = { 1: '', 2: '' };
+  private readonly stageNum: HTMLSpanElement;
+  private readonly enemyNum: HTMLSpanElement;
+  private readonly eagleIconWrap: HTMLSpanElement;
+  private readonly eagleTimerNum: HTMLSpanElement;
+  private readonly pauseBtn: HTMLButtonElement;
+  private readonly playerHuds: Record<PlayerId, PlayerHudRefs>;
+
+  private lastEagleState: '' | 'secure' | 'fortified' | 'destroyed' = '';
+  private lastPausedIcon: boolean | null = null;
   private lastMode: '1P' | '2P' = '1P';
   private lastStatus: GameStatus = 'MENU';
+  private lastSignature: Record<PlayerId, string> = { 1: '', 2: '' };
 
   constructor(
     container: HTMLElement,
-    keyBindings: KeyBindingsManager,
+    _keyBindings: KeyBindingsManager,
     options: HudViewOptions = {},
   ) {
     this.container = container;
-    this.keyBindings = keyBindings;
     this.options = options;
 
     this.shell = document.createElement('div');
@@ -88,91 +79,81 @@ export class HudView {
     this.canvasHost = document.createElement('div');
     this.canvasHost.className = 't2004-canvas-host';
 
-    // 2. Translucent floating HUD overlay layer (pointer-events: none by default)
+    // 2. Game-native translucent icon-only HUD layer (ZERO boxes, ZERO text words)
     const hudLayer = document.createElement('div');
     hudLayer.className = 't2004-hud-layer';
 
-    // Top-center floating stage & battle status pill
-    const topPill = document.createElement('div');
-    topPill.className = 't2004-top-pill';
+    // Top-center pure icon + number status strip
+    const topStatus = document.createElement('div');
+    topStatus.className = 't2004-top-status';
 
-    this.modeBadge = document.createElement('span');
-    this.modeBadge.className = 't2004-pill t2004-pill-mode';
-    this.modeBadge.textContent = '1P';
+    const stageItem = document.createElement('div');
+    stageItem.className = 't2004-hud-item';
+    const flagWrap = document.createElement('span');
+    flagWrap.className = 't2004-icon-wrap';
+    flagWrap.innerHTML = stageFlagSvg();
+    this.stageNum = document.createElement('span');
+    this.stageNum.className = 't2004-hud-num';
+    this.stageNum.textContent = '01';
+    stageItem.append(flagWrap, this.stageNum);
 
-    this.stageTitle = document.createElement('span');
-    this.stageTitle.className = 't2004-stage-title';
-    this.stageTitle.textContent = 'STAGE 01';
+    const enemyItem = document.createElement('div');
+    enemyItem.className = 't2004-hud-item';
+    const enemyWrap = document.createElement('span');
+    enemyWrap.className = 't2004-icon-wrap';
+    enemyWrap.innerHTML = enemyTankSvg();
+    this.enemyNum = document.createElement('span');
+    this.enemyNum.className = 't2004-hud-num t2004-num-enemy';
+    this.enemyNum.textContent = '0';
+    enemyItem.append(enemyWrap, this.enemyNum);
 
-    const divider1 = document.createElement('span');
-    divider1.className = 't2004-pill-divider';
+    const eagleItem = document.createElement('div');
+    eagleItem.className = 't2004-hud-item';
+    this.eagleIconWrap = document.createElement('span');
+    this.eagleIconWrap.className = 't2004-icon-wrap';
+    this.eagleTimerNum = document.createElement('span');
+    this.eagleTimerNum.className = 't2004-hud-num t2004-num-cyan t2004-hidden';
+    eagleItem.append(this.eagleIconWrap, this.eagleTimerNum);
 
-    const enemyWrap = document.createElement('div');
-    enemyWrap.className = 't2004-enemy-counter';
+    topStatus.append(stageItem, enemyItem, eagleItem);
 
-    const enemyLabel = document.createElement('span');
-    enemyLabel.className = 't2004-meta-label';
-    enemyLabel.textContent = 'ENEMIES';
-
-    this.enemyCountText = document.createElement('span');
-    this.enemyCountText.className = 't2004-enemy-num';
-    this.enemyCountText.textContent = '0';
-
-    this.enemyGrid = document.createElement('div');
-    this.enemyGrid.className = 't2004-enemy-grid';
-    this.enemyGrid.setAttribute('aria-label', 'Remaining enemies');
-
-    enemyWrap.append(enemyLabel, this.enemyCountText, this.enemyGrid);
-
-    const divider2 = document.createElement('span');
-    divider2.className = 't2004-pill-divider';
-
-    this.baseStatusBadge = document.createElement('span');
-    this.baseStatusBadge.className = 't2004-base-badge is-secure';
-    this.baseStatusBadge.textContent = 'EAGLE HQ: SECURE';
-
-    topPill.append(
-      this.modeBadge,
-      this.stageTitle,
-      divider1,
-      enemyWrap,
-      divider2,
-      this.baseStatusBadge,
-    );
-
-    // Top-right floating translucent quick action buttons (pointer-events: auto)
+    // Top-right pure SVG clickable icon buttons (pointer-events: auto, NO text)
     const topControls = document.createElement('div');
     topControls.className = 't2004-top-controls';
 
     const keysBtn = document.createElement('button');
     keysBtn.type = 'button';
-    keysBtn.className = 't2004-float-btn';
-    keysBtn.textContent = 'Keys';
+    keysBtn.className = 't2004-icon-action-btn';
+    keysBtn.title = 'Key Settings';
+    keysBtn.setAttribute('aria-label', 'Key Settings');
+    keysBtn.innerHTML = keyboardActionSvg();
     keysBtn.addEventListener('click', () => {
       this.options.onKeySettingsClick?.();
     });
 
     this.pauseBtn = document.createElement('button');
     this.pauseBtn.type = 'button';
-    this.pauseBtn.className = 't2004-float-btn';
-    this.pauseBtn.textContent = 'Pause [P]';
+    this.pauseBtn.className = 't2004-icon-action-btn';
+    this.pauseBtn.title = 'Pause';
+    this.pauseBtn.setAttribute('aria-label', 'Pause');
+    this.pauseBtn.innerHTML = pauseActionSvg(false);
     this.pauseBtn.addEventListener('click', () => {
       this.options.onPauseClick?.();
     });
 
     topControls.append(keysBtn, this.pauseBtn);
 
-    // Bottom-left (1P) & Bottom-right (2P) translucent corner HUDs
-    this.playerPanels = {
-      1: this.createPlayerPanel(1),
-      2: this.createPlayerPanel(2),
+    // Bottom-left (1P) & Bottom-right (2P) translucent icon-only HUD clusters
+    this.playerHuds = {
+      1: this.createPlayerHud(1),
+      2: this.createPlayerHud(2),
     };
 
     hudLayer.append(
-      topPill,
+      topStatus,
       topControls,
-      this.playerPanels[1].root,
-      this.playerPanels[2].root,
+      this.playerHuds[1].root,
+      this.playerHuds[2].root,
     );
 
     // 3. Fullscreen overlay host for Title, Pause/Result, and KeyBindingsModal
@@ -181,11 +162,6 @@ export class HudView {
 
     this.shell.append(this.canvasHost, hudLayer, this.overlayHost);
     this.container.append(this.shell);
-
-    this.unsubscribeBindings = this.keyBindings.subscribe((bindings) => {
-      this.renderKeyHints(bindings);
-    });
-    this.renderKeyHints(this.keyBindings.getBindings());
   }
 
   getCanvasHost(): HTMLElement {
@@ -201,15 +177,9 @@ export class HudView {
   }
 
   update(snapshot: GameSnapshot): void {
-    const stageNum = String(snapshot.levelIndex + 1).padStart(2, '0');
-    const titleText = `STAGE ${stageNum} • ${snapshot.levelName}`;
-    if (this.stageTitle.textContent !== titleText) {
-      this.stageTitle.textContent = titleText;
-    }
-
-    const modeText = snapshot.mode === '2P' ? '2P' : '1P';
-    if (this.modeBadge.textContent !== modeText) {
-      this.modeBadge.textContent = modeText;
+    const stageText = String(snapshot.levelIndex + 1).padStart(2, '0');
+    if (this.stageNum.textContent !== stageText) {
+      this.stageNum.textContent = stageText;
     }
 
     if (this.lastMode !== snapshot.mode) {
@@ -224,222 +194,172 @@ export class HudView {
     }
 
     const totalRemaining = snapshot.remainingEnemySpawns + snapshot.enemiesAlive;
-    const countText = `${totalRemaining}`;
-    if (this.enemyCountText.textContent !== countText) {
-      this.enemyCountText.textContent = countText;
+    const enemyText = String(totalRemaining);
+    if (this.enemyNum.textContent !== enemyText) {
+      this.enemyNum.textContent = enemyText;
     }
 
-    this.renderEnemyMatrix(snapshot.remainingEnemySpawns, snapshot.enemiesAlive);
+    const eagleState: 'secure' | 'fortified' | 'destroyed' = !snapshot.base.alive
+      ? 'destroyed'
+      : snapshot.base.fortifiedTimer > 0
+        ? 'fortified'
+        : 'secure';
+    if (this.lastEagleState !== eagleState) {
+      this.lastEagleState = eagleState;
+      this.eagleIconWrap.innerHTML = eagleSvg(eagleState);
+    }
 
-    // Eagle base status
-    if (!snapshot.base.alive) {
-      this.baseStatusBadge.textContent = 'EAGLE HQ: LOST';
-      this.baseStatusBadge.className = 't2004-base-badge is-destroyed';
-    } else if (snapshot.base.fortifiedTimer > 0) {
-      this.baseStatusBadge.textContent = `EAGLE HQ: STEEL ${Math.ceil(snapshot.base.fortifiedTimer)}s`;
-      this.baseStatusBadge.className = 't2004-base-badge is-fortified';
+    if (eagleState === 'fortified') {
+      const secs = String(Math.ceil(snapshot.base.fortifiedTimer));
+      if (this.eagleTimerNum.textContent !== secs) {
+        this.eagleTimerNum.textContent = secs;
+      }
+      this.eagleTimerNum.classList.remove('t2004-hidden');
     } else {
-      this.baseStatusBadge.textContent = 'EAGLE HQ: SECURE';
-      this.baseStatusBadge.className = 't2004-base-badge is-secure';
+      this.eagleTimerNum.classList.add('t2004-hidden');
     }
 
     const canPause = snapshot.status === 'PLAYING' || snapshot.status === 'PAUSED';
     this.pauseBtn.disabled = !canPause;
-    this.pauseBtn.textContent = snapshot.status === 'PAUSED' ? 'Resume [P]' : 'Pause [P]';
+    const isPaused = snapshot.status === 'PAUSED';
+    if (this.lastPausedIcon !== isPaused) {
+      this.lastPausedIcon = isPaused;
+      this.pauseBtn.innerHTML = pauseActionSvg(isPaused);
+      this.pauseBtn.title = isPaused ? 'Resume' : 'Pause';
+      this.pauseBtn.setAttribute('aria-label', isPaused ? 'Resume' : 'Pause');
+    }
 
     const p1 = snapshot.players.find((t) => t.playerId === 1) ?? null;
     const p2 = snapshot.players.find((t) => t.playerId === 2) ?? null;
 
-    this.updatePlayerPanel(1, p1, snapshot.score[1], true);
-    this.updatePlayerPanel(2, p2, snapshot.score[2], snapshot.mode === '2P');
+    this.updatePlayerHud(1, p1, true);
+    this.updatePlayerHud(2, p2, snapshot.mode === '2P');
   }
 
   destroy(): void {
-    this.unsubscribeBindings();
     this.shell.remove();
   }
 
-  private createPlayerPanel(player: PlayerId): PlayerPanelRefs {
+  private createPlayerHud(playerId: PlayerId): PlayerHudRefs {
     const root = document.createElement('aside');
-    root.className = `t2004-player-panel t2004-p${player}`;
+    root.className = `t2004-player-hud t2004-p${playerId}`;
 
-    // Header: 1P/2P badge + live status + lives + score
-    const header = document.createElement('div');
-    header.className = 't2004-panel-header';
+    // Row 1: [Player Tank SVG] ×3  +  [Shield SVG pips]
+    const row1 = document.createElement('div');
+    row1.className = 't2004-hud-row';
 
-    const leftHead = document.createElement('div');
-    leftHead.className = 't2004-panel-id';
+    const livesGroup = document.createElement('div');
+    livesGroup.className = 't2004-hud-item';
 
-    const tag = document.createElement('span');
-    tag.className = `t2004-player-tag t2004-tag-p${player}`;
-    tag.textContent = player === 1 ? '1P' : '2P';
+    const tankIconWrap = document.createElement('span');
+    tankIconWrap.className = 't2004-icon-wrap';
+    tankIconWrap.innerHTML = playerTankSvg(playerId);
 
-    const statusBadge = document.createElement('span');
-    statusBadge.className = 't2004-status-chip';
-    statusBadge.textContent = 'READY';
+    const livesNum = document.createElement('span');
+    livesNum.className = `t2004-hud-num t2004-num-p${playerId}`;
+    livesNum.textContent = '×3';
 
-    leftHead.append(tag, statusBadge);
+    livesGroup.append(tankIconWrap, livesNum);
 
-    const rightHead = document.createElement('div');
-    rightHead.className = 't2004-panel-vitals';
+    const shieldHost = document.createElement('div');
+    shieldHost.className = 't2004-shield-strip';
 
-    const livesValue = document.createElement('span');
-    livesValue.className = 't2004-lives-val';
-    livesValue.textContent = '♥ ×3';
+    row1.append(livesGroup, shieldHost);
 
-    const scoreValue = document.createElement('span');
-    scoreValue.className = 't2004-score-val';
-    scoreValue.textContent = '0 pts';
+    // Row 2: [Cannon Star SVG] 0 + pips   [Speed Bolt SVG] 0 + pips
+    const row2 = document.createElement('div');
+    row2.className = 't2004-hud-row';
 
-    rightHead.append(livesValue, scoreValue);
-    header.append(leftHead, rightHead);
+    const cannonGroup = document.createElement('div');
+    cannonGroup.className = 't2004-hud-item t2004-upgrade-item';
+    const cannonWrap = document.createElement('span');
+    cannonWrap.className = 't2004-icon-wrap';
+    cannonWrap.innerHTML = cannonStarSvg();
+    const cannonNum = document.createElement('span');
+    cannonNum.className = 't2004-hud-num t2004-hud-num-sm';
+    cannonNum.textContent = '0';
+    const cannonPips = document.createElement('div');
+    cannonPips.className = 't2004-mini-pips t2004-pips-cannon';
+    cannonGroup.append(cannonWrap, cannonNum, cannonPips);
 
-    // Compact 3-gauge row: Shield | Primary Lv | Speed Lv
-    const gauges = document.createElement('div');
-    gauges.className = 't2004-gauges-grid';
-
-    const shieldBlock = document.createElement('div');
-    shieldBlock.className = 't2004-stat-block';
-    const shieldHead = document.createElement('div');
-    shieldHead.className = 't2004-stat-head';
-    const shieldLbl = document.createElement('span');
-    shieldLbl.className = 't2004-metric-label';
-    shieldLbl.textContent = 'SHIELD';
-    const shieldNote = document.createElement('span');
-    shieldNote.className = 't2004-stat-note';
-    shieldNote.textContent = '0/3';
-    shieldHead.append(shieldLbl, shieldNote);
-    const shieldPips = document.createElement('div');
-    shieldPips.className = 't2004-pips t2004-shield-pips';
-    shieldBlock.append(shieldHead, shieldPips);
-
-    const primaryBlock = document.createElement('div');
-    primaryBlock.className = 't2004-stat-block';
-    const primaryHead = document.createElement('div');
-    primaryHead.className = 't2004-stat-head';
-    const primaryLbl = document.createElement('span');
-    primaryLbl.className = 't2004-metric-label';
-    primaryLbl.textContent = 'CANNON';
-    const primaryLevel = document.createElement('span');
-    primaryLevel.className = 't2004-stat-note';
-    primaryLevel.textContent = 'Lv.0';
-    primaryHead.append(primaryLbl, primaryLevel);
-    const primaryPips = document.createElement('div');
-    primaryPips.className = 't2004-pips t2004-level-pips';
-    primaryBlock.append(primaryHead, primaryPips);
-
-    const speedBlock = document.createElement('div');
-    speedBlock.className = 't2004-stat-block';
-    const speedHead = document.createElement('div');
-    speedHead.className = 't2004-stat-head';
-    const speedLbl = document.createElement('span');
-    speedLbl.className = 't2004-metric-label';
-    speedLbl.textContent = 'SPEED';
-    const speedLevel = document.createElement('span');
-    speedLevel.className = 't2004-stat-note';
-    speedLevel.textContent = 'Lv.0';
-    speedHead.append(speedLbl, speedLevel);
+    const speedGroup = document.createElement('div');
+    speedGroup.className = 't2004-hud-item t2004-upgrade-item';
+    const speedWrap = document.createElement('span');
+    speedWrap.className = 't2004-icon-wrap';
+    speedWrap.innerHTML = speedBoltSvg();
+    const speedNum = document.createElement('span');
+    speedNum.className = 't2004-hud-num t2004-hud-num-sm';
+    speedNum.textContent = '0';
     const speedPips = document.createElement('div');
-    speedPips.className = 't2004-pips t2004-speed-pips';
-    speedBlock.append(speedHead, speedPips);
+    speedPips.className = 't2004-mini-pips t2004-pips-speed';
+    speedGroup.append(speedWrap, speedNum, speedPips);
 
-    gauges.append(shieldBlock, primaryBlock, speedBlock);
+    row2.append(cannonGroup, speedGroup);
 
-    // Compact 2-column slots: Secondary weapon + Equipment
-    const slotsRow = document.createElement('div');
-    slotsRow.className = 't2004-slots-row';
+    // Row 3: [Secondary Weapon SVG] ammo  +  [Equipment SVG]
+    const row3 = document.createElement('div');
+    row3.className = 't2004-hud-row';
 
-    const secondaryBlock = document.createElement('div');
-    secondaryBlock.className = 't2004-slot-card';
-    const secondaryHead = document.createElement('div');
-    secondaryHead.className = 't2004-stat-head';
-    const secLbl = document.createElement('span');
-    secLbl.className = 't2004-metric-label';
-    secLbl.textContent = 'SEC';
-    const secondaryAmmo = document.createElement('span');
-    secondaryAmmo.className = 't2004-slot-ammo';
-    secondaryAmmo.textContent = '--';
-    secondaryHead.append(secLbl, secondaryAmmo);
-    const secondaryName = document.createElement('div');
-    secondaryName.className = 't2004-slot-name';
-    secondaryName.textContent = 'Empty';
-    const secondaryBar = document.createElement('div');
-    secondaryBar.className = 't2004-ammo-track';
-    const secondaryBarFill = document.createElement('div');
-    secondaryBarFill.className = 't2004-ammo-fill';
-    secondaryBar.append(secondaryBarFill);
-    secondaryBlock.append(secondaryHead, secondaryName, secondaryBar);
+    const secondaryGroup = document.createElement('div');
+    secondaryGroup.className = 't2004-hud-item t2004-slot-item is-empty';
+    const secondaryIconWrap = document.createElement('span');
+    secondaryIconWrap.className = 't2004-icon-wrap';
+    secondaryIconWrap.innerHTML = secondaryWeaponSvg(null);
+    const secondaryNum = document.createElement('span');
+    secondaryNum.className = 't2004-hud-num t2004-hud-num-sm t2004-num-ammo';
+    secondaryNum.textContent = '0';
+    secondaryGroup.append(secondaryIconWrap, secondaryNum);
 
-    const equipBlock = document.createElement('div');
-    equipBlock.className = 't2004-slot-card';
-    const equipHead = document.createElement('div');
-    equipHead.className = 't2004-stat-head';
-    const equipLbl = document.createElement('span');
-    equipLbl.className = 't2004-metric-label';
-    equipLbl.textContent = 'GEAR';
-    const equipmentBadge = document.createElement('span');
-    equipmentBadge.className = 't2004-equip-badge';
-    equipmentBadge.textContent = 'NONE';
-    equipHead.append(equipLbl, equipmentBadge);
-    const equipmentName = document.createElement('div');
-    equipmentName.className = 't2004-slot-name';
-    equipmentName.textContent = 'No Gear';
-    equipBlock.append(equipHead, equipmentName);
+    const equipmentIconWrap = document.createElement('span');
+    equipmentIconWrap.className = 't2004-icon-wrap t2004-equip-wrap is-empty';
+    equipmentIconWrap.innerHTML = equipmentSvg(null);
 
-    slotsRow.append(secondaryBlock, equipBlock);
+    row3.append(secondaryGroup, equipmentIconWrap);
 
-    // Compact single-line key hint footer
-    const keyHint = document.createElement('div');
-    keyHint.className = 't2004-keyhint-strip';
-
-    root.append(header, gauges, slotsRow, keyHint);
+    root.append(row1, row2, row3);
 
     return {
       root,
-      statusBadge,
-      scoreValue,
-      livesValue,
-      shieldPips,
-      shieldNote,
-      primaryLevel,
-      primaryPips,
-      speedLevel,
+      tankIconWrap,
+      livesNum,
+      shieldHost,
+      cannonNum,
+      cannonPips,
+      speedNum,
       speedPips,
-      secondaryName,
-      secondaryAmmo,
-      secondaryBarFill,
-      equipmentName,
-      equipmentBadge,
-      keyHint,
+      secondaryGroup,
+      secondaryIconWrap,
+      secondaryNum,
+      equipmentIconWrap,
+      lastSecondaryType: undefined,
+      lastEquipmentType: undefined,
     };
   }
 
-  private updatePlayerPanel(
+  private updatePlayerHud(
     playerId: PlayerId,
     tank: TankState | null,
-    score: number,
     activeInMode: boolean,
   ): void {
-    const refs = this.playerPanels[playerId];
+    const refs = this.playerHuds[playerId];
     const sig = activeInMode
       ? tank
         ? [
             'A',
-            score,
             tank.alive ? 1 : 0,
             tank.lives,
-            Math.ceil(tank.respawnTimer * 2),
+            tank.respawnTimer > 0 ? Math.ceil(tank.respawnTimer * 2) : 0,
             tank.shield,
             tank.maxShield,
-            tank.invulnerableTimer > 0 ? Math.ceil(tank.invulnerableTimer) : 0,
+            tank.invulnerableTimer > 0 ? 1 : 0,
             tank.primaryLevel,
             tank.speedLevel,
-            tank.secondary
-              ? `${tank.secondary.type}:${tank.secondary.ammo}/${tank.secondary.maxAmmo}`
+            tank.secondary && tank.secondary.ammo > 0
+              ? `${tank.secondary.type}:${tank.secondary.ammo}`
               : 'NONE',
             tank.equipment ?? 'NONE',
           ].join('|')
-        : `M|${score}`
+        : 'EMPTY'
       : 'HIDDEN';
 
     if (this.lastSignature[playerId] === sig) {
@@ -451,138 +371,94 @@ export class HudView {
       return;
     }
 
-    refs.scoreValue.textContent = `${score} pts`;
-
     if (!tank) {
-      refs.statusBadge.textContent = 'READY';
-      refs.statusBadge.dataset.state = 'ready';
-      refs.livesValue.textContent = '♥ ×0';
-      this.renderPips(refs.shieldPips, 0, 3);
-      refs.shieldNote.textContent = '0/3';
-      this.renderPips(refs.primaryPips, 0, 3);
-      refs.primaryLevel.textContent = 'Lv.0';
-      this.renderPips(refs.speedPips, 0, 3);
-      refs.speedLevel.textContent = 'Lv.0';
-      refs.secondaryName.textContent = 'Empty';
-      refs.secondaryAmmo.textContent = '--';
-      refs.secondaryBarFill.style.width = '0%';
-      refs.equipmentName.textContent = 'No Gear';
-      refs.equipmentBadge.textContent = 'NONE';
-      refs.equipmentBadge.classList.remove('is-equipped');
+      refs.root.classList.remove('is-dead', 'is-invuln');
+      refs.livesNum.textContent = '×0';
+      this.renderShieldIcons(refs.shieldHost, 0, 3, false);
+      refs.cannonNum.textContent = '0';
+      this.renderMiniPips(refs.cannonPips, 0, 3);
+      refs.speedNum.textContent = '0';
+      this.renderMiniPips(refs.speedPips, 0, 3);
+      this.updateWeaponSlot(refs, null, 0);
+      this.updateEquipmentSlot(refs, null);
       return;
     }
 
-    if (tank.alive) {
-      if (tank.invulnerableTimer > 0) {
-        refs.statusBadge.textContent = `INV ${Math.ceil(tank.invulnerableTimer)}s`;
-        refs.statusBadge.dataset.state = 'invuln';
-      } else {
-        refs.statusBadge.textContent = 'ACTIVE';
-        refs.statusBadge.dataset.state = 'active';
-      }
-    } else if (tank.lives > 0 && tank.respawnTimer > 0) {
-      refs.statusBadge.textContent = `${tank.respawnTimer.toFixed(1)}s`;
-      refs.statusBadge.dataset.state = 'respawn';
-    } else {
-      refs.statusBadge.textContent = 'K.I.A.';
-      refs.statusBadge.dataset.state = 'dead';
-    }
+    const isDead = !tank.alive && tank.lives <= 0;
+    const isInvuln = tank.alive && tank.invulnerableTimer > 0;
+    refs.root.classList.toggle('is-dead', isDead);
+    refs.root.classList.toggle('is-invuln', isInvuln);
 
-    refs.livesValue.textContent = `♥ ×${tank.lives}`;
+    if (!tank.alive && tank.lives > 0 && tank.respawnTimer > 0) {
+      refs.livesNum.textContent = `×${tank.lives}`;
+      refs.tankIconWrap.classList.add('is-respawning');
+    } else {
+      refs.livesNum.textContent = `×${tank.lives}`;
+      refs.tankIconWrap.classList.remove('is-respawning');
+    }
 
     const maxShield = Math.max(1, tank.maxShield);
-    this.renderPips(refs.shieldPips, tank.shield, maxShield);
-    refs.shieldNote.textContent =
-      tank.invulnerableTimer > 0
-        ? `${tank.shield}/${maxShield}+`
-        : `${tank.shield}/${maxShield}`;
+    this.renderShieldIcons(refs.shieldHost, tank.shield, maxShield, isInvuln);
 
-    refs.primaryLevel.textContent = `Lv.${tank.primaryLevel}`;
-    this.renderPips(refs.primaryPips, tank.primaryLevel, 3);
+    refs.cannonNum.textContent = String(tank.primaryLevel);
+    this.renderMiniPips(refs.cannonPips, tank.primaryLevel, 3);
 
-    refs.speedLevel.textContent = `Lv.${tank.speedLevel}`;
-    this.renderPips(refs.speedPips, tank.speedLevel, 3);
+    refs.speedNum.textContent = String(tank.speedLevel);
+    this.renderMiniPips(refs.speedPips, tank.speedLevel, 3);
 
     if (tank.secondary && tank.secondary.ammo > 0) {
-      refs.secondaryName.textContent = SECONDARY_LABELS[tank.secondary.type];
-      refs.secondaryAmmo.textContent = `${tank.secondary.ammo}/${tank.secondary.maxAmmo}`;
-      const pct = Math.max(
-        0,
-        Math.min(100, (tank.secondary.ammo / Math.max(1, tank.secondary.maxAmmo)) * 100),
-      );
-      refs.secondaryBarFill.style.width = `${pct}%`;
+      this.updateWeaponSlot(refs, tank.secondary.type, tank.secondary.ammo);
     } else {
-      refs.secondaryName.textContent = 'Empty';
-      refs.secondaryAmmo.textContent = '--';
-      refs.secondaryBarFill.style.width = '0%';
+      this.updateWeaponSlot(refs, null, 0);
     }
 
-    if (tank.equipment) {
-      refs.equipmentName.textContent = EQUIPMENT_LABELS[tank.equipment];
-      refs.equipmentBadge.textContent = 'ON';
-      refs.equipmentBadge.classList.add('is-equipped');
-    } else {
-      refs.equipmentName.textContent = 'No Gear';
-      refs.equipmentBadge.textContent = 'NONE';
-      refs.equipmentBadge.classList.remove('is-equipped');
-    }
+    this.updateEquipmentSlot(refs, tank.equipment);
   }
 
-  private renderPips(host: HTMLDivElement, filled: number, total: number): void {
+  private renderShieldIcons(
+    host: HTMLDivElement,
+    filled: number,
+    total: number,
+    invuln: boolean,
+  ): void {
+    let html = '';
+    for (let i = 0; i < total; i += 1) {
+      html += shieldPipSvg(i < filled || invuln, invuln);
+    }
+    host.innerHTML = html;
+  }
+
+  private renderMiniPips(host: HTMLDivElement, filled: number, total: number): void {
     host.innerHTML = '';
     for (let i = 0; i < total; i += 1) {
       const pip = document.createElement('span');
-      pip.className = i < filled ? 't2004-pip is-filled' : 't2004-pip';
+      pip.className = i < filled ? 't2004-mini-pip is-filled' : 't2004-mini-pip';
       host.append(pip);
     }
   }
 
-  private renderEnemyMatrix(queued: number, active: number): void {
-    const key = `${queued}:${active}`;
-    if (key === this.lastEnemyMatrixKey) {
-      return;
+  private updateWeaponSlot(
+    refs: PlayerHudRefs,
+    type: SecondaryWeaponType | null,
+    ammo: number,
+  ): void {
+    if (refs.lastSecondaryType !== type) {
+      refs.lastSecondaryType = type;
+      refs.secondaryIconWrap.innerHTML = secondaryWeaponSvg(type);
     }
-    this.lastEnemyMatrixKey = key;
-
-    const total = queued + active;
-    const shown = Math.min(total, 16);
-    this.enemyGrid.innerHTML = '';
-
-    for (let i = 0; i < shown; i += 1) {
-      const pip = document.createElement('span');
-      pip.className = i < active ? 't2004-enemy-pip is-active' : 't2004-enemy-pip';
-      this.enemyGrid.append(pip);
-    }
-    if (total > shown) {
-      const extra = document.createElement('span');
-      extra.className = 't2004-enemy-extra';
-      extra.textContent = `+${total - shown}`;
-      this.enemyGrid.append(extra);
-    }
+    const empty = type === null || ammo <= 0;
+    refs.secondaryGroup.classList.toggle('is-empty', empty);
+    refs.secondaryNum.textContent = empty ? '0' : String(ammo);
   }
 
-  private renderKeyHints(bindings: KeyBindingsConfig): void {
-    for (const player of [1, 2] as const) {
-      const b = bindings[player];
-      const refs = this.playerPanels[player];
-      const fire1 =
-        player === 2 &&
-        b.FIRE_PRIMARY === 'Numpad1' &&
-        !this.keyBindings.isCodeBound('Comma')
-          ? `${formatKeyCode(b.FIRE_PRIMARY)}/,`
-          : formatKeyCode(b.FIRE_PRIMARY);
-      const fire2 =
-        player === 2 &&
-        b.FIRE_SECONDARY === 'Numpad2' &&
-        !this.keyBindings.isCodeBound('Period')
-          ? `${formatKeyCode(b.FIRE_SECONDARY)}/.`
-          : formatKeyCode(b.FIRE_SECONDARY);
-
-      refs.keyHint.innerHTML = `
-        <span>Move <kbd>${formatKeyCode(b.UP)}${formatKeyCode(b.LEFT)}${formatKeyCode(b.DOWN)}${formatKeyCode(b.RIGHT)}</kbd></span>
-        <span>Fire <kbd>${fire1}</kbd></span>
-        <span>Sec <kbd>${fire2}</kbd></span>
-      `;
+  private updateEquipmentSlot(
+    refs: PlayerHudRefs,
+    type: EquipmentType | null,
+  ): void {
+    if (refs.lastEquipmentType !== type) {
+      refs.lastEquipmentType = type;
+      refs.equipmentIconWrap.innerHTML = equipmentSvg(type);
     }
+    refs.equipmentIconWrap.classList.toggle('is-empty', type === null);
   }
 }

@@ -106,16 +106,27 @@ class GridBuilder {
   }
 }
 
-function makeWave(count: number, rapidEvery = 4, shieldedEvery = 5): EnemyWaveEntry[] {
+const ALL_ENEMY_CLASSES: readonly EnemyType[] = [
+  'STANDARD',
+  'RAPID',
+  'FLAME',
+  'DEMOLITION',
+  'ARMOR_PIERCING',
+  'MINELAYER',
+];
+
+function makeWave(count: number, shieldedEvery = 5): EnemyWaveEntry[] {
   const wave: EnemyWaveEntry[] = [];
   for (let i = 0; i < count; i++) {
-    const isRapid = rapidEvery > 0 && (i + 1) % rapidEvery === 0;
-    const isShielded = shieldedEvery > 0 && (i + 1) % shieldedEvery === 0;
+    const enemyType = ALL_ENEMY_CLASSES[i % ALL_ENEMY_CLASSES.length];
+    const isHeavy = enemyType === 'DEMOLITION' || enemyType === 'ARMOR_PIERCING';
+    const isRapid = enemyType === 'RAPID';
+    const bonusShield = shieldedEvery > 0 && (i + 1) % shieldedEvery === 0 ? 1 : 0;
     wave.push({
-      enemyType: isRapid ? 'RAPID' : 'STANDARD',
-      shield: isShielded ? 1 : 0,
-      speedLevel: isRapid ? 2 : 0,
-      primaryLevel: isRapid ? 1 : 0,
+      enemyType,
+      shield: isHeavy ? Math.max(1, bonusShield) : bonusShield,
+      speedLevel: isRapid ? 1 : 0,
+      primaryLevel: isRapid || enemyType === 'ARMOR_PIERCING' ? 1 : 0,
     });
   }
   return wave;
@@ -307,7 +318,7 @@ export const LEVELS: readonly LevelDefinition[] = [
     playerSpawns: STAGE_1_PLAYER_SPAWNS,
     enemySpawns: STAGE_1_ENEMY_SPAWNS,
     maxActiveEnemies: 6,
-    enemyWave: makeWave(24, 4, 5),
+    enemyWave: makeWave(24, 5),
   },
   {
     id: 'stage-2',
@@ -320,7 +331,7 @@ export const LEVELS: readonly LevelDefinition[] = [
     playerSpawns: STAGE_2_PLAYER_SPAWNS,
     enemySpawns: STAGE_2_ENEMY_SPAWNS,
     maxActiveEnemies: 7,
-    enemyWave: makeWave(30, 3, 4),
+    enemyWave: makeWave(30, 4),
   },
 ];
 

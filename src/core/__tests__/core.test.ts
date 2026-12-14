@@ -127,7 +127,33 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
     for (const [i, sp] of level.enemySpawns.entries()) {
       checkSpawn(`Level ${level.id} enemy spawn #${i} (${sp.col},${sp.row})`, sp);
     }
+
+    // Verify all 6 enemy classes appear in the stage wave (including right in the opening 6)
+    const allEnemyClasses = [
+      'STANDARD',
+      'RAPID',
+      'FLAME',
+      'DEMOLITION',
+      'ARMOR_PIERCING',
+      'MINELAYER',
+    ] as const;
+    const openingSix = new Set(level.enemyWave.slice(0, 6).map((e) => e.enemyType));
+    for (const cls of allEnemyClasses) {
+      assert.ok(
+        openingSix.has(cls),
+        `Level ${level.id} opening wave should showcase enemy class ${cls}`,
+      );
+    }
   }
+
+  // Verify GDD 6.1 enemy speed tiers: RAPID > STANDARD/FLAME/MINELAYER > DEMOLITION/ARMOR_PIERCING
+  const speedOf = (enemyType: 'STANDARD' | 'RAPID' | 'FLAME' | 'DEMOLITION' | 'ARMOR_PIERCING' | 'MINELAYER') =>
+    new Tank({ id: `e_${enemyType}`, team: 'ENEMY', enemyType, x: 0, y: 0 }).getMoveSpeed();
+  assert.ok(speedOf('RAPID') > speedOf('STANDARD'));
+  assert.equal(speedOf('FLAME'), speedOf('STANDARD'));
+  assert.equal(speedOf('MINELAYER'), speedOf('STANDARD'));
+  assert.ok(speedOf('DEMOLITION') < speedOf('STANDARD'));
+  assert.ok(speedOf('ARMOR_PIERCING') < speedOf('STANDARD'));
 });
 
 test('GDD v1.1 weapon config invariants: primary never breaks steel & secondary ammo caps', () => {

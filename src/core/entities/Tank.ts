@@ -103,7 +103,17 @@ export class Tank {
   }
 
   getMoveSpeed(): number {
-    const base = this.team === 'PLAYER' ? PLAYER_BASE_SPEED : ENEMY_BASE_SPEED;
+    let base = this.team === 'PLAYER' ? PLAYER_BASE_SPEED : ENEMY_BASE_SPEED;
+    if (this.team === 'ENEMY') {
+      if (this.enemyType === 'RAPID') {
+        base *= 1.35;
+      } else if (
+        this.enemyType === 'DEMOLITION' ||
+        this.enemyType === 'ARMOR_PIERCING'
+      ) {
+        base *= 0.78;
+      }
+    }
     const clampedLevel = Math.max(
       0,
       Math.min(SPEED_LEVEL_MULTIPLIERS.length - 1, Math.floor(this.speedLevel)),
