@@ -912,206 +912,266 @@ export function generateLevel(
       Math.PI,
     ];
 
-    let bestCandidate: {
-      padAngle: number;
-      padPt: { x: number; y: number; nx: number; ny: number };
-      launchDir: Vec2;
-      launchSpeed: number;
-      score: number;
-    } | null = null;
+    const evaluateCandidates = (relaxedOpenSky: boolean) => {
+      let localBest: {
+        padAngle: number;
+        padPt: { x: number; y: number; nx: number; ny: number };
+        launchDir: Vec2;
+        launchSpeed: number;
+        score: number;
+      } | null = null;
 
-    for (const off of offsets) {
-      const padAngle = baseAngle + off;
-      let tooClose = false;
-      for (const fa of forbidden) {
-        if (Math.abs(angleDiff(padAngle, fa)) < 0.72) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-
-      const padPt = pointOnPlanetAtAngle(host, padAngle, 6);
-      const springPt = pointOnPlanetAtAngle(host, padAngle, 10);
-      const jumpApexPt = pointOnPlanetAtAngle(host, padAngle, 95);
-      if (!isPointClearOfOtherPlanets(padPt.x, padPt.y, 18, host.id, 12)) continue;
-
-      // STRICT OPEN-SKY ANTI-GRAVITY-PULL CHECK:
-      // Reject if ANY other planet's gravity field can pull the player off the spring pad or off their jump apex above it!
-      let openSkyClear = true;
-      let minNeighborGravityClearance = Infinity;
-      for (const q of planets) {
-        if (q.id === host.id) continue;
-        const dPadCur = Math.hypot(padPt.x - q.x, padPt.y - q.y);
-        const dSpringCur = Math.hypot(springPt.x - q.x, springPt.y - q.y);
-        const dApexCur = Math.hypot(jumpApexPt.x - q.x, jumpApexPt.y - q.y);
-
-        let dSpringMin: number;
-        let dApexMin: number;
-        let sweptClear: number;
-
-        if (isTrackPlanet(q)) {
-          const dPadTrack = pointToPlanetTrackDist(padPt.x, padPt.y, q);
-          const dSpringTrack = pointToPlanetTrackDist(springPt.x, springPt.y, q);
-          const dApexTrack = pointToPlanetTrackDist(jumpApexPt.x, jumpApexPt.y, q);
-          dSpringMin = Math.min(dPadCur, dSpringCur, dPadTrack, dSpringTrack);
-          dApexMin = Math.min(dApexCur, dApexTrack);
-          sweptClear = dSpringMin - planetOuterRadius(q);
-        } else if (q.orbitParentId !== null) {
-          const dPadOrb = Math.abs(Math.hypot(padPt.x - q.baseX, padPt.y - q.baseY) - q.orbitRadius);
-          const dSpringOrb = Math.abs(
-            Math.hypot(springPt.x - q.baseX, springPt.y - q.baseY) - q.orbitRadius
-          );
-          const dApexOrb = Math.abs(
-            Math.hypot(jumpApexPt.x - q.baseX, jumpApexPt.y - q.baseY) - q.orbitRadius
-          );
-          dSpringMin = Math.min(dPadCur, dSpringCur, dPadOrb, dSpringOrb);
-          dApexMin = Math.min(dApexCur, dApexOrb);
-          sweptClear = dSpringMin - planetOuterRadius(q);
-        } else {
-          const dPadBase = Math.hypot(padPt.x - q.baseX, padPt.y - q.baseY);
-          const dSpringBase = Math.hypot(springPt.x - q.baseX, springPt.y - q.baseY);
-          const dApexBase = Math.hypot(jumpApexPt.x - q.baseX, jumpApexPt.y - q.baseY);
-          const motionR = isStandaloneOrbiting(q)
-            ? q.orbitRadius
-            : Math.hypot(q.moveAmpX, q.moveAmpY);
-          dSpringMin = Math.min(dPadCur, dSpringCur, dPadBase - motionR, dSpringBase - motionR);
-          dApexMin = Math.min(dApexCur, dApexBase - motionR);
-          sweptClear = Math.min(dPadBase, dSpringBase) - sweptRadiusForPlanet(q);
-        }
-
-        if (
-          dSpringMin < q.gravityRadius + 42 ||
-          dApexMin < q.gravityRadius + 28 ||
-          sweptClear < 150
-        ) {
-          openSkyClear = false;
-          break;
-        }
-
-        const margin = Math.min(dSpringMin - q.gravityRadius, dApexMin - q.gravityRadius);
-        if (margin < minNeighborGravityClearance) {
-          minNeighborGravityClearance = margin;
-        }
-      }
-      if (!openSkyClear) continue;
-
-      const dist = Math.hypot(target.baseX - padPt.x, target.baseY - padPt.y);
-      if (dist < minDist || dist > maxDist) continue;
-
-      const rawDir = normalize(target.baseX - padPt.x, target.baseY - padPt.y);
-      const nDot = dot(rawDir.x, rawDir.y, padPt.nx, padPt.ny);
-      let launchDir: Vec2;
-      if (nDot >= 0.62) {
-        launchDir = rawDir;
-      } else {
-        // Open-sky shoulder launch: blast cleanly outward into open sky while curving smoothly toward target
-        // (springFlightTimer uses guided low-G flight so shoulder arcs glide effortlessly back to the hub!)
-        const tanX = rawDir.x - padPt.nx * nDot;
-        const tanY = rawDir.y - padPt.ny * nDot;
-        const tanLen = Math.hypot(tanX, tanY);
-        let unitTan: Vec2;
-        if (tanLen > 0.08) {
-          unitTan = { x: tanX / tanLen, y: tanY / tanLen };
-        } else {
-          // Exact antipode: pick whichever tangent side faces wider open sky
-          const cw: Vec2 = { x: -padPt.ny, y: padPt.nx };
-          const ccw: Vec2 = { x: padPt.ny, y: -padPt.nx };
-          const probeCw = { x: jumpApexPt.x + cw.x * 110, y: jumpApexPt.y + cw.y * 110 };
-          const probeCcw = { x: jumpApexPt.x + ccw.x * 110, y: jumpApexPt.y + ccw.y * 110 };
-          let minCw = Infinity;
-          let minCcw = Infinity;
-          for (const q of planets) {
-            if (q.id === host.id) continue;
-            minCw = Math.min(minCw, Math.hypot(probeCw.x - q.baseX, probeCw.y - q.baseY) - q.gravityRadius);
-            minCcw = Math.min(minCcw, Math.hypot(probeCcw.x - q.baseX, probeCcw.y - q.baseY) - q.gravityRadius);
+      for (const off of offsets) {
+        const padAngle = baseAngle + off;
+        let tooClose = false;
+        const minForbiddenAngle = relaxedOpenSky ? 0.56 : 0.72;
+        for (const fa of forbidden) {
+          if (Math.abs(angleDiff(padAngle, fa)) < minForbiddenAngle) {
+            tooClose = true;
+            break;
           }
-          unitTan = minCw >= minCcw ? cw : ccw;
         }
-        launchDir = normalize(padPt.nx * 0.78 + unitTan.x * 0.62, padPt.ny * 0.78 + unitTan.y * 0.62);
-      }
+        if (tooClose) continue;
 
-      // Check FULL launch path & flight corridor against ALL other planets (including orbiting moons & tracks!)
-      // so spring trajectories cleanly clear intermediate planets and their gravity wells!
-      let blocked = false;
-      let minPathClearance = Infinity;
-      const shoulderLaunch = nDot < 0.62;
-      const arcApex: Vec2 = {
-        x: padPt.x + launchDir.x * 230,
-        y: padPt.y + launchDir.y * 230,
-      };
-      const flightA: Vec2 = { x: padPt.x, y: padPt.y };
-      const flightB: Vec2 = { x: target.baseX, y: target.baseY };
-      const flightSegments: [Vec2, Vec2][] = shoulderLaunch
-        ? [
-            [flightA, arcApex],
-            [arcApex, flightB],
-          ]
-        : [[flightA, flightB]];
+        const padPt = pointOnPlanetAtAngle(host, padAngle, 6);
+        const springPt = pointOnPlanetAtAngle(host, padAngle, 10);
+        const jumpApexPt = pointOnPlanetAtAngle(host, padAngle, 95);
+        if (!isPointClearOfOtherPlanets(padPt.x, padPt.y, 18, host.id, 12)) continue;
 
-      for (const q of planets) {
-        if (q.id === host.id || q.id === target.id) continue;
-        if (isTrackPlanet(q)) {
-          const segs = getTrackSegments(q);
-          for (const [fa, fb] of flightSegments) {
-            for (const [sa, sb] of segs) {
-              const d = segmentToSegmentDist(fa, fb, sa, sb);
-              const clear = d - planetOuterRadius(q);
-              if (clear < 68) {
-                blocked = true;
+        // STRICT OPEN-SKY ANTI-GRAVITY-PULL CHECK:
+        // Reject if ANY other planet's gravity field can pull the player off the spring pad or off their jump apex above it!
+        let openSkyClear = true;
+        let minNeighborGravityClearance = Infinity;
+        for (const q of planets) {
+          if (q.id === host.id) continue;
+          const dPadCur = Math.hypot(padPt.x - q.x, padPt.y - q.y);
+          const dSpringCur = Math.hypot(springPt.x - q.x, springPt.y - q.y);
+          const dApexCur = Math.hypot(jumpApexPt.x - q.x, jumpApexPt.y - q.y);
+
+          let dSpringMin: number;
+          let dApexMin: number;
+          let sweptClear: number;
+
+          if (isTrackPlanet(q)) {
+            const dPadTrack = pointToPlanetTrackDist(padPt.x, padPt.y, q);
+            const dSpringTrack = pointToPlanetTrackDist(springPt.x, springPt.y, q);
+            const dApexTrack = pointToPlanetTrackDist(jumpApexPt.x, jumpApexPt.y, q);
+            dSpringMin = Math.min(dPadCur, dSpringCur, dPadTrack, dSpringTrack);
+            dApexMin = Math.min(dApexCur, dApexTrack);
+            sweptClear = dSpringMin - planetOuterRadius(q);
+          } else if (q.orbitParentId !== null) {
+            const dPadOrb = Math.abs(Math.hypot(padPt.x - q.baseX, padPt.y - q.baseY) - q.orbitRadius);
+            const dSpringOrb = Math.abs(
+              Math.hypot(springPt.x - q.baseX, springPt.y - q.baseY) - q.orbitRadius
+            );
+            // Moons orbiting the host planet itself orbit >= 120px above host's surface and never pinch the pad;
+            // only verify they don't physically graze the spring pad itself!
+            if (q.orbitParentId === host.id) {
+              if (Math.min(dPadOrb, dSpringOrb) < planetOuterRadius(q) + 32) {
+                openSkyClear = false;
                 break;
+              }
+              continue;
+            }
+            const dApexOrb = Math.abs(
+              Math.hypot(jumpApexPt.x - q.baseX, jumpApexPt.y - q.baseY) - q.orbitRadius
+            );
+            dSpringMin = Math.min(dPadCur, dSpringCur, dPadOrb, dSpringOrb);
+            dApexMin = Math.min(dApexCur, dApexOrb);
+            sweptClear = dSpringMin - planetOuterRadius(q);
+          } else {
+            const dPadBase = Math.hypot(padPt.x - q.baseX, padPt.y - q.baseY);
+            const dSpringBase = Math.hypot(springPt.x - q.baseX, springPt.y - q.baseY);
+            const dApexBase = Math.hypot(jumpApexPt.x - q.baseX, jumpApexPt.y - q.baseY);
+            const motionR = isStandaloneOrbiting(q)
+              ? q.orbitRadius
+              : Math.hypot(q.moveAmpX, q.moveAmpY);
+            dSpringMin = Math.min(dPadCur, dSpringCur, dPadBase - motionR, dSpringBase - motionR);
+            dApexMin = Math.min(dApexCur, dApexBase - motionR);
+            sweptClear = Math.min(dPadBase, dSpringBase) - sweptRadiusForPlanet(q);
+          }
+
+          if (relaxedOpenSky) {
+            // Relaxed open-sky fallback for cluster-tip return springs: pad & jump apex still clear neighbor surfaces cleanly
+            if (
+              dSpringMin < planetOuterRadius(q) + 74 ||
+              dApexMin < planetOuterRadius(q) + 56 ||
+              sweptClear < 68
+            ) {
+              openSkyClear = false;
+              break;
+            }
+          } else if (
+            dSpringMin < q.gravityRadius + 42 ||
+            dApexMin < q.gravityRadius + 28 ||
+            sweptClear < 150
+          ) {
+            openSkyClear = false;
+            break;
+          }
+
+          const margin = Math.min(dSpringMin - q.gravityRadius, dApexMin - q.gravityRadius);
+          if (margin < minNeighborGravityClearance) {
+            minNeighborGravityClearance = margin;
+          }
+        }
+        if (!openSkyClear) continue;
+
+        const dist = Math.hypot(target.baseX - padPt.x, target.baseY - padPt.y);
+        if (dist < minDist || dist > maxDist) continue;
+
+        const rawDir = normalize(target.baseX - padPt.x, target.baseY - padPt.y);
+        const nDot = dot(rawDir.x, rawDir.y, padPt.nx, padPt.ny);
+        let launchDir: Vec2;
+        if (nDot >= 0.62) {
+          launchDir = rawDir;
+        } else {
+          // Open-sky shoulder launch: blast cleanly outward into open sky while curving smoothly toward target
+          // (springFlightTimer uses guided low-G flight so shoulder arcs glide effortlessly back to the hub!)
+          const tanX = rawDir.x - padPt.nx * nDot;
+          const tanY = rawDir.y - padPt.ny * nDot;
+          const tanLen = Math.hypot(tanX, tanY);
+          let unitTan: Vec2;
+          if (tanLen > 0.08) {
+            unitTan = { x: tanX / tanLen, y: tanY / tanLen };
+          } else {
+            // Exact antipode: pick whichever tangent side faces wider open sky
+            const cw: Vec2 = { x: -padPt.ny, y: padPt.nx };
+            const ccw: Vec2 = { x: padPt.ny, y: -padPt.nx };
+            const probeCw = { x: jumpApexPt.x + cw.x * 110, y: jumpApexPt.y + cw.y * 110 };
+            const probeCcw = { x: jumpApexPt.x + ccw.x * 110, y: jumpApexPt.y + ccw.y * 110 };
+            let minCw = Infinity;
+            let minCcw = Infinity;
+            for (const q of planets) {
+              if (q.id === host.id) continue;
+              minCw = Math.min(minCw, Math.hypot(probeCw.x - q.baseX, probeCw.y - q.baseY) - q.gravityRadius);
+              minCcw = Math.min(minCcw, Math.hypot(probeCcw.x - q.baseX, probeCcw.y - q.baseY) - q.gravityRadius);
+            }
+            unitTan = minCw >= minCcw ? cw : ccw;
+          }
+          launchDir = normalize(padPt.nx * 0.78 + unitTan.x * 0.62, padPt.ny * 0.78 + unitTan.y * 0.62);
+        }
+
+        // Check launch path & flight corridor against other planets:
+        // - For branch-return springs, physics.ts uses guided hyperbolic flight that smoothly curves around
+        //   distant intermediate planets, so we strictly require a clean takeoff arc and score clear corridors higher
+        //   instead of rejecting long dead-end returns whose straight line crosses their own branch!
+        let blocked = false;
+        let corridorObstacles = 0;
+        let minPathClearance = Infinity;
+        const shoulderLaunch = nDot < 0.62;
+        const takeoffEnd: Vec2 = {
+          x: padPt.x + launchDir.x * 145,
+          y: padPt.y + launchDir.y * 145,
+        };
+        const arcApex: Vec2 = {
+          x: padPt.x + launchDir.x * 230,
+          y: padPt.y + launchDir.y * 230,
+        };
+        const flightA: Vec2 = { x: padPt.x, y: padPt.y };
+        const flightB: Vec2 = { x: target.baseX, y: target.baseY };
+        const flightSegments: [Vec2, Vec2][] = shoulderLaunch
+          ? [
+              [flightA, arcApex],
+              [arcApex, flightB],
+            ]
+          : [[flightA, flightB]];
+
+        for (const q of planets) {
+          if (q.id === host.id || q.id === target.id) continue;
+          if (isBranchReturn && q.orbitParentId !== host.id) {
+            // Strict takeoff check: never launch head-first into an immediate neighbor planet
+            const takeoffClear =
+              pointToSegmentDist(q.baseX, q.baseY, flightA.x, flightA.y, takeoffEnd.x, takeoffEnd.y) -
+              planetOuterRadius(q);
+            if (takeoffClear < 28) {
+              blocked = true;
+              break;
+            }
+          }
+          if (isTrackPlanet(q)) {
+            const segs = getTrackSegments(q);
+            for (const [fa, fb] of flightSegments) {
+              for (const [sa, sb] of segs) {
+                const d = segmentToSegmentDist(fa, fb, sa, sb);
+                const clear = d - planetOuterRadius(q);
+                if (clear < 68) {
+                  if (isBranchReturn) {
+                    corridorObstacles += 1;
+                  } else {
+                    blocked = true;
+                    break;
+                  }
+                }
+                if (clear < minPathClearance) minPathClearance = clear;
+              }
+              if (blocked) break;
+            }
+            if (blocked) break;
+          } else if (q.orbitParentId !== null) {
+            // Orbiting moon: ensure the spring flight corridor clears its swept orbit ring unless orbiting host/target
+            if (q.orbitParentId === host.id || q.orbitParentId === target.id) continue;
+            const orbitSweptR = q.orbitRadius + planetOuterRadius(q);
+            for (const [fa, fb] of flightSegments) {
+              const d = pointToSegmentDist(q.baseX, q.baseY, fa.x, fa.y, fb.x, fb.y);
+              const clear = d - orbitSweptR;
+              if (clear < 44) {
+                if (isBranchReturn) {
+                  corridorObstacles += 1;
+                } else {
+                  blocked = true;
+                  break;
+                }
+              }
+              if (clear < minPathClearance) minPathClearance = clear;
+            }
+            if (blocked) break;
+          } else {
+            const sweptR = sweptRadiusForPlanet(q);
+            for (const [fa, fb] of flightSegments) {
+              const d = pointToSegmentDist(q.baseX, q.baseY, fa.x, fa.y, fb.x, fb.y);
+              const clear = d - sweptR;
+              if (clear < 78) {
+                if (isBranchReturn) {
+                  corridorObstacles += 1;
+                } else {
+                  blocked = true;
+                  break;
+                }
               }
               if (clear < minPathClearance) minPathClearance = clear;
             }
             if (blocked) break;
           }
-          if (blocked) break;
-        } else if (q.orbitParentId !== null) {
-          // Orbiting moon: ensure the spring flight corridor clears its swept orbit ring unless orbiting host/target
-          if (q.orbitParentId === host.id || q.orbitParentId === target.id) continue;
-          const orbitSweptR = q.orbitRadius + planetOuterRadius(q);
-          for (const [fa, fb] of flightSegments) {
-            const d = pointToSegmentDist(q.baseX, q.baseY, fa.x, fa.y, fb.x, fb.y);
-            const clear = d - orbitSweptR;
-            if (clear < 44) {
-              blocked = true;
-              break;
-            }
-            if (clear < minPathClearance) minPathClearance = clear;
-          }
-          if (blocked) break;
-        } else {
-          const sweptR = sweptRadiusForPlanet(q);
-          for (const [fa, fb] of flightSegments) {
-            const d = pointToSegmentDist(q.baseX, q.baseY, fa.x, fa.y, fb.x, fb.y);
-            const clear = d - sweptR;
-            if (clear < 78) {
-              blocked = true;
-              break;
-            }
-            if (clear < minPathClearance) minPathClearance = clear;
-          }
-          if (blocked) break;
+        }
+        if (blocked) continue;
+
+        const clearanceScore = clamp(minNeighborGravityClearance, -200, 420) * 1.45;
+        const pathScore =
+          (corridorObstacles === 0 ? 320 : -corridorObstacles * 65) +
+          clamp(minPathClearance, -120, 360) * 0.9;
+        const angleScore = nDot * 145;
+        const score = clearanceScore + pathScore + angleScore;
+        const launchSpeed = isBranchReturn
+          ? clamp(760 + dist * 0.34, 860, 2050)
+          : clamp(620 + dist * 0.96, 780, 1280);
+
+        if (!localBest || score > localBest.score) {
+          localBest = {
+            padAngle,
+            padPt,
+            launchDir,
+            launchSpeed,
+            score,
+          };
         }
       }
-      if (blocked) continue;
 
-      const clearanceScore = Math.min(minNeighborGravityClearance, 420) * 1.45;
-      const pathScore = Math.min(minPathClearance, 360) * 1.15;
-      const angleScore = nDot * 145;
-      const score = clearanceScore + pathScore + angleScore;
-      const launchSpeed = clamp(620 + dist * 0.96, 780, 1280);
+      return localBest;
+    };
 
-      if (!bestCandidate || score > bestCandidate.score) {
-        bestCandidate = {
-          padAngle,
-          padPt,
-          launchDir,
-          launchSpeed,
-          score,
-        };
-      }
-    }
+    const bestCandidate =
+      evaluateCandidates(false) ?? (isBranchReturn ? evaluateCandidates(true) : null);
 
     if (!bestCandidate) return false;
 
@@ -4780,12 +4840,12 @@ export function generateLevel(
       }
     }
 
-    // ===== STRICT ISOLATED DEAD-END BRANCH-TIP RETURN SPRINGPADS (ONE-WAY) =====
-    // Deploy return springs ONLY at true, isolated outer dead-end tips of major side branches:
-    // - Literal tip planet only (never stepping inward into dense clusters)
-    // - Strict local isolation check: <= 1 close neighbor planet (only its parent on the branch!)
-    //   and <= 2 medium-range planets within 540px so springs NEVER appear in dense planet clusters
-    // - At most 1 spring per major side branch off the main route, >= 780px apart, tightly capped per map size.
+    // ===== DEAD-END BRANCH-TIP RETURN SPRINGPADS (ONE-WAY + AUTO PAIRED RETURN ON LANDING) =====
+    // Deploy return springs reliably at outer dead-end tips of side branches (especially the farthest ends!):
+    // - Supports expanded Y-fork & star-cluster branch tips (dynamic distance ceiling matching map scale)
+    // - Picks the outermost static planet of each dead-end wing (calming non-normal surfaces if needed)
+    // - Uses spatial spacing (minDistBetweenSprings) so sibling Y-forks far apart each get their own spring,
+    //   plus a global farthest-branch safety net so the farthest dead end never goes without a spring.
     const mainRouteIds = new Set(mainRoute.map((p) => p.id));
     const isNormalSpringTarget = (p: Planet): boolean =>
       (p.kind === 'normal' || p.kind === 'start') &&
@@ -4822,7 +4882,6 @@ export function generateLevel(
         curAnchor = parentWing.anchor;
         visited.add(curAnchor.id);
       }
-      // Fallback: nearest static non-end main-route planet to curAnchor
       let bestMain = startPlanet;
       let bestDist = Infinity;
       for (const mp of staticMainTargets) {
@@ -4847,26 +4906,17 @@ export function generateLevel(
       return minMainD;
     };
 
-    // True outer dead-end isolation check: a real branch tip only borders its 1 parent planet,
-    // never 2+ nearby planets in a dense cluster or loop!
-    const isIsolatedOuterTip = (p: Planet): boolean => {
-      const pOuter = planetOuterRadius(p);
-      let closeEdgeNeighbors = 0;
-      let crowdCenterNeighbors = 0;
-      for (const q of planets) {
-        if (q.id === p.id) continue;
-        const centerDist = Math.hypot(q.baseX - p.baseX, q.baseY - p.baseY);
-        const edgeGap = centerDist - pOuter - planetOuterRadius(q);
-        if (edgeGap < 340) {
-          closeEdgeNeighbors += 1;
-          if (closeEdgeNeighbors > 1) return false;
-        }
-        if (centerDist < 540) {
-          crowdCenterNeighbors += 1;
-          if (crowdCenterNeighbors > 2) return false;
+    const findNearestMainTarget = (p: Planet): Planet => {
+      let best = startPlanet;
+      let bestD = Infinity;
+      for (const mp of staticMainTargets) {
+        const d = Math.hypot(mp.baseX - p.baseX, mp.baseY - p.baseY);
+        if (d < bestD) {
+          bestD = d;
+          best = mp;
         }
       }
-      return true;
+      return best;
     };
 
     const deadEndWings = [...wings].filter((w) => {
@@ -4879,10 +4929,10 @@ export function generateLevel(
       return !isInternalFork;
     });
 
-    const branchSpringMinDist = 540;
-    const branchSpringNearbyMainMax = 1600;
-    const branchSpringMaxDist = isHugeMap ? 4200 : isNormalMap ? 3350 : 2450;
+    const branchSpringMinDist = 520;
+    const branchSpringMaxDist = isHugeMap ? 14000 : isNormalMap ? 9500 : 6000;
 
+    // Stationary non-main branch planet eligible to host a return spring (non-normal surfaces can be calmed)
     const isInvalidBranchHostBase = (p: Planet): boolean =>
       p.id === startPlanet.id ||
       p.id === endPlanet.id ||
@@ -4890,57 +4940,58 @@ export function generateLevel(
       p.orbitParentId !== null ||
       isTrackPlanet(p) ||
       isStandaloneOrbiting(p) ||
-      orbitalHubIds.has(p.id) ||
-      p.kind === 'crumble' ||
-      p.kind === 'phase' ||
       p.kind === 'orbiting' ||
       springs.some((sp) => sp.planetId === p.id);
 
-    const buildReturnTargetCandidates = (host: Planet, w: WingRecord, branchRoot: Planet): Planet[] => {
+    const buildReturnTargetCandidates = (
+      host: Planet,
+      branchRoot: Planet,
+      anchorPlanet?: Planet
+    ): Planet[] => {
       const hostDepth = branchHopDepth.get(host.id) ?? 99;
-      const nearbyMain: Planet[] = [];
-      const farMain: Planet[] = [];
-      for (const mp of staticMainTargets) {
-        if (mp.id === host.id || mp.id === branchRoot.id) continue;
-        const d = Math.hypot(mp.baseX - host.baseX, mp.baseY - host.baseY);
-        if (d < branchSpringMinDist || d > branchSpringMaxDist) continue;
-        if (d <= branchSpringNearbyMainMax) {
-          nearbyMain.push(mp);
-        } else {
-          farMain.push(mp);
-        }
-      }
-      const sortByRootProximity = (a: Planet, b: Planet): number => {
-        const da = Math.hypot(a.baseX - branchRoot.baseX, a.baseY - branchRoot.baseY);
-        const db = Math.hypot(b.baseX - branchRoot.baseX, b.baseY - branchRoot.baseY);
-        return da - db;
-      };
-      nearbyMain.sort(sortByRootProximity);
-      farMain.sort(sortByRootProximity);
+      const mainByHostDist = staticMainTargets
+        .filter((mp) => {
+          if (mp.id === host.id || mp.id === branchRoot.id) return false;
+          const d = Math.hypot(mp.baseX - host.baseX, mp.baseY - host.baseY);
+          return d >= branchSpringMinDist && d <= branchSpringMaxDist;
+        })
+        .sort(
+          (a, b) =>
+            Math.hypot(a.baseX - host.baseX, a.baseY - host.baseY) -
+            Math.hypot(b.baseX - host.baseX, b.baseY - host.baseY)
+        );
 
       const shallowJunctions = planets
         .filter((p) => {
-          if (
-            p.id === host.id ||
-            mainRouteIds.has(p.id) ||
-            !isNormalSpringTarget(p)
-          ) {
+          if (p.id === host.id || mainRouteIds.has(p.id) || !isNormalSpringTarget(p)) {
             return false;
           }
           const d = Math.hypot(p.baseX - host.baseX, p.baseY - host.baseY);
           if (d < branchSpringMinDist || d > branchSpringMaxDist) return false;
           const pDepth = branchHopDepth.get(p.id) ?? 99;
-          return pDepth < hostDepth && (p.id === w.anchor.id || pDepth <= 2);
+          return pDepth < hostDepth && ((anchorPlanet && p.id === anchorPlanet.id) || pDepth <= 2);
         })
         .sort((a, b) => {
           const da = branchHopDepth.get(a.id) ?? 99;
           const db = branchHopDepth.get(b.id) ?? 99;
           if (da !== db) return da - db;
-          return sortByRootProximity(a, b);
+          return (
+            Math.hypot(a.baseX - host.baseX, a.baseY - host.baseY) -
+            Math.hypot(b.baseX - host.baseX, b.baseY - host.baseY)
+          );
         });
 
       const rootDist = Math.hypot(branchRoot.baseX - host.baseX, branchRoot.baseY - host.baseY);
+      const nearestMainDist =
+        mainByHostDist.length > 0
+          ? Math.hypot(mainByHostDist[0].baseX - host.baseX, mainByHostDist[0].baseY - host.baseY)
+          : Infinity;
       const ordered: Planet[] = [];
+      // Prefer branchRoot when it is reasonably close to the nearest main-route planet; otherwise prefer nearest main-route hub first
+      const preferNearestMain = nearestMainDist + 750 < rootDist;
+      if (preferNearestMain) {
+        ordered.push(...mainByHostDist);
+      }
       if (
         branchRoot.id !== host.id &&
         isNormalSpringTarget(branchRoot) &&
@@ -4949,55 +5000,25 @@ export function generateLevel(
       ) {
         ordered.push(branchRoot);
       }
-      ordered.push(...nearbyMain, ...farMain, ...shallowJunctions);
+      if (!preferNearestMain) {
+        ordered.push(...mainByHostDist);
+      }
+      ordered.push(...shallowJunctions);
+      if (startPlanet.id !== host.id && isNormalSpringTarget(startPlanet)) {
+        ordered.push(startPlanet);
+      }
       return ordered.filter((t, idx, arr) => arr.findIndex((q) => q.id === t.id) === idx);
     };
 
-    const minDistBetweenSprings = 780;
-    const minTipHopDepth = 3;
-    const minTipDistFromMain = 600;
-    const maxBranchSprings = isHugeMap ? 4 : isNormalMap ? 3 : 2;
-    const usedTopBranchKeys = new Set<number>();
-    let branchSpringsPlaced = 0;
+    const tryDeployBranchReturnSpring = (
+      cand: Planet,
+      branchRoot: Planet,
+      anchorPlanet?: Planet
+    ): boolean => {
+      if (isInvalidBranchHostBase(cand)) return false;
+      const targets = buildReturnTargetCandidates(cand, branchRoot, anchorPlanet);
+      if (targets.length === 0) return false;
 
-    const isNearExistingSpring = (p: Planet): boolean =>
-      springs.some((sp) => Math.hypot(sp.x - p.baseX, sp.y - p.baseY) < minDistBetweenSprings);
-
-    // Rank dead-end tips farthest & most isolated first (depth + distance from main route + POI bonus)
-    const sortedDeadEndWings = [...deadEndWings].sort((a, b) => {
-      const tipA = a.planets[a.planets.length - 1];
-      const tipB = b.planets[b.planets.length - 1];
-      const scoreTip = (tip: Planet | undefined): number => {
-        if (!tip) return -Infinity;
-        const depth = branchHopDepth.get(tip.id) ?? 0;
-        const mainD = getMinMainRouteDist(tip);
-        const poiBonus =
-          shopPlanetIds.has(tip.id) || sacrificePlanetIds.has(tip.id) || elitePoiHostIds.has(tip.id)
-            ? 320
-            : 0;
-        return depth * 260 + mainD + poiBonus;
-      };
-      return scoreTip(tipB) - scoreTip(tipA);
-    });
-
-    for (const w of sortedDeadEndWings) {
-      if (branchSpringsPlaced >= maxBranchSprings) break;
-      if (w.planets.length === 0) continue;
-
-      const cand = w.planets[w.planets.length - 1];
-      if ((branchHopDepth.get(cand.id) ?? 0) < minTipHopDepth) continue;
-      if (getMinMainRouteDist(cand) < minTipDistFromMain) continue;
-      if (!isIsolatedOuterTip(cand) && !clusterOuterTipIds.has(cand.id)) continue;
-      if (isNearExistingSpring(cand)) continue;
-      if (isInvalidBranchHostBase(cand)) continue;
-
-      const { mainRoot: branchRoot, topBranchKey } = findBranchRootInfo(w);
-      if (usedTopBranchKeys.has(topBranchKey)) continue;
-
-      let placedForWing = false;
-      const targets = buildReturnTargetCandidates(cand, w, branchRoot);
-
-      // Require BOTH ends of a bidirectional branch spring pair to be strictly normal/start planets!
       const isNormalHost = cand.kind === 'normal' || cand.kind === 'start';
       if (isNormalHost && isSpringEligiblePlanet(cand)) {
         for (const target of targets) {
@@ -5011,48 +5032,129 @@ export function generateLevel(
               true
             )
           ) {
-            placedForWing = true;
-            break;
+            return true;
           }
         }
-      } else {
-        // Calm non-normal branch tip to 'normal' ONLY if spring placement succeeds (so return spring also lands on a normal planet!)
-        const savedKind = cand.kind;
-        const savedSpin = cand.spinSpeed;
-        const savedConveyor = cand.conveyorDir;
-        const savedGravR = cand.gravityRadius;
-        makePlanetCalmStationary(cand);
+        return false;
+      }
 
-        for (const target of targets) {
-          if (
-            tryAddSpringPad(
-              cand,
-              target,
-              '#00f5d4',
-              branchSpringMinDist,
-              branchSpringMaxDist,
-              true
-            )
-          ) {
-            placedForWing = true;
-            break;
-          }
-        }
+      // Calm non-normal branch tip to 'normal' ONLY if spring placement succeeds (so paired return spring also lands safely)
+      const savedKind = cand.kind;
+      const savedSpin = cand.spinSpeed;
+      const savedConveyor = cand.conveyorDir;
+      const savedGravR = cand.gravityRadius;
+      makePlanetCalmStationary(cand);
 
-        if (!placedForWing) {
-          cand.kind = savedKind;
-          cand.spinSpeed = savedSpin;
-          if (savedConveyor !== undefined) {
-            cand.conveyorDir = savedConveyor;
-          } else {
-            delete cand.conveyorDir;
-          }
-          cand.gravityRadius = savedGravR;
+      let placed = false;
+      for (const target of targets) {
+        if (
+          tryAddSpringPad(
+            cand,
+            target,
+            '#00f5d4',
+            branchSpringMinDist,
+            branchSpringMaxDist,
+            true
+          )
+        ) {
+          placed = true;
+          break;
         }
       }
 
-      if (placedForWing) {
-        usedTopBranchKeys.add(topBranchKey);
+      if (!placed) {
+        cand.kind = savedKind;
+        cand.spinSpeed = savedSpin;
+        if (savedConveyor !== undefined) {
+          cand.conveyorDir = savedConveyor;
+        } else {
+          delete cand.conveyorDir;
+        }
+        cand.gravityRadius = savedGravR;
+      }
+      return placed;
+    };
+
+    const minDistBetweenSprings = isHugeMap ? 1250 : isNormalMap ? 1020 : 820;
+    const minTipHopDepth = 3;
+    const minTipDistFromMain = 600;
+    const maxBranchSprings = isHugeMap ? 8 : isNormalMap ? 5 : 3;
+    let branchSpringsPlaced = 0;
+
+    const isNearExistingSpring = (p: Planet): boolean =>
+      springs.some((sp) => Math.hypot(sp.x - p.baseX, sp.y - p.baseY) < minDistBetweenSprings);
+
+    // Pick outermost eligible static planets of a wing (farthest from main route first, up to 3 candidates)
+    const getWingTipCandidates = (w: WingRecord): Planet[] => {
+      const eligible = w.planets.filter((p) => !isInvalidBranchHostBase(p));
+      eligible.sort((a, b) => {
+        const da = getMinMainRouteDist(a);
+        const db = getMinMainRouteDist(b);
+        if (Math.abs(db - da) > 35) return db - da;
+        return (branchHopDepth.get(b.id) ?? 0) - (branchHopDepth.get(a.id) ?? 0);
+      });
+      return eligible.slice(0, 3);
+    };
+
+    // Rank dead-end wings strictly farthest-from-main-route first so the farthest outer end ALWAYS gets top priority
+    const sortedDeadEndWings = [...deadEndWings].sort((a, b) => {
+      const tipA = getWingTipCandidates(a)[0] ?? a.planets[a.planets.length - 1];
+      const tipB = getWingTipCandidates(b)[0] ?? b.planets[b.planets.length - 1];
+      const scoreTip = (tip: Planet | undefined): number => {
+        if (!tip) return -Infinity;
+        const depth = branchHopDepth.get(tip.id) ?? 0;
+        const mainD = getMinMainRouteDist(tip);
+        const poiBonus =
+          shopPlanetIds.has(tip.id) || sacrificePlanetIds.has(tip.id) || elitePoiHostIds.has(tip.id)
+            ? 80
+            : 0;
+        return mainD + depth * 35 + poiBonus;
+      };
+      return scoreTip(tipB) - scoreTip(tipA);
+    });
+
+    // Guarantee #1 globally farthest static branch planet gets first dibs before closer siblings claim its spacing radius
+    const farStaticBranchPlanets = planets
+      .filter((p) => p.isBranch && !isInvalidBranchHostBase(p) && getMinMainRouteDist(p) >= minTipDistFromMain)
+      .sort((a, b) => getMinMainRouteDist(b) - getMinMainRouteDist(a));
+
+    for (const cand of farStaticBranchPlanets.slice(0, 3)) {
+      const nearestMain = findNearestMainTarget(cand);
+      if (tryDeployBranchReturnSpring(cand, nearestMain)) {
+        branchSpringsPlaced += 1;
+        break;
+      }
+    }
+
+    for (const w of sortedDeadEndWings) {
+      if (branchSpringsPlaced >= maxBranchSprings) break;
+      if (w.planets.length === 0) continue;
+
+      const tipCandidates = getWingTipCandidates(w);
+      if (tipCandidates.length === 0) continue;
+
+      const { mainRoot: branchRoot } = findBranchRootInfo(w);
+      for (const cand of tipCandidates) {
+        const mainD = getMinMainRouteDist(cand);
+        const depth = branchHopDepth.get(cand.id) ?? 0;
+        if (mainD < minTipDistFromMain) continue;
+        if (depth < minTipHopDepth && mainD < 900) continue;
+        if (isNearExistingSpring(cand)) break;
+
+        if (tryDeployBranchReturnSpring(cand, branchRoot, w.anchor)) {
+          branchSpringsPlaced += 1;
+          break;
+        }
+      }
+    }
+
+    // Global Farthest-End Safety Net: fill remaining budget for any uncovered deep branch tips
+    for (const cand of farStaticBranchPlanets) {
+      if (branchSpringsPlaced >= maxBranchSprings) break;
+      if (getMinMainRouteDist(cand) < 850) break;
+      if (isNearExistingSpring(cand)) continue;
+      const nearestMain = findNearestMainTarget(cand);
+      if (tryDeployBranchReturnSpring(cand, nearestMain)) {
         branchSpringsPlaced += 1;
       }
     }

@@ -627,9 +627,9 @@ export function updateCoopGuestOnHost(
             guestPlayer.stayOnPlanetTimer = 0;
             const travelDist = Math.hypot(spring.targetX - spring.x, spring.targetY - spring.y);
             guestPlayer.springFlightTimer = clamp(
-              (travelDist / Math.max(360, spring.launchSpeed)) * 1.45,
-              0.48,
-              4.2
+              (travelDist / Math.max(360, spring.launchSpeed)) * 1.85 + 0.55,
+              0.55,
+              8.5
             );
             guestPlayer.slingshotTimer = Math.max(guestPlayer.slingshotTimer, 1.0);
             if (guestRun.mods.slingshotAce) {

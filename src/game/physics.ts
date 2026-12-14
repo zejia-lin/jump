@@ -440,7 +440,7 @@ function maybeSpawnPairedReturnSpring(
     toTarget.y * 0.84 + padPt.ny * 0.44
   );
   const travelDist = Math.hypot(originPlanet.baseX - padPt.x, originPlanet.baseY - padPt.y);
-  const launchSpeed = clamp(820 + travelDist * 0.36, 860, 1320);
+  const launchSpeed = clamp(760 + travelDist * 0.34, 860, 2050);
 
   let maxId = 90000;
   for (const sp of level.springs) {
@@ -2055,7 +2055,7 @@ export function updatePlayerPhysics(
             spTarget.targetPlanetId !== null ? findPlanetById(level, spTarget.targetPlanetId) : undefined;
           const destX = destPl ? destPl.x : spTarget.tx;
           const destY = destPl ? destPl.y : spTarget.ty;
-          const releaseDist = destPl ? planetOuterRadius(destPl) + 96 : 125;
+          const releaseDist = destPl ? planetOuterRadius(destPl) + 108 : 135;
           const dxT = destX - player.x;
           const dyT = destY - player.y;
           const distT = Math.hypot(dxT, dyT);
@@ -2156,7 +2156,7 @@ export function updatePlayerPhysics(
     const spd = Math.hypot(player.vx, player.vy);
     const upwardRad = gravPlanet ? dot(player.vx, player.vy, player.nx, player.ny) : 0;
     const maxTermSpeed = isSpringFlight
-      ? 1280
+      ? Math.max(1280, (activeSpringTarget?.speed ?? 1280) + 120)
       : isSlingshot
         ? Math.max(920, maxSpeed * 2.6 + jumpForce * 0.5)
         : upwardRad > 520
@@ -2351,9 +2351,9 @@ export function updatePlayerPhysics(
           }
         }
         player.springFlightTimer = clamp(
-          (travelDist / Math.max(360, spring.launchSpeed)) * 1.45,
-          0.48,
-          4.2
+          (travelDist / Math.max(360, spring.launchSpeed)) * 1.85 + 0.55,
+          0.55,
+          8.5
         );
         springTargetByPlayer.set(player, {
           tx: spring.targetX,
