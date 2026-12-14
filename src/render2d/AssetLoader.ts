@@ -22,7 +22,7 @@ export type AssetKey =
   | 'tank_enemy_ap'
   | 'tank_enemy_mine';
 
-const ASSET_VERSION = 'hd5';
+const ASSET_VERSION = 'hd6';
 
 const ASSET_PATHS: Record<AssetKey, string> = {
   ground: `/assets/ground.png?v=${ASSET_VERSION}`,
