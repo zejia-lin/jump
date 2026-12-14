@@ -10,36 +10,42 @@ import type {
 export const MUTATORS: MutatorDef[] = [
   {
     id: 'all_clusters',
+    icon: '✦',
     name: '星团狂潮',
     desc: '所有分支均绽放星系团，战利品更密集',
     color: '#c77dff',
   },
   {
     id: 'turbo_mana',
+    icon: '⚡',
     name: '狂飙过载',
     desc: '全武器射速翻倍，但蓝耗翻倍',
     color: '#ff9f43',
   },
   {
     id: 'all_rotating',
+    icon: '🌀',
     name: '全星弹弓',
     desc: '常规星球全数化为旋转弹弓星',
     color: '#48dbfb',
   },
   {
     id: 'auto_orbit_wrap',
+    icon: '🪐',
     name: '星轨狂想',
     desc: '全武器自带轨道环绕，弹道末端公转',
     color: '#5cf2ff',
   },
   {
     id: 'double_chaos',
+    icon: '🔥',
     name: '双倍狂潮',
     desc: '敌怪数量与金币掉落大幅提升',
     color: '#ff6b81',
   },
   {
     id: 'glass_cannon',
+    icon: '💥',
     name: '玻璃大炮',
     desc: '全伤害+70%，但角色护盾上限-2',
     color: '#ffd166',

@@ -886,6 +886,7 @@ export type MutatorId =
 
 export interface MutatorDef {
   id: MutatorId;
+  icon: string;
   name: string;
   desc: string;
   color: string;
