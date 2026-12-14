@@ -4614,26 +4614,77 @@ export function generateLevel(
       }
     }
 
-    // 2) Shop POI (strictly MAX 1 per stage across all map complexities, ~32% spawn chance)
-    const shopSpawnChance = 0.32;
+    // Shared special-event scaling factors across Map Size × Difficulty × Exploration Depth
+    const depthIdx = clampedSector * 4 + clampedStage;
+    const depthT = clamp(depthIdx / 12, 0, 1);
+    const mapEventBonus = isHugeMap ? 0.16 : isNormalMap ? 0.07 : 0;
+    const diffEventBonus =
+      difficulty === 'hell'
+        ? 0.12
+        : difficulty === 'hard'
+          ? 0.08
+          : difficulty === 'normal'
+            ? 0.04
+            : 0;
+    const mutRareBonus = hasAllClustersMutator ? 0.08 : 0;
+
+    // 2) Shop POI (scales with map size, difficulty & depth; huge maps can spawn a 2nd distant shop!)
+    const shopSpawnChance = clamp(
+      0.28 + mapEventBonus * 1.15 + diffEventBonus * 0.75 + depthT * 0.22,
+      0.26,
+      0.86
+    );
     if (rng() < shopSpawnChance) {
       const shopHost = pickPoiHost(false);
       if (shopHost) {
         makePlanetCalmStationary(shopHost);
         attachPoiToPlanet(shopHost, 'shop', '星际商店');
         shopPlanetIds.add(shopHost.id);
+
+        if (isHugeMap) {
+          const secondShopChance = clamp(0.14 + diffEventBonus * 0.65 + depthT * 0.22, 0, 0.45);
+          if (rng() < secondShopChance) {
+            const secondShopHost = pickPoiHost(false);
+            if (
+              secondShopHost &&
+              Math.hypot(secondShopHost.baseX - shopHost.baseX, secondShopHost.baseY - shopHost.baseY) >= 1400
+            ) {
+              makePlanetCalmStationary(secondShopHost);
+              attachPoiToPlanet(secondShopHost, 'shop', '星际商店');
+              shopPlanetIds.add(secondShopHost.id);
+            }
+          }
+        }
       }
     }
 
-    // 3) Sacrifice Altar POI (simple: ~32%, normal: ~40%, huge: ~48%)
-    const sacrificeChance = isHugeMap ? 0.48 : isNormalMap ? 0.4 : 0.32;
-    const spawnSacrifice = rng() < sacrificeChance;
-    if (spawnSacrifice) {
+    // 3) Sacrifice Altar POI (scales with map size, difficulty & depth; huge Sector 2+ may spawn a 2nd altar)
+    const sacrificeChance = clamp(
+      0.26 + mapEventBonus * 1.1 + diffEventBonus * 0.8 + depthT * 0.2,
+      0.25,
+      0.84
+    );
+    if (rng() < sacrificeChance) {
       const sacHost = pickPoiHost(false);
       if (sacHost) {
         makePlanetCalmStationary(sacHost);
         attachPoiToPlanet(sacHost, 'sacrifice', '星穹献祭坛');
         sacrificePlanetIds.add(sacHost.id);
+
+        if (isHugeMap && clampedSector >= 1) {
+          const secondSacChance = clamp(0.1 + diffEventBonus * 0.55 + depthT * 0.18, 0, 0.36);
+          if (rng() < secondSacChance) {
+            const secondSacHost = pickPoiHost(false);
+            if (
+              secondSacHost &&
+              Math.hypot(secondSacHost.baseX - sacHost.baseX, secondSacHost.baseY - sacHost.baseY) >= 1400
+            ) {
+              makePlanetCalmStationary(secondSacHost);
+              attachPoiToPlanet(secondSacHost, 'sacrifice', '星穹献祭坛');
+              sacrificePlanetIds.add(secondSacHost.id);
+            }
+          }
+        }
       }
     }
 
@@ -4665,18 +4716,40 @@ export function generateLevel(
           !vaultCorePlanetIds.has(p.id)
       );
 
-    // Rare event spawn probabilities scale up with exploration depth (1-1 rare -> deep sectors higher)
-    const depthIdx = clampedSector * 4 + clampedStage;
-    const depthT = clamp(depthIdx / 12, 0, 1);
-    const mutRareBonus = hasAllClustersMutator ? 0.08 : 0;
-    const maxRareEvents = clampedSector === 0 ? 1 : clampedSector === 1 ? 2 : 3;
+    // Rare event spawn probabilities & caps scale smoothly with Map Size × Difficulty × Exploration Depth
+    const baseRareCap = clampedSector === 0 ? 1 : clampedSector === 1 ? 2 : 3;
+    const mapCapBonus = isHugeMap ? 2 : isNormalMap ? 1 : 0;
+    const diffCapBonus = difficulty === 'hell' || difficulty === 'hard' ? 1 : 0;
+    const maxRareEvents = Math.min(
+      4,
+      baseRareCap + mapCapBonus + (clampedSector >= 1 ? diffCapBonus : 0)
+    );
     let rareEventsSpawned = 0;
 
-    const vaultChance = 0.1 + depthT * 0.24 + mutRareBonus;
+    const vaultChance = clamp(
+      0.1 + mapEventBonus * 0.95 + diffEventBonus * 0.7 + depthT * 0.24 + mutRareBonus,
+      0.1,
+      0.78
+    );
     const anomalyChance =
-      clampedSector === 0 && clampedStage === 0 ? 0 : 0.08 + depthT * 0.22 + mutRareBonus;
-    const bountyChance = 0.07 + depthT * 0.25 + mutRareBonus;
-    const forgeChance = 0.1 + depthT * 0.28 + mutRareBonus;
+      clampedSector === 0 && clampedStage === 0 && !isHugeMap
+        ? 0
+        : clamp(
+            0.08 + mapEventBonus * 0.85 + diffEventBonus * 0.75 + depthT * 0.22 + mutRareBonus,
+            0.08,
+            0.75
+          );
+    const bountyChance = clamp(
+      0.08 + mapEventBonus * 1.05 + diffEventBonus * 0.85 + depthT * 0.26 + mutRareBonus,
+      0.08,
+      0.82
+    );
+    const forgeChance = clamp(
+      0.12 + mapEventBonus * 1.15 + diffEventBonus * 0.8 + depthT * 0.28 + mutRareBonus,
+      0.12,
+      0.86
+    );
+    let firstForgeMode: ForgeMode | null = null;
 
     // Shuffle candidate order so Sector 1's single rare slot distributes fairly across all event types
     const rareOrder: Array<'vault' | 'anomaly' | 'bounty' | 'forge'> = [
@@ -4825,6 +4898,7 @@ export function generateLevel(
           const modeRoll = rng();
           const forgeMode: ForgeMode =
             modeRoll < 0.42 ? 'reforge' : modeRoll < 0.76 ? 'dismantle' : 'fuse';
+          firstForgeMode = forgeMode;
           const forgeLabel =
             forgeMode === 'fuse' ? '融合炉' : forgeMode === 'dismantle' ? '拆解炉' : '重铸炉';
           const forgePoi = attachPoiToPlanet(forgeHost, 'forge', forgeLabel);
@@ -4842,6 +4916,53 @@ export function generateLevel(
             state: 'idle',
           });
           rareEventsSpawned++;
+        }
+      }
+    }
+
+    // Huge maps can also spawn a 2nd Forge of a different mode (e.g. 重铸炉 + 拆解炉/融合炉) on another wing
+    if (isHugeMap && firstForgeMode !== null) {
+      const secondForgeChance = clamp(0.14 + diffEventBonus * 0.7 + depthT * 0.24 + mutRareBonus, 0, 0.52);
+      if (rng() < secondForgeChance) {
+        let forgeHost2: Planet | null = null;
+        let forgeComps2: Planet[] = [];
+        let forgeIdx2 = -1;
+        for (let ci = 0; ci < generatedClusters.length; ci++) {
+          if (usedClusterIndices.has(ci)) continue;
+          const c = generatedClusters[ci];
+          if (poiReservedPlanetIds.has(c.core.id)) continue;
+          forgeIdx2 = ci;
+          forgeHost2 = c.core;
+          forgeComps2 = c.companions;
+          break;
+        }
+        if (!forgeHost2) {
+          forgeHost2 = pickPoiHost(true) ?? pickPoiHost(false);
+        }
+        if (forgeHost2) {
+          if (forgeIdx2 >= 0) usedClusterIndices.add(forgeIdx2);
+          makePlanetCalmStationary(forgeHost2);
+          promoteToMacro(forgeHost2);
+          const remainingModes: ForgeMode[] = (['reforge', 'dismantle', 'fuse'] as ForgeMode[]).filter(
+            (m) => m !== firstForgeMode
+          );
+          const forgeMode2 = remainingModes[Math.floor(rng() * remainingModes.length)] ?? 'dismantle';
+          const forgeLabel2 =
+            forgeMode2 === 'fuse' ? '融合炉' : forgeMode2 === 'dismantle' ? '拆解炉' : '重铸炉';
+          const forgePoi2 = attachPoiToPlanet(forgeHost2, 'forge', forgeLabel2);
+          forgePoi2.forgeMode = forgeMode2;
+          forgePlanetIds.add(forgeHost2.id);
+          clusterEvents.push({
+            id: nextId++,
+            kind: 'forge',
+            corePlanetId: forgeHost2.id,
+            companionPlanetIds: forgeComps2.map((p) => p.id),
+            x: forgeHost2.baseX,
+            y: forgeHost2.baseY,
+            label: forgeLabel2,
+            color: '#ff9f43',
+            state: 'idle',
+          });
         }
       }
     }
