@@ -2197,7 +2197,7 @@ export function generateLevel(
           ? 1
           : 2;
     const wingStaticCap =
-      (isHugeMap ? 58 : isNormalMap ? 40 : 26) + (hasAllClustersMutator ? 16 : 0);
+      (isHugeMap ? 92 : isNormalMap ? 54 : 34) + (hasAllClustersMutator ? 20 : 0);
     const starClusterPlanetIds = new Set<number>();
     const clusterOuterTipIds = new Set<number>();
     const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
@@ -3256,8 +3256,8 @@ export function generateLevel(
     // 1) Main Trunk Arm along compassHeading (Start -> Hub/Intro -> Main Rail-Track Zone -> Tail -> Monster)
     let mainRailExitAnchor: Planet | null = null;
     let treeHub: Planet = startPlanet;
-    const extraIntroSteps = isHugeMap ? 1 : 0;
-    const tailStepsAfterRail = isHugeMap ? 4 : isNormalMap ? 3 : 2;
+    const extraIntroSteps = isHugeMap ? 2 : isNormalMap ? 1 : 0;
+    const tailStepsAfterRail = isHugeMap ? 6 : isNormalMap ? 4 : 3;
 
     const appendExtraSpineSteps = (startNode: Planet, heading: number, count: number): Planet => {
       let cur = startNode;
@@ -3404,7 +3404,7 @@ export function generateLevel(
 
     // If treeHub !== startPlanet, back-pointing arms (~180° from compassHeading) sprout cleanly from startPlanet
     // so they never have to cross back over startPlanet!
-    const primaryArmLenBase = isHugeMap ? 4 : isNormalMap ? 3 : 3;
+    const primaryArmLenBase = isHugeMap ? 5 : isNormalMap ? 4 : 3;
     for (let i = 0; i < armAngles.length; i++) {
       const armDir = armAngles[i];
       const angleFromMain = Math.abs(angleDiff(compassHeading, armDir));
@@ -3413,7 +3413,7 @@ export function generateLevel(
           ? startPlanet
           : hubOrigin;
       const armLen =
-        primaryArmLenBase + (isHugeMap ? (i % 2 === 0 ? 1 : 0) : isNormalMap && i < 2 ? 1 : 0);
+        primaryArmLenBase + (isHugeMap ? (i % 2 === 0 ? 2 : 1) : isNormalMap && i < 2 ? 1 : 0);
 
       if (i === 0 && (layoutId === 'zero_g_corridor' || layoutId === 'slingshot_corridor' || layoutId === 'cross_nebula')) {
         buildZeroGCorridor(anchor, armDir, armLen, {
@@ -3445,10 +3445,35 @@ export function generateLevel(
       const farArmSides: Array<1 | -1> = isHugeMap ? [exitSide, (exitSide * -1) as 1 | -1] : [exitSide];
       for (const s of farArmSides) {
         const farDir = compassHeading + s * (Math.PI * 0.46 + (rng() - 0.5) * 0.16);
-        buildWing(mainRailExitAnchor, farDir, isHugeMap ? 4 : 3, {
+        buildWing(mainRailExitAnchor, farDir, isHugeMap ? 5 : 4, {
           endMacro: true,
           preferCalmEnd: true,
           curvePerStep: s * 0.04,
+          tier: 'primary',
+        });
+      }
+    }
+
+    // Extra mid-trunk lateral arm on 'huge' maps so the long main trunk branches multiple times
+    if (isHugeMap && mainRoute.length >= 6) {
+      const midTrunkCand = mainRoute.find(
+        (p, idx) =>
+          idx >= 2 &&
+          idx <= mainRoute.length - 3 &&
+          p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
+          !railAnchorIds.has(p.id) &&
+          p.id !== startPlanet.id &&
+          p.id !== treeHub.id &&
+          p.id !== mainRailExitAnchor?.id &&
+          p.id !== endPlanet.id
+      );
+      if (midTrunkCand) {
+        const midSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
+        buildWing(midTrunkCand, compassHeading + midSide * (Math.PI * 0.52), 4, {
+          endMacro: true,
+          preferCalmEnd: true,
+          curvePerStep: midSide * 0.05,
           tier: 'primary',
         });
       }
@@ -3526,20 +3551,20 @@ export function generateLevel(
 
     // Place outward branch rail zones (simple: 0-1 optional; normal: 1-2; huge: 2-3)
     const targetTotalRailZones = isHugeMap
-      ? 3 + (rng() < 0.5 ? 1 : 0)
+      ? 4 + (rng() < 0.5 ? 1 : 0)
       : isNormalMap
-        ? 2 + (rng() < 0.5 ? 1 : 0)
+        ? 2 + (rng() < 0.6 ? 1 : 0)
         : usedRailKinds.length === 0
           ? 1
           : clampedSector === 0 && clampedStage === 0
             ? 1
-            : rng() < 0.45
+            : rng() < 0.55
               ? 2
               : 1;
     let railAttempts = 0;
-    while (usedRailKinds.length < targetTotalRailZones && railAttempts < 5) {
+    while (usedRailKinds.length < targetTotalRailZones && railAttempts < 7) {
       railAttempts++;
-      if (!tryPlaceBranchRailZone(isHugeMap ? 1 : 0)) break;
+      if (!tryPlaceBranchRailZone(isHugeMap ? 2 : 1)) break;
     }
 
     // Helper: bloom a cohesive Star Cluster (星系团: core + 2..4 closely interconnected companion planets)
@@ -3581,14 +3606,14 @@ export function generateLevel(
             : [-0.88, 0.88];
 
       for (let ci = 0; ci < baseAngleOffsets.length; ci++) {
-        if (countStaticPlanets() >= wingStaticCap) break;
+        if (countStaticPlanets() >= wingStaticCap + 12) break;
         const baseAng = outwardDir + baseAngleOffsets[ci];
         let placedCompanion: Planet | null = null;
 
-        for (let attempt = 0; attempt < 22; attempt++) {
-          const jitter = attempt < 10 ? 0.24 : 0.46;
+        for (let attempt = 0; attempt < 24; attempt++) {
+          const jitter = attempt < 10 ? 0.24 : 0.48;
           const ang = baseAng + (rng() - 0.5) * 2 * jitter;
-          const gap = 126 + rng() * 34; // cozy 126..160px intra-cluster jump gap
+          const gap = 122 + rng() * 34; // cozy 122..156px intra-cluster jump gap
           const kind = pickBiomePlanetKind(
             ci === 1 && rng() < 0.4,
             ci === 0 && rng() < 0.4,
@@ -3600,9 +3625,10 @@ export function generateLevel(
           const cx = core.baseX + Math.cos(ang) * dist;
           const cy = core.baseY + Math.sin(ang) * dist;
 
-          // Cozy >=120px clearance from sibling planets in THIS star cluster,
-          // strict >=355px wide void from ALL other branches/clusters!
-          if (!overlapsExisting(cx, cy, candOuter, 355, core.id, peerIds, 120)) {
+          // Cozy >=116px clearance from sibling planets in THIS star cluster,
+          // wide void from ALL other branches (adaptive 320 -> 240px on retries so trunk clusters always bloom!)
+          const otherClear = attempt < 12 ? 320 : 240;
+          if (!overlapsExisting(cx, cy, candOuter, otherClear, core.id, peerIds, 116)) {
             cand.x = cx;
             cand.y = cy;
             cand.baseX = cx;
@@ -3694,13 +3720,13 @@ export function generateLevel(
       (w) => (w.tier ?? 'primary') === 'primary' && w.planets.length >= 2
     );
     shuffleInPlace(primaryWingSnapshot);
-    const targetSecondaryForks = isHugeMap ? 4 : isNormalMap ? 3 : 1;
+    const targetSecondaryForks = isHugeMap ? 6 : isNormalMap ? 4 : 2;
     const secondaryWings: WingRecord[] = [];
     let secSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
 
     for (const pw of primaryWingSnapshot) {
       if (secondaryWings.length >= targetSecondaryForks) break;
-      if (countStaticPlanets() >= wingStaticCap - 2) break;
+      if (countStaticPlanets() >= wingStaticCap - 8) break;
       const staticWingNodes = pw.planets.filter(
         (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
       );
@@ -3708,7 +3734,7 @@ export function generateLevel(
       // Fork from the mid/outer node (index 1 or 2) so the Y-split is clearly visible in open space!
       const forkIdx = Math.min(staticWingNodes.length - 1, staticWingNodes.length >= 4 ? 2 : 1);
       const forkAnchor = staticWingNodes[forkIdx];
-      const subLen = isHugeMap ? (rng() < 0.6 ? 3 : 2) : isNormalMap ? (rng() < 0.5 ? 3 : 2) : 2;
+      const subLen = isHugeMap ? (rng() < 0.6 ? 4 : 3) : isNormalMap ? (rng() < 0.55 ? 3 : 2) : 2;
 
       const sideOrder: Array<1 | -1> = [secSide, (secSide * -1) as 1 | -1];
       for (const side of sideOrder) {
@@ -3728,12 +3754,12 @@ export function generateLevel(
       }
     }
 
-    // 5) Optional crisp outward tertiary Y-forks on 'huge' maps only (keeps a sprawling multi-tier tree canopy!)
-    if (isHugeMap && secondaryWings.length > 0 && countStaticPlanets() < wingStaticCap - 8) {
+    // 5) Crisp outward tertiary Y-forks on 'huge' maps (sprawling multi-tier galaxy canopy!)
+    if (isHugeMap && secondaryWings.length > 0 && countStaticPlanets() < wingStaticCap - 12) {
       let tertBuilt = 0;
       let tertSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
       for (const sw of secondaryWings) {
-        if (tertBuilt >= 2 || countStaticPlanets() >= wingStaticCap - 8) break;
+        if (tertBuilt >= 4 || countStaticPlanets() >= wingStaticCap - 12) break;
         const staticNodes = sw.planets.filter(
           (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
         );
@@ -3742,7 +3768,7 @@ export function generateLevel(
         const sideOrder: Array<1 | -1> = [tertSide, (tertSide * -1) as 1 | -1];
         for (const side of sideOrder) {
           const forkDir = sw.direction + side * (0.86 + rng() * 0.22);
-          const tw = buildWing(anchor, forkDir, 2, {
+          const tw = buildWing(anchor, forkDir, rng() < 0.55 ? 3 : 2, {
             preferCalmEnd: true,
             curvePerStep: side * 0.03,
             tier: 'tertiary',
@@ -3756,20 +3782,19 @@ export function generateLevel(
       }
     }
 
-    // 6) Bloom Lush Star Clusters (星系团) at Key Branch Tips & Mid-Trunk Arenas!
-    //    Gives every map BOTH crisp multi-directional tree branches AND lively 3-5 planet Star Cluster constellations!
-    //    - simple: 1-2 Star Clusters (1 branch-end cluster + optional 1 mid-trunk/second-branch mini cluster)
-    //    - normal: 2-3 Star Clusters (2 branch-end clusters + 1 mid-trunk/third-branch cluster)
-    //    - huge:   3-4 Star Clusters (3 branch-end clusters + 1 mid-trunk constellation)
-    //    - all_clusters mutator: ALL eligible dead-end wings (up to 6) bloom into Star Clusters!
+    // 6) Bloom Lush Star Clusters (星系团) at BOTH Branch Tips AND Along the Main Trunk!
+    //    - simple: 2 branch-end clusters + 1 main-trunk cluster (3 clusters total)
+    //    - normal: 3 branch-end clusters + 1-2 main-trunk clusters (4-5 clusters total)
+    //    - huge:   5 branch-end clusters + 2 main-trunk constellations (6-7 clusters total!)
+    //    - all_clusters mutator: up to 7 branch-end + 2 main-trunk clusters!
     const generatedClusters: Array<{ core: Planet; companions: Planet[]; isBranch: boolean }> = [];
     const targetBranchClusters = hasAllClustersMutator
-      ? 6
+      ? 7
       : isHugeMap
-        ? 3
+        ? 5
         : isNormalMap
-          ? 2
-          : 1;
+          ? 3
+          : 2;
     let clustersBuilt = 0;
 
     // 6A) Branch-End Star Clusters on distinct primary / outer dead-end tree arms
@@ -3786,7 +3811,6 @@ export function generateLevel(
         ) {
           return false;
         }
-        // Only bloom on outer dead-end tips (not internal fork junctions)
         const hasChildWing = wings.some((o) => o !== w && o.planets.length > 0 && o.anchor.id === tip.id);
         return !hasChildWing;
       })
@@ -3801,11 +3825,21 @@ export function generateLevel(
 
     for (const cw of clusterWingPool) {
       if (clustersBuilt >= targetBranchClusters) break;
-      if (countStaticPlanets() >= wingStaticCap - 2) break;
+      if (countStaticPlanets() >= wingStaticCap + 8) break;
       const tip = cw.planets[cw.planets.length - 1];
       const prev = cw.planets[cw.planets.length - 2];
       const outDir = Math.atan2(tip.baseY - prev.baseY, tip.baseX - prev.baseX);
-      const compCount = isHugeMap ? 3 : isNormalMap ? (clustersBuilt === 0 ? 3 : 2) : 2;
+      const compCount = isHugeMap
+        ? clustersBuilt < 2
+          ? 4
+          : 3
+        : isNormalMap
+          ? clustersBuilt === 0
+            ? 4
+            : 3
+          : clustersBuilt === 0
+            ? 3
+            : 2;
       const added = buildStarClusterPocket(tip, outDir, compCount, {
         isBranchCluster: true,
         markOuterTip: true,
@@ -3822,7 +3856,8 @@ export function generateLevel(
       }
     }
 
-    // 6B) Main-Trunk / Mid-Map Star Cluster (gives the main journey itself a rich multi-planet constellation pocket!)
+    // 6B) Main-Trunk Star Clusters (guaranteed constellations directly along the main journey!)
+    const targetMainClusters = isHugeMap ? 2 : isNormalMap ? (rng() < 0.6 ? 2 : 1) : 1;
     const mainClusterCandidates = mainRoute.filter(
       (p) =>
         p.orbitParentId === null &&
@@ -3834,17 +3869,37 @@ export function generateLevel(
         p.id !== endPlanet.id &&
         !starClusterPlanetIds.has(p.id)
     );
-    if (mainClusterCandidates.length > 0 && countStaticPlanets() < wingStaticCap - 2) {
-      // Pick a spacious mid-trunk planet (preferring one after the rail exit or midway along trunk)
-      const core = mainClusterCandidates[Math.floor(mainClusterCandidates.length * 0.65)];
+    let mainClustersBuilt = 0;
+    const pickedMainClusterCores: Planet[] = [];
+    // Sample well-spaced spots along the trunk (e.g. ~38% and ~74% along mainRoute)
+    const orderedTrunkCands = [...mainClusterCandidates].sort((a, b) => {
+      const ia = mainRoute.findIndex((p) => p.id === a.id);
+      const ib = mainRoute.findIndex((p) => p.id === b.id);
+      const midA = Math.abs(ia / Math.max(1, mainRoute.length - 1) - 0.58);
+      const midB = Math.abs(ib / Math.max(1, mainRoute.length - 1) - 0.58);
+      return midA - midB;
+    });
+    for (const core of orderedTrunkCands) {
+      if (mainClustersBuilt >= targetMainClusters) break;
+      if (countStaticPlanets() >= wingStaticCap + 10) break;
+      if (
+        pickedMainClusterCores.some(
+          (prev) => Math.hypot(prev.baseX - core.baseX, prev.baseY - core.baseY) < 760
+        )
+      ) {
+        continue;
+      }
       const coreMainIdx = mainRoute.findIndex((p) => p.id === core.id);
       const adjIds: number[] = [];
       if (coreMainIdx > 0) adjIds.push(mainRoute[coreMainIdx - 1].id);
-      if (coreMainIdx >= 0 && coreMainIdx + 1 < mainRoute.length) adjIds.push(mainRoute[coreMainIdx + 1].id);
-      const sideSign = rng() < 0.5 ? 1 : -1;
+      if (coreMainIdx >= 0 && coreMainIdx + 1 < mainRoute.length) {
+        adjIds.push(mainRoute[coreMainIdx + 1].id);
+      }
+      const sideSign = (mainClustersBuilt % 2 === 0 ? 1 : -1) * (rng() < 0.5 ? 1 : -1);
       for (const sSign of [sideSign, -sideSign]) {
         const mainClusterDir = compassHeading + sSign * (Math.PI * 0.5);
-        const added = buildStarClusterPocket(core, mainClusterDir, isHugeMap ? 3 : 2, {
+        const mainCompCount = isHugeMap ? 4 : isNormalMap ? 3 : 2;
+        const added = buildStarClusterPocket(core, mainClusterDir, mainCompCount, {
           isBranchCluster: false,
           markOuterTip: false,
           attachWing: null,
@@ -3852,6 +3907,8 @@ export function generateLevel(
         });
         if (added.length >= 2) {
           clustersBuilt++;
+          mainClustersBuilt++;
+          pickedMainClusterCores.push(core);
           generatedClusters.push({
             core,
             companions: [...added],
@@ -3890,14 +3947,12 @@ export function generateLevel(
     // ===== GUARANTEED ORBITING / REVOLVING PLANET SYSTEMS (ZERO OVERLAPS!) =====
     // 1) Revolving moons orbiting large parent planets (simple: 1-2, normal: 2-3, huge: 3-5 systems; 1-2 moons each)
     const desiredOrbitalHubs = isHugeMap
-      ? 3 + Math.floor(rng() * 3) // 3..5 systems
+      ? 5 + Math.floor(rng() * 3) // 5..7 systems
       : isNormalMap
-        ? rng() < 0.55
-          ? 3
-          : 2
-        : rng() < 0.55
-          ? 2
-          : 1;
+        ? rng() < 0.6
+          ? 4
+          : 3
+        : 2;
 
     if (orbitalHubIds.size < desiredOrbitalHubs) {
       // Pass A: Try retrofitting moons onto any already-spacious existing static planet
@@ -4183,8 +4238,8 @@ export function generateLevel(
       }
     };
 
-    // Guarantee enough Macro Planets (radius >= 95px): 3 on simple, 5 on normal, 7 on huge
-    const minMacroPlanets = isHugeMap ? 7 : isNormalMap ? 5 : 3;
+    // Guarantee enough Macro Planets (radius >= 95px): 4 on simple, 6 on normal, 10 on huge
+    const minMacroPlanets = isHugeMap ? 10 : isNormalMap ? 6 : 4;
     const existingMacros = staticNonStartEnd().filter((p) => p.radius >= 95);
     if (existingMacros.length < minMacroPlanets) {
       const promoCandidates = staticNonStartEnd().filter(
