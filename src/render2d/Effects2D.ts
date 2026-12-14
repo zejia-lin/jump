@@ -290,7 +290,7 @@ export class Effects2D {
   }
 
   render(ctx: CanvasRenderingContext2D): void {
-    // 1. Expanding dark smoke & dust clouds (under fiery cores)
+    // 1. Clean stylized cel-shaded smoke & dust puffs
     for (const sm of this.smoke) {
       if (sm.delay > 0) continue;
       const t = sm.age / sm.lifetime;
@@ -301,14 +301,13 @@ export class Effects2D {
       if (alpha <= 0.01) continue;
       ctx.save();
       ctx.globalAlpha = alpha;
-      const grad = ctx.createRadialGradient(sm.x, sm.y, r * 0.12, sm.x, sm.y, r);
-      grad.addColorStop(0, sm.color);
-      grad.addColorStop(0.65, sm.color);
-      grad.addColorStop(1, 'rgba(20, 20, 18, 0)');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = sm.color;
       ctx.beginPath();
       ctx.arc(sm.x, sm.y, r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(28, 35, 49, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -386,37 +385,42 @@ export class Effects2D {
       ctx.restore();
     }
 
-    // 5. Multi-stage explosion fireballs (white core -> fiery orange -> crimson outer)
+    // 5. Punchy cel-shaded comic/arcade explosion fireballs (layered rings + crisp ink outline)
     for (const e of this.explosions) {
       if (e.delay > 0) continue;
       const t = e.age / e.lifetime;
-      const growth = t < 0.28 ? t / 0.28 : 1 - (t - 0.28) * 0.32;
+      const growth = t < 0.28 ? t / 0.28 : 1 - (t - 0.28) * 0.35;
       const radius = Math.max(2, e.maxRadius * growth);
 
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - t * t);
 
-      const fire = ctx.createRadialGradient(e.x, e.y, radius * 0.06, e.x, e.y, radius);
-      if (t < 0.28) {
-        fire.addColorStop(0, '#ffffff');
-        fire.addColorStop(0.35, '#fef08a');
-        fire.addColorStop(0.72, '#f97316');
-        fire.addColorStop(1, 'rgba(185, 28, 28, 0)');
-      } else {
-        fire.addColorStop(0, '#fde047');
-        fire.addColorStop(0.4, '#ea580c');
-        fire.addColorStop(0.76, '#991b1b');
-        fire.addColorStop(1, 'rgba(69, 10, 10, 0)');
-      }
-
-      ctx.fillStyle = fire;
+      // Outer crimson-orange cel burst with crisp comic ink contour
+      ctx.fillStyle = t < 0.45 ? '#f97316' : '#dc2626';
       ctx.beginPath();
       ctx.arc(e.x, e.y, radius, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#1c2331';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Mid vibrant gold-yellow cel core
+      ctx.fillStyle = t < 0.35 ? '#fef08a' : '#fb923c';
+      ctx.beginPath();
+      ctx.arc(e.x - radius * 0.1, e.y - radius * 0.1, radius * 0.66, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Blinding white inner flash center
+      if (t < 0.42) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(e.x - radius * 0.14, e.y - radius * 0.14, radius * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
-    // 6. Tumbling brick chunks & shrapnel debris
+    // 6. Crisp cel-outlined tumbling brick chunks & shrapnel debris
     for (const p of this.debris) {
       const t = p.age / p.lifetime;
       ctx.save();
@@ -426,6 +430,9 @@ export class Effects2D {
       ctx.fillStyle = p.color;
       const sz = p.size * (1 - t * 0.25);
       ctx.fillRect(-sz * 0.5, -sz * 0.4, sz, sz * 0.8);
+      ctx.strokeStyle = '#1c2331';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(-sz * 0.5, -sz * 0.4, sz, sz * 0.8);
       ctx.restore();
     }
 
@@ -655,16 +662,16 @@ export class Effects2D {
       x,
       y,
       startRadius: 2,
-      endRadius: isEnergy ? 15 : 10,
-      color: isEnergy ? '#0284c7' : '#d97706',
-      lineWidth: 2.2,
+      endRadius: isEnergy ? 16 : 10,
+      color: isEnergy ? '#c026d3' : '#d97706',
+      lineWidth: 2.4,
       age: 0,
       lifetime: 0.2,
       delay: 0,
     });
 
     const colors = isEnergy
-      ? ['#ffffff', '#0284c7', '#38bdf8']
+      ? ['#ffffff', '#f0abfc', '#c026d3']
       : ['#ffffff', '#f59e0b', '#ea580c'];
 
     // Crisp metallic ricochet spark shower

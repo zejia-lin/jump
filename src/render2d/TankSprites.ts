@@ -6,6 +6,8 @@ import type {
   TankState,
 } from '../core/types';
 
+const INK = '#1c2331';
+
 function directionToAngle(dir: Direction): number {
   switch (dir) {
     case 'UP':
@@ -41,7 +43,7 @@ function traceRoundedRect(
   ctx.closePath();
 }
 
-function traceHazardStripes(
+function drawHazardStripes(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -57,13 +59,13 @@ function traceHazardStripes(
   ctx.fillStyle = '#facc15';
   ctx.fillRect(x, y, w, h);
 
-  ctx.fillStyle = '#1e242b';
+  ctx.fillStyle = INK;
   for (let sx = x - h; sx < x + w + h; sx += stripeStep) {
     ctx.beginPath();
     ctx.moveTo(sx, y);
     ctx.lineTo(sx + stripeStep * 0.48, y);
-    ctx.lineTo(sx + stripeStep * 0.48 - h * 0.55, y + h);
-    ctx.lineTo(sx - h * 0.55, y + h);
+    ctx.lineTo(sx + stripeStep * 0.48 - h * 0.6, y + h);
+    ctx.lineTo(sx - h * 0.6, y + h);
     ctx.closePath();
     ctx.fill();
   }
@@ -80,40 +82,30 @@ interface ChassisMetrics {
 
 function getChassisMetrics(tank: TankState): ChassisMetrics {
   if (tank.team === 'PLAYER') {
-    return { trackOuter: 29, trackW: 11, trackLen: 54, shadowW: 58, shadowH: 56 };
+    return { trackOuter: 30, trackW: 11, trackLen: 56, shadowW: 60, shadowH: 58 };
   }
   switch (tank.enemyType) {
     case 'RAPID':
-      return { trackOuter: 22, trackW: 8.5, trackLen: 54, shadowW: 44, shadowH: 58 };
+      return { trackOuter: 22.5, trackW: 8.5, trackLen: 56, shadowW: 45, shadowH: 60 };
     case 'FLAME':
-      return { trackOuter: 27, trackW: 10.5, trackLen: 50, shadowW: 54, shadowH: 52 };
+      return { trackOuter: 28, trackW: 10.5, trackLen: 52, shadowW: 58, shadowH: 54 };
     case 'DEMOLITION':
-      return { trackOuter: 31.5, trackW: 13, trackLen: 54, shadowW: 63, shadowH: 56 };
+      return { trackOuter: 32, trackW: 13.5, trackLen: 56, shadowW: 64, shadowH: 58 };
     case 'ARMOR_PIERCING':
-      return { trackOuter: 27, trackW: 10.5, trackLen: 54, shadowW: 54, shadowH: 56 };
+      return { trackOuter: 27.5, trackW: 10.5, trackLen: 56, shadowW: 55, shadowH: 58 };
     case 'MINELAYER':
-      return { trackOuter: 28, trackW: 10, trackLen: 52, shadowW: 56, shadowH: 54 };
+      return { trackOuter: 29, trackW: 10.5, trackLen: 54, shadowW: 58, shadowH: 56 };
     case 'STANDARD':
     default:
-      return { trackOuter: 25.5, trackW: 10, trackLen: 46, shadowW: 51, shadowH: 48 };
+      return { trackOuter: 26, trackW: 10, trackLen: 48, shadowW: 52, shadowH: 50 };
   }
 }
 
 /**
- * High-detail 64x64-precision daylight military vehicle renderer.
- * Features 7 radically distinct bespoke silhouettes:
- * - Player 1P/2P: Heroic Modern Main Battle Tank (MBT) with sloped composite armor,
- *   side skirts, diamond wedge turret, radio whip antenna, hero emblem, and Lv0..3 cannon.
- * - STANDARD: Classic boxy vintage medium tank with exposed tracks & square turret.
- * - RAPID: Narrow wedge-nosed high-speed striker with twin gatling barrels & rear turbos.
- * - FLAME: Industrial pyro tank with dual pressurized red/orange fuel cylinders,
- *   fuel hoses, rounded dome turret & wide meshed nozzle with animated pilot flame.
- * - DEMOLITION: Extra-wide brutalist heavy siege mortar tank with front dozer blade,
- *   hazard-chevron hex turret & massive stubby large-bore mortar barrel.
- * - ARMOR_PIERCING: Turretless angular casemate tank destroyer with extra-long finned
- *   high-velocity rail barrel & cyan muzzle glint.
- * - MINELAYER: Wide flatbed combat engineer with yellow-black hazard stripes, offset
- *   forward cupola, and exposed rear mine bay holding stacked disk mines.
+ * Cel-Shaded Illustrated 64x64-precision daylight vehicle renderer.
+ * Features crisp ink outlines (#1c2331), 2-tone cel shading, specular shines,
+ * gorgeous Pearl-White Heroic Ace Vanguard Player Tanks (1P Gold / 2P Emerald),
+ * and 6 enemy classes with completely exclusive color identities + exaggerated iconic props.
  */
 export function drawTank(
   ctx: CanvasRenderingContext2D,
@@ -142,16 +134,32 @@ export function drawTank(
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
 
-  // 1. Soft cool-tinted daylight Southeast ground shadow matching vehicle footprint
+  // 1. Clean soft daylight SE drop shadow
   ctx.save();
-  ctx.translate(4.2, 5.0);
+  ctx.translate(4.2, 4.8);
   ctx.rotate(rot);
   const shW =
     tank.equipment === 'AMPHIBIOUS' ? metrics.shadowW + 12 : metrics.shadowW;
-  ctx.fillStyle = 'rgba(28, 44, 38, 0.28)';
-  traceRoundedRect(ctx, -shW * 0.5, -metrics.shadowH * 0.5, shW, metrics.shadowH, 6);
+  ctx.fillStyle = 'rgba(32, 40, 48, 0.24)';
+  traceRoundedRect(ctx, -shW * 0.5, -metrics.shadowH * 0.5, shW, metrics.shadowH, 7);
   ctx.fill();
   ctx.restore();
+
+  // Subtle hero rim glow under Player Vanguard tanks so they shine unmistakably
+  if (tank.team === 'PLAYER' && !isCamoStealth) {
+    const heroGlow = ctx.createRadialGradient(0, 0, 14, 0, 0, 36);
+    if (tank.playerId === 2) {
+      heroGlow.addColorStop(0, 'rgba(16, 185, 129, 0.22)');
+      heroGlow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+    } else {
+      heroGlow.addColorStop(0, 'rgba(245, 158, 11, 0.24)');
+      heroGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    }
+    ctx.fillStyle = heroGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 36, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 2. Oriented bespoke vehicle + equipment attachments
   ctx.save();
@@ -161,7 +169,6 @@ export function drawTank(
     drawAmphibiousPontoons(ctx, metrics.trackOuter);
   }
 
-  // Animated treads tailored to each vehicle's width & length
   drawTreads(
     ctx,
     tank.treadFrame,
@@ -171,14 +178,12 @@ export function drawTank(
     tank.team === 'PLAYER',
   );
 
-  // Bespoke hull, turret, weapon barrel & iconic mechanical props
   if (tank.team === 'PLAYER') {
-    drawPlayerMBT(ctx, tank);
+    drawPlayerVanguard(ctx, tank, timeSec);
   } else {
     drawEnemyVehicle(ctx, tank, timeSec);
   }
 
-  // Equipment overlays mounted cleanly on top / front of any silhouette
   if (tank.equipment === 'CAMOUFLAGE') {
     drawCamouflageNetting(ctx);
   }
@@ -210,7 +215,7 @@ function drawTreads(
   metrics: ChassisMetrics,
   hasSnowTreads: boolean,
   sliding: boolean,
-  hasSideSkirts: boolean,
+  isPlayer: boolean,
 ): void {
   const { trackOuter, trackW, trackLen } = metrics;
   const halfLen = trackLen * 0.5;
@@ -218,299 +223,356 @@ function drawTreads(
   for (const side of [-1, 1]) {
     const tx = side < 0 ? -trackOuter : trackOuter - trackW;
 
-    // Armored track casing
-    ctx.fillStyle = '#252c34';
+    ctx.fillStyle = isPlayer ? '#334155' : '#262f3b';
     traceRoundedRect(ctx, tx, -halfLen, trackW, trackLen, 3);
     ctx.fill();
-    ctx.strokeStyle = '#151a20';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.0;
     ctx.stroke();
 
-    // Metallic track bed
-    const bedGrad = ctx.createLinearGradient(tx, 0, tx + trackW, 0);
-    bedGrad.addColorStop(0, '#5a6673');
-    bedGrad.addColorStop(0.5, '#3e4752');
-    bedGrad.addColorStop(1, '#262d34');
-    ctx.fillStyle = bedGrad;
-    ctx.fillRect(tx + 1.2, -halfLen + 1.5, trackW - 2.4, trackLen - 3);
-
-    // Animated track cleats
+    // Animated crisp steel cleats
     const phase = ((treadFrame * 5.5) % 6 + 6) % 6;
     for (let y = -halfLen + 2 + phase; y < halfLen - 2; y += 6) {
-      ctx.fillStyle = hasSnowTreads ? '#e2eaf2' : '#7c8996';
-      ctx.fillRect(tx + 0.8, y, trackW - 1.6, 2.2);
-      ctx.fillStyle = '#1a2026';
-      ctx.fillRect(tx + 0.8, y + 2.2, trackW - 1.6, 1.4);
+      ctx.fillStyle = hasSnowTreads ? '#f1f5f9' : '#64748b';
+      ctx.fillRect(tx + 1.2, y, trackW - 2.4, 2.5);
+      ctx.fillStyle = '#18202a';
+      ctx.fillRect(tx + 1.2, y + 2.5, trackW - 2.4, 1.4);
 
       if (hasSnowTreads) {
-        ctx.fillStyle = '#f8fafc';
-        ctx.strokeStyle = '#1f2937';
-        ctx.lineWidth = 0.8;
-        const spikeX = side < 0 ? tx - 2.8 : tx + trackW;
-        ctx.fillRect(spikeX, y, 2.8, 2.4);
-        ctx.strokeRect(spikeX, y, 2.8, 2.4);
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.0;
+        const spikeX = side < 0 ? tx - 3 : tx + trackW;
+        ctx.fillRect(spikeX, y, 3, 2.6);
+        ctx.strokeRect(spikeX, y, 3, 2.6);
       }
-    }
-
-    // Track end mudguards (unless player MBT draws full composite side skirts)
-    if (!hasSideSkirts) {
-      ctx.fillStyle = '#3b4550';
-      ctx.fillRect(tx - 0.5, -halfLen - 0.5, trackW + 1, 3.0);
-      ctx.fillRect(tx - 0.5, halfLen - 2.5, trackW + 1, 3.0);
     }
   }
 
-  // Ice-skid trails behind treads when sliding on snow
   if (sliding) {
-    ctx.fillStyle = 'rgba(125, 185, 232, 0.58)';
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.65)';
     ctx.fillRect(-trackOuter + 1, halfLen + 1, trackW - 2, 5);
     ctx.fillRect(trackOuter - trackW + 1, halfLen + 1, trackW - 2, 5);
   }
 }
 
 /* ============================================================================
- * 1. PLAYER TANKS (1P & 2P) — HEROIC MODERN MAIN BATTLE TANK (MBT)
+ * PLAYER TANKS (1P & 2P) — GORGEOUS ACE VANGUARD MECHA-TANKS!
+ * 1P: Pearl-White + Royal Sunburst Gold + Cobalt Stripes + Cyan Visor + Gold Star
+ * 2P: Ice-Pearl-White + Vibrant Jade-Emerald + Gold Chevrons + Amber Visor + Wings
  * ============================================================================ */
-function drawPlayerMBT(ctx: CanvasRenderingContext2D, tank: TankState): void {
+function drawPlayerVanguard(
+  ctx: CanvasRenderingContext2D,
+  tank: TankState,
+  timeSec: number,
+): void {
   const isP2 = tank.playerId === 2;
   const lvl = Math.max(0, Math.min(3, tank.primaryLevel));
 
-  const armorLight = isP2 ? '#6ee7b7' : '#ffe078';
-  const armorMid = isP2 ? '#10b981' : '#f5a623';
-  const armorDark = isP2 ? '#0a7352' : '#b86d0a';
-  const turretLight = isP2 ? '#a7f3d0' : '#ffefad';
-  const turretMid = isP2 ? '#1ec990' : '#f7b733';
-  const turretDark = isP2 ? '#0c7f5b' : '#c2740c';
-  const outline = isP2 ? '#0e2920' : '#2b1e0e';
-  const skirtCol = isP2 ? '#0f8c64' : '#d68915';
+  const hullBase = isP2 ? '#f4faf8' : '#ffffff';
+  const hullShade = isP2 ? '#cde3dc' : '#d8e0eb';
+  const accentMain = isP2 ? '#10b981' : '#f59e0b';
+  const accentHi = isP2 ? '#5eead4' : '#fde047';
+  const accentDark = isP2 ? '#047857' : '#b45309';
+  const stripeCol = isP2 ? '#f59e0b' : '#2563eb';
+  const visorCol = isP2 ? '#fbbf24' : '#38bdf8';
+  const visorHi = isP2 ? '#fef9c3' : '#e0f2fe';
 
-  // 1. Armored Composite Side Skirts covering mid-section of treads (iconic MBT look!)
+  // 1. Swept-Back Winged Armor Side Skirts (iconic Gundam / Ace Commander silhouette!)
   for (const side of [-1, 1]) {
-    const sx = side < 0 ? -29.5 : 21.5;
-    ctx.fillStyle = skirtCol;
-    traceRoundedRect(ctx, sx, -19, 8, 38, 2);
+    ctx.fillStyle = accentMain;
+    ctx.beginPath();
+    ctx.moveTo(side * 20, -21);
+    ctx.lineTo(side * 31, -13);
+    ctx.lineTo(side * 31, 19);
+    ctx.lineTo(side * 24, 24);
+    ctx.lineTo(side * 20, 21);
+    ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.6;
+
+    // Crisp sunlit cel highlight strip on outer wing
+    ctx.fillStyle = accentHi;
+    ctx.beginPath();
+    ctx.moveTo(side * 22, -18);
+    ctx.lineTo(side * 29.5, -12);
+    ctx.lineTo(side * 29.5, 4);
+    ctx.lineTo(side * 22, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(side * 20, -21);
+    ctx.lineTo(side * 31, -13);
+    ctx.lineTo(side * 31, 19);
+    ctx.lineTo(side * 24, 24);
+    ctx.lineTo(side * 20, 21);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // 2. Gleaming Pearl-White Vanguard Mecha Hull
+  ctx.fillStyle = hullBase;
+  ctx.beginPath();
+  ctx.moveTo(-13, -29); // Sharp heroic nose
+  ctx.lineTo(13, -29);
+  ctx.lineTo(22, -19);
+  ctx.lineTo(22, 23);
+  ctx.lineTo(17, 27);
+  ctx.lineTo(-17, 27);
+  ctx.lineTo(-22, 23);
+  ctx.lineTo(-22, -19);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp 2-tone cel shading along right & bottom hull facets
+  ctx.fillStyle = hullShade;
+  ctx.beginPath();
+  ctx.moveTo(6, -28);
+  ctx.lineTo(13, -28);
+  ctx.lineTo(21, -19);
+  ctx.lineTo(21, 22);
+  ctx.lineTo(16.5, 26);
+  ctx.lineTo(-16.5, 26);
+  ctx.lineTo(-12, 21);
+  ctx.lineTo(13, 21);
+  ctx.lineTo(13, -18);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-13, -29);
+  ctx.lineTo(13, -29);
+  ctx.lineTo(22, -19);
+  ctx.lineTo(22, 23);
+  ctx.lineTo(17, 27);
+  ctx.lineTo(-17, 27);
+  ctx.lineTo(-22, 23);
+  ctx.lineTo(-22, -19);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Bold Royal Cobalt (1P) / Sunburst Gold (2P) Hero Accent Stripes on front glacis
+  ctx.fillStyle = stripeCol;
+  ctx.fillRect(-15, -21, 5, 16);
+  ctx.fillRect(10, -21, 5, 16);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(-15, -21, 5, 16);
+  ctx.strokeRect(10, -21, 5, 16);
+
+  // Glowing Front Cockpit Visor (Cyan for 1P, Warm Amber for 2P)
+  ctx.fillStyle = visorCol;
+  ctx.beginPath();
+  ctx.moveTo(-8, -26.5);
+  ctx.lineTo(8, -26.5);
+  ctx.lineTo(10, -21.5);
+  ctx.lineTo(-10, -21.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = visorHi;
+  ctx.fillRect(-6, -25.6, 12, 1.8);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-8, -26.5);
+  ctx.lineTo(8, -26.5);
+  ctx.lineTo(10, -21.5);
+  ctx.lineTo(-10, -21.5);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Gleaming Twin Rear Thruster Vents
+  const thrusterGlow = 0.65 + 0.35 * Math.sin(timeSec * 10);
+  for (const vx of [-13.5, 3.5]) {
+    ctx.fillStyle = '#334155';
+    traceRoundedRect(ctx, vx, 16, 10, 9, 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Reactive skirt armor panel seams
-    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-    ctx.lineWidth = 1.1;
-    for (const sy of [-10, 0, 10]) {
+    ctx.fillStyle = isP2
+      ? `rgba(94, 234, 212, ${thrusterGlow.toFixed(2)})`
+      : `rgba(56, 189, 248, ${thrusterGlow.toFixed(2)})`;
+    ctx.fillRect(vx + 2, 21.5, 6, 3);
+  }
+
+  // 3. Lv2+ Swept Hero Shoulder Stabilizer Fins flanking turret!
+  if (lvl >= 2) {
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = accentMain;
       ctx.beginPath();
-      ctx.moveTo(sx + 1, sy);
-      ctx.lineTo(sx + 7, sy);
+      ctx.moveTo(side * 13, -7);
+      ctx.lineTo(side * 21, -2);
+      ctx.lineTo(side * 20, 12);
+      ctx.lineTo(side * 12, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = accentHi;
+      ctx.fillRect(side > 0 ? 15 : -19, -2, 4, 7);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(side * 13, -7);
+      ctx.lineTo(side * 21, -2);
+      ctx.lineTo(side * 20, 12);
+      ctx.lineTo(side * 12, 9);
+      ctx.closePath();
       ctx.stroke();
     }
   }
 
-  // 2. Broad Commanding Sloped Composite-Armor MBT Hull
-  const hullGrad = ctx.createLinearGradient(-22, -26, 22, 26);
-  hullGrad.addColorStop(0, armorLight);
-  hullGrad.addColorStop(0.45, armorMid);
-  hullGrad.addColorStop(1, armorDark);
-  ctx.fillStyle = hullGrad;
-
-  ctx.beginPath();
-  ctx.moveTo(-16, -27); // Sloped tapered composite bow
-  ctx.lineTo(16, -27);
-  ctx.lineTo(22, -20);
-  ctx.lineTo(22, 23);
-  ctx.lineTo(18, 26);
-  ctx.lineTo(-18, 26);
-  ctx.lineTo(-22, 23);
-  ctx.lineTo(-22, -20);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
-  ctx.stroke();
-
-  // Sloped front glacis highlight plane
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-  ctx.beginPath();
-  ctx.moveTo(-14, -25.5);
-  ctx.lineTo(14, -25.5);
-  ctx.lineTo(18, -17);
-  ctx.lineTo(-18, -17);
-  ctx.closePath();
-  ctx.fill();
-
-  // Twin bright LED hero headlights
-  for (const lx of [-15, 10.5]) {
-    ctx.fillStyle = outline;
-    ctx.fillRect(lx, -25.5, 4.8, 3.0);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(lx + 0.8, -24.9, 3.2, 1.8);
-  }
-
-  // Twin Rear Turbine Exhaust Vents
-  for (const vx of [-14, 3]) {
-    ctx.fillStyle = '#1e242b';
-    traceRoundedRect(ctx, vx, 14, 11, 9.5, 2);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-    ctx.fillStyle = '#64748b';
-    for (let ly = 15.8; ly <= 21; ly += 2.6) {
-      ctx.fillRect(vx + 1.5, ly, 8, 1.3);
-    }
-  }
-
-  // 3. Heavy Main MBT Cannon (visually upgrades at Lv0 -> Lv1 -> Lv2 -> Lv3)
-  const barrelLen = 30 + lvl * 2.3; // 30..36.9
-  // Barrel shadow on glacis
-  ctx.fillStyle = 'rgba(20, 28, 26, 0.22)';
-  ctx.fillRect(-1.5, -barrelLen + 2, 6, barrelLen - 10);
-
+  // 4. Hero Cannon with Luminous Muzzle Energy Ring (Lv3 deploys twin-linked cannons!)
+  const barrelLen = 31 + lvl * 2.2;
   if (lvl >= 3) {
-    // Lv3: Twin-linked super-reinforced hero rail cannon!
-    for (const bx of [-4.6, 1.2]) {
-      const bg = ctx.createLinearGradient(bx, 0, bx + 3.4, 0);
-      bg.addColorStop(0, armorDark);
-      bg.addColorStop(0.45, '#ffffff');
-      bg.addColorStop(1, armorDark);
-      ctx.fillStyle = bg;
-      ctx.fillRect(bx, -barrelLen, 3.4, barrelLen - 8);
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = 1.3;
-      ctx.strokeRect(bx, -barrelLen, 3.4, barrelLen - 8);
-    }
-    // Wide heavy dual-port muzzle brake & fume extractor shroud
-    ctx.fillStyle = '#252f3a';
-    traceRoundedRect(ctx, -6.4, -barrelLen - 1.5, 12.8, 5.4, 1.4);
-    ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-5, -barrelLen - 0.3, 10, 1.5);
+    // Awesome Twin-Linked Pearl-White & Gold/Emerald Hero Cannons!
+    for (const bx of [-6.0, 1.8]) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bx, -barrelLen, 4.2, barrelLen - 8);
+      ctx.fillStyle = hullShade;
+      ctx.fillRect(bx + 2.4, -barrelLen, 1.8, barrelLen - 8);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(bx, -barrelLen, 4.2, barrelLen - 8);
 
-    ctx.fillStyle = turretDark;
-    traceRoundedRect(ctx, -6, -barrelLen * 0.62, 12, 6, 1.6);
+      // Luminous energy collar near muzzle
+      ctx.fillStyle = visorCol;
+      ctx.fillRect(bx - 0.6, -barrelLen + 3, 5.4, 3);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(bx - 0.6, -barrelLen + 3, 5.4, 3);
+    }
+    // Unified armored twin breech shroud
+    ctx.fillStyle = accentMain;
+    traceRoundedRect(ctx, -7.5, -21, 15, 7, 2);
     ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
   } else {
-    // Lv0..Lv2: Commanding single heavy MBT barrel with fume extractor & muzzle brake
-    const bw = lvl >= 2 ? 6.8 : 6.0;
-    const bg = ctx.createLinearGradient(-bw * 0.5, 0, bw * 0.5, 0);
-    bg.addColorStop(0, armorDark);
-    bg.addColorStop(0.38, turretLight);
-    bg.addColorStop(0.62, '#ffffff');
-    bg.addColorStop(1, armorDark);
-    ctx.fillStyle = bg;
+    const bw = lvl >= 2 ? 7.4 : 6.6;
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(-bw * 0.5, -barrelLen, bw, barrelLen - 8);
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = hullShade;
+    ctx.fillRect(0.6, -barrelLen, bw * 0.5 - 0.6, barrelLen - 8);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
     ctx.strokeRect(-bw * 0.5, -barrelLen, bw, barrelLen - 8);
 
-    // Mid-barrel fume extractor
-    ctx.fillStyle = turretDark;
-    traceRoundedRect(ctx, -5, -barrelLen * 0.64, 10, 5.8, 1.6);
+    // Sculpted gold/emerald fume extractor sleeve
+    ctx.fillStyle = accentMain;
+    traceRoundedRect(ctx, -5.2, -barrelLen * 0.62, 10.4, 6.2, 1.8);
     ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.2;
+    ctx.fillStyle = accentHi;
+    ctx.fillRect(-4, -barrelLen * 0.62 + 1, 4, 4.2);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    traceRoundedRect(ctx, -5.2, -barrelLen * 0.62, 10.4, 6.2, 1.8);
     ctx.stroke();
 
-    // Lv2 adds twin recoil stabilizer rails along barrel base
-    if (lvl >= 2) {
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(-5.4, -22, 2.0, 10);
-      ctx.fillRect(3.4, -22, 2.0, 10);
-    }
-
-    // Machined muzzle brake
-    const brakeW = lvl >= 2 ? 11.2 : 9.2;
-    ctx.fillStyle = '#252f3a';
-    traceRoundedRect(ctx, -brakeW * 0.5, -barrelLen - 1.4, brakeW, 4.8, 1.2);
+    // Luminous muzzle energy ring & sleek brake
+    ctx.fillStyle = '#1e293b';
+    traceRoundedRect(ctx, -5.2, -barrelLen - 1.5, 10.4, 5.4, 1.4);
     ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.2;
+    ctx.fillStyle = visorCol;
+    ctx.fillRect(-4.4, -barrelLen + 0.5, 8.8, 2.0);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    traceRoundedRect(ctx, -5.2, -barrelLen - 1.5, 10.4, 5.4, 1.4);
     ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-brakeW * 0.5 + 1.2, -barrelLen - 0.2, brakeW - 2.4, 1.4);
   }
 
-  // 4. Sculpted Futuristic Beveled Diamond/Arrowhead MBT Turret
-  ctx.fillStyle = 'rgba(20, 28, 26, 0.26)';
-  tracePlayerMBTTurret(ctx, 2, 2.5);
+  // 5. Sleek Angled Vanguard Hero Turret (Pearl-White + Royal Gold / Emerald Crown!)
+  ctx.fillStyle = 'rgba(28, 35, 49, 0.24)';
+  traceVanguardTurret(ctx, 2, 2.5);
   ctx.fill();
 
-  const tGrad = ctx.createLinearGradient(-16, -16, 16, 16);
-  tGrad.addColorStop(0, turretLight);
-  tGrad.addColorStop(0.46, turretMid);
-  tGrad.addColorStop(1, turretDark);
-  ctx.fillStyle = tGrad;
-  tracePlayerMBTTurret(ctx, 0, 0);
+  ctx.fillStyle = hullBase;
+  traceVanguardTurret(ctx, 0, 0);
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
-  ctx.stroke();
 
-  // Sharp arrowhead front turret bevel highlight
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
-  ctx.lineWidth = 1.4;
+  // Colored Ace crest cheeks on turret sides
+  ctx.fillStyle = accentMain;
   ctx.beginPath();
-  ctx.moveTo(-11, -3);
-  ctx.lineTo(-4.5, -14);
-  ctx.lineTo(4.5, -14);
-  ctx.lineTo(11, -3);
-  ctx.stroke();
-
-  // Rear turret bustle storage rack
-  ctx.fillStyle = '#2d3748';
-  ctx.fillRect(-9, 10, 18, 4);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.1;
-  ctx.strokeRect(-9, 10, 18, 4);
-
-  // Commander cupola ring (slightly offset right)
-  ctx.fillStyle = turretDark;
-  ctx.beginPath();
-  ctx.arc(5.5, 2.5, 4.4, 0, Math.PI * 2);
+  ctx.moveTo(-15.5, -3);
+  ctx.lineTo(-9, -12);
+  ctx.lineTo(-8, 12);
+  ctx.lineTo(-14, 9);
+  ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
 
-  // 5. Distinct Heroic Insignia (1P = Crisp White 5-Point Star, 2P = Crisp Twin-Wing Chevron)
-  if (!isP2) {
-    drawFivePointStar(ctx, -1.5, -1, 5.8, 2.6, '#ffffff', outline);
-  } else {
-    drawTwinWingEmblem(ctx, -1.5, -1, '#ffffff', outline);
-  }
-
-  // 6. Sleek Elongated Radio Whip Antenna from turret rear-left
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(-10, 11);
-  ctx.lineTo(-14.5, 28);
-  ctx.stroke();
+  ctx.moveTo(15.5, -3);
+  ctx.lineTo(9, -12);
+  ctx.lineTo(8, 12);
+  ctx.lineTo(14, 9);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sharp white specular shine on turret nose
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(-14.5, 28, 1.8, 0, Math.PI * 2);
+  ctx.moveTo(-5, -14.5);
+  ctx.lineTo(5, -14.5);
+  ctx.lineTo(8, -5);
+  ctx.lineTo(-8, -5);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  traceVanguardTurret(ctx, 0, 0);
+  ctx.stroke();
+
+  // 6. Iconic Ace Commander Turret Emblem (1P = Golden 5-Point Star, 2P = Sleek Winged Ace)
+  if (!isP2) {
+    drawFivePointStar(ctx, 0, 0, 7.2, 3.2, '#facc15', INK);
+    // Tiny specular twinkle inside star
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-1.2, -1.6, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    drawAceWingsEmblem(ctx, 0, 0, '#10b981', '#fde047', INK);
+  }
+
+  // Rear command fin / twin radio antennae
+  ctx.fillStyle = accentDark;
+  ctx.fillRect(-7, 11.5, 14, 3.6);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(-7, 11.5, 14, 3.6);
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-10, 12);
+  ctx.lineTo(-14.5, 28.5);
+  ctx.stroke();
+  ctx.fillStyle = visorCol;
+  ctx.beginPath();
+  ctx.arc(-14.5, 28.5, 2.1, 0, Math.PI * 2);
   ctx.fill();
 }
 
-function tracePlayerMBTTurret(
+function traceVanguardTurret(
   ctx: CanvasRenderingContext2D,
   ox: number,
   oy: number,
 ): void {
   ctx.beginPath();
-  ctx.moveTo(ox - 5.5, oy - 16.5);
-  ctx.lineTo(ox + 5.5, oy - 16.5);
-  ctx.lineTo(ox + 15.5, oy - 4);
-  ctx.lineTo(ox + 13.5, oy + 9.5);
-  ctx.lineTo(ox + 9.5, oy + 14.5);
-  ctx.lineTo(ox - 9.5, oy + 14.5);
-  ctx.lineTo(ox - 13.5, oy + 9.5);
-  ctx.lineTo(ox - 15.5, oy - 4);
+  ctx.moveTo(ox - 5.5, oy - 17);
+  ctx.lineTo(ox + 5.5, oy - 17);
+  ctx.lineTo(ox + 16, oy - 3.5);
+  ctx.lineTo(ox + 14, oy + 10);
+  ctx.lineTo(ox + 9, oy + 15);
+  ctx.lineTo(ox - 9, oy + 15);
+  ctx.lineTo(ox - 14, oy + 10);
+  ctx.lineTo(ox - 16, oy - 3.5);
   ctx.closePath();
 }
 
@@ -536,34 +598,44 @@ function drawFivePointStar(
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.strokeStyle = stroke;
-  ctx.lineWidth = 1.0;
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 }
 
-function drawTwinWingEmblem(
+function drawAceWingsEmblem(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  fill: string,
+  wingFill: string,
+  coreFill: string,
   stroke: string,
 ): void {
-  ctx.fillStyle = fill;
+  ctx.fillStyle = wingFill;
   ctx.strokeStyle = stroke;
-  ctx.lineWidth = 1.0;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.moveTo(cx, cy - 5.2);
-  ctx.lineTo(cx + 6.5, cy + 1.5);
-  ctx.lineTo(cx + 3.6, cy + 3.4);
-  ctx.lineTo(cx, cy - 0.5);
-  ctx.lineTo(cx - 3.6, cy + 3.4);
-  ctx.lineTo(cx - 6.5, cy + 1.5);
+  ctx.moveTo(cx, cy - 6.5);
+  ctx.lineTo(cx + 8.5, cy + 1.5);
+  ctx.lineTo(cx + 5.0, cy + 4.5);
+  ctx.lineTo(cx, cy + 0.2);
+  ctx.lineTo(cx - 5.0, cy + 4.5);
+  ctx.lineTo(cx - 8.5, cy + 1.5);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+
+  ctx.fillStyle = coreFill;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 3.5);
+  ctx.lineTo(cx + 2.6, cy + 0.5);
+  ctx.lineTo(cx, cy + 4.0);
+  ctx.lineTo(cx - 2.6, cy + 0.5);
+  ctx.closePath();
+  ctx.fill();
 }
 
 /* ============================================================================
- * 2. SIX BESPOKE ENEMY TANK CLASSES (Radically Different Silhouettes!)
+ * 6 ENEMY CLASSES — EXCLUSIVE BOLD COLORS + EXAGGERATED ICONIC PROPS!
  * ============================================================================ */
 function drawEnemyVehicle(
   ctx: CanvasRenderingContext2D,
@@ -572,7 +644,7 @@ function drawEnemyVehicle(
 ): void {
   switch (tank.enemyType) {
     case 'RAPID':
-      drawRapidEnemy(ctx);
+      drawRapidEnemy(ctx, timeSec);
       break;
     case 'FLAME':
       drawFlameEnemy(ctx, timeSec);
@@ -584,7 +656,7 @@ function drawEnemyVehicle(
       drawArmorPiercingEnemy(ctx, timeSec);
       break;
     case 'MINELAYER':
-      drawMinelayerEnemy(ctx);
+      drawMinelayerEnemy(ctx, timeSec);
       break;
     case 'STANDARD':
     default:
@@ -594,384 +666,441 @@ function drawEnemyVehicle(
 }
 
 /**
- * ENEMY 1: STANDARD — Classic boxy vintage medium tank.
- * Compact square turret, simple straight cylindrical barrel, exposed traditional tracks.
+ * 1. STANDARD (Grunt Tank) — Dark Gunmetal Slate (#475569 / #64748b)
+ * Utilitarian boxy iron hull + square turret + menacing glowing RED CYCLOPS EYE!
  */
 function drawStandardEnemy(ctx: CanvasRenderingContext2D): void {
-  const outline = '#1e262e';
-
-  // Simple flat boxy rectangular vintage hull (leaves tracks clearly exposed)
-  const hullGrad = ctx.createLinearGradient(-16, -21, 16, 21);
-  hullGrad.addColorStop(0, '#ced8e2');
-  hullGrad.addColorStop(0.5, '#8695a4');
-  hullGrad.addColorStop(1, '#505d6b');
-  ctx.fillStyle = hullGrad;
-  ctx.fillRect(-16, -21, 32, 42);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
-  ctx.strokeRect(-16, -21, 32, 42);
-
-  // Simple riveted bow bar & crimson driver slit
+  // Boxy dark gunmetal iron hull
   ctx.fillStyle = '#475569';
-  ctx.fillRect(-13, -18, 26, 4);
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(-5, -17, 10, 2);
+  traceRoundedRect(ctx, -17, -22, 34, 44, 2);
+  ctx.fill();
 
-  // Single simple rear engine grate
-  ctx.fillStyle = '#2c3540';
-  ctx.fillRect(-10, 11, 20, 7);
+  // Cel highlight left & top, dark shadow right & bottom
   ctx.fillStyle = '#64748b';
-  ctx.fillRect(-8, 12.5, 16, 1.5);
+  ctx.fillRect(-15, -20, 14, 38);
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(8, -20, 7, 40);
+  ctx.fillRect(-15, 14, 30, 6);
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  traceRoundedRect(ctx, -17, -22, 34, 44, 2);
+  ctx.stroke();
+
+  // Simple iron engine grate at rear
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(-10, 11, 20, 7);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(-8, 12.6, 16, 1.5);
   ctx.fillRect(-8, 15.2, 16, 1.5);
 
-  // Simple straight cylindrical vintage cannon (unadorned tube)
-  const bGrad = ctx.createLinearGradient(-2.6, 0, 2.6, 0);
-  bGrad.addColorStop(0, '#475569');
-  bGrad.addColorStop(0.5, '#eef3f8');
-  bGrad.addColorStop(1, '#475569');
-  ctx.fillStyle = bGrad;
-  ctx.fillRect(-2.6, -29, 5.2, 20);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(-2.6, -29, 5.2, 20);
-
-  // Compact square boxy vintage turret
-  ctx.fillStyle = 'rgba(20, 28, 26, 0.25)';
-  ctx.fillRect(-10, -8, 23, 21);
-
-  const tGrad = ctx.createLinearGradient(-11, -10, 11, 10);
-  tGrad.addColorStop(0, '#e2eaf2');
-  tGrad.addColorStop(0.5, '#96a5b5');
-  tGrad.addColorStop(1, '#5a6878');
-  ctx.fillStyle = tGrad;
-  traceRoundedRect(ctx, -11, -10, 22, 20, 2);
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
-  ctx.stroke();
-
-  // Simple round top hatch
+  // Simple straight iron barrel
   ctx.fillStyle = '#64748b';
-  ctx.beginPath();
-  ctx.arc(0, 1, 5.2, 0, Math.PI * 2);
+  ctx.fillRect(-3.0, -30, 6.0, 20);
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(-2.2, -29, 2.2, 18);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(-3.0, -30, 6.0, 20);
+
+  // Compact square gunmetal turret
+  ctx.fillStyle = 'rgba(20, 28, 36, 0.3)';
+  ctx.fillRect(-10, -8, 24, 22);
+
+  ctx.fillStyle = '#64748b';
+  traceRoundedRect(ctx, -12, -11, 24, 22, 3);
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.3;
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(-10, -9, 10, 18);
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(5, -9, 5, 18);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  traceRoundedRect(ctx, -12, -11, 24, 22, 3);
   ctx.stroke();
+
+  // MENACING GLOWING RED CYCLOPS SENSOR EYE on turret front!
+  ctx.fillStyle = '#18181b';
+  ctx.beginPath();
+  ctx.arc(0, -3.5, 6.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(0, -3.5, 4.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fecaca';
+  ctx.beginPath();
+  ctx.arc(-1.4, -4.8, 1.6, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 /**
- * ENEMY 2: RAPID (Fast Striker / Scout) — Sleek narrow wedge-nosed assault vehicle.
- * Pointed racing wedge hull, dual rear turbo exhausts, bright crimson-orange racing
- * stripes, forward low-profile turret, and twin parallel autocannon barrels.
+ * 2. RAPID (Blitz Striker) — Blazing Tangerine-Orange (#f97316 + #ffedd5 stripes)
+ * Pointed spearhead racing hull + OVERSIZED parallel twin gatling barrels
+ * + GLOWING BLUE TWIN REAR JET EXHAUST FLAMES!
  */
-function drawRapidEnemy(ctx: CanvasRenderingContext2D): void {
-  const outline = '#331407';
+function drawRapidEnemy(ctx: CanvasRenderingContext2D, timeSec: number): void {
+  const jetFlick = 0.8 + 0.35 * Math.sin(timeSec * 30);
 
-  // Dual rear turbo exhaust thrusters extending past tail
+  // Twin rear jet exhaust thrusters + LIVE GLOWING ELECTRIC-BLUE JET FLAMES!
   for (const tx of [-9.5, 3.5]) {
-    ctx.fillStyle = '#2d3748';
-    ctx.fillRect(tx, 21, 6, 7);
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(tx, 21, 6, 7);
-    // Warm exhaust nozzle glow
-    ctx.fillStyle = '#fb923c';
-    ctx.fillRect(tx + 1.2, 25.5, 3.6, 2.2);
+    // Blue afterburner flame cone
+    ctx.fillStyle = '#0ea5e9';
+    ctx.beginPath();
+    ctx.moveTo(tx + 0.5, 25);
+    ctx.lineTo(tx + 5.5, 25);
+    ctx.lineTo(tx + 3, 25 + 10.5 * jetFlick);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.moveTo(tx + 1.6, 25);
+    ctx.lineTo(tx + 4.4, 25);
+    ctx.lineTo(tx + 3, 25 + 6.5 * jetFlick);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dark thruster nozzle
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(tx, 20, 6, 6.5);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(tx, 20, 6, 6.5);
   }
 
-  // Narrow, sleek, pointed racing-wedge assault hull
-  const hullGrad = ctx.createLinearGradient(-15, -28, 15, 24);
-  hullGrad.addColorStop(0, '#ffbd73');
-  hullGrad.addColorStop(0.45, '#f06a24');
-  hullGrad.addColorStop(1, '#a8380b');
-  ctx.fillStyle = hullGrad;
+  // Sleek pointed spearhead tangerine-orange racing hull
+  ctx.fillStyle = '#f97316';
   ctx.beginPath();
-  ctx.moveTo(0, -29); // Sharp aerodynamic pointed wedge nose!
-  ctx.lineTo(13, -15);
-  ctx.lineTo(15, 18);
+  ctx.moveTo(0, -30);
+  ctx.lineTo(13.5, -14);
+  ctx.lineTo(15.5, 19);
   ctx.lineTo(11, 24);
   ctx.lineTo(-11, 24);
-  ctx.lineTo(-15, 18);
-  ctx.lineTo(-13, -15);
+  ctx.lineTo(-15.5, 19);
+  ctx.lineTo(-13.5, -14);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = outline;
+
+  // Sunlit orange cel highlight left & deep shadow right
+  ctx.fillStyle = '#fb923c';
+  ctx.beginPath();
+  ctx.moveTo(0, -29);
+  ctx.lineTo(-12.5, -14);
+  ctx.lineTo(-14.5, 18);
+  ctx.lineTo(-10, 23);
+  ctx.lineTo(-2, 23);
+  ctx.lineTo(-2, -26);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#c2410c';
+  ctx.beginPath();
+  ctx.moveTo(8, -19);
+  ctx.lineTo(13, -14);
+  ctx.lineTo(15, 18);
+  ctx.lineTo(10.5, 23);
+  ctx.lineTo(6, 23);
+  ctx.closePath();
+  ctx.fill();
+
+  // Bold cream-white racing stripes (#ffedd5)
+  ctx.fillStyle = '#ffedd5';
+  ctx.fillRect(-4.2, -21, 2.8, 43);
+  ctx.fillRect(1.4, -21, 2.8, 43);
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(0, -30);
+  ctx.lineTo(13.5, -14);
+  ctx.lineTo(15.5, 19);
+  ctx.lineTo(11, 24);
+  ctx.lineTo(-11, 24);
+  ctx.lineTo(-15.5, 19);
+  ctx.lineTo(-13.5, -14);
+  ctx.closePath();
+  ctx.stroke();
+
+  // OVERSIZED PARALLEL TWIN GATLING / AUTOCANNON BARRELS!
+  for (const bx of [-8.2, 3.8]) {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(bx, -37, 4.4, 26);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(bx + 2.4, -37, 2.0, 26);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(bx, -37, 4.4, 26);
+
+    // Gatling barrel bands & dark muzzle
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(bx - 0.8, -38, 6.0, 3.6);
+    ctx.fillRect(bx - 0.5, -26, 5.4, 2.6);
+  }
+
+  // Forward low-profile wedge striker turret
+  ctx.fillStyle = '#fb923c';
+  ctx.beginPath();
+  ctx.moveTo(-7, -13);
+  ctx.lineTo(7, -13);
+  ctx.lineTo(11.5, -1);
+  ctx.lineTo(8.5, 8);
+  ctx.lineTo(-8.5, 8);
+  ctx.lineTo(-11.5, -1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK;
   ctx.lineWidth = 2.0;
   ctx.stroke();
 
-  // Bold white/cream racing stripes sweeping from nose to tail
-  ctx.fillStyle = '#fff7ed';
-  ctx.fillRect(-3.8, -21, 2.4, 42);
-  ctx.fillRect(1.4, -21, 2.4, 42);
-
-  // Twin parallel rapid gatling / autocannon barrels extending far forward
-  for (const bx of [-6.8, 3.6]) {
-    const bg = ctx.createLinearGradient(bx, 0, bx + 3.2, 0);
-    bg.addColorStop(0, '#475569');
-    bg.addColorStop(0.5, '#f8fafc');
-    bg.addColorStop(1, '#334155');
-    ctx.fillStyle = bg;
-    ctx.fillRect(bx, -35, 3.2, 24);
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.3;
-    ctx.strokeRect(bx, -35, 3.2, 24);
-
-    // Perforated cooling collar & flash hider
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(bx - 0.5, -36, 4.2, 3.2);
-    ctx.fillRect(bx - 0.3, -24, 3.8, 2.5);
-  }
-
-  // Forward-mounted compact low-profile wedge turret
-  const tGrad = ctx.createLinearGradient(-10, -14, 10, 6);
-  tGrad.addColorStop(0, '#ffd499');
-  tGrad.addColorStop(0.5, '#f57b33');
-  tGrad.addColorStop(1, '#b83e0e');
-  ctx.fillStyle = tGrad;
-  ctx.beginPath();
-  ctx.moveTo(-6, -13);
-  ctx.lineTo(6, -13);
-  ctx.lineTo(10.5, -2);
-  ctx.lineTo(8, 7);
-  ctx.lineTo(-8, 7);
-  ctx.lineTo(-10.5, -2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.9;
-  ctx.stroke();
-
-  // Sleek glowing yellow scout visor
+  // Crisp bright visor slit
   ctx.fillStyle = '#fef08a';
-  ctx.fillRect(-5, -10, 10, 2.6);
+  ctx.fillRect(-5.5, -10, 11, 3);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(-5.5, -10, 11, 3);
 }
 
 /**
- * ENEMY 3: FLAME (Pyro / Incendiary Tank) — Industrial chemical-warfare flamethrower tank.
- * Two bold pressurized red/orange cylindrical fuel tanks strapped visibly to sides/rear
- * with fuel hoses, chunky rounded hazard dome turret with flame emblem, and wide slotted
- * flamethrower nozzle with flickering pilot-flame tip.
+ * 3. FLAME (Pyro Tank) — Charred Obsidian-Black Hull (#1e242c)
+ * + TWO HUGE Bright Crimson-Red & Bright-Yellow Pressurized Side Fuel Tanks
+ * + Rounded Hazard Turret + Wide Flanged Nozzle with Live Flickering Pilot Flame!
  */
 function drawFlameEnemy(ctx: CanvasRenderingContext2D, timeSec: number): void {
-  const outline = '#2b0a0a';
-
-  // Sturdy industrial dark-crimson & charcoal hull
-  const hullGrad = ctx.createLinearGradient(-18, -22, 18, 22);
-  hullGrad.addColorStop(0, '#c2574f');
-  hullGrad.addColorStop(0.5, '#8c2d27');
-  hullGrad.addColorStop(1, '#4d1916');
-  ctx.fillStyle = hullGrad;
-  traceRoundedRect(ctx, -18, -22, 36, 44, 5);
+  // Charred Obsidian-Black armored hull
+  ctx.fillStyle = '#1e242c';
+  traceRoundedRect(ctx, -18, -23, 36, 46, 5);
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(-15, -20, 12, 40);
+  ctx.strokeStyle = '#090d14';
+  ctx.lineWidth = 2.2;
+  traceRoundedRect(ctx, -18, -23, 36, 46, 5);
   ctx.stroke();
 
-  // TWO BOLD PRESSURIZED RED/ORANGE CYLINDRICAL FUEL TANKS strapped to rear/sides!
+  // TWO HUGE BRIGHT CRIMSON-RED & BRIGHT-YELLOW PRESSURIZED SIDE FUEL TANKS!
   for (const side of [-1, 1]) {
-    const fx = side < 0 ? -24.5 : 13.5;
-    const fw = 11;
-    const fg = ctx.createLinearGradient(fx, 0, fx + fw, 0);
-    fg.addColorStop(0, '#b91c1c');
-    fg.addColorStop(0.38, '#fb923c');
-    fg.addColorStop(0.65, '#fde047');
-    fg.addColorStop(1, '#991b1b');
-    ctx.fillStyle = fg;
-    traceRoundedRect(ctx, fx, 0, fw, 23, 5);
+    const fx = side < 0 ? -29 : 16;
+    const fw = 13;
+
+    // Bright crimson-red tank cylinder
+    ctx.fillStyle = '#dc2626';
+    traceRoundedRect(ctx, fx, -4, fw, 28, 6);
     ctx.fill();
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.7;
+
+    // Bright cel highlight stripe down left side of cylinder
+    ctx.fillStyle = '#f87171';
+    ctx.fillRect(fx + 2, 0, 3.6, 20);
+
+    // Bold bright-yellow hazard belly band across tank!
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(fx + 0.8, 6, fw - 1.6, 8);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(fx + 2, 6.5, 3.6, 7);
+
+    // Crisp dark ink outline around huge fuel cylinder
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.0;
+    traceRoundedRect(ctx, fx, -4, fw, 28, 6);
     ctx.stroke();
 
-    // Metal mounting bands & hazard pressure stripe
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(fx, 6, fw, 2.4);
-    ctx.fillRect(fx, 15.5, fw, 2.4);
+    // Steel clamp rings
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(fx, 4, fw, 2.2);
+    ctx.fillRect(fx, 14, fw, 2.2);
 
-    // Curved flexible black/brass fuel hose feeding from cylinder into turret
-    ctx.strokeStyle = '#1f242b';
-    ctx.lineWidth = 3.0;
+    // Curved pressurized fuel hose feeding into turret
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
-    ctx.moveTo(fx + fw * 0.5, 2);
-    ctx.quadraticCurveTo(side * 16, -5, side * 9, -4);
+    ctx.moveTo(fx + fw * 0.5, -2);
+    ctx.quadraticCurveTo(side * 19, -11, side * 9, -7);
     ctx.stroke();
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
   }
 
-  // Short wide slotted/meshed flamethrower projector nozzle
-  const nGrad = ctx.createLinearGradient(-6.5, 0, 6.5, 0);
-  nGrad.addColorStop(0, '#374151');
-  nGrad.addColorStop(0.5, '#e5ebf2');
-  nGrad.addColorStop(1, '#374151');
-  ctx.fillStyle = nGrad;
-  traceRoundedRect(ctx, -6.2, -30, 12.4, 20, 2);
+  // Wide flanged flamethrower nozzle
+  ctx.fillStyle = '#64748b';
+  traceRoundedRect(ctx, -7, -31, 14, 21, 2);
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Slotted cooling mesh grill along nozzle
-  ctx.fillStyle = '#1f2937';
-  for (const ny of [-26, -22.5, -19, -15.5]) {
-    ctx.fillRect(-4.2, ny, 8.4, 1.8);
-  }
-  // Wide brass igniter shroud
-  ctx.fillStyle = '#f97316';
-  ctx.fillRect(-7.2, -31.5, 14.4, 3.6);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.3;
-  ctx.strokeRect(-7.2, -31.5, 14.4, 3.6);
-
-  // Subtle live animated pilot-flame tip at nozzle mouth!
-  const flick = 0.8 + 0.35 * Math.sin(timeSec * 24);
-  ctx.fillStyle = '#f97316';
-  ctx.beginPath();
-  ctx.ellipse(0, -33.5 - flick * 1.4, 2.8 * flick, 3.6 * flick, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#fef08a';
-  ctx.beginPath();
-  ctx.ellipse(0, -33.0, 1.5, 2.0 * flick, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Chunky rounded hazard dome turret (distinct circular silhouette!)
-  ctx.fillStyle = 'rgba(20, 28, 26, 0.28)';
-  ctx.beginPath();
-  ctx.arc(2, -0.5, 13.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  const domeGrad = ctx.createRadialGradient(-4, -6, 2, 0, -2, 14);
-  domeGrad.addColorStop(0, '#ff8f85');
-  domeGrad.addColorStop(0.55, '#dc2626');
-  domeGrad.addColorStop(1, '#7f1d1d');
-  ctx.fillStyle = domeGrad;
-  ctx.beginPath();
-  ctx.arc(0, -2.5, 13.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = outline;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(-5.5, -30, 4.5, 19);
+  ctx.strokeStyle = INK;
   ctx.lineWidth = 2.0;
+  traceRoundedRect(ctx, -7, -31, 14, 21, 2);
   ctx.stroke();
 
-  // Crisp yellow-orange flame emblem on turret roof
-  ctx.fillStyle = '#fde047';
+  // Slotted heat vents
+  ctx.fillStyle = INK;
+  for (const ny of [-26.5, -22.5, -18.5]) {
+    ctx.fillRect(-4.5, ny, 9, 2);
+  }
+
+  // Wide crimson-orange nozzle flange
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(-9, -33, 18, 4.2);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(-9, -33, 18, 4.2);
+
+  // LIVE FLICKERING ORANGE-YELLOW PILOT FLAME dancing at nozzle tip!
+  const flick = 0.85 + 0.35 * Math.sin(timeSec * 26);
+  ctx.fillStyle = '#f97316';
   ctx.beginPath();
-  ctx.moveTo(0, -9.5);
-  ctx.quadraticCurveTo(6, -3, 3.5, 2.5);
-  ctx.quadraticCurveTo(0, 5, -3.5, 2.5);
-  ctx.quadraticCurveTo(-6, -3, 0, -9.5);
+  ctx.moveTo(-4, -33.5);
+  ctx.quadraticCurveTo(0, -43 * flick, 4, -33.5);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.0;
+  ctx.strokeStyle = '#9a3412';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.moveTo(-2.2, -33.5);
+  ctx.quadraticCurveTo(0, -39.5 * flick, 2.2, -33.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Chunky rounded obsidian-crimson hazard dome turret
+  ctx.fillStyle = '#272f3a';
+  ctx.beginPath();
+  ctx.arc(0, -2, 13.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.arc(0, -2, 10.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(0, -2, 13.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Bold bright-yellow flame icon on turret dome
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.moveTo(0, -9.5);
+  ctx.quadraticCurveTo(6.5, -2, 3.8, 3.5);
+  ctx.quadraticCurveTo(0, 6.2, -3.8, 3.5);
+  ctx.quadraticCurveTo(-6.5, -2, 0, -9.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.3;
   ctx.stroke();
 }
 
 /**
- * ENEMY 4: DEMOLITION (Heavy Siege / Blast Tank) — Extra-wide brutalist siege mortar tank.
- * Oversized heavy treads, front steel dozer/ram bumper, massive armored hexagonal turret
- * with yellow-black blast hazard chevrons, and super thick stubby large-bore mortar barrel.
+ * 4. DEMOLITION (Siege Mortar) — Deep Military Olive-Green (#3f6212 / #65a30d)
+ * + Bold Yellow-Black Hazard Chevron Plates + Extra-Wide Heavy Chassis
+ * + Spiked Front Ram Bumper + HILARIOUSLY THICK MASSIVE STUBBY DARK MORTAR BARREL!
  */
 function drawDemolitionEnemy(ctx: CanvasRenderingContext2D): void {
-  const outline = '#1b2410';
-
-  // Front Heavy Steel Dozer / Ram Bumper Blade with serrated teeth
-  const bladeGrad = ctx.createLinearGradient(-26, -29, 26, -22);
-  bladeGrad.addColorStop(0, '#d8e2eb');
-  bladeGrad.addColorStop(0.5, '#8c9aa8');
-  bladeGrad.addColorStop(1, '#4b5663');
-  ctx.fillStyle = bladeGrad;
+  // Spiked Heavy Steel Front Ram Bumper Blade
+  ctx.fillStyle = '#94a3b8';
   ctx.beginPath();
-  ctx.moveTo(-26, -28.5);
-  ctx.lineTo(26, -28.5);
-  ctx.lineTo(23, -22);
-  ctx.lineTo(-23, -22);
+  ctx.moveTo(-28, -29);
+  ctx.lineTo(28, -29);
+  ctx.lineTo(24, -22);
+  ctx.lineTo(-24, -22);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(-25, -28, 50, 2.5);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-28, -29);
+  ctx.lineTo(28, -29);
+  ctx.lineTo(24, -22);
+  ctx.lineTo(-24, -22);
+  ctx.closePath();
   ctx.stroke();
 
-  // Dozer ram teeth
-  ctx.fillStyle = '#334155';
-  for (const dx of [-21, -11, 0, 11, 21]) {
-    ctx.fillRect(dx - 2, -30.5, 4, 2.4);
+  // Sharp steel ram spikes along front bumper
+  ctx.fillStyle = '#e2e8f0';
+  for (const sx of [-22, -11, 0, 11, 22]) {
+    ctx.beginPath();
+    ctx.moveTo(sx - 3, -29);
+    ctx.lineTo(sx, -34);
+    ctx.lineTo(sx + 3, -29);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
   }
 
-  // Extra-wide bulky heavy dark-olive siege hull
-  const hullGrad = ctx.createLinearGradient(-22, -23, 22, 24);
-  hullGrad.addColorStop(0, '#b8cf7e');
-  hullGrad.addColorStop(0.45, '#6c853b');
-  hullGrad.addColorStop(1, '#394a1c');
-  ctx.fillStyle = hullGrad;
-  traceRoundedRect(ctx, -22, -23, 44, 47, 4);
+  // Extra-wide heavy brutalist deep military olive-green hull
+  ctx.fillStyle = '#4d7c0f';
+  traceRoundedRect(ctx, -23, -23, 46, 48, 4);
   ctx.fill();
-  ctx.strokeStyle = outline;
+  ctx.fillStyle = '#65a30d';
+  ctx.fillRect(-21, -21, 18, 44);
+  ctx.fillStyle = '#365314';
+  ctx.fillRect(10, -21, 11, 44);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.4;
+  traceRoundedRect(ctx, -23, -23, 46, 48, 4);
+  ctx.stroke();
+
+  // HILARIOUSLY THICK, MASSIVE STUBBY DARK SIEGE MORTAR BARREL!
+  ctx.fillStyle = '#334155';
+  traceRoundedRect(ctx, -9.5, -33, 19, 23, 3);
+  ctx.fill();
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(-7.5, -31.5, 6.5, 20);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(3.5, -31.5, 4.5, 20);
+  ctx.strokeStyle = INK;
   ctx.lineWidth = 2.2;
+  traceRoundedRect(ctx, -9.5, -33, 19, 23, 3);
   ctx.stroke();
 
-  // Heavy bolted rear recoil spades
-  ctx.fillStyle = '#3f4a36';
-  ctx.fillRect(-16, 17, 32, 6);
-  ctx.strokeStyle = outline;
+  // Massive blast muzzle collar & deep pitch-black hollow mortar bore
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(-11.5, -35, 23, 6.5);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(-11.5, -35, 23, 6.5);
+  ctx.fillStyle = '#090d14';
+  ctx.fillRect(-6.5, -35, 13, 3);
+
+  // Massive Brutalist Hexagonal Siege Turret with Bold Yellow-Black Hazard Plates
+  ctx.fillStyle = '#65a30d';
+  traceHeavyHexTurret(ctx, 0, 1, 19, 17);
+  ctx.fill();
+  ctx.fillStyle = '#84cc16';
+  ctx.beginPath();
+  ctx.moveTo(-11, -15);
+  ctx.lineTo(11, -15);
+  ctx.lineTo(16, -4);
+  ctx.lineTo(-16, -4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.4;
+  traceHeavyHexTurret(ctx, 0, 1, 19, 17);
+  ctx.stroke();
+
+  // Bold Yellow-Black Blast Hazard Chevron Plates on both cheeks
+  drawHazardStripes(ctx, -16, -4, 7, 15, 5);
+  ctx.strokeStyle = INK;
   ctx.lineWidth = 1.4;
-  ctx.strokeRect(-16, 17, 32, 6);
+  ctx.strokeRect(-16, -4, 7, 15);
 
-  // SUPER THICK, STUBBY LARGE-BORE SIEGE MORTAR / HOWITZER BARREL!
-  const mGrad = ctx.createLinearGradient(-8, 0, 8, 0);
-  mGrad.addColorStop(0, '#333d47');
-  mGrad.addColorStop(0.35, '#cbd5e1');
-  mGrad.addColorStop(0.55, '#f8fafc');
-  mGrad.addColorStop(1, '#2b343d');
-  ctx.fillStyle = mGrad;
-  traceRoundedRect(ctx, -7.8, -31.5, 15.6, 21, 2);
+  drawHazardStripes(ctx, 9, -4, 7, 15, 5);
+  ctx.strokeRect(9, -4, 7, 15);
+
+  // Center armored blast hatch
+  ctx.fillStyle = '#334155';
+  traceRoundedRect(ctx, -6, -3, 12, 12, 2);
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
-  ctx.stroke();
-
-  // Thick reinforced blast collar + darkened large-bore muzzle rim
-  ctx.fillStyle = '#1e242b';
-  ctx.fillRect(-9.2, -33.2, 18.4, 5.2);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(-9.2, -33.2, 18.4, 5.2);
-  // Subtle recessed dark bore mouth
-  ctx.fillStyle = '#090b0d';
-  ctx.fillRect(-5.2, -33.2, 10.4, 2.2);
-
-  // Massive Armored Hexagonal Siege Turret
-  ctx.fillStyle = 'rgba(20, 28, 26, 0.3)';
-  traceHeavyHexTurret(ctx, 2, 2.5, 18.5, 17);
-  ctx.fill();
-
-  const tGrad = ctx.createLinearGradient(-18, -16, 18, 16);
-  tGrad.addColorStop(0, '#cbe094');
-  tGrad.addColorStop(0.5, '#7a9445');
-  tGrad.addColorStop(1, '#445722');
-  ctx.fillStyle = tGrad;
-  traceHeavyHexTurret(ctx, 0, 0, 18, 16.5);
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
-
-  // Yellow-black blast hazard chevron stripes on turret flanks
-  traceHazardStripes(ctx, -15, -5, 6, 14, 5);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.2;
-  ctx.strokeRect(-15, -5, 6, 14);
-
-  traceHazardStripes(ctx, 9, -5, 6, 14, 5);
-  ctx.strokeRect(9, -5, 6, 14);
-
-  // Heavy blast hatch center
-  ctx.fillStyle = '#475569';
-  traceRoundedRect(ctx, -6, -4, 12, 11, 2);
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 }
 
@@ -995,248 +1124,269 @@ function traceHeavyHexTurret(
 }
 
 /**
- * ENEMY 5: ARMOR_PIERCING (Heavy Tank Destroyer / Rail-AP)
- * Angular low-profile TURRETLESS casemate tank destroyer with faceted cobalt sloped hull,
- * heavy angular fixed gun mantlet, and an extra-long finned high-velocity AP rail barrel
- * with cyan muzzle glint.
+ * 5. ARMOR_PIERCING (Rail Destroyer) — Deep Electric Cobalt-Navy (#1d4ed8 / #3b82f6)
+ * Sharp angular wedge TURRETLESS casemate destroyer + EXTRA-LONG sleek twin-rail
+ * electromagnetic barrel extending far past the hull with glowing cyan energy coils!
  */
 function drawArmorPiercingEnemy(
   ctx: CanvasRenderingContext2D,
   timeSec: number,
 ): void {
-  const outline = '#0e1f45';
+  const pulse = 0.65 + 0.35 * Math.sin(timeSec * 7);
 
-  // Sharp faceted angular dark-cobalt sloped hull (broad sweeping tank-destroyer armor)
-  const hullGrad = ctx.createLinearGradient(-20, -26, 20, 26);
-  hullGrad.addColorStop(0, '#8ec7ff');
-  hullGrad.addColorStop(0.45, '#2563eb');
-  hullGrad.addColorStop(1, '#173a8a');
-  ctx.fillStyle = hullGrad;
+  // Sharp angular faceted electric cobalt-navy hull
+  ctx.fillStyle = '#1d4ed8';
   ctx.beginPath();
-  ctx.moveTo(-12, -26);
-  ctx.lineTo(12, -26);
-  ctx.lineTo(20, -14);
-  ctx.lineTo(20, 22);
-  ctx.lineTo(14, 26);
-  ctx.lineTo(-14, 26);
-  ctx.lineTo(-20, 22);
-  ctx.lineTo(-20, -14);
+  ctx.moveTo(-11, -27);
+  ctx.lineTo(11, -27);
+  ctx.lineTo(20.5, -13);
+  ctx.lineTo(20.5, 22);
+  ctx.lineTo(13, 27);
+  ctx.lineTo(-13, 27);
+  ctx.lineTo(-20.5, 22);
+  ctx.lineTo(-20.5, -13);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
+
+  // Crisp cel highlight left wing & deep navy shadow right wing
+  ctx.fillStyle = '#3b82f6';
+  ctx.beginPath();
+  ctx.moveTo(-11, -26);
+  ctx.lineTo(0, -26);
+  ctx.lineTo(0, 26);
+  ctx.lineTo(-12.5, 26);
+  ctx.lineTo(-19.5, 21);
+  ctx.lineTo(-19.5, -13);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#1e3a8a';
+  ctx.beginPath();
+  ctx.moveTo(10, -26);
+  ctx.lineTo(19.5, -13);
+  ctx.lineTo(19.5, 21);
+  ctx.lineTo(12.5, 26);
+  ctx.lineTo(8, 26);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-11, -27);
+  ctx.lineTo(11, -27);
+  ctx.lineTo(20.5, -13);
+  ctx.lineTo(20.5, 22);
+  ctx.lineTo(13, 27);
+  ctx.lineTo(-13, 27);
+  ctx.lineTo(-20.5, 22);
+  ctx.lineTo(-20.5, -13);
+  ctx.closePath();
   ctx.stroke();
 
-  // Glowing cyan railgun capacitor strips recessed along both hull flanks
-  const pulse = 0.65 + 0.35 * Math.sin(timeSec * 6);
-  ctx.fillStyle = `rgba(125, 211, 252, ${pulse.toFixed(2)})`;
-  ctx.fillRect(-17.5, -6, 3, 22);
-  ctx.fillRect(14.5, -6, 3, 22);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.0;
-  ctx.strokeRect(-17.5, -6, 3, 22);
-  ctx.strokeRect(14.5, -6, 3, 22);
+  // EXTRA-LONG SLEEK TWIN-RAIL ELECTROMAGNETIC BARREL extending well past hull!
+  const tipY = -42;
+  // Twin outer metallic electromagnetic accelerator rails
+  for (const rx of [-5.2, 2.2]) {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(rx, tipY, 3.0, 34);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(rx, tipY, 3.0, 34);
+  }
+  // Glowing cyan plasma channel running right down the center between the twin rails!
+  ctx.fillStyle = `rgba(56, 189, 248, ${(0.75 + pulse * 0.25).toFixed(2)})`;
+  ctx.fillRect(-2.2, tipY + 1, 4.4, 32);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-0.9, tipY + 1, 1.8, 30);
 
-  // EXTRA-LONG HIGH-VELOCITY AP RAIL BARREL WITH COOLING FINS!
-  const barrelTop = -40; // Noticeably longer forward reach!
-  const bGrad = ctx.createLinearGradient(-3.4, 0, 3.4, 0);
-  bGrad.addColorStop(0, '#1e3a8a');
-  bGrad.addColorStop(0.45, '#e0f2fe');
-  bGrad.addColorStop(1, '#1e3a8a');
-  ctx.fillStyle = bGrad;
-  ctx.fillRect(-3.2, barrelTop, 6.4, 32);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(-3.2, barrelTop, 6.4, 32);
-
-  // Twin magnetic cooling fins / accelerator ribs along the rail barrel
-  ctx.fillStyle = '#38bdf8';
-  for (const fy of [-35, -29.5, -24, -18.5]) {
-    ctx.fillRect(-5.6, fy, 11.2, 2.2);
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 0.9;
-    ctx.strokeRect(-5.6, fy, 11.2, 2.2);
+  // Glowing cyan electromagnetic accelerator coils spaced along the rail barrel
+  for (const cy of [-37, -30.5, -24, -17.5]) {
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(-6.8, cy, 13.6, 2.6);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.1;
+    ctx.strokeRect(-6.8, cy, 13.6, 2.6);
   }
 
-  // Subtle pulsing cyan muzzle glint at railgun tip
-  const gGrad = ctx.createRadialGradient(0, barrelTop, 0.5, 0, barrelTop, 5.5);
+  // Pulsing cyan energy charge spark at rail tip
+  const gGrad = ctx.createRadialGradient(0, tipY, 0.5, 0, tipY, 6);
   gGrad.addColorStop(0, '#ffffff');
-  gGrad.addColorStop(0.45, `rgba(56, 189, 248, ${(0.75 * pulse).toFixed(2)})`);
+  gGrad.addColorStop(0.5, `rgba(56, 189, 248, ${(0.85 * pulse).toFixed(2)})`);
   gGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
   ctx.fillStyle = gGrad;
   ctx.beginPath();
-  ctx.arc(0, barrelTop, 5.5, 0, Math.PI * 2);
+  ctx.arc(0, tipY, 6, 0, Math.PI * 2);
   ctx.fill();
 
-  // Fixed Faceted Casemate Superstructure (trapezoidal sloped casemate — NO round turret!)
-  const caseGrad = ctx.createLinearGradient(-14, -14, 14, 18);
-  caseGrad.addColorStop(0, '#b3d9ff');
-  caseGrad.addColorStop(0.45, '#3b76f5');
-  caseGrad.addColorStop(1, '#1d44a3');
-  ctx.fillStyle = caseGrad;
+  // Fixed Faceted Wedge Casemate Superstructure (NO turret!)
+  ctx.fillStyle = '#2563eb';
   ctx.beginPath();
   ctx.moveTo(-8, -14);
   ctx.lineTo(8, -14);
-  ctx.lineTo(14.5, 4);
-  ctx.lineTo(12, 18);
-  ctx.lineTo(-12, 18);
-  ctx.lineTo(-14.5, 4);
+  ctx.lineTo(15.5, 5);
+  ctx.lineTo(12, 19);
+  ctx.lineTo(-12, 19);
+  ctx.lineTo(-15.5, 5);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
-  ctx.stroke();
 
-  // Heavy fixed angular gun mantlet locking barrel into casemate front
-  ctx.fillStyle = '#cbd5e1';
+  ctx.fillStyle = '#60a5fa';
   ctx.beginPath();
-  ctx.moveTo(-7.5, -16);
-  ctx.lineTo(7.5, -16);
-  ctx.lineTo(9.5, -8);
-  ctx.lineTo(-9.5, -8);
+  ctx.moveTo(-7, -13);
+  ctx.lineTo(0, -13);
+  ctx.lineTo(0, 18);
+  ctx.lineTo(-11, 18);
+  ctx.lineTo(-14.5, 5);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-8, -14);
+  ctx.lineTo(8, -14);
+  ctx.lineTo(15.5, 5);
+  ctx.lineTo(12, 19);
+  ctx.lineTo(-12, 19);
+  ctx.lineTo(-15.5, 5);
+  ctx.closePath();
   ctx.stroke();
 
-  // Faceted casemate roof ridge lines
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = 1.3;
-  ctx.beginPath();
-  ctx.moveTo(-7, -7);
-  ctx.lineTo(0, 12);
-  ctx.lineTo(7, -7);
-  ctx.stroke();
+  // Glowing cyan energy capacitor vents on casemate flanks
+  ctx.fillStyle = '#7dd3fc';
+  ctx.fillRect(-13, 3, 3.2, 11);
+  ctx.fillRect(9.8, 3, 3.2, 11);
 }
 
 /**
- * ENEMY 6: MINELAYER (Combat Engineer Minelayer) — Wide flatbed combat-engineer vehicle.
- * Prominent yellow-black industrial hazard stripes, small offset forward self-defense
- * cupola, and an exposed rear flatbed mine bay visibly holding stacked circular disk mines!
+ * 6. MINELAYER (Hazard Engineer) — Bright Industrial Caution-Yellow (#eab308 / #fef08a)
+ * + Bold Diagonal Black Warning Stripes + Offset Small Front Turret
+ * + HUGE OPEN CIRCULAR REAR MINE DRUM visibly packed with armed blinking red-core mines!
  */
-function drawMinelayerEnemy(ctx: CanvasRenderingContext2D): void {
-  const outline = '#1f1542';
+function drawMinelayerEnemy(ctx: CanvasRenderingContext2D, timeSec: number): void {
+  const blink = Math.sin(timeSec * 8) > 0;
 
-  // Wide Flatbed Combat-Engineer Hull
-  const hullGrad = ctx.createLinearGradient(-20, -24, 20, 24);
-  hullGrad.addColorStop(0, '#c0aeff');
-  hullGrad.addColorStop(0.48, '#6d48d6');
-  hullGrad.addColorStop(1, '#3e238c');
-  ctx.fillStyle = hullGrad;
-  traceRoundedRect(ctx, -20, -24, 40, 49, 4);
+  // Bright Industrial Caution-Yellow flatbed engineer hull
+  ctx.fillStyle = '#eab308';
+  traceRoundedRect(ctx, -21, -24, 42, 50, 4);
   ctx.fill();
-  ctx.strokeStyle = outline;
+
+  // Sunlit bright yellow cel highlight left, warm ochre shadow right
+  ctx.fillStyle = '#fef08a';
+  ctx.fillRect(-19, -22, 14, 46);
+  ctx.fillStyle = '#ca8a04';
+  ctx.fillRect(10, -22, 9, 46);
+
+  // Bold diagonal black warning stripes along front bumper & side rails!
+  drawHazardStripes(ctx, -20, -23.5, 40, 5.5, 6);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(-20, -23.5, 40, 5.5);
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  traceRoundedRect(ctx, -21, -24, 42, 50, 4);
+  ctx.stroke();
+
+  // HUGE OPEN CIRCULAR REAR MINE DRUM visibly packed with metallic armed mines!
+  const drumY = 10.5;
+  const drumR = 14.5;
+
+  // Heavy industrial drum rim
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.arc(0, drumY, drumR + 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK;
   ctx.lineWidth = 2.0;
   ctx.stroke();
 
-  // Prominent yellow-black industrial hazard stripes along front bumper & rear chute lip!
-  traceHazardStripes(ctx, -18, -23, 36, 4.5, 6);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.2;
-  ctx.strokeRect(-18, -23, 36, 4.5);
-
-  traceHazardStripes(ctx, -18, 20, 36, 5.2, 6);
-  ctx.strokeRect(-18, 20, 36, 5.2);
-
-  // EXPOSED REAR FLATBED MINE BAY visibly holding stacked circular disk mines!
-  ctx.fillStyle = '#242933';
-  traceRoundedRect(ctx, -16, 1, 32, 18.5, 2);
+  // Deep recessed circular mine bay well
+  ctx.fillStyle = '#181f29';
+  ctx.beginPath();
+  ctx.arc(0, drumY, drumR - 1.5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
 
-  // Steel conveyor guide rails inside the mine bay
-  ctx.fillStyle = '#64748b';
-  ctx.fillRect(-14, 3, 2.2, 15);
-  ctx.fillRect(11.8, 3, 2.2, 15);
-
-  // 3 clearly visible circular metallic disk mines with armed red/yellow pressure caps!
+  // 4 packed circular metallic disk mines with BRIGHT BLINKING RED ARMED CORES!
   const mines: Array<[number, number]> = [
-    [-7.5, 8.5],
-    [7.5, 8.5],
-    [0, 13.5],
+    [-5.8, drumY - 4.8],
+    [5.8, drumY - 4.8],
+    [-5.8, drumY + 4.8],
+    [5.8, drumY + 4.8],
   ];
-  for (const [mx, my] of mines) {
-    // Disk mine steel casing
-    ctx.fillStyle = '#94a3b8';
+  for (let i = 0; i < mines.length; i++) {
+    const [mx, my] = mines[i];
+    ctx.fillStyle = '#cbd5e1';
     ctx.beginPath();
-    ctx.arc(mx, my, 5.2, 0, Math.PI * 2);
+    ctx.arc(mx, my, 4.9, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 1.3;
     ctx.stroke();
 
-    // Inner ribbed ring
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 1.0;
+    // Armed blinking bright red mine fuse LED
+    const lit = (i % 2 === 0) ? blink : !blink;
+    ctx.fillStyle = lit ? '#ff2a2a' : '#991b1b';
     ctx.beginPath();
-    ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Armed glowing red pressure fuse center
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(mx, my, 1.9, 0, Math.PI * 2);
+    ctx.arc(mx, my, 2.2, 0, Math.PI * 2);
     ctx.fill();
+    if (lit) {
+      ctx.fillStyle = '#fecaca';
+      ctx.beginPath();
+      ctx.arc(mx - 0.6, my - 0.6, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
-  // Right-side armored engineer cab viewport
-  ctx.fillStyle = '#3b247d';
-  traceRoundedRect(ctx, 4, -17, 13, 14, 2);
+  // Right-side armored engineering cockpit windshield
+  ctx.fillStyle = '#ca8a04';
+  traceRoundedRect(ctx, 4.5, -16, 13, 12, 2);
   ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.6;
   ctx.stroke();
-  ctx.fillStyle = '#7dd3fc';
-  ctx.fillRect(6, -15, 9, 4);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(6.5, -14.5, 9, 4);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fillRect(7.5, -13.8, 5, 1.4);
 
-  // Small OFFSET FORWARD-LEFT self-defense cupola & short stubby barrel
+  // Small OFFSET FRONT-LEFT self-defense turret & short stubby barrel
   ctx.fillStyle = '#cbd5e1';
-  ctx.fillRect(-10.2, -28.5, 4.4, 14);
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(-10.2, -28.5, 4.4, 14);
-
-  const cupGrad = ctx.createRadialGradient(-9.5, -12, 1, -8, -10, 8.5);
-  cupGrad.addColorStop(0, '#ddd0ff');
-  cupGrad.addColorStop(0.6, '#7e5be0');
-  cupGrad.addColorStop(1, '#48299e');
-  ctx.fillStyle = cupGrad;
-  ctx.beginPath();
-  ctx.arc(-8, -10, 8.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
+  ctx.fillRect(-10.8, -29.5, 4.6, 14);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(-10.8, -29.5, 4.6, 14);
 
   ctx.fillStyle = '#facc15';
   ctx.beginPath();
-  ctx.arc(-8, -10, 2.4, 0, Math.PI * 2);
+  ctx.arc(-8.5, -11.5, 7.8, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.arc(-10.5, -13.5, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.arc(-8.5, -11.5, 7.8, 0, Math.PI * 2);
+  ctx.stroke();
 }
 
 /* ============================================================================
- * 3. EQUIPMENT ATTACHMENTS (Adapt cleanly to all 7 vehicle silhouettes!)
+ * 3. EQUIPMENT ATTACHMENTS (Cel-Shaded, Dynamically Fitted to All 7 Silhouettes)
  * ============================================================================ */
 
-/** Equipment 1: Amphibious Gear — streamlined ocean-blue flotation pontoons flanking treads. */
 function drawAmphibiousPontoons(
   ctx: CanvasRenderingContext2D,
   trackOuter: number,
 ): void {
-  const pw = 7.2;
-  const offset = Math.min(34, trackOuter + pw - 1.2);
+  const pw = 7.4;
+  const offset = Math.min(35, trackOuter + pw - 1);
   for (const side of [-1, 1]) {
     const px = side < 0 ? -offset : offset - pw;
 
-    const pGrad = ctx.createLinearGradient(px, 0, px + pw, 0);
-    pGrad.addColorStop(0, '#0369a1');
-    pGrad.addColorStop(0.45, '#7dd3fc');
-    pGrad.addColorStop(1, '#0c4a6e');
-    ctx.fillStyle = pGrad;
-
+    ctx.fillStyle = '#0ea5e9';
     ctx.beginPath();
     ctx.moveTo(px + pw * 0.5, -27);
     ctx.lineTo(px + pw, -21);
@@ -1247,33 +1397,39 @@ function drawAmphibiousPontoons(
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = '#0f2940';
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillRect(px + 1.5, -19, 2.5, 38);
+
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(px + pw * 0.5, -27);
+    ctx.lineTo(px + pw, -21);
+    ctx.lineTo(px + pw, 21);
+    ctx.lineTo(px + pw * 0.5, 26);
+    ctx.lineTo(px, 21);
+    ctx.lineTo(px, -21);
+    ctx.closePath();
     ctx.stroke();
 
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fillRect(px, -10, pw, 2.4);
-    ctx.fillRect(px, 8, pw, 2.4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(px, -10, pw, 2.6);
+    ctx.fillRect(px, 8, pw, 2.6);
   }
 }
 
-/** Equipment 2: Snow & Mine Treads — angled bright silver V-plow / mine-safe bar. */
 function drawSnowMinePlow(
   ctx: CanvasRenderingContext2D,
   trackOuter: number,
 ): void {
-  const halfSpan = Math.min(27, trackOuter - 2);
+  const halfSpan = Math.min(28, trackOuter - 1.5);
   ctx.fillStyle = '#475569';
-  ctx.fillRect(-halfSpan * 0.6, -29, 3.5, 6);
-  ctx.fillRect(halfSpan * 0.6 - 3.5, -29, 3.5, 6);
+  ctx.fillRect(-halfSpan * 0.6, -29, 3.6, 6);
+  ctx.fillRect(halfSpan * 0.6 - 3.6, -29, 3.6, 6);
 
-  const plowGrad = ctx.createLinearGradient(0, -34, 0, -27);
-  plowGrad.addColorStop(0, '#ffffff');
-  plowGrad.addColorStop(0.55, '#cbd5e1');
-  plowGrad.addColorStop(1, '#64748b');
-  ctx.fillStyle = plowGrad;
+  ctx.fillStyle = '#e2e8f0';
   ctx.beginPath();
-  ctx.moveTo(0, -34.5);
+  ctx.moveTo(0, -35);
   ctx.lineTo(halfSpan, -30);
   ctx.lineTo(halfSpan - 1, -26.5);
   ctx.lineTo(0, -30.5);
@@ -1281,27 +1437,20 @@ function drawSnowMinePlow(
   ctx.lineTo(-halfSpan, -30);
   ctx.closePath();
   ctx.fill();
-
-  ctx.strokeStyle = '#1e293b';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 }
 
-/** Equipment 3: Frontal Armor — heavy sloped silver-steel ERA shield on facing bow. */
 function drawFrontalArmorPlate(
   ctx: CanvasRenderingContext2D,
   trackOuter: number,
 ): void {
-  const hw = Math.min(25, trackOuter - 3);
-  const plateGrad = ctx.createLinearGradient(0, -33.5, 0, -23);
-  plateGrad.addColorStop(0, '#f8fafc');
-  plateGrad.addColorStop(0.38, '#cbd5e1');
-  plateGrad.addColorStop(1, '#64748b');
-
-  ctx.fillStyle = plateGrad;
+  const hw = Math.min(26, trackOuter - 2.5);
+  ctx.fillStyle = '#e2e8f0';
   ctx.beginPath();
-  ctx.moveTo(-hw, -32);
-  ctx.lineTo(hw, -32);
+  ctx.moveTo(-hw, -32.5);
+  ctx.lineTo(hw, -32.5);
   ctx.lineTo(hw + 2, -25.5);
   ctx.lineTo(hw - 3, -23);
   ctx.lineTo(-(hw - 3), -23);
@@ -1309,36 +1458,37 @@ function drawFrontalArmorPlate(
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = '#1e293b';
-  ctx.lineWidth = 1.8;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-hw + 1, -31.5, hw * 2 - 2, 3);
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-hw, -32.5);
+  ctx.lineTo(hw, -32.5);
+  ctx.lineTo(hw + 2, -25.5);
+  ctx.lineTo(hw - 3, -23);
+  ctx.lineTo(-(hw - 3), -23);
+  ctx.lineTo(-(hw + 2), -25.5);
+  ctx.closePath();
   ctx.stroke();
 
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 1.3;
-  for (const dx of [-hw * 0.5, 0, hw * 0.5]) {
-    ctx.beginPath();
-    ctx.moveTo(dx, -31.5);
-    ctx.lineTo(dx, -23.5);
-    ctx.stroke();
-  }
-
   ctx.fillStyle = '#f59e0b';
-  for (const bx of [-hw * 0.75, -hw * 0.25, hw * 0.25, hw * 0.75]) {
+  for (const bx of [-hw * 0.72, -hw * 0.24, hw * 0.24, hw * 0.72]) {
     ctx.beginPath();
-    ctx.arc(bx, -27.5, 1.8, 0, Math.PI * 2);
+    ctx.arc(bx, -27.5, 2.0, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
-/** Equipment 4: Camouflage Gear — organic woodland netting & foliage sprigs. */
 function drawCamouflageNetting(ctx: CanvasRenderingContext2D): void {
   const patches: Array<[number, number, number, number, string]> = [
-    [-14, -17, 10, 8, 'rgba(34, 96, 46, 0.9)'],
-    [5, -16, 10, 8, 'rgba(56, 124, 54, 0.88)'],
-    [-13, 5, 12, 9, 'rgba(78, 114, 48, 0.88)'],
-    [4, 6, 11, 9, 'rgba(30, 88, 42, 0.9)'],
-    [-6, -6, 8, 8, 'rgba(116, 94, 52, 0.82)'],
-    [2, -4, 8, 8, 'rgba(46, 108, 48, 0.85)'],
+    [-14, -17, 10, 8, '#1f7a3e'],
+    [5, -16, 10, 8, '#34a853'],
+    [-13, 5, 12, 9, '#2e8b47'],
+    [4, 6, 11, 9, '#1f7a3e'],
+    [-6, -6, 8, 8, '#785a32'],
+    [2, -4, 8, 8, '#34a853'],
   ];
 
   for (const [x, y, rx, ry, col] of patches) {
@@ -1346,18 +1496,12 @@ function drawCamouflageNetting(ctx: CanvasRenderingContext2D): void {
     ctx.beginPath();
     ctx.ellipse(x + rx * 0.5, y + ry * 0.5, rx * 0.58, ry * 0.52, 0.3, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = '#133b22';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
   }
 
-  ctx.strokeStyle = 'rgba(20, 48, 24, 0.55)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(-13, -13);
-  ctx.lineTo(13, 13);
-  ctx.moveTo(13, -13);
-  ctx.lineTo(-13, 13);
-  ctx.stroke();
-
-  ctx.fillStyle = 'rgba(166, 224, 116, 0.85)';
+  ctx.fillStyle = '#7ce063';
   ctx.beginPath();
   ctx.arc(-9, -13, 2.2, 0, Math.PI * 2);
   ctx.arc(10, -11, 2.1, 0, Math.PI * 2);
@@ -1367,7 +1511,7 @@ function drawCamouflageNetting(ctx: CanvasRenderingContext2D): void {
 }
 
 /* ============================================================================
- * 4. SHIELD RINGS, INVULNERABILITY HALO & PROJECTILES
+ * 4. SHIELD RINGS, INVULNERABILITY HALO & CEL-SHADED PROJECTILES
  * ============================================================================ */
 
 function drawShieldRing(
@@ -1378,8 +1522,8 @@ function drawShieldRing(
 ): void {
   const layers = Math.max(1, Math.min(3, shield));
   const cap = Math.max(layers, maxShield, 3);
-  const pulse = 0.78 + 0.22 * Math.sin(timeSec * 5.8);
-  const r = 36;
+  const pulse = 0.8 + 0.2 * Math.sin(timeSec * 5.8);
+  const r = 36.5;
   const spin = timeSec * 1.25;
 
   ctx.save();
@@ -1393,21 +1537,21 @@ function drawShieldRing(
     if (i < layers) {
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
-      ctx.strokeStyle = 'rgba(3, 105, 161, 0.75)';
-      ctx.lineWidth = 5.4;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6.2;
       ctx.lineCap = 'round';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
-      ctx.strokeStyle = `rgba(125, 224, 255, ${pulse.toFixed(2)})`;
-      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = 3.6;
       ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
-      ctx.strokeStyle = 'rgba(14, 116, 144, 0.22)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(28, 35, 49, 0.22)';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
     }
   }
@@ -1421,7 +1565,7 @@ function drawInvulnerabilityHalo(
 ): void {
   const freq = remainingSec < 1.0 ? 20 : 10;
   const blink = Math.sin(timeSec * freq) >= 0;
-  const r = 39;
+  const r = 39.5;
   const rot = timeSec * 3.4;
 
   ctx.save();
@@ -1435,25 +1579,25 @@ function drawInvulnerabilityHalo(
   }
   ctx.closePath();
 
-  ctx.strokeStyle = 'rgba(180, 83, 9, 0.72)';
-  ctx.lineWidth = blink ? 5.2 : 3.8;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = blink ? 5.6 : 4.2;
   ctx.stroke();
 
-  ctx.strokeStyle = blink ? '#fef08a' : '#ffffff';
-  ctx.lineWidth = blink ? 2.8 : 1.8;
+  ctx.strokeStyle = blink ? '#facc15' : '#ffffff';
+  ctx.lineWidth = blink ? 3.0 : 2.0;
   ctx.stroke();
 
   ctx.fillStyle = '#ffffff';
   for (let i = 0; i < 6; i++) {
     const a = rot + (i * Math.PI) / 3;
     ctx.beginPath();
-    ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2.3, 0, Math.PI * 2);
+    ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2.5, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
 }
 
-/** High-contrast daylight aerodynamic military projectile rendering. */
+/** Crisp cel-outlined arcade projectile rendering (100% readable on cream sand & white snow). */
 export function drawProjectile(
   ctx: CanvasRenderingContext2D,
   proj: ProjectileState,
@@ -1465,52 +1609,52 @@ export function drawProjectile(
 
   switch (proj.kind) {
     case 'MACHINE_GUN': {
-      ctx.fillStyle = 'rgba(146, 64, 14, 0.7)';
-      ctx.fillRect(-1.8, -4.5, 3.6, 10.5);
+      ctx.fillStyle = INK;
+      ctx.fillRect(-2.0, -4.8, 4.0, 11);
       ctx.fillStyle = '#fef08a';
-      ctx.fillRect(-1.0, -4, 2.0, 9);
+      ctx.fillRect(-1.1, -4.0, 2.2, 9.2);
       break;
     }
     case 'AP_SHELL': {
-      ctx.fillStyle = '#0c4a6e';
+      ctx.fillStyle = INK;
       ctx.beginPath();
-      ctx.moveTo(0, -8.2);
-      ctx.lineTo(3.2, -1);
-      ctx.lineTo(2.2, 9);
-      ctx.lineTo(-2.2, 9);
-      ctx.lineTo(-3.2, -1);
+      ctx.moveTo(0, -8.5);
+      ctx.lineTo(3.4, -1);
+      ctx.lineTo(2.4, 9.2);
+      ctx.lineTo(-2.4, 9.2);
+      ctx.lineTo(-3.4, -1);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#7dd3fc';
+      ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
       ctx.moveTo(0, -6.8);
-      ctx.lineTo(1.8, -1);
-      ctx.lineTo(1.1, 7.5);
-      ctx.lineTo(-1.1, 7.5);
-      ctx.lineTo(-1.8, -1);
+      ctx.lineTo(2.0, -1);
+      ctx.lineTo(1.2, 7.6);
+      ctx.lineTo(-1.2, 7.6);
+      ctx.lineTo(-2.0, -1);
       ctx.closePath();
       ctx.fill();
       break;
     }
     case 'HE_SHELL': {
-      ctx.fillStyle = '#7f1d1d';
+      ctx.fillStyle = INK;
       ctx.beginPath();
-      ctx.moveTo(0, -6.8);
-      ctx.lineTo(3.8, -1);
-      ctx.lineTo(3.2, 5.5);
-      ctx.lineTo(-3.2, 5.5);
-      ctx.lineTo(-3.8, -1);
+      ctx.moveTo(0, -7.2);
+      ctx.lineTo(4.0, -1);
+      ctx.lineTo(3.4, 5.8);
+      ctx.lineTo(-3.4, 5.8);
+      ctx.lineTo(-4.0, -1);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
-      ctx.moveTo(0, -5.5);
-      ctx.lineTo(2.6, -1);
-      ctx.lineTo(2.2, 4.2);
-      ctx.lineTo(-2.2, 4.2);
-      ctx.lineTo(-2.6, -1);
+      ctx.moveTo(0, -5.6);
+      ctx.lineTo(2.7, -1);
+      ctx.lineTo(2.3, 4.3);
+      ctx.lineTo(-2.3, 4.3);
+      ctx.lineTo(-2.7, -1);
       ctx.closePath();
       ctx.fill();
 
@@ -1521,43 +1665,47 @@ export function drawProjectile(
       break;
     }
     case 'FLAME_SHELL': {
-      const flick = 0.86 + 0.24 * Math.sin(timeSec * 36);
-      const grad = ctx.createRadialGradient(0, 0, 0.5, 0, 0, 6.5 * flick);
-      grad.addColorStop(0, '#fffbeb');
-      grad.addColorStop(0.42, '#f97316');
-      grad.addColorStop(0.8, 'rgba(185, 28, 28, 0.85)');
-      grad.addColorStop(1, 'rgba(185, 28, 28, 0)');
-      ctx.fillStyle = grad;
+      const flick = 0.88 + 0.22 * Math.sin(timeSec * 36);
+      ctx.fillStyle = '#dc2626';
       ctx.beginPath();
-      ctx.arc(0, 0, 6.5 * flick, 0, Math.PI * 2);
+      ctx.arc(0, 0, 5.4 * flick, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, -0.5, 3.0 * flick, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
     case 'PRIMARY':
     default: {
       const isPlayer = proj.ownerTeam === 'PLAYER';
-      ctx.fillStyle = isPlayer ? '#78350f' : '#7f1d1d';
+      ctx.fillStyle = INK;
       ctx.beginPath();
-      ctx.moveTo(0, -6.2);
-      ctx.lineTo(3.2, -1);
-      ctx.lineTo(2.4, 7.5);
-      ctx.lineTo(-2.4, 7.5);
-      ctx.lineTo(-3.2, -1);
+      ctx.moveTo(0, -6.4);
+      ctx.lineTo(3.4, -1);
+      ctx.lineTo(2.6, 7.8);
+      ctx.lineTo(-2.6, 7.8);
+      ctx.lineTo(-3.4, -1);
       ctx.closePath();
       ctx.fill();
 
-      const tail = ctx.createLinearGradient(0, -5, 0, 7);
-      tail.addColorStop(0, '#ffffff');
-      tail.addColorStop(0.35, isPlayer ? '#fbbf24' : '#f87171');
-      tail.addColorStop(1, isPlayer ? '#d97706' : '#dc2626');
-      ctx.fillStyle = tail;
+      ctx.fillStyle = isPlayer ? '#f59e0b' : '#ef4444';
       ctx.beginPath();
       ctx.moveTo(0, -4.8);
-      ctx.lineTo(2.0, -1);
-      ctx.lineTo(1.4, 6);
-      ctx.lineTo(-1.4, 6);
-      ctx.lineTo(-2.0, -1);
+      ctx.lineTo(2.1, -1);
+      ctx.lineTo(1.5, 6.2);
+      ctx.lineTo(-1.5, 6.2);
+      ctx.lineTo(-2.1, -1);
       ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -2.2, 1.2, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
@@ -1570,7 +1718,7 @@ export const EQUIPMENT_COLORS: Record<EquipmentType, string> = {
   AMPHIBIOUS: '#0284c7',
   SNOW_TREADS: '#64748b',
   FRONTAL_ARMOR: '#d97706',
-  CAMOUFLAGE: '#15803d',
+  CAMOUFLAGE: '#1f7a3e',
 };
 
 export const ENEMY_CLASS_ORDER: readonly EnemyType[] = [

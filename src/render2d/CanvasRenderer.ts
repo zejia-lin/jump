@@ -133,11 +133,11 @@ export class CanvasRenderer implements IRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.configureSmoothing();
 
-    // Bright sunlit stone-sage canvas backdrop (NO dark/black letterbox!)
-    ctx.fillStyle = '#e2e7dc';
+    // Bright warm sunlit parchment/ivory-sand backdrop (seamless with .t2004-canvas-host)
+    ctx.fillStyle = '#e9e2ce';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Fill available full-viewport container maximally with minimal 2px light metallic trim
+    // Fill available full-viewport container maximally with minimal 2px warm bronze trim
     const pad = 2;
     const availW = Math.max(32, cssW - pad * 2);
     const availH = Math.max(32, cssH - pad * 2);
@@ -149,10 +149,10 @@ export class CanvasRenderer implements IRenderer {
     const offsetX = (cssW - drawW) * 0.5 + shake.x;
     const offsetY = (cssH - drawH) * 0.5 + shake.y;
 
-    // Clean light metallic daylight bezel around the battlefield
-    ctx.fillStyle = '#adb8a9';
+    // Clean warm bronze & ivory daylight frame around battlefield
+    ctx.fillStyle = '#9c8359';
     ctx.fillRect(offsetX - 2, offsetY - 2, drawW + 4, drawH + 4);
-    ctx.fillStyle = '#f4f7f1';
+    ctx.fillStyle = '#faf6eb';
     ctx.fillRect(offsetX - 1, offsetY - 1, drawW + 2, drawH + 2);
 
     ctx.save();
@@ -171,10 +171,10 @@ export class CanvasRenderer implements IRenderer {
     const overhang = cellSize * 0.25; // Matches 96x96 canopy sprite over 64x64 cell
 
     // =========================================================================
-    // PASS 1: Terrain Ground (Sunlit Meadow, Snow, Scorched, Neighbor-aware River)
+    // PASS 1: Terrain Ground (Warm Cream-Sandstone, Snow, Scorched, Azure River)
     // =========================================================================
-    // Seamless sunlit meadow base underfill prevents sub-pixel hairlines at fractional scales
-    ctx.fillStyle = '#b6ca90';
+    // Seamless cream-sandstone base underfill prevents sub-pixel hairlines at fractional scales
+    ctx.fillStyle = '#e1d6b5';
     ctx.fillRect(0, 0, map.width, map.height);
 
     const bleed = 0.35;

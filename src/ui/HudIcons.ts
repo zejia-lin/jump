@@ -7,16 +7,21 @@ import type {
 const STROKE = '#141e27';
 
 export function playerTankSvg(playerId: PlayerId): string {
-  const hull = playerId === 1 ? '#f5a623' : '#10b981';
-  const turret = playerId === 1 ? '#ffe078' : '#6ee7b7';
-  const tread = '#3b4754';
+  const accent = playerId === 1 ? '#f59e0b' : '#10b981';
+  const accentBright = playerId === 1 ? '#fde047' : '#6ee7b7';
+  const hull = '#f8fafc';
+  const hullShade = '#e2e8f0';
+  const tread = '#2d3748';
   return `<svg viewBox="0 0 28 28" class="t2004-svg-icon t2004-svg-tank" aria-hidden="true">
-    <rect x="3" y="6" width="5" height="17" rx="1.5" fill="${tread}" stroke="${STROKE}" stroke-width="1.8"/>
-    <rect x="20" y="6" width="5" height="17" rx="1.5" fill="${tread}" stroke="${STROKE}" stroke-width="1.8"/>
-    <path d="M7 7 L21 7 L22 22 L6 22 Z" fill="${hull}" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
-    <rect x="12.2" y="1.5" width="3.6" height="11" rx="1" fill="${turret}" stroke="${STROKE}" stroke-width="1.6"/>
-    <polygon points="14,9 19,13 17.5,19 10.5,19 9,13" fill="${turret}" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
-    <circle cx="14" cy="14.5" r="2" fill="#ffffff" stroke="${STROKE}" stroke-width="1.2"/>
+    <rect x="2.5" y="6" width="5" height="17" rx="1.5" fill="${tread}" stroke="${STROKE}" stroke-width="1.8"/>
+    <rect x="20.5" y="6" width="5" height="17" rx="1.5" fill="${tread}" stroke="${STROKE}" stroke-width="1.8"/>
+    <path d="M6.5 7.5 L14 5.5 L21.5 7.5 L22 22.5 L6 22.5 Z" fill="${hull}" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
+    <rect x="6.8" y="9" width="2.4" height="12" fill="${accent}"/>
+    <rect x="18.8" y="9" width="2.4" height="12" fill="${accent}"/>
+    <rect x="12.2" y="1.2" width="3.6" height="11" rx="1" fill="${accentBright}" stroke="${STROKE}" stroke-width="1.6"/>
+    <polygon points="14,8.5 19.2,12.8 17.6,19.2 10.4,19.2 8.8,12.8" fill="${hullShade}" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
+    <polygon points="14,10.2 17.4,13.2 16.3,17.8 11.7,17.8 10.6,13.2" fill="${accent}"/>
+    <circle cx="14" cy="14.2" r="2.1" fill="#ffffff" stroke="${STROKE}" stroke-width="1.2"/>
   </svg>`;
 }
 

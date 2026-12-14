@@ -1,10 +1,10 @@
 :root {
-  /* Bright Sunlit Daylight Game Palette — ZERO Dark Theme */
-  --t-bg: #e2e7dc;
-  --t-surface: #fbfcf8;
-  --t-surface-2: #eff4eb;
-  --t-backdrop: rgba(226, 236, 224, 0.56);
-  --t-modal-backdrop: rgba(218, 231, 220, 0.68);
+  /* Bright Sunlit Parchment-Ivory Cel-Shaded Game Palette — ZERO Dark Theme */
+  --t-bg: #e9e2ce;
+  --t-surface: #fdfaf2;
+  --t-surface-2: #f4efe2;
+  --t-backdrop: rgba(233, 226, 206, 0.56);
+  --t-modal-backdrop: rgba(233, 226, 206, 0.72);
 
   --t-ink: #16222e;
   --t-ink-soft: #435568;
@@ -75,7 +75,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  background: transparent;
+  background: var(--t-bg);
   overflow: hidden;
 }
 
@@ -399,13 +399,13 @@ body,
   gap: 16px;
   padding: 24px 26px;
   background:
-    linear-gradient(180deg, rgba(255, 255, 252, 0.96) 0%, rgba(240, 246, 236, 0.95) 100%);
+    linear-gradient(180deg, rgba(254, 252, 246, 0.97) 0%, rgba(244, 239, 226, 0.96) 100%);
   border: 2.5px solid var(--t-outline);
   border-radius: 10px;
   box-shadow:
     inset 0 2px 0 #ffffff,
     0 6px 0 rgba(27, 40, 54, 0.28),
-    0 22px 46px rgba(20, 38, 30, 0.22);
+    0 22px 46px rgba(48, 38, 20, 0.2);
 }
 
 .t2004-title-hero {
@@ -418,13 +418,13 @@ body,
   display: inline-block;
   padding: 3px 10px;
   border-radius: 4px;
-  background: #e2edd9;
+  background: #f4ead2;
   border: 1.5px solid rgba(27, 40, 54, 0.22);
   font-family: var(--t-font-mono);
   font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.16em;
-  color: #166534;
+  color: #92400e;
   margin-bottom: 8px;
 }
 
@@ -486,7 +486,7 @@ body,
   gap: 5px;
   padding: 12px 14px;
   text-align: left;
-  background: #f5f8f1;
+  background: #f9f5eb;
   border: 2px solid rgba(27, 40, 54, 0.22);
   border-radius: 8px;
   color: var(--t-ink);
@@ -610,13 +610,13 @@ body,
   flex-direction: column;
   gap: 14px;
   padding: 24px 26px;
-  background: linear-gradient(180deg, #fcfdf9 0%, #eff5ea 100%);
+  background: linear-gradient(180deg, #fefcf6 0%, #f4efe2 100%);
   border: 2.5px solid var(--t-outline);
   border-radius: 10px;
   box-shadow:
     inset 0 2px 0 #ffffff,
     0 6px 0 rgba(27, 40, 54, 0.28),
-    0 20px 44px rgba(20, 38, 30, 0.24);
+    0 20px 44px rgba(48, 38, 20, 0.22);
   text-align: center;
 }
 
@@ -734,13 +734,13 @@ body,
   flex-direction: column;
   gap: 13px;
   padding: 20px 22px;
-  background: linear-gradient(180deg, #fcfdf9 0%, #eff5ea 100%);
+  background: linear-gradient(180deg, #fefcf6 0%, #f4efe2 100%);
   border: 2.5px solid var(--t-outline);
   border-radius: 10px;
   box-shadow:
     inset 0 2px 0 #ffffff,
     0 6px 0 rgba(27, 40, 54, 0.28),
-    0 22px 48px rgba(20, 38, 30, 0.24);
+    0 22px 48px rgba(48, 38, 20, 0.22);
 }
 
 .t2004-modal-header {
@@ -891,7 +891,7 @@ body,
   padding: 6px 10px;
   border-radius: 6px;
   border: 2px solid var(--t-outline);
-  background: linear-gradient(180deg, #ffffff 0%, #edf2eb 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #f4efe2 100%);
   color: var(--t-ink);
   font-family: var(--t-font-mono);
   font-size: 12px;
@@ -955,7 +955,7 @@ body,
   padding: 9px 14px;
   border-radius: 7px;
   border: 2px solid var(--t-outline);
-  background: linear-gradient(180deg, #ffffff 0%, #ebf1e8 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #f4efe2 100%);
   color: var(--t-ink);
   font-family: var(--t-font-mono);
   font-size: 12px;
@@ -1018,7 +1018,7 @@ body,
 }
 
 .t2004-btn-secondary {
-  background: linear-gradient(180deg, #ffffff 0%, #ebf1e8 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #f4efe2 100%);
   color: var(--t-ink);
 }
 
@@ -1034,7 +1034,7 @@ body,
 }
 
 .t2004-btn-ghost {
-  background: #f5f8f2;
+  background: #faf6ec;
   color: var(--t-ink-soft);
 }
 
