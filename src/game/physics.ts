@@ -2460,6 +2460,16 @@ export function useNearbyPortal(level: LevelState, player: PlayerState): boolean
   const entry = level.nearbyPortal;
   if (!entry || player.portalCooldown > 0 || player.eaten) return false;
 
+  // Block wormhole escape while locked inside an active Bounty Arena barrier
+  const activeBounty = level.clusterEvents?.find(
+    (ev) => ev.kind === 'bounty' && ev.state === 'active'
+  );
+  if (activeBounty) {
+    addFloatingText(level, player.x, player.y - 28, '结界封锁中!', '#ffd166', 1.05);
+    sfx.hurt();
+    return false;
+  }
+
   const exit = level.portals.find((p) => p.pairId === entry.pairId && p.id !== entry.id);
   if (!exit) return false;
 

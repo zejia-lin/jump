@@ -7,6 +7,7 @@ import {
   findMatchingFusionRecipe,
   getActiveWeaponSynergy,
   getEffectiveMpCost,
+  getForgeReforgeCost,
   getFusionHintsForWeapon,
   getWeaponCritChance,
   getWeaponDamage,
@@ -7477,10 +7478,12 @@ function renderForgeScreen(
   const offhandIdx = run.weapons.length >= 2 ? (activeIdx === 0 ? 1 : 0) : -1;
   const offhandWeapon: WeaponInstance | null = offhandIdx >= 0 ? (run.weapons[offhandIdx] ?? null) : null;
 
+  const forgeMode = ui.activeForgeMode ?? 'reforge';
   const matchedRecipe = findMatchingFusionRecipe(run.weapons);
-  const gachaCount = run.forgeGachaCount ?? 0;
-  const gachaCost = 5 + gachaCount * 4;
-  const canAffordGacha = Boolean(activeWeapon && run.diamonds >= gachaCost);
+  const reforgeCount = run.forgeGachaCount ?? 0;
+  const reforgeCost = getForgeReforgeCost(reforgeCount);
+  const nextReforgeCost = getForgeReforgeCost(reforgeCount + 1);
+  const canAffordReforge = Boolean(activeWeapon && run.diamonds >= reforgeCost);
 
   // Top-right Leave Forge button (`forge:leave`)
   const leaveW = mobile ? (tiny ? 86 : 98) : 124;
@@ -7528,7 +7531,12 @@ function renderForgeScreen(
   ctx.fillStyle = '#ffd166';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const forgeTitle = '⚒ 星穹锻造炉';
+  const forgeTitle =
+    forgeMode === 'fuse'
+      ? '⚒ 融合炉'
+      : forgeMode === 'dismantle'
+        ? '⚒ 拆解炉'
+        : '⚒ 重铸炉';
   ctx.fillText(forgeTitle, hx, headMidY + 0.5);
   hx += ctx.measureText(forgeTitle).width + (mobile ? 8 : 14);
 
@@ -7541,7 +7549,33 @@ function renderForgeScreen(
   drawCoinText(ctx, goldStr, hx + goldW / 2, headMidY, coinR, '#ffeaa7', 'center');
   hx += goldW + (mobile ? 8 : 14);
 
-  const headRightLimit = margin + topBarW - (mobile ? 8 : 14);
+  // Quick Swap Main/Off-Hand weapon button when player holds 2 weapons
+  let headRightLimit = margin + topBarW - (mobile ? 8 : 14);
+  if (run.weapons.length >= 2) {
+    const swapW = mobile ? (tiny ? 76 : 86) : 108;
+    const swapH = gPillH;
+    const swapX = headRightLimit - swapW;
+    const swapY = headMidY - swapH / 2;
+    const swapHov = ui.hoveredId === 'forge:swap';
+    pushRect(ui, { id: 'forge:swap', x: swapX, y: swapY, w: swapW, h: swapH });
+    drawPill(
+      ctx,
+      swapX,
+      swapY,
+      swapW,
+      swapH,
+      swapHov ? '#5cf2ff' : 'rgba(92, 242, 255, 0.16)',
+      swapHov ? '#ffffff' : '#5cf2ff',
+      1.2
+    );
+    ctx.font = `800 ${mobile ? 9.5 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = swapHov ? '#140c24' : '#d8f9ff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⇄ 切主副手', swapX + swapW / 2, swapY + swapH / 2 + 0.5, swapW - 6);
+    headRightLimit = swapX - (mobile ? 6 : 12);
+  }
+
   if (!portrait && headRightLimit - hx >= 90 && activeWeapon) {
     const actName = getWeaponDef(activeWeapon.weaponId).name;
     const offName = offhandWeapon ? getWeaponDef(offhandWeapon.weaponId).name : '空槽';
@@ -7944,9 +7978,9 @@ function renderForgeScreen(
   };
 
   // =========================================================================
-  // Card 3: 武器置换抽卡 (`forge:gacha`)
+  // Card 3: 武器重铸 (`forge:reforge`)
   // =========================================================================
-  const drawGachaCard = (x: number, y: number, w: number, h: number, compactCard: boolean) => {
+  const drawReforgeCard = (x: number, y: number, w: number, h: number, compactCard: boolean) => {
     const accent = '#ff9f43';
     drawPanel(
       ctx,
@@ -7956,34 +7990,34 @@ function renderForgeScreen(
       h,
       compactCard ? 12 : 18,
       'rgba(28, 14, 38, 0.94)',
-      canAffordGacha ? accent : 'rgba(255, 107, 129, 0.45)',
-      canAffordGacha ? 2 : 1.5,
-      canAffordGacha
+      canAffordReforge ? accent : 'rgba(255, 107, 129, 0.45)',
+      canAffordReforge ? 2 : 1.5,
+      canAffordReforge
     );
 
-    const pad = compactCard ? (tiny ? 8 : 10) : 18;
+    const pad = compactCard ? (tiny ? 10 : 12) : 22;
     const innerW = w - pad * 2;
     const ix = x + pad;
-    const ctaH = compactCard ? (tiny ? 30 : 34) : 46;
+    const ctaH = compactCard ? (tiny ? 32 : 36) : 48;
     const ctaY = y + h - pad - ctaH;
 
     const tagH = compactCard ? 17 : 22;
-    const tagW = Math.min(innerW, compactCard ? 80 : 104);
+    const tagW = Math.min(innerW, compactCard ? 74 : 94);
     drawPill(ctx, ix, y + pad, tagW, tagH, `${accent}26`, accent, 1.1);
     ctx.font = `900 ${compactCard ? 9.5 : 11}px ${FONT_SANS}`;
     ctx.fillStyle = accent;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('递增金币置换', ix + tagW / 2, y + pad + tagH / 2 + 0.5, tagW - 6);
+    ctx.fillText('随机锻造', ix + tagW / 2, y + pad + tagH / 2 + 0.5, tagW - 6);
 
-    const titleY = y + pad + tagH + (compactCard ? 13 : 20);
-    ctx.font = `900 ${compactCard ? (tiny ? 13.5 : 15) : 19}px ${FONT_SANS}`;
+    const titleY = y + pad + tagH + (compactCard ? 14 : 22);
+    ctx.font = `900 ${compactCard ? (tiny ? 14.5 : 16.5) : 21}px ${FONT_SANS}`;
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
-    ctx.fillText('武器置换抽卡', ix, titleY, innerW);
+    ctx.fillText('武器重铸', ix, titleY, innerW);
 
     const bodyTop = titleY + (compactCard ? 12 : 18);
-    const bodyLimit = ctaY - (compactCard ? 6 : 12);
+    const bodyLimit = ctaY - (compactCard ? 8 : 14);
 
     ctx.save();
     roundRectPath(ctx, x + 2, bodyTop, w - 4, Math.max(10, bodyLimit - bodyTop), 8);
@@ -7993,16 +8027,16 @@ function renderForgeScreen(
       const actDef = getWeaponDef(activeWeapon.weaponId);
       const actRar = RARITY_META[activeWeapon.rarity];
       const iconSz = compactCard
-        ? clamp(Math.floor(Math.min((innerW - 32) / 2.6, (bodyLimit - bodyTop) * 0.44)), 28, 42)
-        : 60;
-      const arrowW = compactCard ? 28 : 42;
+        ? clamp(Math.floor(Math.min((innerW - 36) / 2.6, (bodyLimit - bodyTop) * 0.46)), 32, 48)
+        : 66;
+      const arrowW = compactCard ? 32 : 48;
       const rowW = iconSz * 2 + arrowW;
       const rowX = x + Math.floor((w - rowW) / 2);
-      const iconY = bodyTop + (compactCard ? 4 : 12);
+      const iconY = bodyTop + (compactCard ? 6 : 16);
 
       // Left: current active weapon
       drawMiniWeaponPedestal(actDef.id, activeWeapon.rarity, rowX, iconY, iconSz, false);
-      ctx.font = `900 ${compactCard ? 15 : 22}px ${FONT_SANS}`;
+      ctx.font = `900 ${compactCard ? 16 : 24}px ${FONT_SANS}`;
       ctx.fillStyle = '#ffd166';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -8020,32 +8054,37 @@ function renderForgeScreen(
       ctx.fillStyle = '#ffd166';
       ctx.fillText('?', boxX + iconSz / 2, iconY + iconSz / 2 + 1);
 
-      let ty = iconY + iconSz + (compactCard ? 8 : 16);
-      ctx.font = `800 ${compactCard ? (tiny ? 10 : 11) : 13.5}px ${FONT_SANS}`;
+      let ty = iconY + iconSz + (compactCard ? 10 : 18);
+      ctx.font = `800 ${compactCard ? (tiny ? 10.5 : 11.5) : 14}px ${FONT_SANS}`;
       ctx.fillStyle = actRar.color;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(`投入主手：${actDef.name} (${actRar.label})`, x + w / 2, ty, innerW);
-      ty += compactCard ? 15 : 22;
+      ctx.fillText(`当前主手：${actDef.name} (${actRar.label})`, x + w / 2, ty, innerW);
+      ty += compactCard ? 16 : 24;
 
       if (ty + 12 <= bodyLimit) {
-        ctx.font = `800 ${compactCard ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_SANS}`;
+        ctx.font = `800 ${compactCard ? (tiny ? 10 : 11) : 13}px ${FONT_SANS}`;
         ctx.fillStyle = '#ffeaa7';
-        ctx.fillText(`已抽 ${gachaCount} 次（每次 +4 金币）`, x + w / 2, ty, innerW);
-        ty += compactCard ? 15 : 22;
+        ctx.fillText(
+          `本次 ${reforgeCost} 金币 · 下次 ${nextReforgeCost} 金币`,
+          x + w / 2,
+          ty,
+          innerW
+        );
+        ty += compactCard ? 16 : 24;
       }
 
       if (ty + 12 <= bodyLimit) {
-        ctx.font = `700 ${compactCard ? (tiny ? 9.5 : 10.5) : 12}px ${FONT_SANS}`;
-        ctx.fillStyle = 'rgba(225, 236, 255, 0.76)';
-        const lh = compactCard ? 13 : 18;
-        drawWrappedText(ctx, '将当前主手投入锻炉，随机锻出 1 把全新武器', ix, ty, innerW, lh, 'center', 2);
+        ctx.font = `700 ${compactCard ? (tiny ? 9.5 : 11) : 12.5}px ${FONT_SANS}`;
+        ctx.fillStyle = 'rgba(225, 236, 255, 0.8)';
+        const lh = compactCard ? 14 : 19;
+        drawWrappedText(ctx, '投入当前主手，重铸一把随机新武器', ix, ty, innerW, lh, 'center', 2);
       }
     }
     ctx.restore();
 
-    pushRect(ui, { id: 'forge:gacha', x: ix, y: ctaY, w: innerW, h: ctaH });
-    const gachaHov = ui.hoveredId === 'forge:gacha';
+    pushRect(ui, { id: 'forge:reforge', x: ix, y: ctaY, w: innerW, h: ctaH });
+    const reforgeHov = ui.hoveredId === 'forge:reforge';
     drawPanel(
       ctx,
       ix,
@@ -8053,66 +8092,55 @@ function renderForgeScreen(
       innerW,
       ctaH,
       ctaH / 2,
-      !canAffordGacha
+      !canAffordReforge
         ? 'rgba(255, 71, 87, 0.18)'
-        : gachaHov
+        : reforgeHov
           ? '#ffffff'
           : accent,
-      !canAffordGacha ? '#ff6b81' : '#ffffff',
-      gachaHov && canAffordGacha ? 2.4 : 1.7,
-      canAffordGacha
+      !canAffordReforge ? '#ff6b81' : '#ffffff',
+      reforgeHov && canAffordReforge ? 2.4 : 1.7,
+      canAffordReforge
     );
-    ctx.font = `900 ${compactCard ? (tiny ? 11.5 : 12.5) : 15}px ${FONT_SANS}`;
+    ctx.font = `900 ${compactCard ? (tiny ? 12 : 13) : 15.5}px ${FONT_SANS}`;
     drawCoinText(
       ctx,
-      `${gachaCost}`,
+      `${reforgeCost}`,
       ix + innerW / 2,
       ctaY + ctaH / 2,
       compactCard ? 5.2 : 6.8,
-      !canAffordGacha ? '#ff9eb5' : '#140c24',
+      !canAffordReforge ? '#ff9eb5' : '#140c24',
       'center',
       {
-        prefix: canAffordGacha ? '置换抽卡' : '金币不足',
-        prefixColor: !canAffordGacha ? '#ffb8c4' : '#140c24',
-        gap: 5,
-        maxWidth: innerW - 14,
+        prefix: canAffordReforge ? '武器重铸' : '金币不足',
+        prefixColor: !canAffordReforge ? '#ffb8c4' : '#140c24',
+        gap: 6,
+        maxWidth: innerW - 16,
       }
     );
   };
 
-  // Layout all 3 cards
+  // Layout the single active Forge mode card centered cleanly
   const botReserve = showKeyHints ? 44 : mobile ? 8 : 20;
   const availH = Math.max(160, height - bodyTopY - botReserve);
+  const singleCardW = portrait
+    ? width - margin * 2
+    : mobile
+      ? Math.min(width - margin * 2, 460)
+      : Math.min(width - 64, 520);
+  const singleCardH = mobile ? Math.min(availH, 290) : Math.min(availH, 420);
+  const singleCardX = Math.floor(cx - singleCardW / 2);
+  const singleCardY = Math.floor(bodyTopY + Math.max(0, (availH - singleCardH) * 0.45));
 
-  if (portrait) {
-    const contentW = width - margin * 2;
-    const gapY = 10;
-    const cardH = Math.floor((availH - gapY * 2) / 3);
-    drawFusionCard(margin, bodyTopY, contentW, cardH, true);
-    drawDismantleCard(margin, bodyTopY + cardH + gapY, contentW, cardH, true);
-    drawGachaCard(margin, bodyTopY + (cardH + gapY) * 2, contentW, cardH, true);
-    return;
+  if (forgeMode === 'fuse') {
+    drawFusionCard(singleCardX, singleCardY, singleCardW, singleCardH, mobile);
+  } else if (forgeMode === 'dismantle') {
+    drawDismantleCard(singleCardX, singleCardY, singleCardW, singleCardH, mobile);
+  } else {
+    drawReforgeCard(singleCardX, singleCardY, singleCardW, singleCardH, mobile);
   }
 
-  const containerW = mobile ? width - margin * 2 : Math.min(width - 48, 1080);
-  const containerX = Math.floor(cx - containerW / 2);
-  const cardGap = mobile ? (tiny ? 6 : 10) : 18;
-  const cardW = Math.floor((containerW - cardGap * 2) / 3);
-  const cardH = mobile ? availH : Math.min(availH, 460);
-  const cardY = mobile ? bodyTopY : Math.floor(bodyTopY + (availH - cardH) * 0.5);
-
-  drawFusionCard(containerX, cardY, cardW, cardH, mobile);
-  drawDismantleCard(containerX + cardW + cardGap, cardY, cardW, cardH, mobile);
-  drawGachaCard(
-    containerX + (cardW + cardGap) * 2,
-    cardY,
-    containerW - (cardW + cardGap) * 2,
-    cardH,
-    mobile
-  );
-
   if (showKeyHints) {
-    drawFooterHint(ctx, width, height, '点击卡片执行锻造操作 · Esc 离开锻造炉');
+    drawFooterHint(ctx, width, height, '点击执行操作 · Shift/Q 切换主副手 · Esc 离开');
   }
 }
 

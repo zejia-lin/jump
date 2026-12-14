@@ -27,6 +27,7 @@ import type {
   EnemyKind,
   EnemyTier,
   ExplosiveBarrel,
+  ForgeMode,
   GameDifficulty,
   LevelState,
   MapComplexity,
@@ -4440,153 +4441,184 @@ export function generateLevel(
           !vaultCorePlanetIds.has(p.id)
       );
 
-    // B. 供能宝库团 (Vault): Branch Star Cluster with >= 2 clean companion planets
-    //    ~65% chance on 1-cluster maps, guaranteed (100%) if 2+ Star Clusters exist!
-    const vaultRoll = generatedClusters.length >= 2 || rng() < 0.65;
-    if (vaultRoll) {
-      let vaultIdx = -1;
-      for (let ci = 0; ci < generatedClusters.length; ci++) {
-        if (usedClusterIndices.has(ci)) continue;
-        const c = generatedClusters[ci];
-        if (!c.isBranch || poiReservedPlanetIds.has(c.core.id)) continue;
-        if (getCleanCompanions(c.companions).length >= 2) {
-          vaultIdx = ci;
+    // Rare event spawn probabilities scale up with exploration depth (1-1 rare -> deep sectors higher)
+    const depthIdx = clampedSector * 4 + clampedStage;
+    const depthT = clamp(depthIdx / 12, 0, 1);
+    const mutRareBonus = hasAllClustersMutator ? 0.08 : 0;
+    const maxRareEvents = clampedSector === 0 ? 1 : clampedSector === 1 ? 2 : 3;
+    let rareEventsSpawned = 0;
+
+    const vaultChance = 0.1 + depthT * 0.24 + mutRareBonus;
+    const anomalyChance =
+      clampedSector === 0 && clampedStage === 0 ? 0 : 0.08 + depthT * 0.22 + mutRareBonus;
+    const bountyChance = 0.07 + depthT * 0.25 + mutRareBonus;
+    const forgeChance = 0.1 + depthT * 0.28 + mutRareBonus;
+
+    // Shuffle candidate order so Sector 1's single rare slot distributes fairly across all event types
+    const rareOrder: Array<'vault' | 'anomaly' | 'bounty' | 'forge'> = [
+      'vault',
+      'anomaly',
+      'bounty',
+      'forge',
+    ];
+    for (let i = rareOrder.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = rareOrder[i];
+      rareOrder[i] = rareOrder[j];
+      rareOrder[j] = tmp;
+    }
+
+    for (const evType of rareOrder) {
+      if (rareEventsSpawned >= maxRareEvents) break;
+
+      if (evType === 'vault') {
+        if (rng() >= vaultChance) continue;
+        let vaultIdx = -1;
+        for (let ci = 0; ci < generatedClusters.length; ci++) {
+          if (usedClusterIndices.has(ci)) continue;
+          const c = generatedClusters[ci];
+          if (!c.isBranch || poiReservedPlanetIds.has(c.core.id)) continue;
+          if (getCleanCompanions(c.companions).length >= 2) {
+            vaultIdx = ci;
+            break;
+          }
+        }
+        if (vaultIdx >= 0) {
+          const vc = generatedClusters[vaultIdx];
+          const validComps = getCleanCompanions(vc.companions);
+          usedClusterIndices.add(vaultIdx);
+          makePlanetCalmStationary(vc.core);
+          attachPoiToPlanet(vc.core, 'vault', '供能宝库');
+          vaultCorePlanetIds.add(vc.core.id);
+          const pylonHosts = validComps.slice(0, Math.min(3, validComps.length));
+          for (const ph of pylonHosts) {
+            poiReservedPlanetIds.add(ph.id);
+          }
+          pendingVaultCluster = { core: vc.core, companions: pylonHosts };
+          rareEventsSpawned++;
+        }
+      } else if (evType === 'anomaly') {
+        if (anomalyChance <= 0 || rng() >= anomalyChance) continue;
+        let anomIdx = -1;
+        for (let ci = 0; ci < generatedClusters.length; ci++) {
+          if (usedClusterIndices.has(ci)) continue;
+          const c = generatedClusters[ci];
+          if (poiReservedPlanetIds.has(c.core.id)) continue;
+          anomIdx = ci;
           break;
         }
-      }
-      if (vaultIdx >= 0) {
-        const vc = generatedClusters[vaultIdx];
-        const validComps = getCleanCompanions(vc.companions);
-        usedClusterIndices.add(vaultIdx);
-        makePlanetCalmStationary(vc.core);
-        attachPoiToPlanet(vc.core, 'vault', '供能宝库');
-        vaultCorePlanetIds.add(vc.core.id);
-        const pylonHosts = validComps.slice(0, Math.min(3, validComps.length));
-        for (const ph of pylonHosts) {
-          poiReservedPlanetIds.add(ph.id);
+        if (anomIdx >= 0) {
+          const ac = generatedClusters[anomIdx];
+          usedClusterIndices.add(anomIdx);
+          poiReservedPlanetIds.add(ac.core.id);
+          anomalyCorePlanetIds.add(ac.core.id);
+          const isDoubleElite = stageDiff.allowElites && rng() < 0.5;
+          if (isDoubleElite) {
+            if (
+              ac.core.kind === 'crumble' ||
+              ac.core.kind === 'molten' ||
+              ac.core.kind === 'phase'
+            ) {
+              makePlanetCalmStationary(ac.core);
+            }
+            promoteToMacro(ac.core);
+          }
+          pendingAnomalyCluster = {
+            core: ac.core,
+            companions: getCleanCompanions(ac.companions),
+            kind: isDoubleElite ? 'anomaly_double_elite' : 'anomaly_pulse',
+          };
+          rareEventsSpawned++;
         }
-        pendingVaultCluster = { core: vc.core, companions: pylonHosts };
-      }
-    }
-
-    // D. 异象星团 (Anomaly Pulse or Anomaly Double Elite): unused Star Cluster from 1-2 onward (~55%)
-    if ((clampedSector > 0 || clampedStage >= 1) && rng() < 0.55) {
-      let anomIdx = -1;
-      for (let ci = 0; ci < generatedClusters.length; ci++) {
-        if (usedClusterIndices.has(ci)) continue;
-        const c = generatedClusters[ci];
-        if (poiReservedPlanetIds.has(c.core.id)) continue;
-        anomIdx = ci;
-        break;
-      }
-      if (anomIdx >= 0) {
-        const ac = generatedClusters[anomIdx];
-        usedClusterIndices.add(anomIdx);
-        poiReservedPlanetIds.add(ac.core.id);
-        anomalyCorePlanetIds.add(ac.core.id);
-        const isDoubleElite = stageDiff.allowElites && rng() < 0.5;
-        if (isDoubleElite) {
+      } else if (evType === 'bounty') {
+        if (rng() >= bountyChance) continue;
+        let bountyCore: Planet | null = null;
+        let bountyComps: Planet[] = [];
+        let bountyClusterIdx = -1;
+        for (let ci = 0; ci < generatedClusters.length; ci++) {
+          if (usedClusterIndices.has(ci)) continue;
+          const c = generatedClusters[ci];
+          if (poiReservedPlanetIds.has(c.core.id)) continue;
+          bountyClusterIdx = ci;
+          bountyCore = c.core;
+          bountyComps = getCleanCompanions(c.companions);
+          break;
+        }
+        if (!bountyCore) {
+          const branchMacro = pickPoiHost(true);
+          if (branchMacro) {
+            bountyCore = branchMacro;
+          } else {
+            const branchCand = staticNonStartEnd().find(
+              (p) => p.isBranch && !poiReservedPlanetIds.has(p.id)
+            );
+            if (branchCand) {
+              promoteToMacro(branchCand);
+              bountyCore = branchCand;
+            }
+          }
+        }
+        if (bountyCore) {
+          if (bountyClusterIdx >= 0) usedClusterIndices.add(bountyClusterIdx);
           if (
-            ac.core.kind === 'crumble' ||
-            ac.core.kind === 'molten' ||
-            ac.core.kind === 'phase'
+            bountyCore.kind === 'crumble' ||
+            bountyCore.kind === 'molten' ||
+            bountyCore.kind === 'phase'
           ) {
-            makePlanetCalmStationary(ac.core);
+            makePlanetCalmStationary(bountyCore);
           }
-          promoteToMacro(ac.core);
+          bountyCore.spinSpeed = 0;
+          const bountyPoi = attachPoiToPlanet(bountyCore, 'bounty', '悬赏试炼');
+          pendingBountyCluster = {
+            core: bountyCore,
+            companions: bountyComps,
+            poiAngle: bountyPoi.angle,
+          };
+          rareEventsSpawned++;
         }
-        pendingAnomalyCluster = {
-          core: ac.core,
-          companions: getCleanCompanions(ac.companions),
-          kind: isDoubleElite ? 'anomaly_double_elite' : 'anomaly_pulse',
-        };
-      }
-    }
+      } else if (evType === 'forge') {
+        if (rng() >= forgeChance) continue;
+        let forgeHost: Planet | null = null;
+        let forgeCompanions: Planet[] = [];
+        let forgeClusterIdx = -1;
 
-    // C. 悬赏试炼团 (Bounty): unused Star Cluster or outer branch macro planet (~60% chance)
-    if (rng() < 0.6) {
-      let bountyCore: Planet | null = null;
-      let bountyComps: Planet[] = [];
-      let bountyClusterIdx = -1;
-      for (let ci = 0; ci < generatedClusters.length; ci++) {
-        if (usedClusterIndices.has(ci)) continue;
-        const c = generatedClusters[ci];
-        if (poiReservedPlanetIds.has(c.core.id)) continue;
-        bountyClusterIdx = ci;
-        bountyCore = c.core;
-        bountyComps = getCleanCompanions(c.companions);
-        break;
-      }
-      if (!bountyCore) {
-        const branchMacro = pickPoiHost(true);
-        if (branchMacro) {
-          bountyCore = branchMacro;
-        } else {
-          const branchCand = staticNonStartEnd().find(
-            (p) => p.isBranch && !poiReservedPlanetIds.has(p.id)
-          );
-          if (branchCand) {
-            promoteToMacro(branchCand);
-            bountyCore = branchCand;
-          }
+        for (let ci = 0; ci < generatedClusters.length; ci++) {
+          if (usedClusterIndices.has(ci)) continue;
+          const c = generatedClusters[ci];
+          if (poiReservedPlanetIds.has(c.core.id)) continue;
+          forgeClusterIdx = ci;
+          forgeHost = c.core;
+          forgeCompanions = c.companions;
+          if (!c.isBranch) break;
         }
-      }
-      if (bountyCore) {
-        if (bountyClusterIdx >= 0) usedClusterIndices.add(bountyClusterIdx);
-        if (
-          bountyCore.kind === 'crumble' ||
-          bountyCore.kind === 'molten' ||
-          bountyCore.kind === 'phase'
-        ) {
-          makePlanetCalmStationary(bountyCore);
+        if (!forgeHost) {
+          forgeHost = pickPoiHost(true) ?? pickPoiHost(false);
         }
-        bountyCore.spinSpeed = 0;
-        const bountyPoi = attachPoiToPlanet(bountyCore, 'bounty', '悬赏试炼');
-        pendingBountyCluster = {
-          core: bountyCore,
-          companions: bountyComps,
-          poiAngle: bountyPoi.angle,
-        };
-      }
-    }
-
-    // A. 星穹锻造炉 (Cosmic Forge): Guaranteed 1 per stage from 1-2 onward (75% chance on 1-1)!
-    const shouldSpawnForge = clampedSector > 0 || clampedStage >= 1 || rng() < 0.75;
-    if (shouldSpawnForge) {
-      let forgeHost: Planet | null = null;
-      let forgeCompanions: Planet[] = [];
-      let forgeClusterIdx = -1;
-
-      // Prefer an unused cluster core (non-branch mid-trunk or branch cluster)
-      for (let ci = 0; ci < generatedClusters.length; ci++) {
-        if (usedClusterIndices.has(ci)) continue;
-        const c = generatedClusters[ci];
-        if (poiReservedPlanetIds.has(c.core.id)) continue;
-        forgeClusterIdx = ci;
-        forgeHost = c.core;
-        forgeCompanions = c.companions;
-        if (!c.isBranch) break;
-      }
-      if (!forgeHost) {
-        forgeHost = pickPoiHost(true) ?? pickPoiHost(false);
-      }
-      if (forgeHost) {
-        if (forgeClusterIdx >= 0) usedClusterIndices.add(forgeClusterIdx);
-        makePlanetCalmStationary(forgeHost);
-        promoteToMacro(forgeHost);
-        attachPoiToPlanet(forgeHost, 'forge', '星穹锻造炉');
-        forgePlanetIds.add(forgeHost.id);
-        clusterEvents.push({
-          id: nextId++,
-          kind: 'forge',
-          corePlanetId: forgeHost.id,
-          companionPlanetIds: forgeCompanions.map((p) => p.id),
-          x: forgeHost.baseX,
-          y: forgeHost.baseY,
-          label: '星穹锻造炉',
-          color: '#ff9f43',
-          state: 'idle',
-        });
+        if (forgeHost) {
+          if (forgeClusterIdx >= 0) usedClusterIndices.add(forgeClusterIdx);
+          makePlanetCalmStationary(forgeHost);
+          promoteToMacro(forgeHost);
+          const modeRoll = rng();
+          const forgeMode: ForgeMode =
+            modeRoll < 0.42 ? 'reforge' : modeRoll < 0.76 ? 'dismantle' : 'fuse';
+          const forgeLabel =
+            forgeMode === 'fuse' ? '融合炉' : forgeMode === 'dismantle' ? '拆解炉' : '重铸炉';
+          const forgePoi = attachPoiToPlanet(forgeHost, 'forge', forgeLabel);
+          forgePoi.forgeMode = forgeMode;
+          forgePlanetIds.add(forgeHost.id);
+          clusterEvents.push({
+            id: nextId++,
+            kind: 'forge',
+            corePlanetId: forgeHost.id,
+            companionPlanetIds: forgeCompanions.map((p) => p.id),
+            x: forgeHost.baseX,
+            y: forgeHost.baseY,
+            label: forgeLabel,
+            color: '#ff9f43',
+            state: 'idle',
+          });
+          rareEventsSpawned++;
+        }
       }
     }
 
@@ -5148,66 +5180,37 @@ export function generateLevel(
     }
 
     if (pendingBountyCluster) {
-      const bountyHosts = [pendingBountyCluster.core, ...pendingBountyCluster.companions];
-      const desiredTargets = bountyHosts.length >= 3 ? (rng() < 0.55 ? 4 : 3) : 3;
-      const avoidByPlanet = new Map<number, number[]>([
-        [pendingBountyCluster.core.id, [pendingBountyCluster.poiAngle]],
-      ]);
-      const targetEnemyIds: number[] = [];
-
-      for (let k = 0; k < desiredTargets; k++) {
-        const host = bountyHosts[k % bountyHosts.length];
-        const avoid = avoidByPlanet.get(host.id) ?? [];
-        const unstable = host.kind === 'crumble' || host.kind === 'phase';
-        const eKind: EnemyKind = unstable
-          ? clampedSector === 3
-            ? 'phase_worm'
-            : 'crawler'
-          : pickBiomeNormalEnemy(clampedSector, clampedStage, true, rng);
-        const beforeCount = enemies.length;
-        const spawnedAng = spawnBiomeEnemyOnPlanet(host, eKind, 1, avoid, 1.05);
-        if (spawnedAng !== null && enemies.length > beforeCount) {
-          avoid.push(spawnedAng);
-          avoidByPlanet.set(host.id, avoid);
-          targetEnemyIds.push(enemies[enemies.length - 1].id);
-          bountyHandledPlanetIds.add(host.id);
+      // Enclosed arena bounty trial: enemies spawn dynamically in waves once the player activates the barrier!
+      const core = pendingBountyCluster.core;
+      const comps = pendingBountyCluster.companions;
+      let maxExtent = planetOuterRadius(core) + 185;
+      for (const comp of comps) {
+        const d = Math.hypot(comp.baseX - core.baseX, comp.baseY - core.baseY) + planetOuterRadius(comp) + 85;
+        if (d <= 560) {
+          maxExtent = Math.max(maxExtent, d);
         }
       }
-
-      // Guarantee at least 3 valid bounty targets even on tight geometry
-      while (targetEnemyIds.length < 3) {
-        const fallbackAng =
-          pendingBountyCluster.poiAngle + Math.PI * (0.65 + 0.45 * targetEnemyIds.length);
-        const fallbackKind: EnemyKind =
-          clampedSector === 3
-            ? 'phase_worm'
-            : clampedSector === 2
-              ? 'spark_bug'
-              : clampedSector === 1
-                ? 'ice_beetle'
-                : 'crawler';
-        const e = createEnemy(pendingBountyCluster.core, fallbackKind, fallbackAng, 1);
-        enemies.push(e);
-        targetEnemyIds.push(e.id);
-        bountyHandledPlanetIds.add(pendingBountyCluster.core.id);
+      const arenaRadius = clamp(Math.round(maxExtent), 340, 540);
+      bountyHandledPlanetIds.add(core.id);
+      for (const comp of comps) {
+        bountyHandledPlanetIds.add(comp.id);
       }
 
-      const bountyMode: 'timed' | 'no_hit' = rng() < 0.55 ? 'timed' : 'no_hit';
       clusterEvents.push({
         id: nextId++,
         kind: 'bounty',
-        corePlanetId: pendingBountyCluster.core.id,
-        companionPlanetIds: pendingBountyCluster.companions.map((p) => p.id),
-        x: pendingBountyCluster.core.baseX,
-        y: pendingBountyCluster.core.baseY,
-        label: bountyMode === 'timed' ? '20秒清团试炼' : '无伤清团试炼',
+        corePlanetId: core.id,
+        companionPlanetIds: comps.map((p) => p.id),
+        x: core.baseX,
+        y: core.baseY,
+        label: '悬赏试炼',
         color: '#ffd166',
         state: 'idle',
-        bountyMode,
-        timer: 20,
-        maxTimer: 20,
-        playerDamaged: false,
-        targetEnemyIds,
+        bountyMode: 'arena',
+        arenaCenterX: core.baseX,
+        arenaCenterY: core.baseY,
+        arenaRadius,
+        targetEnemyIds: [],
       });
     }
 

@@ -36,6 +36,7 @@ import {
   ALL_STAR_CORE_MOD_IDS,
   createWeaponInstance,
   findMatchingFusionRecipe,
+  getForgeReforgeCost,
   getWeaponDef,
   RARITY_META,
   rollHighRarityWeaponInstance,
@@ -1105,7 +1106,7 @@ export class GameEngine {
           this.handleForgeFuse();
         } else if (id === 'forge:dismantle') {
           this.handleForgeDismantle();
-        } else if (id === 'forge:gacha') {
+        } else if (id === 'forge:gacha' || id === 'forge:reforge') {
           this.handleForgeGacha();
         } else if (id === 'forge:swap') {
           this.swapShopActiveWeapon();
@@ -2260,6 +2261,7 @@ export class GameEngine {
       }
     }
     this.activePoi = poi;
+    this.ui.activeForgeMode = poi.forgeMode ?? 'reforge';
     this.ui.forgeFeedback = null;
     sfx.uiConfirm();
     this.setScreen('FORGE');
@@ -2284,7 +2286,7 @@ export class GameEngine {
     const recipe = findMatchingFusionRecipe(this.run.weapons);
     if (!recipe) {
       sfx.hurt();
-      this.ui.forgeFeedback = '当前双持武器暂无匹配融合配方';
+      this.ui.forgeFeedback = '当前两把武器无法融合';
       return;
     }
 
@@ -2350,7 +2352,7 @@ export class GameEngine {
   private handleForgeDismantle(): void {
     if (!this.run || this.run.weapons.length < 2) {
       sfx.hurt();
-      this.ui.forgeFeedback = '需要持有 2 把武器才可拆解副手';
+      this.ui.forgeFeedback = '需要持有 2 把武器才能拆解';
       return;
     }
 
@@ -2380,10 +2382,10 @@ export class GameEngine {
   private handleForgeGacha(): void {
     if (!this.run) return;
     const count = this.run.forgeGachaCount ?? 0;
-    const cost = 5 + count * 4;
+    const cost = getForgeReforgeCost(count);
     if (this.run.diamonds < cost) {
       sfx.hurt();
-      this.ui.forgeFeedback = `金币不足（需要 ${cost} 金币）`;
+      this.ui.forgeFeedback = `金币不足，需要 ${cost} 金币`;
       return;
     }
 
@@ -2418,7 +2420,7 @@ export class GameEngine {
 
     this.ui.codexData = recordCodexWeapon(rolled.weaponId);
     this.ui.forgeFeedback =
-      '✦ 置换抽卡成功！获得【' +
+      '重铸完成！获得【' +
       RARITY_META[rolled.rarity].label +
       '·' +
       getWeaponDef(rolled.weaponId).name +
@@ -5503,7 +5505,11 @@ export class GameEngine {
       : poi?.kind === 'shop'
         ? '商店'
         : poi?.kind === 'forge'
-          ? '锻造'
+          ? poi.forgeMode === 'fuse'
+            ? '融合'
+            : poi.forgeMode === 'dismantle'
+              ? '拆解'
+              : '重铸'
           : poi?.kind === 'sacrifice' && !poi.used
             ? '献祭'
             : poi?.kind === 'bounty' && !poi.used

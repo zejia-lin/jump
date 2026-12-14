@@ -1489,18 +1489,9 @@ function renderTopCenterHud(
               level.enemies.some((e) => e.id === id && !e.dead)
             ).length
           : 0;
-        if (activeTracker.bountyMode === 'no_hit') {
-          const title = activeTracker.label || '无伤清团试炼';
-          trackerText = `✦ ${title} · 剩余 ${remEnemies} 敌`;
-          borderColor = activeTracker.playerDamaged ? '#ff6b81' : '#ffd166';
-        } else {
-          const secs = Math.max(0, activeTracker.timer ?? 0);
-          const title = activeTracker.label || '20秒清团试炼';
-          trackerText = `⏱ ${title} · ${secs.toFixed(1)}s · 剩余 ${remEnemies} 敌`;
-          urgent = secs <= 5.0;
-          borderColor = urgent ? '#ff4757' : '#ffd166';
-          textColor = urgent ? '#ffd6dc' : '#fff4c2';
-        }
+        trackerText = `⚔ 悬赏结界 · 剩余 ${remEnemies} 敌`;
+        borderColor = '#ffd166';
+        textColor = '#fff4c2';
       } else {
         const total =
           activeTracker.pylonsTotal ?? activeTracker.pylonEnemyIds?.length ?? 3;

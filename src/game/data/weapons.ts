@@ -665,6 +665,17 @@ export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
 
 export const ALL_STAR_CORE_MOD_IDS: StarCoreModId[] = Object.keys(STAR_CORE_MODS) as StarCoreModId[];
 
+export function getForgeReforgeCost(count: number): number {
+  let cost = 5;
+  let step = 3;
+  const n = Math.max(0, Math.floor(count));
+  for (let i = 0; i < n; i++) {
+    cost += step;
+    step += 3 + i;
+  }
+  return cost;
+}
+
 export function getWeaponDef(id: WeaponId): WeaponDef {
   return WEAPONS[id];
 }

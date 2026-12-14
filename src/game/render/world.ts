@@ -3288,13 +3288,13 @@ function renderForgePoi(
 
   ctx.restore();
 
+  const forgeLabel = poi.label || '锻造炉';
   if (isNearby) {
-    const label = poi.label || '星穹锻造炉';
     drawPoiPromptPill(
       ctx,
       sx + nx * 64,
       sy + ny * 64,
-      isTouchUi ? `点击交互 · ${label}` : `[E] ${label}`,
+      isTouchUi ? `点击交互 · ${forgeLabel}` : `[E] ${forgeLabel}`,
       '#ff9f43',
       '#fff4c2',
       pulse
@@ -3304,7 +3304,7 @@ function renderForgePoi(
       ctx,
       sx + nx * 58,
       sy + ny * 58,
-      '星穹锻造炉',
+      forgeLabel,
       'rgba(255, 159, 67, 0.55)',
       '#ffe5b4',
       pulse * 0.4
@@ -3700,13 +3700,12 @@ function renderBountyPoi(
 
   // Upright prompt pill while unused & not yet active
   if (active && !isTrialLive) {
-    const label = poi.label || '开启悬赏试炼';
     if (isNearby) {
       drawPoiPromptPill(
         ctx,
         sx + nx * 66,
         sy + ny * 66,
-        isTouchUi ? `点击交互 · ${label}` : `[E] ${label}`,
+        isTouchUi ? '点击开启 · 悬赏试炼' : '[E] 开启悬赏试炼',
         '#ffd166',
         '#fff4c2',
         pulse
@@ -3716,12 +3715,84 @@ function renderBountyPoi(
         ctx,
         sx + nx * 60,
         sy + ny * 60,
-        '悬赏试炼台',
+        '悬赏试炼',
         'rgba(255, 209, 102, 0.55)',
         '#fff4c2',
         pulse * 0.4
       );
     }
+  }
+}
+
+function renderBountyArenaBarriers(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  time: number
+): void {
+  if (!level.clusterEvents || level.clusterEvents.length === 0) return;
+  for (const ev of level.clusterEvents) {
+    if (ev.kind !== 'bounty' || ev.state !== 'active') continue;
+    const cx = ev.arenaCenterX ?? ev.x;
+    const cy = ev.arenaCenterY ?? ev.y;
+    const r = ev.arenaRadius ?? 420;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 4.6);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Subtle interior rim energy wash
+    const rimGrad = ctx.createRadialGradient(0, 0, Math.max(20, r - 48), 0, 0, r + 14);
+    rimGrad.addColorStop(0, 'rgba(255, 209, 102, 0)');
+    rimGrad.addColorStop(0.72, `rgba(255, 159, 67, ${(0.14 + pulse * 0.08).toFixed(3)})`);
+    rimGrad.addColorStop(0.94, `rgba(255, 209, 102, ${(0.32 + pulse * 0.14).toFixed(3)})`);
+    rimGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
+    ctx.fillStyle = rimGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 14, 0, TWO_PI);
+    ctx.fill();
+
+    // Primary golden containment barrier wall
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TWO_PI);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 4.2 + pulse * 1.4;
+    ctx.globalAlpha = 0.78 + pulse * 0.2;
+    ctx.stroke();
+
+    // Crisp bright inner hairline
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 6, 0, TWO_PI);
+    ctx.strokeStyle = '#fff5cc';
+    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.55 + pulse * 0.25;
+    ctx.stroke();
+
+    // Rotating dashed outer rune ring
+    ctx.save();
+    ctx.rotate(time * 0.28);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 8, 0, TWO_PI);
+    ctx.setLineDash([18, 14]);
+    ctx.strokeStyle = '#ff9f43';
+    ctx.lineWidth = 2.4;
+    ctx.globalAlpha = 0.65;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Counter-rotating cardinal barrier pylons along the ring
+    const nodeCount = 8;
+    for (let i = 0; i < nodeCount; i++) {
+      const a = (i / nodeCount) * TWO_PI - time * 0.16;
+      const nx = Math.cos(a) * r;
+      const ny = Math.sin(a) * r;
+      drawFourPointStar(ctx, nx, ny, 7 + pulse * 2, 2.8);
+      ctx.fillStyle = '#fff5cc';
+      ctx.globalAlpha = 0.85;
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 }
 
@@ -3731,6 +3802,7 @@ export function renderStagePois(
   planetMap: Map<number, Planet>,
   isTouchUi = false
 ): void {
+  renderBountyArenaBarriers(ctx, level, level.timeElapsed);
   if (!level.pois || level.pois.length === 0) return;
   const time = level.timeElapsed;
   const nearbyId = level.nearbyPoi?.id ?? -1;

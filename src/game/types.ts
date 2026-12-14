@@ -809,6 +809,8 @@ export type ClusterEventKind =
   | 'anomaly_pulse'
   | 'anomaly_double_elite';
 
+export type ForgeMode = 'fuse' | 'dismantle' | 'reforge';
+
 export interface ClusterEventState {
   id: number;
   kind: ClusterEventKind;
@@ -822,12 +824,15 @@ export interface ClusterEventState {
   // Shielded Vault: energy pylons on companion planets (tracked by enemy IDs!)
   pylonEnemyIds?: number[];
   pylonsTotal?: number;
-  // Bounty Trial: opt-in timed / no-hit clear
-  bountyMode?: 'timed' | 'no_hit';
+  // Bounty Trial: enclosed arena barrier + wave clear
+  bountyMode?: 'timed' | 'no_hit' | 'arena';
   timer?: number;
   maxTimer?: number;
   playerDamaged?: boolean;
   targetEnemyIds?: number[];
+  arenaCenterX?: number;
+  arenaCenterY?: number;
+  arenaRadius?: number;
   // Anomaly: pulsing gravity or high-speed slingshot
   pulsePhase?: number;
 }
@@ -906,6 +911,7 @@ export interface StagePoi {
   shopItems?: ShopItem[];
   shopRerollCost?: number;
   sacrificeOffer?: SacrificeChoice;
+  forgeMode?: ForgeMode;
 }
 
 export type SacrificeCostKind =

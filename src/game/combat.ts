@@ -4160,6 +4160,194 @@ function dropGuaranteedClusterWeapon(
   return weapon;
 }
 
+function spawnBountyArenaWave(
+  level: LevelState,
+  ev: NonNullable<LevelState['clusterEvents']>[number],
+  centerX: number,
+  centerY: number,
+  arenaRadius: number
+): number[] {
+  const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
+  const hpMult = diff.enemyHpMult * (level.coopPartner ? 1.35 : 1);
+  const sector = level.sectorIndex;
+
+  // Gather planets inside the arena barrier (always include core planet)
+  const arenaPlanets: Planet[] = [];
+  const corePlanet = findPlanetById(level, ev.corePlanetId);
+  if (corePlanet) arenaPlanets.push(corePlanet);
+  for (const p of level.planets) {
+    if (p.id === ev.corePlanetId || !isPlanetSolid(p)) continue;
+    if (Math.hypot(p.x - centerX, p.y - centerY) <= arenaRadius - 24) {
+      arenaPlanets.push(p);
+    }
+  }
+
+  const surfacePool: Enemy['kind'][] =
+    sector === 0
+      ? ['crawler', 'spitter', 'crawler', 'turret']
+      : sector === 1
+        ? ['ice_beetle', 'frost_cannon', 'spitter', 'crawler']
+        : sector === 2
+          ? ['spark_bug', 'bomber', 'laser_tower', 'spitter']
+          : ['phase_worm', 'shadow_blink', 'laser_tower', 'spark_bug'];
+
+  const airPool: Enemy['kind'][] =
+    sector >= 2 ? ['sniper_bee', 'gravity_jelly'] : ['sniper_bee'];
+
+  const elitePool: Enemy['kind'][] =
+    sector === 0
+      ? ['elite_slime']
+      : sector === 1
+        ? ['elite_frost_tower', 'elite_shield_captain']
+        : sector === 2
+          ? ['elite_roller_mech', 'elite_missile_carrier']
+          : ['elite_twin_oracle', 'elite_shield_captain'];
+
+  const totalWave = 7 + sector * 2; // 7 / 9 / 11 / 13 enemies
+  const eliteCount = sector >= 2 ? 2 : 1;
+  const airCount = Math.max(2, Math.floor(totalWave * 0.35));
+  const surfaceCount = Math.max(2, totalWave - eliteCount - airCount);
+
+  const spawnedIds: number[] = [];
+
+  const pushEnemy = (
+    kind: Enemy['kind'],
+    tier: Enemy['tier'],
+    host: Planet | null,
+    angle: number,
+    worldX: number,
+    worldY: number
+  ) => {
+    const isElite = tier === 'elite';
+    const baseHp = isElite
+      ? 145 + sector * 48
+      : kind === 'sniper_bee' || kind === 'gravity_jelly'
+        ? 44 + sector * 18
+        : 52 + sector * 20;
+    const maxHp = Math.max(20, Math.round(baseHp * hpMult));
+    const radius = isElite ? 22 : kind === 'crawler' || kind === 'spark_bug' ? 14 : 16;
+    const pt = host ? pointOnPlanetAtAngle(host, angle, radius) : null;
+    const ex = pt ? pt.x : worldX;
+    const ey = pt ? pt.y : worldY;
+    const enx = pt ? pt.nx : 0;
+    const eny = pt ? pt.ny : -1;
+    const id = nextCombatId();
+
+    level.enemies.push({
+      id,
+      kind,
+      tier,
+      planetId: host ? host.id : -1,
+      angle,
+      dir: Math.random() < 0.5 ? 1 : -1,
+      speed: isElite ? 0.95 : kind === 'crawler' || kind === 'spark_bug' ? 1.55 : 1.05,
+      x: ex,
+      y: ey,
+      homeX: ex,
+      homeY: ey,
+      vx: 0,
+      vy: 0,
+      nx: enx,
+      ny: eny,
+      radius,
+      hp: maxHp,
+      maxHp,
+      shieldHp: isElite && kind === 'elite_shield_captain' ? Math.round(maxHp * 0.45) : 0,
+      fireTimer: 0.7 + Math.random() * 1.1,
+      fireInterval: isElite ? 1.85 : 2.15,
+      chargeProgress: 0,
+      aimAngle: 0,
+      aiState: 'idle',
+      aiTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      vulnTimer: 0,
+      slowTimer: 0,
+      pairId: 0,
+      hitFlash: 0.22,
+      stunTimer: 0.35,
+      contactCooldown: 0.45,
+      dead: false,
+      rewardDiamonds: isElite ? 3 : 1,
+    });
+    spawnedIds.push(id);
+    spawnParticles(
+      level,
+      ex,
+      ey,
+      isElite ? 18 : 10,
+      isElite ? '#ff9f43' : '#ffd166',
+      45,
+      175,
+      2.5,
+      6,
+      'diamond'
+    );
+  };
+
+  // 1. Surface enemies distributed across arena planets
+  for (let i = 0; i < surfaceCount; i++) {
+    const host = arenaPlanets.length > 0 ? arenaPlanets[i % arenaPlanets.length] : null;
+    const ang = (i / Math.max(1, surfaceCount)) * Math.PI * 2 + Math.random() * 0.5;
+    const kind = surfacePool[i % surfacePool.length];
+    pushEnemy(kind, 'normal', host, ang, centerX + Math.cos(ang) * 160, centerY + Math.sin(ang) * 160);
+  }
+
+  // 2. Hovering air enemies inside the barrier ring
+  for (let i = 0; i < airCount; i++) {
+    const ang = (i / Math.max(1, airCount)) * Math.PI * 2 + 0.4 + Math.random() * 0.4;
+    const dist = Math.min(arenaRadius - 75, (corePlanet ? planetOuterRadius(corePlanet) + 95 : 170) + (i % 2) * 65);
+    const kind = airPool[i % airPool.length];
+    pushEnemy(kind, 'normal', null, ang, centerX + Math.cos(ang) * dist, centerY + Math.sin(ang) * dist);
+  }
+
+  // 3. Elite trial champions inside the barrier
+  for (let i = 0; i < eliteCount; i++) {
+    const kind = elitePool[i % elitePool.length];
+    const isAirElite = kind === 'elite_missile_carrier' || kind === 'elite_twin_oracle';
+    const host = isAirElite ? null : arenaPlanets[i % Math.max(1, arenaPlanets.length)] ?? null;
+    const ang = Math.PI * (0.45 + i * 1.05);
+    const dist = Math.min(arenaRadius - 85, 220);
+    pushEnemy(kind, 'elite', host, ang, centerX + Math.cos(ang) * dist, centerY + Math.sin(ang) * dist);
+  }
+
+  return spawnedIds;
+}
+
+function enforceBountyBarrierOnPlayer(
+  level: LevelState,
+  target: PlayerState,
+  cx: number,
+  cy: number,
+  arenaRadius: number
+): void {
+  if (target.eaten || target.downed) return;
+  const maxR = Math.max(120, arenaRadius - target.radius - 6);
+  const dx = target.x - cx;
+  const dy = target.y - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= maxR || dist < 1e-4) return;
+
+  const rx = dx / dist;
+  const ry = dy / dist;
+  target.x = cx + rx * maxR;
+  target.y = cy + ry * maxR;
+  target.springFlightTimer = 0;
+
+  const outwardDot = target.vx * rx + target.vy * ry;
+  if (outwardDot > 0) {
+    target.vx -= rx * outwardDot * 1.45;
+    target.vy -= ry * outwardDot * 1.45;
+  }
+  // Nudge gently inward when pushing against the barrier
+  target.vx -= rx * 38;
+  target.vy -= ry * 38;
+
+  if (Math.random() < 0.35) {
+    spawnParticles(level, target.x + rx * 8, target.y + ry * 8, 4, '#ffd166', 40, 120, 2, 4.5, 'diamond');
+  }
+}
+
 export function startBountyTrial(level: LevelState, poiId: number): boolean {
   const poi = level.pois.find((p) => p.id === poiId && p.kind === 'bounty' && !p.used);
   if (!poi) return false;
@@ -4173,24 +4361,51 @@ export function startBountyTrial(level: LevelState, poiId: number): boolean {
     );
   if (!ev) return false;
 
+  const corePlanet = findPlanetById(level, ev.corePlanetId);
+  const centerX = ev.arenaCenterX ?? corePlanet?.x ?? poi.x;
+  const centerY = ev.arenaCenterY ?? corePlanet?.y ?? poi.y;
+  const arenaRadius = ev.arenaRadius ?? 420;
+
   ev.state = 'active';
+  ev.bountyMode = 'arena';
+  ev.arenaCenterX = centerX;
+  ev.arenaCenterY = centerY;
+  ev.arenaRadius = arenaRadius;
   ev.playerDamaged = false;
-  if (ev.bountyMode === 'timed') {
-    const maxT = ev.maxTimer && ev.maxTimer > 0 ? ev.maxTimer : 22;
-    ev.maxTimer = maxT;
-    ev.timer = maxT;
-  }
   poi.used = true;
 
+  const existingTargets = (ev.targetEnemyIds ?? []).filter((tid) =>
+    level.enemies.some((en) => en.id === tid && !en.dead)
+  );
+  const spawnedIds = spawnBountyArenaWave(level, ev, centerX, centerY, arenaRadius);
+  ev.targetEnemyIds = [...existingTargets, ...spawnedIds];
+
   sfx.orbitFlow();
-  addScreenShake(level, 4, 0.14);
-  spawnParticles(level, poi.x, poi.y, 20, '#ffd166', 60, 210, 3, 7, 'diamond');
-  const modeLabel =
-    ev.bountyMode === 'no_hit'
-      ? '无伤肃清星团目标 · 丰厚奖励'
-      : `限时 ${Math.ceil(ev.timer ?? ev.maxTimer ?? 22)}s 肃清星团目标`;
-  showEventBanner(level, '⚔ 悬赏试炼开启!', modeLabel, '#ffd166', 3.0);
-  addFloatingText(level, poi.x, poi.y - 32, '悬赏试炼开启!', '#ffd166', 1.25);
+  addScreenShake(level, 6, 0.22);
+  spawnParticles(level, poi.x, poi.y, 24, '#ffd166', 65, 230, 3, 7, 'diamond');
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    spawnParticles(
+      level,
+      centerX + Math.cos(a) * arenaRadius,
+      centerY + Math.sin(a) * arenaRadius,
+      2,
+      '#ffd166',
+      20,
+      70,
+      2.5,
+      5,
+      'diamond'
+    );
+  }
+  showEventBanner(
+    level,
+    '⚔ 悬赏结界开启',
+    `击杀结界内全部 ${ev.targetEnemyIds.length} 名敌人`,
+    '#ffd166',
+    3.0
+  );
+  addFloatingText(level, poi.x, poi.y - 32, '结界展开!', '#ffd166', 1.25);
   return true;
 }
 
@@ -4350,20 +4565,20 @@ function updateClusterEvents(
       }
 
       if (ev.state === 'active') {
-        if (ev.bountyMode === 'no_hit' && ev.playerDamaged) {
-          ev.state = 'failed';
-          showEventBanner(level, '试炼受击 · 无惩罚', '继续探索星系，未损失任何资源', '#95a5a6', 2.8);
-          addFloatingText(level, player.x, player.y - 38, '试炼受击 · 无惩罚', '#dfe6e9', 1.05);
-          continue;
-        }
+        const corePlanet = findPlanetById(level, ev.corePlanetId);
+        const cx = ev.arenaCenterX ?? corePlanet?.x ?? ev.x;
+        const cy = ev.arenaCenterY ?? corePlanet?.y ?? ev.y;
+        const arenaR = ev.arenaRadius ?? 420;
+        ev.arenaCenterX = cx;
+        ev.arenaCenterY = cy;
+        ev.arenaRadius = arenaR;
 
-        if (ev.bountyMode === 'timed') {
-          ev.timer = Math.max(0, (ev.timer ?? 0) - dt);
-          if (ev.timer <= 0) {
-            ev.state = 'failed';
-            showEventBanner(level, '悬赏超时 · 无惩罚', '继续探索星系，未损失任何资源', '#95a5a6', 2.8);
-            addFloatingText(level, player.x, player.y - 38, '悬赏超时 · 无惩罚', '#dfe6e9', 1.05);
-            continue;
+        // Keep player (and co-op partner if inside) locked inside the active bounty barrier!
+        enforceBountyBarrierOnPlayer(level, player, cx, cy, arenaR);
+        if (level.coopPartner && !level.coopPartner.downed) {
+          const p2 = level.coopPartner.player;
+          if (Math.hypot(p2.x - cx, p2.y - cy) <= arenaR + 120) {
+            enforceBountyBarrierOnPlayer(level, p2, cx, cy, arenaR);
           }
         }
 
@@ -4397,13 +4612,28 @@ function updateClusterEvents(
           addScreenShake(level, 7, 0.22);
           spawnParticles(level, player.x, player.y, 22, '#ffd166', 65, 230, 3, 7, 'diamond');
           spawnParticles(level, ev.x, ev.y, 24, '#ffd166', 70, 240, 3, 7, 'diamond');
-          addFloatingText(level, player.x, player.y - 42, '★ 悬赏成功 +10💎 满盾!', '#ffd166', 1.3);
+          for (let i = 0; i < 20; i++) {
+            const a = (i / 20) * Math.PI * 2;
+            spawnParticles(
+              level,
+              cx + Math.cos(a) * arenaR,
+              cy + Math.sin(a) * arenaR,
+              2,
+              '#ffeaa7',
+              40,
+              130,
+              2.5,
+              5.5,
+              'diamond'
+            );
+          }
+          addFloatingText(level, player.x, player.y - 42, '★ 悬赏完成 +10金币 满盾!', '#ffd166', 1.3);
           showEventBanner(
             level,
-            '★ 悬赏试炼成功!',
-            `+10 金币 · 护盾全满 · 核心星掉落含星核【${wDef.name}】`,
+            '★ 悬赏试炼完成!',
+            `结界解除 · +10 金币 · 掉落【${wDef.name}】`,
             '#ffd166',
-            3.6
+            3.5
           );
         }
       }

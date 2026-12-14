@@ -3,6 +3,7 @@ import type {
   ClearRecord,
   CodexData,
   CoopRole,
+  ForgeMode,
   GameDifficulty,
   LanRoomInfo,
   MapComplexity,
@@ -61,6 +62,7 @@ export interface UiState {
   codexPage?: number;
   codexData?: CodexData;
   forgeFeedback?: string | null;
+  activeForgeMode?: ForgeMode;
 
   // 2P Android APK Direct-LAN Co-op Lobby State
   lanRole?: CoopRole;
