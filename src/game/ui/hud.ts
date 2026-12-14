@@ -1859,6 +1859,7 @@ export interface ExpandedMinimapView {
   zoom: number;
   focusX: number | null;
   focusY: number | null;
+  selectedCpId?: number | null;
   toastText?: string | null;
   hoveredId?: string | null;
 }
@@ -2461,6 +2462,7 @@ function renderStarClusterMinimap(
         continue;
       }
       const tpId = `hud:minimap_tp:${cp.id}`;
+      const isSelected = expanded && expandedView?.selectedCpId === cp.id;
       const isHovered = expanded && expandedView?.hoveredId === tpId;
 
       if (expanded && clickRects && cx >= mapX + 4 && cx <= mapX + mapW - 4 && cy >= mapY + 4 && cy <= mapY + mapH - 4) {
@@ -2476,15 +2478,21 @@ function renderStarClusterMinimap(
 
       ctx.save();
       ctx.translate(cx, cy);
-      const r = expanded ? (isHovered ? 8.2 : 6.6) : 3.6;
+      const r = expanded ? (isSelected ? 8.8 : isHovered ? 7.8 : 6.6) : 3.6;
 
       if (cp.activated) {
-        // Pulsing teleport halo ring
+        // Pulsing teleport halo ring (golden when selected!)
         ctx.beginPath();
-        ctx.arc(0, 0, r + (expanded ? 4.5 + cpPulse * 3.5 : 2.0 + cpPulse * 1.4), 0, Math.PI * 2);
-        ctx.strokeStyle = isHovered ? '#ffd166' : '#5cf2ff';
-        ctx.globalAlpha = isHovered ? 0.92 : 0.45 + 0.35 * (1 - cpPulse);
-        ctx.lineWidth = expanded ? (isHovered ? 2.2 : 1.6) : 1.1;
+        ctx.arc(
+          0,
+          0,
+          r + (expanded ? (isSelected ? 7.5 : 4.5) + cpPulse * 3.5 : 2.0 + cpPulse * 1.4),
+          0,
+          Math.PI * 2
+        );
+        ctx.strokeStyle = isSelected || isHovered ? '#ffd166' : '#5cf2ff';
+        ctx.globalAlpha = isSelected ? 0.96 : isHovered ? 0.9 : 0.45 + 0.35 * (1 - cpPulse);
+        ctx.lineWidth = expanded ? (isSelected ? 2.6 : isHovered ? 2.1 : 1.6) : 1.1;
         ctx.stroke();
 
         ctx.globalAlpha = 1;
@@ -2494,15 +2502,15 @@ function renderStarClusterMinimap(
         ctx.lineTo(0, r);
         ctx.lineTo(-r * 0.82, 0);
         ctx.closePath();
-        ctx.fillStyle = isHovered ? '#ffd166' : '#5cf2ff';
+        ctx.fillStyle = isSelected || isHovered ? '#ffd166' : '#5cf2ff';
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = expanded ? 1.6 : 1.0;
+        ctx.lineWidth = expanded ? (isSelected ? 2.0 : 1.6) : 1.0;
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
-        ctx.fillStyle = isHovered ? '#ffffff' : '#ffd166';
+        ctx.fillStyle = isSelected || isHovered ? '#ffffff' : '#ffd166';
         ctx.fill();
       } else {
         // Dormant / unactivated checkpoint outline
@@ -2567,21 +2575,28 @@ function renderStarClusterMinimap(
       }
     }
 
+    let selectedCpForConfirm: { cp: NonNullable<LevelState['checkpoints']>[number]; cx: number; cy: number } | null = null;
     if (level.checkpoints && level.checkpoints.length > 0) {
       for (const cp of level.checkpoints) {
         const cx = toX(cp.x);
-        const cy = toY(cp.y) - (labelFont + 13);
+        const cy = toY(cp.y);
+        const isSelected = expandedView?.selectedCpId === cp.id && cp.activated;
+        if (isSelected) {
+          selectedCpForConfirm = { cp, cx, cy };
+          continue;
+        }
+        const tagY = cy - (labelFont + 13);
         const isHovered = expandedView?.hoveredId === `hud:minimap_tp:${cp.id}`;
         if (cp.activated) {
           drawMapTag(
             cx,
-            cy,
-            isHovered ? `⚡ 点击传送 · ${cp.label}` : `◈ ${cp.label}`,
+            tagY,
+            isHovered ? `◈ ${cp.label} · 点选` : `◈ ${cp.label}`,
             isHovered ? '#ffd166' : '#8ef6ff',
             isHovered ? '#ffd166' : 'rgba(92, 242, 255, 0.55)'
           );
         } else {
-          drawMapTag(cx, cy, `◇ ${cp.label}(未激活)`, 'rgba(175, 192, 220, 0.72)');
+          drawMapTag(cx, tagY, `◇ ${cp.label}(未激活)`, 'rgba(175, 192, 220, 0.72)');
         }
       }
     }
@@ -2602,6 +2617,83 @@ function renderStarClusterMinimap(
         level.coopPartner.downed ? '队友(倒地)' : level.coopPartner.label,
         level.coopPartner.downed ? '#ff6b81' : '#48f5ff'
       );
+    }
+
+    // Floating Teleport Confirm Button right above the selected checkpoint planet (two-step anti-misclick!)
+    if (selectedCpForConfirm) {
+      const { cp, cx, cy } = selectedCpForConfirm;
+      if (cx >= mapX - 20 && cx <= mapX + mapW + 20 && cy >= mapY - 20 && cy <= mapY + mapH + 20) {
+        const isHere = player.grounded && player.planetId === cp.planetId;
+        const confirmId = `hud:minimap_tp_confirm:${cp.id}`;
+        const confirmHovered = expandedView?.hoveredId === confirmId;
+        const btnFont = mapW < 520 ? 11 : 13;
+        const btnText = isHere ? `✓ 已在 ${cp.label}` : `⚡ 传送至 ${cp.label}`;
+        ctx.font = `900 ${btnFont}px ${FONT_SANS}`;
+        const btnW = Math.max(mapW < 520 ? 104 : 124, Math.ceil(ctx.measureText(btnText).width + 26));
+        const btnH = mapW < 520 ? 28 : 34;
+        const placeBelow = cy - 18 - btnH < mapY + 8;
+        const btnX = clamp(cx - btnW * 0.5, mapX + 8, mapX + mapW - btnW - 8);
+        const btnY = placeBelow
+          ? clamp(cy + 18, mapY + 8, mapY + mapH - btnH - 8)
+          : clamp(cy - 18 - btnH, mapY + 8, mapY + mapH - btnH - 8);
+
+        // Pointer triangle connecting button to the selected checkpoint planet
+        const caretX = clamp(cx, btnX + 14, btnX + btnW - 14);
+        ctx.save();
+        ctx.beginPath();
+        if (placeBelow) {
+          ctx.moveTo(caretX - 6, btnY + 1);
+          ctx.lineTo(caretX, btnY - 6);
+          ctx.lineTo(caretX + 6, btnY + 1);
+        } else {
+          ctx.moveTo(caretX - 6, btnY + btnH - 1);
+          ctx.lineTo(caretX, btnY + btnH + 6);
+          ctx.lineTo(caretX + 6, btnY + btnH - 1);
+        }
+        ctx.closePath();
+        ctx.fillStyle = isHere
+          ? '#5cf2ff'
+          : confirmHovered
+            ? '#ffffff'
+            : '#ffd166';
+        ctx.fill();
+
+        if (!isHere) {
+          ctx.shadowColor = confirmHovered ? '#ffffff' : '#ffd166';
+          ctx.shadowBlur = confirmHovered ? 16 : 11;
+        }
+        drawPill(
+          ctx,
+          btnX,
+          btnY,
+          btnW,
+          btnH,
+          isHere
+            ? 'rgba(18, 32, 48, 0.94)'
+            : confirmHovered
+              ? '#ffd166'
+              : 'rgba(20, 14, 42, 0.96)',
+          isHere ? '#5cf2ff' : confirmHovered ? '#ffffff' : '#ffd166',
+          2.0
+        );
+        ctx.restore();
+
+        ctx.font = `900 ${btnFont}px ${FONT_SANS}`;
+        ctx.fillStyle = isHere ? '#b8f7ff' : confirmHovered ? '#140c24' : '#fff5c4';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(btnText, btnX + btnW * 0.5, btnY + btnH * 0.5 + 0.5, btnW - 12);
+
+        if (!isHere && clickRects) {
+          clickRects.push({
+            id: confirmId,
+            x: btnX,
+            y: btnY,
+            w: btnW,
+            h: btnH,
+          });
+        }
+      }
     }
     ctx.restore();
   } else {
@@ -2716,10 +2808,10 @@ function renderExpandedMinimapOverlay(
   ctx.fillText(
     isCompact
       ? hasCheckpoints
-        ? `剩余 ${aliveCount} 敌 · 点击 ◈ 传送`
+        ? `剩余 ${aliveCount} 敌 · 点选 ◈ 锚点传送`
         : `剩余 ${aliveCount} 敌 · 拖动/双指缩放`
       : hasCheckpoints
-        ? `剩余敌人 ${aliveCount}  ·  拖动平移 · 滚轮缩放 · 点击 ◈ 传送`
+        ? `剩余敌人 ${aliveCount}  ·  拖动平移 · 滚轮缩放 · 点选 ◈ 锚点传送`
         : `剩余敌人 ${aliveCount}  ·  拖动平移 · 滚轮缩放`,
     closeX - (isCompact ? 10 : 16),
     frameY + headH / 2 + 0.5,

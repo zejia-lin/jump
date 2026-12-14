@@ -4954,6 +4954,15 @@ export function generateLevel(
       branchRoot: Planet,
       anchorPlanet?: Planet
     ): Planet[] => {
+      const countIncomingSprings = (mp: Planet): number => {
+        let count = 0;
+        for (const sp of springs) {
+          if (Math.hypot(sp.targetX - mp.baseX, sp.targetY - mp.baseY) < planetOuterRadius(mp) + 18) {
+            count++;
+          }
+        }
+        return count;
+      };
       const hostDepth = branchHopDepth.get(host.id) ?? 99;
       const mainByHostDist = staticMainTargets
         .filter((mp) => {
@@ -4961,11 +4970,13 @@ export function generateLevel(
           const d = Math.hypot(mp.baseX - host.baseX, mp.baseY - host.baseY);
           return d >= branchSpringMinDist && d <= branchSpringMaxDist;
         })
-        .sort(
-          (a, b) =>
-            Math.hypot(a.baseX - host.baseX, a.baseY - host.baseY) -
-            Math.hypot(b.baseX - host.baseX, b.baseY - host.baseY)
-        );
+        .sort((a, b) => {
+          const scoreA =
+            Math.hypot(a.baseX - host.baseX, a.baseY - host.baseY) + countIncomingSprings(a) * 680;
+          const scoreB =
+            Math.hypot(b.baseX - host.baseX, b.baseY - host.baseY) + countIncomingSprings(b) * 680;
+          return scoreA - scoreB;
+        });
 
       const shallowJunctions = planets
         .filter((p) => {
@@ -5279,8 +5290,29 @@ export function generateLevel(
       }
     }
 
-    // 3) Key Branch / Deep Landmark Checkpoints (POI hubs & deep branch stations)
-    const branchCpTarget = isHugeMap ? 3 : isNormalMap ? 2 : 1;
+    // 3) Every remote branch-return spring host planet is ALSO a Checkpoint (no yellow return springs needed!)
+    let remoteSpringCpCount = 0;
+    for (const sp of springs) {
+      if (!sp.isBranchReturn) continue;
+      const host = planets.find((p) => p.id === sp.planetId);
+      if (!host || !isCheckpointEligible(host)) continue;
+      const poi = pois.find((x) => x.planetId === host.id);
+      remoteSpringCpCount += 1;
+      const label =
+        poi?.kind === 'shop'
+          ? '星港锚点'
+          : poi?.kind === 'forge'
+            ? '锻造锚点'
+            : poi?.kind === 'vault'
+              ? '宝库锚点'
+              : poi?.kind === 'sacrifice'
+                ? '祭坛锚点'
+                : `远端锚点 ${remoteSpringCpCount}`;
+      placeCheckpointOn(host, label, false);
+    }
+
+    // 4) Additional Key Branch POI Checkpoints (only if far from existing trunk/remote checkpoints)
+    const branchCpTarget = isHugeMap ? 2 : 1;
     const branchCpMinDist = isHugeMap ? 1500 : isNormalMap ? 1250 : 1050;
     const branchLabels = ['分叉锚点', '外环锚点', '深空锚点'];
     let branchCpPlaced = 0;
@@ -7036,7 +7068,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
       angle: -Math.PI / 2,
       altitude: 72,
       title: '绕星与引力',
-      desktopText: 'A / D 或 ← / → 绕星移动\nW / 空格 / ↑ 跳跃（空中可二段跳）',
+      desktopText: 'A / D 或 ← / → 绕星移动\nW / 空格 / ↑ 跳跃',
       touchText: '绕着星球走一圈，感受引力',
       color: '#74f2ff',
     },

@@ -645,6 +645,7 @@ export class GameEngine {
 
         if (hudHit && hudHit.id === 'hud:minimap_close') {
           this.ui.minimapExpanded = false;
+          this.ui.minimapSelectedCpId = null;
           this.ui.minimapToastText = null;
           this.ui.minimapToastTimer = 0;
           this.minimapPointers.clear();
@@ -673,7 +674,7 @@ export class GameEngine {
           return;
         }
 
-        // Start drag-pan (1 pointer), pinch-zoom (2 pointers), or clean tap-to-teleport on pointerup
+        // Start drag-pan (1 pointer), pinch-zoom (2 pointers), or clean tap-to-select/confirm on pointerup
         if (this.minimapPointers.size === 0) {
           this.minimapDownPos = pt;
           this.minimapDragged = false;
@@ -700,6 +701,7 @@ export class GameEngine {
         this.ui.minimapZoom = 2.5;
         this.ui.minimapFocusX = this.player?.x ?? null;
         this.ui.minimapFocusY = this.player?.y ?? null;
+        this.ui.minimapSelectedCpId = null;
         this.ui.minimapToastText = null;
         this.ui.minimapToastTimer = 0;
         this.minimapPointers.clear();
@@ -762,11 +764,19 @@ export class GameEngine {
       }
       if (wasCleanClick) {
         const hit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
-        if (hit && hit.id.startsWith('hud:minimap_tp:')) {
-          const cpId = Number(hit.id.slice('hud:minimap_tp:'.length));
+        if (hit && hit.id.startsWith('hud:minimap_tp_confirm:')) {
+          const cpId = Number(hit.id.slice('hud:minimap_tp_confirm:'.length));
           if (Number.isFinite(cpId)) {
             this.tryTeleportToCheckpoint(cpId);
           }
+        } else if (hit && hit.id.startsWith('hud:minimap_tp:')) {
+          const cpId = Number(hit.id.slice('hud:minimap_tp:'.length));
+          if (Number.isFinite(cpId)) {
+            this.selectMinimapCheckpoint(cpId);
+          }
+        } else {
+          // Clean click on empty map area dismisses the selected checkpoint popover
+          this.ui.minimapSelectedCpId = null;
         }
       }
       if (e.button === 0) {
@@ -791,6 +801,21 @@ export class GameEngine {
   private showMinimapToast(text: string): void {
     this.ui.minimapToastText = text;
     this.ui.minimapToastTimer = 2.1;
+    sfx.uiMove();
+  }
+
+  private selectMinimapCheckpoint(cpId: number): void {
+    if (!this.level || !this.player) return;
+    const cp = this.level.checkpoints?.find((c) => c.id === cpId);
+    if (!cp) return;
+    if (!cp.activated) {
+      this.ui.minimapSelectedCpId = null;
+      this.showMinimapToast(`需先抵达「${cp.label}」激活该传送点`);
+      return;
+    }
+    this.ui.minimapSelectedCpId = cp.id;
+    this.ui.minimapToastText = null;
+    this.ui.minimapToastTimer = 0;
     sfx.uiMove();
   }
 
@@ -825,6 +850,7 @@ export class GameEngine {
 
     // Close expanded star map cleanly
     this.ui.minimapExpanded = false;
+    this.ui.minimapSelectedCpId = null;
     this.ui.minimapToastText = null;
     this.ui.minimapToastTimer = 0;
     this.minimapPointers.clear();
@@ -997,6 +1023,7 @@ export class GameEngine {
           sfx.uiMove();
           if (this.ui.minimapExpanded) {
             this.ui.minimapExpanded = false;
+            this.ui.minimapSelectedCpId = null;
           } else {
             this.setScreen('PAUSED');
           }
@@ -4300,6 +4327,7 @@ export class GameEngine {
             zoom: this.ui.minimapZoom ?? 2.5,
             focusX: this.ui.minimapFocusX ?? null,
             focusY: this.ui.minimapFocusY ?? null,
+            selectedCpId: this.ui.minimapSelectedCpId ?? null,
             toastText: this.ui.minimapToastText ?? null,
             hoveredId: this.minimapHoveredId,
           }

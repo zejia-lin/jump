@@ -67,6 +67,7 @@ export interface UiState {
   minimapZoom?: number;
   minimapFocusX?: number | null;
   minimapFocusY?: number | null;
+  minimapSelectedCpId?: number | null;
   minimapToastText?: string | null;
   minimapToastTimer?: number;
 
