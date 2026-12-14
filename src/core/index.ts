@@ -1,0 +1,13 @@
+export * from './types.ts';
+export * from './config/constants.ts';
+export * from './config/weapons.ts';
+export * from './config/levels.ts';
+export { EventQueue } from './events.ts';
+export { TileMap, createTileCell } from './map/TileMap.ts';
+export { BaseEagle } from './entities/BaseEagle.ts';
+export { Tank } from './entities/Tank.ts';
+export { Projectile, directionToVector } from './entities/Projectile.ts';
+export { moveTank, canTankPlaceAt, rectsOverlap } from './systems/MovementSystem.ts';
+export { CombatSystem } from './systems/CombatSystem.ts';
+export { BasicEnemyAI } from './systems/BasicEnemyAI.ts';
+export { GameEngine, type GameEngineOptions } from './GameEngine.ts';
