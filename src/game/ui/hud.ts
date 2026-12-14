@@ -1,10 +1,12 @@
 import { getBiomePalette } from '../data/biomes';
 import { getCharacter } from '../data/characters';
-import { getWeaponDef, RARITY_META } from '../data/weapons';
+import { getActiveWeaponSynergy, getWeaponDef, RARITY_META } from '../data/weapons';
 import { formatStageCode } from '../mapGen';
 import { clamp } from '../math';
 import { getTouchUiForCtx } from '../render/world';
 import type {
+  ClusterEventState,
+  CosmicWeatherId,
   LevelState,
   Planet,
   PlayerState,
@@ -395,6 +397,17 @@ function drawDropletIcon(
 // HUD Internal Sections (Mobile-First & Web-Unified Simplified Layout)
 // ============================================================================
 
+const WEATHER_BADGE_META: Record<
+  CosmicWeatherId,
+  { icon: string; name: string; color: string; activeTag?: string }
+> = {
+  solar_wind: { icon: '☀', name: '太阳风', color: '#ffd166', activeTag: '强风' },
+  meteor_shower: { icon: '☄', name: '陨石雨', color: '#ff6348' },
+  low_gravity: { icon: '🪶', name: '低重星域', color: '#a8f9ff' },
+  gravity_tide: { icon: '◎', name: '引力潮汐', color: '#c77dff', activeTag: '潮涌' },
+  mana_storm: { icon: '⚡', name: '星尘风暴', color: '#5cf2ff' },
+};
+
 function renderTopLeftHud(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -650,7 +663,65 @@ function renderTopLeftHud(
     }
   }
 
-  return { rightX: x + panelW, bottomY: y + panelH };
+  let bottomY = y + panelH;
+
+  // Compact Cosmic Weather Badge directly below top-left HUD card
+  const weather = level.weather;
+  if (weather) {
+    const meta = WEATHER_BADGE_META[weather.id];
+    const wAccent = weather.color || meta.color;
+    const isSurging =
+      weather.activePhase &&
+      (weather.id === 'solar_wind' ||
+        weather.id === 'gravity_tide' ||
+        weather.id === 'mana_storm');
+    const wPulse = isSurging ? 0.5 + 0.5 * Math.sin(nowSec * 8.5) : 0;
+    const baseName = weather.name || meta.name;
+    const label =
+      isSurging && meta.activeTag
+        ? `${meta.icon} ${baseName} · ${meta.activeTag}`
+        : `${meta.icon} ${baseName}`;
+
+    const wy = bottomY + (isCompact ? 5 : 6);
+    const wh = isCompact ? 19 : 21;
+    ctx.font = `800 ${isCompact ? 9.5 : 10.5}px ${FONT_SANS}`;
+    const textW = ctx.measureText(label).width;
+    const ww = clamp(Math.ceil(textW + 18 + (isSurging ? 8 : 0)), 76, panelW + 16);
+
+    ctx.save();
+    if (isSurging) {
+      ctx.shadowColor = wAccent;
+      ctx.shadowBlur = 7 + wPulse * 6;
+    }
+    drawPill(
+      ctx,
+      x,
+      wy,
+      ww,
+      wh,
+      isSurging ? 'rgba(22, 12, 38, 0.9)' : 'rgba(14, 9, 28, 0.8)',
+      wAccent,
+      isSurging ? 1.55 + wPulse * 0.45 : 1.2
+    );
+    ctx.restore();
+
+    if (isSurging) {
+      ctx.beginPath();
+      ctx.arc(x + ww - 8.5, wy + wh * 0.5, 2.3 + wPulse * 0.65, 0, Math.PI * 2);
+      ctx.fillStyle = wAccent;
+      ctx.fill();
+    }
+
+    ctx.font = `800 ${isCompact ? 9.5 : 10.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#f6f2ff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + 8, wy + wh * 0.5 + 0.5, ww - (isSurging ? 20 : 14));
+
+    bottomY = wy + wh;
+  }
+
+  return { rightX: x + panelW, bottomY };
 }
 
 const eventBannerAnimCache = new WeakMap<LevelState, { key: string; startSec: number }>();
@@ -695,6 +766,7 @@ function renderTopCenterHud(
   rightOccupied: number,
   safeDropY: number,
   level: LevelState,
+  player: PlayerState,
   run: RunState,
   nowSec: number
 ): void {
@@ -817,6 +889,106 @@ function renderTopCenterHud(
     }
 
     y += barH + 6;
+  }
+
+  // 1B. Active Star Cluster Event Tracker Pill (Bounty Trial OR nearby Shielded Vault)
+  if (level.clusterEvents && level.clusterEvents.length > 0) {
+    let activeTracker: ClusterEventState | null = null;
+    for (const ev of level.clusterEvents) {
+      if (ev.kind === 'bounty' && ev.state === 'active') {
+        activeTracker = ev;
+        break;
+      }
+    }
+    if (!activeTracker) {
+      let bestDist = 620;
+      for (const ev of level.clusterEvents) {
+        if (ev.kind !== 'vault' || ev.state !== 'active') continue;
+        const coreP = level.planets.find((p) => p.id === ev.corePlanetId);
+        const ex = coreP ? coreP.x : ev.x;
+        const ey = coreP ? coreP.y : ev.y;
+        const dist = Math.hypot(player.x - ex, player.y - ey);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          activeTracker = ev;
+        }
+      }
+    }
+
+    if (activeTracker) {
+      let trackerText = '';
+      let borderColor = '#ffd166';
+      let textColor = '#fff4c2';
+      let urgent = false;
+
+      if (activeTracker.kind === 'bounty') {
+        const remEnemies = activeTracker.targetEnemyIds
+          ? activeTracker.targetEnemyIds.filter((id) =>
+              level.enemies.some((e) => e.id === id && !e.dead)
+            ).length
+          : 0;
+        if (activeTracker.bountyMode === 'no_hit') {
+          const title = activeTracker.label || '无伤清团试炼';
+          trackerText = `✦ ${title} · 剩余 ${remEnemies} 敌`;
+          borderColor = activeTracker.playerDamaged ? '#ff6b81' : '#ffd166';
+        } else {
+          const secs = Math.max(0, activeTracker.timer ?? 0);
+          const title = activeTracker.label || '20秒清团试炼';
+          trackerText = `⏱ ${title} · ${secs.toFixed(1)}s · 剩余 ${remEnemies} 敌`;
+          urgent = secs <= 5.0;
+          borderColor = urgent ? '#ff4757' : '#ffd166';
+          textColor = urgent ? '#ffd6dc' : '#fff4c2';
+        }
+      } else {
+        const total =
+          activeTracker.pylonsTotal ?? activeTracker.pylonEnemyIds?.length ?? 3;
+        const remPylons = activeTracker.pylonEnemyIds
+          ? activeTracker.pylonEnemyIds.filter((id) =>
+              level.enemies.some((e) => e.id === id && !e.dead)
+            ).length
+          : total;
+        trackerText = `⚡ 供能宝库 · 晶柱剩余 ${remPylons}/${total}`;
+        borderColor = '#5cf2ff';
+        textColor = '#d8fcff';
+      }
+
+      const tPulse = 0.5 + 0.5 * Math.sin(nowSec * (urgent ? 12 : 6.5));
+      const fontSize = isCompact ? 10.5 : 12;
+      ctx.font = `900 ${fontSize}px ${FONT_SANS}`;
+      const maxPillW =
+        availCenterW >= 168
+          ? clamp(availCenterW, 168, 360)
+          : clamp(width - 20, 180, 320);
+      const pillW = clamp(Math.ceil(ctx.measureText(trackerText).width + 24), 148, maxPillW);
+      const pillH = isCompact ? 24 : 27;
+      const pillX =
+        availCenterW >= 168
+          ? leftOccupied + 8 + (availCenterW - pillW) * 0.5
+          : cx - pillW * 0.5;
+
+      ctx.save();
+      ctx.shadowColor = borderColor;
+      ctx.shadowBlur = 8 + tPulse * (urgent ? 8 : 5);
+      drawPill(
+        ctx,
+        pillX,
+        y,
+        pillW,
+        pillH,
+        'rgba(16, 10, 32, 0.88)',
+        borderColor,
+        urgent ? 1.9 + tPulse * 0.4 : 1.55
+      );
+      ctx.restore();
+
+      ctx.font = `900 ${fontSize}px ${FONT_SANS}`;
+      ctx.fillStyle = textColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(trackerText, pillX + pillW * 0.5, y + pillH * 0.5 + 0.5, pillW - 14);
+
+      y += pillH + 6;
+    }
   }
 
   // 2. Brief fade-out Stage Entry Banner (~2s on stage entry)
@@ -1193,7 +1365,13 @@ function renderStarClusterMinimap(
 
   if (level.pois) {
     for (const poi of level.pois) {
-      if (poi.kind === 'shop' || (poi.kind === 'sacrifice' && !poi.used)) {
+      if (
+        poi.kind === 'shop' ||
+        poi.kind === 'forge' ||
+        poi.kind === 'vault' ||
+        (poi.kind === 'bounty' && !poi.used) ||
+        (poi.kind === 'sacrifice' && !poi.used)
+      ) {
         expandBounds(poi.x, poi.y, Math.max(24, poi.radius));
       }
     }
@@ -1282,6 +1460,58 @@ function renderStarClusterMinimap(
         0.85
       );
     }
+  }
+
+  // 1A. Pulsing violet/crimson swirl rings for Anomaly Clusters
+  if (level.clusterEvents && level.clusterEvents.length > 0) {
+    ctx.save();
+    for (const ev of level.clusterEvents) {
+      if (ev.kind !== 'anomaly_pulse' && ev.kind !== 'anomaly_double_elite') continue;
+      const coreP = planetById.get(ev.corePlanetId);
+      const ax = toX(coreP ? coreP.x : ev.x);
+      const ay = toY(coreP ? coreP.y : ev.y);
+      const coreR = coreP
+        ? Math.max(
+            3.2,
+            (coreP.shape === 'rounded_box'
+              ? Math.max(coreP.halfW, coreP.halfH)
+              : coreP.radius) * scale
+          )
+        : 4.5;
+      const isDouble = ev.kind === 'anomaly_double_elite';
+      const primary = isDouble ? '#ff4757' : '#c77dff';
+      const secondary = isDouble ? '#e056fd' : '#5cf2ff';
+      const aPulse = 0.5 + 0.5 * Math.sin(nowSec * (isDouble ? 7.2 : 5.4) + ev.id);
+      const ringR = coreR + 3.2 + aPulse * 1.8;
+
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(nowSec * (isDouble ? 2.4 : -1.8) + ev.id);
+
+      // Soft pulsing anomaly halo
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR + 1.2, 0, Math.PI * 2);
+      ctx.strokeStyle = primary;
+      ctx.globalAlpha = 0.28 + aPulse * 0.25;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Twin opposing swirl arcs
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1.35;
+      ctx.strokeStyle = primary;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, Math.PI * 0.72);
+      ctx.stroke();
+
+      ctx.strokeStyle = secondary;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, Math.PI, Math.PI * 1.72);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   // 1B. Crisp red enemy indicators (regular first, elites on top — strictly before POIs & player!)
@@ -1434,6 +1664,82 @@ function renderStarClusterMinimap(
         ctx.lineWidth = 1.3;
         ctx.stroke();
         ctx.restore();
+      } else if (poi.kind === 'forge') {
+        // Glowing fiery-orange anvil/square (#ff9f43) with crisp white core
+        ctx.save();
+        ctx.translate(mx, my);
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2 + pulse * 1.8, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ff9f43';
+        ctx.globalAlpha = 0.34 + 0.45 * (1 - pulse);
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+
+        ctx.globalAlpha = 1;
+        roundRectPath(ctx, -3.4, -3.4, 6.8, 6.8, 1.5);
+        ctx.fillStyle = '#ff9f43';
+        ctx.fill();
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.45, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.restore();
+      } else if (poi.kind === 'vault') {
+        // Cyan shielded hexagon (#5cf2ff) with pulsing shield ring (gold once unlocked!)
+        const unlocked = poi.used;
+        const hexCol = unlocked ? '#ffd166' : '#5cf2ff';
+        ctx.save();
+        ctx.translate(mx, my);
+
+        if (!unlocked) {
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.4 + pulse * 2.0, 0, Math.PI * 2);
+          ctx.strokeStyle = '#5cf2ff';
+          ctx.globalAlpha = 0.36 + 0.48 * (1 - pulse);
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        for (let hi = 0; hi < 6; hi++) {
+          const ha = Math.PI / 6 + (hi * Math.PI * 2) / 6;
+          const hx = Math.cos(ha) * 3.8;
+          const hy = Math.sin(ha) * 3.8;
+          if (hi === 0) ctx.moveTo(hx, hy);
+          else ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = unlocked ? '#ffd166' : '#10293d';
+        ctx.fill();
+        ctx.strokeStyle = hexCol;
+        ctx.lineWidth = 1.45;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.3, 0, Math.PI * 2);
+        ctx.fillStyle = unlocked ? '#fff9db' : '#ffffff';
+        ctx.fill();
+        ctx.restore();
+      } else if (poi.kind === 'bounty' && !poi.used) {
+        // Golden 4-point trial crest (#ffd166) with pulse
+        ctx.save();
+        ctx.translate(mx, my);
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2 + pulse * 2.0, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ffd166';
+        ctx.globalAlpha = 0.36 + 0.48 * (1 - pulse);
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+        ctx.restore();
+
+        drawStarIcon(ctx, mx, my, 4.7 + pulse * 0.7, 1.85, 4, '#ffd166');
       }
     }
   }
@@ -2042,6 +2348,65 @@ function renderDesktopTacticalDock(
     ctx.fillText('就绪', sInfoX + readyW * 0.5, sBotY - 1 + readyH * 0.5 + 0.5);
   }
 
+  // Active Dual-Weapon Synergy Pill neatly above Primary/Off-Hand dock cards
+  if (run.weapons.length >= 2) {
+    const synergy = getActiveWeaponSynergy(run.weapons);
+    if (synergy.kind !== 'none') {
+      const swapCd = Math.max(0, player.swapStrikeCooldown ?? 0);
+      const isCrossCooling = synergy.kind === 'cross' && swapCd > 0.05;
+      const synPulse = 0.5 + 0.5 * Math.sin(nowSec * 6.8);
+
+      const synLabel =
+        synergy.kind === 'resonance'
+          ? `✦ 共鸣 · ${synergy.name}`
+          : isCrossCooling
+            ? `✦ ${synergy.name || '拔刀连携'} ${swapCd.toFixed(1)}s`
+            : `✦ ${synergy.name || '拔刀连携'} · 就绪`;
+
+      const synColor =
+        synergy.kind === 'resonance'
+          ? synergy.color || '#5cf2ff'
+          : isCrossCooling
+            ? 'rgba(255, 209, 102, 0.52)'
+            : '#ffd166';
+      const synTextColor =
+        synergy.kind === 'resonance'
+          ? '#ffffff'
+          : isCrossCooling
+            ? 'rgba(240, 224, 178, 0.82)'
+            : '#fff5c4';
+
+      const bh = isCompact ? 18 : 20;
+      const by = baseY - bh - 5;
+      const maxSynW = primaryW + gap + offhandW;
+      ctx.font = `900 ${isCompact ? 9.5 : 10.5}px ${FONT_SANS}`;
+      const bw = clamp(Math.ceil(ctx.measureText(synLabel).width + 18), 88, maxSynW);
+
+      ctx.save();
+      if (!isCrossCooling) {
+        ctx.shadowColor = synColor;
+        ctx.shadowBlur = 8 + synPulse * 5;
+      }
+      drawPill(
+        ctx,
+        primaryX,
+        by,
+        bw,
+        bh,
+        isCrossCooling ? 'rgba(14, 9, 28, 0.82)' : 'rgba(20, 12, 36, 0.92)',
+        synColor,
+        isCrossCooling ? 1.2 : 1.55
+      );
+      ctx.restore();
+
+      ctx.font = `900 ${isCompact ? 9.5 : 10.5}px ${FONT_SANS}`;
+      ctx.fillStyle = synTextColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(synLabel, primaryX + bw * 0.5, by + bh * 0.5 + 0.5, bw - 12);
+    }
+  }
+
   // Zephyr Empowered Crit Shots Golden Badge (强化 xN)
   const empoweredShots = player.evadeEmpoweredShots ?? 0;
   if (empoweredShots > 0) {
@@ -2105,6 +2470,7 @@ export function renderHud(
     rightOccupied,
     safeDropY,
     level,
+    player,
     run,
     nowSec
   );

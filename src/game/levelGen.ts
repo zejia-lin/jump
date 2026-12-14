@@ -1,5 +1,11 @@
 import { getBiomeId, getBiomePalette, getStageDifficulty } from './data/biomes';
-import { createWeaponInstance, rollWeaponInstance } from './data/weapons';
+import {
+  createWeaponInstance,
+  DROP_WEAPON_IDS,
+  rollHighRarityWeaponInstance,
+  rollWeaponInstance,
+  WEAPONS,
+} from './data/weapons';
 import { formatStageCode, getStageNodeKind } from './mapGen';
 import {
   angleDiff,
@@ -13,6 +19,9 @@ import {
 } from './math';
 import type {
   BossId,
+  ClusterEventState,
+  CosmicWeatherId,
+  CosmicWeatherState,
   DroppedWeapon,
   Enemy,
   EnemyKind,
@@ -135,6 +144,12 @@ export function generateLevel(
   const barrels: ExplosiveBarrel[] = [];
   const springs: SpringPad[] = [];
   const pois: StagePoi[] = [];
+  const clusterEvents: ClusterEventState[] = [];
+  let weather: CosmicWeatherState | null = null;
+  const activeMutators = run.activeMutators ?? [];
+  const hasAllClustersMutator = activeMutators.includes('all_clusters');
+  const hasAllRotatingMutator = activeMutators.includes('all_rotating');
+  const hasDoubleChaosMutator = activeMutators.includes('double_chaos');
   const enemies: Enemy[] = [];
   const pickups: Pickup[] = [];
   const droppedWeapons: DroppedWeapon[] = [];
@@ -177,6 +192,61 @@ export function generateLevel(
     droppedWeapons.push({
       id: nextId++,
       weapon: rollStageWeapon(bonusRarity),
+      planetId: p.id,
+      angle: ang,
+      altitude: 24,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      bobPhase: rng() * Math.PI * 2,
+    });
+    markSafe(p.id, ang);
+  };
+
+  const rollRarePlusWeapon = (): WeaponInstance => {
+    const ownedIds = run.weapons.map((w) => w.weaponId);
+    const rarePlus = DROP_WEAPON_IDS.filter((id) => {
+      const r = WEAPONS[id].rarity;
+      return r === 'rare' || r === 'epic' || r === 'legendary';
+    });
+    const unowned = rarePlus.filter((id) => !ownedIds.includes(id));
+    const pool = unowned.length > 0 ? unowned : rarePlus;
+    let totalW = 0;
+    const weights = pool.map((id) => {
+      const r = WEAPONS[id].rarity;
+      const w =
+        r === 'rare'
+          ? clampedSector <= 1
+            ? 3.2
+            : 1.8
+          : r === 'epic'
+            ? clampedSector === 0
+              ? 0.9
+              : 2.2
+            : clampedSector <= 1
+              ? 0.25
+              : 1.1;
+      totalW += w;
+      return w;
+    });
+    let roll = rng() * totalW;
+    let picked = pool[0] ?? 'star_katana';
+    for (let i = 0; i < pool.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) {
+        picked = pool[i];
+        break;
+      }
+    }
+    return createWeaponInstance(run.nextWeaponUid++, picked, []);
+  };
+
+  const spawnSpecificDroppedWeapon = (p: Planet, ang: number, weapon: WeaponInstance): void => {
+    const pt = pointOnPlanetAtAngle(p, ang, 24);
+    droppedWeapons.push({
+      id: nextId++,
+      weapon,
       planetId: p.id,
       angle: ang,
       altitude: 24,
@@ -2125,7 +2195,8 @@ export function generateLevel(
         : clampedSector === 0 && clampedStage <= 1
           ? 1
           : 2;
-    const wingStaticCap = isHugeMap ? 58 : isNormalMap ? 40 : 26;
+    const wingStaticCap =
+      (isHugeMap ? 58 : isNormalMap ? 40 : 26) + (hasAllClustersMutator ? 16 : 0);
     const starClusterPlanetIds = new Set<number>();
     const clusterOuterTipIds = new Set<number>();
     const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
@@ -3689,7 +3760,15 @@ export function generateLevel(
     //    - simple: 1-2 Star Clusters (1 branch-end cluster + optional 1 mid-trunk/second-branch mini cluster)
     //    - normal: 2-3 Star Clusters (2 branch-end clusters + 1 mid-trunk/third-branch cluster)
     //    - huge:   3-4 Star Clusters (3 branch-end clusters + 1 mid-trunk constellation)
-    const targetBranchClusters = isHugeMap ? 3 : isNormalMap ? 2 : 1;
+    //    - all_clusters mutator: ALL eligible dead-end wings (up to 6) bloom into Star Clusters!
+    const generatedClusters: Array<{ core: Planet; companions: Planet[]; isBranch: boolean }> = [];
+    const targetBranchClusters = hasAllClustersMutator
+      ? 6
+      : isHugeMap
+        ? 3
+        : isNormalMap
+          ? 2
+          : 1;
     let clustersBuilt = 0;
 
     // 6A) Branch-End Star Clusters on distinct primary / outer dead-end tree arms
@@ -3734,6 +3813,11 @@ export function generateLevel(
       });
       if (added.length >= 2) {
         clustersBuilt++;
+        generatedClusters.push({
+          core: tip,
+          companions: [...added],
+          isBranch: true,
+        });
       }
     }
 
@@ -3767,6 +3851,11 @@ export function generateLevel(
         });
         if (added.length >= 2) {
           clustersBuilt++;
+          generatedClusters.push({
+            core,
+            companions: [...added],
+            isBranch: false,
+          });
           break;
         }
       }
@@ -4323,6 +4412,184 @@ export function generateLevel(
       }
     }
 
+    // ===== STAR CLUSTER THEME EVENTS (STAGE 1: POI ATTACHMENT & CLUSTER ASSIGNMENT) =====
+    const forgePlanetIds = new Set<number>();
+    const vaultCorePlanetIds = new Set<number>();
+    const anomalyCorePlanetIds = new Set<number>();
+    const bountyHandledPlanetIds = new Set<number>();
+    const anomalyElitePlanetIds = new Set<number>();
+    const usedClusterIndices = new Set<number>();
+
+    let pendingVaultCluster: { core: Planet; companions: Planet[] } | null = null;
+    let pendingBountyCluster: { core: Planet; companions: Planet[]; poiAngle: number } | null = null;
+    let pendingAnomalyCluster: {
+      core: Planet;
+      companions: Planet[];
+      kind: 'anomaly_pulse' | 'anomaly_double_elite';
+    } | null = null;
+
+    const getCleanCompanions = (companions: Planet[]): Planet[] =>
+      companions.filter(
+        (p) =>
+          p.id !== startPlanet.id &&
+          p.id !== endPlanet.id &&
+          !poiReservedPlanetIds.has(p.id) &&
+          !shopPlanetIds.has(p.id) &&
+          !sacrificePlanetIds.has(p.id) &&
+          !forgePlanetIds.has(p.id) &&
+          !vaultCorePlanetIds.has(p.id)
+      );
+
+    // B. 供能宝库团 (Vault): Branch Star Cluster with >= 2 clean companion planets
+    //    ~65% chance on 1-cluster maps, guaranteed (100%) if 2+ Star Clusters exist!
+    const vaultRoll = generatedClusters.length >= 2 || rng() < 0.65;
+    if (vaultRoll) {
+      let vaultIdx = -1;
+      for (let ci = 0; ci < generatedClusters.length; ci++) {
+        if (usedClusterIndices.has(ci)) continue;
+        const c = generatedClusters[ci];
+        if (!c.isBranch || poiReservedPlanetIds.has(c.core.id)) continue;
+        if (getCleanCompanions(c.companions).length >= 2) {
+          vaultIdx = ci;
+          break;
+        }
+      }
+      if (vaultIdx >= 0) {
+        const vc = generatedClusters[vaultIdx];
+        const validComps = getCleanCompanions(vc.companions);
+        usedClusterIndices.add(vaultIdx);
+        makePlanetCalmStationary(vc.core);
+        attachPoiToPlanet(vc.core, 'vault', '供能宝库');
+        vaultCorePlanetIds.add(vc.core.id);
+        const pylonHosts = validComps.slice(0, Math.min(3, validComps.length));
+        for (const ph of pylonHosts) {
+          poiReservedPlanetIds.add(ph.id);
+        }
+        pendingVaultCluster = { core: vc.core, companions: pylonHosts };
+      }
+    }
+
+    // D. 异象星团 (Anomaly Pulse or Anomaly Double Elite): unused Star Cluster from 1-2 onward (~55%)
+    if ((clampedSector > 0 || clampedStage >= 1) && rng() < 0.55) {
+      let anomIdx = -1;
+      for (let ci = 0; ci < generatedClusters.length; ci++) {
+        if (usedClusterIndices.has(ci)) continue;
+        const c = generatedClusters[ci];
+        if (poiReservedPlanetIds.has(c.core.id)) continue;
+        anomIdx = ci;
+        break;
+      }
+      if (anomIdx >= 0) {
+        const ac = generatedClusters[anomIdx];
+        usedClusterIndices.add(anomIdx);
+        poiReservedPlanetIds.add(ac.core.id);
+        anomalyCorePlanetIds.add(ac.core.id);
+        const isDoubleElite = stageDiff.allowElites && rng() < 0.5;
+        if (isDoubleElite) {
+          if (
+            ac.core.kind === 'crumble' ||
+            ac.core.kind === 'molten' ||
+            ac.core.kind === 'phase'
+          ) {
+            makePlanetCalmStationary(ac.core);
+          }
+          promoteToMacro(ac.core);
+        }
+        pendingAnomalyCluster = {
+          core: ac.core,
+          companions: getCleanCompanions(ac.companions),
+          kind: isDoubleElite ? 'anomaly_double_elite' : 'anomaly_pulse',
+        };
+      }
+    }
+
+    // C. 悬赏试炼团 (Bounty): unused Star Cluster or outer branch macro planet (~60% chance)
+    if (rng() < 0.6) {
+      let bountyCore: Planet | null = null;
+      let bountyComps: Planet[] = [];
+      let bountyClusterIdx = -1;
+      for (let ci = 0; ci < generatedClusters.length; ci++) {
+        if (usedClusterIndices.has(ci)) continue;
+        const c = generatedClusters[ci];
+        if (poiReservedPlanetIds.has(c.core.id)) continue;
+        bountyClusterIdx = ci;
+        bountyCore = c.core;
+        bountyComps = getCleanCompanions(c.companions);
+        break;
+      }
+      if (!bountyCore) {
+        const branchMacro = pickPoiHost(true);
+        if (branchMacro) {
+          bountyCore = branchMacro;
+        } else {
+          const branchCand = staticNonStartEnd().find(
+            (p) => p.isBranch && !poiReservedPlanetIds.has(p.id)
+          );
+          if (branchCand) {
+            promoteToMacro(branchCand);
+            bountyCore = branchCand;
+          }
+        }
+      }
+      if (bountyCore) {
+        if (bountyClusterIdx >= 0) usedClusterIndices.add(bountyClusterIdx);
+        if (
+          bountyCore.kind === 'crumble' ||
+          bountyCore.kind === 'molten' ||
+          bountyCore.kind === 'phase'
+        ) {
+          makePlanetCalmStationary(bountyCore);
+        }
+        bountyCore.spinSpeed = 0;
+        const bountyPoi = attachPoiToPlanet(bountyCore, 'bounty', '悬赏试炼');
+        pendingBountyCluster = {
+          core: bountyCore,
+          companions: bountyComps,
+          poiAngle: bountyPoi.angle,
+        };
+      }
+    }
+
+    // A. 星穹锻造炉 (Cosmic Forge): Guaranteed 1 per stage from 1-2 onward (75% chance on 1-1)!
+    const shouldSpawnForge = clampedSector > 0 || clampedStage >= 1 || rng() < 0.75;
+    if (shouldSpawnForge) {
+      let forgeHost: Planet | null = null;
+      let forgeCompanions: Planet[] = [];
+      let forgeClusterIdx = -1;
+
+      // Prefer an unused cluster core (non-branch mid-trunk or branch cluster)
+      for (let ci = 0; ci < generatedClusters.length; ci++) {
+        if (usedClusterIndices.has(ci)) continue;
+        const c = generatedClusters[ci];
+        if (poiReservedPlanetIds.has(c.core.id)) continue;
+        forgeClusterIdx = ci;
+        forgeHost = c.core;
+        forgeCompanions = c.companions;
+        if (!c.isBranch) break;
+      }
+      if (!forgeHost) {
+        forgeHost = pickPoiHost(true) ?? pickPoiHost(false);
+      }
+      if (forgeHost) {
+        if (forgeClusterIdx >= 0) usedClusterIndices.add(forgeClusterIdx);
+        makePlanetCalmStationary(forgeHost);
+        promoteToMacro(forgeHost);
+        attachPoiToPlanet(forgeHost, 'forge', '星穹锻造炉');
+        forgePlanetIds.add(forgeHost.id);
+        clusterEvents.push({
+          id: nextId++,
+          kind: 'forge',
+          corePlanetId: forgeHost.id,
+          companionPlanetIds: forgeCompanions.map((p) => p.id),
+          x: forgeHost.baseX,
+          y: forgeHost.baseY,
+          label: '星穹锻造炉',
+          color: '#ff9f43',
+          state: 'idle',
+        });
+      }
+    }
+
     // ===== STRICT ISOLATED DEAD-END BRANCH-TIP RETURN SPRINGPADS (ONE-WAY) =====
     // Deploy return springs ONLY at true, isolated outer dead-end tips of major side branches:
     // - Literal tip planet only (never stepping inward into dense clusters)
@@ -4642,10 +4909,46 @@ export function generateLevel(
       }
     }
 
+    // ===== MAP MUTATOR `all_rotating`: Convert ordinary 'normal' planets into rotating slingshot planets =====
+    if (hasAllRotatingMutator) {
+      const springProtectedIds = new Set<number>();
+      for (const sp of springs) {
+        springProtectedIds.add(sp.planetId);
+        for (const q of planets) {
+          if (Math.hypot(sp.targetX - q.baseX, sp.targetY - q.baseY) < planetOuterRadius(q) + 12) {
+            springProtectedIds.add(q.id);
+          }
+        }
+      }
+      const portalProtectedIds = new Set<number>(portals.map((pt) => pt.planetId));
+      for (const p of planets) {
+        if (
+          p.kind === 'normal' &&
+          p.id !== startPlanet.id &&
+          p.id !== endPlanet.id &&
+          p.orbitParentId === null &&
+          !isTrackPlanet(p) &&
+          !isStandaloneOrbiting(p) &&
+          !springProtectedIds.has(p.id) &&
+          !portalProtectedIds.has(p.id)
+        ) {
+          p.kind = 'rotating';
+          p.spinSpeed = (rng() < 0.5 ? 1 : -1) * (0.75 + rng() * 0.35);
+          p.gravityRadius = computeGravityRadius(p);
+        }
+      }
+    }
+
     // ===== GROUND WEAPON DROPS (simple: ~15% max 1; normal: ~25% max 1; huge: ~45% 1 + ~22% 2nd in deep wing) =====
     const weaponDropChance = isHugeMap ? 0.45 : isNormalMap ? 0.25 : 0.15;
     if (rng() < weaponDropChance) {
       const usedWeaponPlanetIds = new Set<number>();
+      const isWeaponDropForbidden = (planetId: number): boolean =>
+        shopPlanetIds.has(planetId) ||
+        sacrificePlanetIds.has(planetId) ||
+        forgePlanetIds.has(planetId) ||
+        vaultCorePlanetIds.has(planetId) ||
+        anomalyCorePlanetIds.has(planetId);
       const hasInteractiveFeature = (planetId: number): boolean =>
         portals.some((pt) => pt.planetId === planetId) ||
         springs.some((sp) => sp.planetId === planetId) ||
@@ -4654,23 +4957,20 @@ export function generateLevel(
       for (let wd = 0; wd < dropCount; wd++) {
         const cleanBranchHosts = staticNonStartEnd().filter(
           (p) =>
-            !shopPlanetIds.has(p.id) &&
-            !sacrificePlanetIds.has(p.id) &&
+            !isWeaponDropForbidden(p.id) &&
             !usedWeaponPlanetIds.has(p.id) &&
             !hasInteractiveFeature(p.id) &&
             p.isBranch
         );
         const cleanAnyHosts = staticNonStartEnd().filter(
           (p) =>
-            !shopPlanetIds.has(p.id) &&
-            !sacrificePlanetIds.has(p.id) &&
+            !isWeaponDropForbidden(p.id) &&
             !usedWeaponPlanetIds.has(p.id) &&
             !hasInteractiveFeature(p.id)
         );
         const fallbackHosts = staticNonStartEnd().filter(
           (p) =>
-            !shopPlanetIds.has(p.id) &&
-            !sacrificePlanetIds.has(p.id) &&
+            !isWeaponDropForbidden(p.id) &&
             !usedWeaponPlanetIds.has(p.id) &&
             (p.isBranch || elitePoiHostIds.has(p.id))
         );
@@ -4684,10 +4984,7 @@ export function generateLevel(
           pool.length > 0
             ? pool[Math.floor(rng() * pool.length)]
             : staticNonStartEnd().find(
-                (p) =>
-                  !shopPlanetIds.has(p.id) &&
-                  !sacrificePlanetIds.has(p.id) &&
-                  !usedWeaponPlanetIds.has(p.id)
+                (p) => !isWeaponDropForbidden(p.id) && !usedWeaponPlanetIds.has(p.id)
               );
         if (targetP) {
           const minWeaponGap = Math.max(1.15, 96 / (planetOuterRadius(targetP) + 24));
@@ -4793,6 +5090,230 @@ export function generateLevel(
       return null;
     };
 
+    const addSurfaceGoldBatch = (host: Planet, count: number): void => {
+      if (count <= 0) return;
+      const baseAng = pickSurfaceSpotAngle(host, 12, 24, [], 0.55);
+      for (let b = 0; b < count; b++) {
+        const ang = baseAng + b * 0.48;
+        const pt = pointOnPlanetAtAngle(host, ang, 24);
+        pickups.push({
+          id: nextId++,
+          kind: 'diamond',
+          x: pt.x,
+          y: pt.y,
+          planetId: host.id,
+          angle: ang,
+          altitude: 24,
+          vx: 0,
+          vy: 0,
+          freeFlying: false,
+          collected: false,
+          bobPhase: rng() * Math.PI * 2,
+          value: 1,
+        });
+      }
+    };
+
+    // ===== STAR CLUSTER THEME EVENTS (STAGE 2: PYLONS, BOUNTY SQUAD, ANOMALY LOOT & ELITES) =====
+    if (pendingVaultCluster) {
+      const pylonEnemyIds: number[] = [];
+      for (const comp of pendingVaultCluster.companions) {
+        const ang = pickSurfaceSpotAngle(comp, 18, 16, [], 0.7);
+        const pylon = createEnemy(comp, 'crystal', ang, 1);
+        const sturdyHp = scaleHp(95 * stageDiff.enemyHpMult);
+        pylon.hp = sturdyHp;
+        pylon.maxHp = sturdyHp;
+        pylon.dir = 0;
+        pylon.speed = 0;
+        pylon.fireTimer = 99;
+        pylon.fireInterval = 99;
+        pylon.rewardDiamonds = 2;
+        enemies.push(pylon);
+        markSafe(comp.id, ang);
+        pylonEnemyIds.push(pylon.id);
+      }
+      clusterEvents.push({
+        id: nextId++,
+        kind: 'vault',
+        corePlanetId: pendingVaultCluster.core.id,
+        companionPlanetIds: pendingVaultCluster.companions.map((p) => p.id),
+        x: pendingVaultCluster.core.baseX,
+        y: pendingVaultCluster.core.baseY,
+        label: '供能宝库',
+        color: '#5cf2ff',
+        state: 'active',
+        pylonEnemyIds,
+        pylonsTotal: pylonEnemyIds.length,
+      });
+    }
+
+    if (pendingBountyCluster) {
+      const bountyHosts = [pendingBountyCluster.core, ...pendingBountyCluster.companions];
+      const desiredTargets = bountyHosts.length >= 3 ? (rng() < 0.55 ? 4 : 3) : 3;
+      const avoidByPlanet = new Map<number, number[]>([
+        [pendingBountyCluster.core.id, [pendingBountyCluster.poiAngle]],
+      ]);
+      const targetEnemyIds: number[] = [];
+
+      for (let k = 0; k < desiredTargets; k++) {
+        const host = bountyHosts[k % bountyHosts.length];
+        const avoid = avoidByPlanet.get(host.id) ?? [];
+        const unstable = host.kind === 'crumble' || host.kind === 'phase';
+        const eKind: EnemyKind = unstable
+          ? clampedSector === 3
+            ? 'phase_worm'
+            : 'crawler'
+          : pickBiomeNormalEnemy(clampedSector, clampedStage, true, rng);
+        const beforeCount = enemies.length;
+        const spawnedAng = spawnBiomeEnemyOnPlanet(host, eKind, 1, avoid, 1.05);
+        if (spawnedAng !== null && enemies.length > beforeCount) {
+          avoid.push(spawnedAng);
+          avoidByPlanet.set(host.id, avoid);
+          targetEnemyIds.push(enemies[enemies.length - 1].id);
+          bountyHandledPlanetIds.add(host.id);
+        }
+      }
+
+      // Guarantee at least 3 valid bounty targets even on tight geometry
+      while (targetEnemyIds.length < 3) {
+        const fallbackAng =
+          pendingBountyCluster.poiAngle + Math.PI * (0.65 + 0.45 * targetEnemyIds.length);
+        const fallbackKind: EnemyKind =
+          clampedSector === 3
+            ? 'phase_worm'
+            : clampedSector === 2
+              ? 'spark_bug'
+              : clampedSector === 1
+                ? 'ice_beetle'
+                : 'crawler';
+        const e = createEnemy(pendingBountyCluster.core, fallbackKind, fallbackAng, 1);
+        enemies.push(e);
+        targetEnemyIds.push(e.id);
+        bountyHandledPlanetIds.add(pendingBountyCluster.core.id);
+      }
+
+      const bountyMode: 'timed' | 'no_hit' = rng() < 0.55 ? 'timed' : 'no_hit';
+      clusterEvents.push({
+        id: nextId++,
+        kind: 'bounty',
+        corePlanetId: pendingBountyCluster.core.id,
+        companionPlanetIds: pendingBountyCluster.companions.map((p) => p.id),
+        x: pendingBountyCluster.core.baseX,
+        y: pendingBountyCluster.core.baseY,
+        label: bountyMode === 'timed' ? '20秒清团试炼' : '无伤清团试炼',
+        color: '#ffd166',
+        state: 'idle',
+        bountyMode,
+        timer: 20,
+        maxTimer: 20,
+        playerDamaged: false,
+        targetEnemyIds,
+      });
+    }
+
+    if (pendingAnomalyCluster) {
+      const { core, companions, kind } = pendingAnomalyCluster;
+      if (kind === 'anomaly_pulse') {
+        const minWeaponGap = Math.max(1.15, 96 / (planetOuterRadius(core) + 24));
+        const wAng = pickSurfaceSpotAngle(core, 22, 24, [], minWeaponGap);
+        spawnSpecificDroppedWeapon(core, wAng, rollRarePlusWeapon());
+        addSurfaceGoldBatch(core, 2);
+        for (const comp of companions) {
+          addSurfaceGoldBatch(comp, rng() < 0.5 ? 2 : 1);
+        }
+        clusterEvents.push({
+          id: nextId++,
+          kind: 'anomaly_pulse',
+          corePlanetId: core.id,
+          companionPlanetIds: companions.map((p) => p.id),
+          x: core.baseX,
+          y: core.baseY,
+          label: '引力脉动星团',
+          color: '#c77dff',
+          state: 'active',
+          pulsePhase: rng() * Math.PI * 2,
+        });
+      } else {
+        // anomaly_double_elite: 2 elites on the cluster + 2x gold pickups + 1 high-rarity weapon drop!
+        const minWeaponGap = Math.max(1.15, 96 / (planetOuterRadius(core) + 24));
+        const wAng = pickSurfaceSpotAngle(core, 22, 24, [], minWeaponGap);
+        const ownedIds = run.weapons.map((w) => w.weaponId);
+        spawnSpecificDroppedWeapon(
+          core,
+          wAng,
+          rollHighRarityWeaponInstance(run.nextWeaponUid++, clampedSector, ownedIds, rng)
+        );
+        addSurfaceGoldBatch(core, 3);
+        for (const comp of companions) {
+          addSurfaceGoldBatch(comp, 2);
+        }
+
+        const anomalyElitePool: EnemyKind[] =
+          clampedSector === 0
+            ? ['elite_slime']
+            : clampedSector === 1
+              ? ['elite_frost_tower', 'elite_shield_captain']
+              : clampedSector === 2
+                ? ['elite_roller_mech', 'elite_missile_carrier']
+                : ['elite_twin_oracle', 'elite_roller_mech'];
+        let poolIdx = Math.floor(rng() * anomalyElitePool.length);
+        let spawnedCount = 0;
+        const coreAvoid = [wAng];
+
+        while (spawnedCount < 2) {
+          const eKind = anomalyElitePool[poolIdx % anomalyElitePool.length];
+          poolIdx++;
+          if (eKind === 'elite_twin_oracle' && spawnedCount === 0) {
+            const sharedPairId = nextId++;
+            const angA = wAng + Math.PI * 0.65;
+            const angB = angA + Math.PI;
+            enemies.push(createEnemy(core, 'elite_twin_oracle', angA, 1, sharedPairId));
+            enemies.push(createEnemy(core, 'elite_twin_oracle', angB, 1, sharedPairId));
+            anomalyElitePlanetIds.add(core.id);
+            spawnedCount += 2;
+          } else {
+            const chosenKind: EnemyKind =
+              eKind === 'elite_twin_oracle' ? 'elite_roller_mech' : eKind;
+            const targetHost =
+              spawnedCount === 1 && companions.length > 0 ? companions[0] : core;
+            const avoid = targetHost.id === core.id ? coreAvoid : [];
+            let ang =
+              pickSeparatedAngle(targetHost, false, avoid, 1.0) ??
+              wAng + (spawnedCount === 0 ? Math.PI : Math.PI * 0.55);
+            if (isHoverEnemyKind(chosenKind)) {
+              const ptTest = pointOnPlanetAtAngle(targetHost, ang, 88);
+              if (
+                Math.hypot(ptTest.x - endPlanet.baseX, ptTest.y - endPlanet.baseY) <
+                planetOuterRadius(endPlanet) + 145
+              ) {
+                ang = Math.atan2(
+                  targetHost.baseY - endPlanet.baseY,
+                  targetHost.baseX - endPlanet.baseX
+                );
+              }
+            }
+            enemies.push(createEnemy(targetHost, chosenKind, ang, 1));
+            if (targetHost.id === core.id) coreAvoid.push(ang);
+            anomalyElitePlanetIds.add(targetHost.id);
+            spawnedCount += 1;
+          }
+        }
+
+        clusterEvents.push({
+          id: nextId++,
+          kind: 'anomaly_double_elite',
+          corePlanetId: core.id,
+          companionPlanetIds: companions.map((p) => p.id),
+          x: core.baseX,
+          y: core.baseY,
+          label: '双倍精英星团',
+          color: '#ff4757',
+          state: 'active',
+          pulsePhase: rng() * Math.PI * 2,
+        });
+      }
+    }
+
     // ===== SCARCE NATURAL COINS (simple: 2-4; normal: 5-8; huge: 9-13 across remote moons & deep dead-ends!) =====
     const targetCoins = isHugeMap
       ? 9 + Math.floor(rng() * 5)
@@ -4815,28 +5336,25 @@ export function generateLevel(
     while (coinsPlaced < targetCoins && coinCandidates.length > 0 && coinIdx < coinCandidates.length * 2) {
       const host = coinCandidates[coinIdx % coinCandidates.length];
       coinIdx++;
-      if (shopPlanetIds.has(host.id)) continue;
+      if (shopPlanetIds.has(host.id) || forgePlanetIds.has(host.id)) continue;
       const batch = Math.min(targetCoins - coinsPlaced, rng() < 0.35 ? 2 : 1);
-      const baseAng = pickSurfaceSpotAngle(host, 12, 24, [], 0.55);
-      for (let b = 0; b < batch; b++) {
-        const ang = baseAng + b * 0.55;
-        const pt = pointOnPlanetAtAngle(host, ang, 24);
-        pickups.push({
-          id: nextId++,
-          kind: 'diamond',
-          x: pt.x,
-          y: pt.y,
-          planetId: host.id,
-          angle: ang,
-          altitude: 24,
-          vx: 0,
-          vy: 0,
-          freeFlying: false,
-          collected: false,
-          bobPhase: rng() * Math.PI * 2,
-          value: 1,
-        });
-        coinsPlaced++;
+      addSurfaceGoldBatch(host, batch);
+      coinsPlaced += batch;
+    }
+
+    // Map Mutator `double_chaos`: Bonus gold pickups on branch planets!
+    if (hasDoubleChaosMutator) {
+      const bonusBranchHosts = staticNonStartEnd().filter(
+        (p) =>
+          p.isBranch &&
+          !shopPlanetIds.has(p.id) &&
+          !sacrificePlanetIds.has(p.id) &&
+          !forgePlanetIds.has(p.id)
+      );
+      shuffleInPlace(bonusBranchHosts);
+      const bonusCount = Math.min(bonusBranchHosts.length, isHugeMap ? 8 : isNormalMap ? 6 : 4);
+      for (let bi = 0; bi < bonusCount; bi++) {
+        addSurfaceGoldBatch(bonusBranchHosts[bi], rng() < 0.45 ? 2 : 1);
       }
     }
 
@@ -4863,7 +5381,11 @@ export function generateLevel(
       if (isTrackPlanet(p)) continue;
       const isEnd = p.id === endPlanet.id;
       const isMoon = p.orbitParentId !== null || isStandaloneOrbiting(p);
-      const isCalmPoiPlanet = shopPlanetIds.has(p.id) || sacrificePlanetIds.has(p.id);
+      const isCalmPoiPlanet =
+        shopPlanetIds.has(p.id) ||
+        sacrificePlanetIds.has(p.id) ||
+        forgePlanetIds.has(p.id) ||
+        vaultCorePlanetIds.has(p.id);
 
       // Generous scattered MP orbs (capped by mapComplexity: 9 simple, 13 normal, 18 huge; +14 MP each)
       if (!isEnd && !isMoon && !isCalmPoiPlanet && mpOrbsPlaced < maxMpOrbs && rng() < 0.28) {
@@ -4889,7 +5411,7 @@ export function generateLevel(
 
       if (isMoon) continue;
 
-      // Peaceful Shop & Sacrifice Altar planets: ZERO enemies, ZERO spikes!
+      // Peaceful Shop, Sacrifice Altar, Forge & Vault core planets: ZERO enemies, ZERO spikes!
       if (isCalmPoiPlanet) continue;
 
       // STRICT RULE: ZERO enemies and ZERO spikes on the Monster Planet!
@@ -4898,6 +5420,8 @@ export function generateLevel(
       // Progressive spike patches scaled by stageDiff.hazardScale (very sparse on 1-1/1-2, denser in deeper sectors)
       const spikeEligiblePlanet =
         !elitePoiHostIds.has(p.id) &&
+        !bountyHandledPlanetIds.has(p.id) &&
+        !anomalyElitePlanetIds.has(p.id) &&
         (p.kind === 'normal' ||
           (clampedSector >= 1 && p.kind === 'ice') ||
           (clampedSector >= 2 && p.kind === 'conveyor') ||
@@ -4936,7 +5460,12 @@ export function generateLevel(
       const unstableSurface = p.kind === 'crumble' || p.kind === 'phase';
       const isMacro = p.radius >= 95;
       const isCorridorPlanet = corridorPlanetIds.has(p.id);
-      const countScale = stageDiff.enemyCountScale;
+      const countScale = stageDiff.enemyCountScale * (hasDoubleChaosMutator ? 1.45 : 1);
+
+      // Bounty Trial & Anomaly Double-Elite planets already have bespoke encounter squads!
+      if (bountyHandledPlanetIds.has(p.id) || anomalyElitePlanetIds.has(p.id)) {
+        continue;
+      }
 
       // Elite Stronghold Macro Planet: already has 1-2 Elites; add stage-scaled biome support enemies!
       if (elitePoiHostIds.has(p.id)) {
@@ -5077,7 +5606,11 @@ export function generateLevel(
     };
 
     const combatBarrelCandidates = staticNonStartEnd().filter(
-      (p) => !shopPlanetIds.has(p.id) && !sacrificePlanetIds.has(p.id)
+      (p) =>
+        !shopPlanetIds.has(p.id) &&
+        !sacrificePlanetIds.has(p.id) &&
+        !forgePlanetIds.has(p.id) &&
+        !vaultCorePlanetIds.has(p.id)
     );
     const macroCombat = combatBarrelCandidates.filter(
       (p) => p.radius >= 95 && hasEnemyOnOrNearPlanet(p)
@@ -5094,6 +5627,58 @@ export function generateLevel(
     for (const bp of [...macroCombat, ...otherEnemyPlanets, ...fallbackBarrelPlanets]) {
       if (barrels.length >= targetBarrels) break;
       tryAddBarrelOnPlanet(bp);
+    }
+
+    // ===== WAVE 3: COSMIC WEATHER GENERATION (45% chance on non-boss stages from 1-2 onward!) =====
+    if ((clampedSector > 0 || clampedStage >= 1) && rng() < 0.45) {
+      const weatherPool: Array<{
+        id: CosmicWeatherId;
+        name: string;
+        desc: string;
+        color: string;
+      }> = [
+        {
+          id: 'solar_wind',
+          name: '太阳风',
+          desc: '周期吹起顺风星流，顺风超远飞跃且弹速提升',
+          color: '#ffd166',
+        },
+        {
+          id: 'meteor_shower',
+          name: '陨石雨',
+          desc: '预警流星随机砸落，可引怪吃砸伤与眩晕',
+          color: '#ff6b81',
+        },
+        {
+          id: 'low_gravity',
+          name: '低重星域',
+          desc: '重力大幅降低，跳跃更高、滞空翻倍',
+          color: '#5cf2ff',
+        },
+        {
+          id: 'gravity_tide',
+          name: '引力潮汐',
+          desc: '星球引力在强吸与微重间周期呼吸',
+          color: '#c77dff',
+        },
+        {
+          id: 'mana_storm',
+          name: '星尘风暴',
+          desc: '滞空高速回蓝，全武器蓝耗减半',
+          color: '#48dbfb',
+        },
+      ];
+      const pickedWeather = weatherPool[Math.floor(rng() * weatherPool.length)];
+      weather = {
+        id: pickedWeather.id,
+        name: pickedWeather.name,
+        desc: pickedWeather.desc,
+        color: pickedWeather.color,
+        windAngle: compassHeading + (rng() - 0.5) * 0.65,
+        cycleTimer: 0,
+        activePhase: true,
+        meteors: [],
+      };
     }
   }
 
@@ -5136,6 +5721,8 @@ export function generateLevel(
     barrels,
     springs,
     pois,
+    clusterEvents,
+    weather,
     nearbyPoi: null,
     nearbyPortal: null,
     nearbyMonsterFeed: false,
@@ -6189,6 +6776,8 @@ export function generateTutorialLevel(run: RunState): LevelState {
     barrels: [],
     springs,
     pois: [],
+    clusterEvents: [],
+    weather: null,
     nearbyPoi: null,
     nearbyPortal: null,
     nearbyMonsterFeed: false,

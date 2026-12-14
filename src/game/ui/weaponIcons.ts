@@ -1705,6 +1705,240 @@ const WEAPON_DRAWERS: Record<WeaponId, WeaponDrawFn> = {
     drawMiniDrone(orbitBase);
     drawMiniDrone(orbitBase + Math.PI);
   },
+
+  // ===== F. HIDDEN LEGENDARY FUSION WEAPONS (5) =====
+
+  // 25. Star Ring Blade: twin interlocking cosmic crescent blades around a radiant solar katana core
+  star_ring_blade(ctx, _spec, time) {
+    ctx.save();
+    ctx.rotate(time * 0.65);
+    for (const side of [0, Math.PI]) {
+      ctx.save();
+      ctx.rotate(side);
+      ctx.beginPath();
+      ctx.arc(0, 0, 14.5, -0.95, 1.15);
+      ctx.arc(2.4, 0.8, 10.6, 1.15, -0.95, true);
+      ctx.closePath();
+      const g = ctx.createLinearGradient(-12, -12, 14, 14);
+      g.addColorStop(0, '#fff9db');
+      g.addColorStop(0.45, '#ffd166');
+      g.addColorStop(1, '#48f5ff');
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Diagonal star-katana bisecting the ring
+    ctx.beginPath();
+    ctx.moveTo(-13, 12);
+    ctx.lineTo(13.5, -13.5);
+    ctx.lineTo(9.5, -5.5);
+    ctx.lineTo(-9, 14.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    traceStar(ctx, 0, 0, 5.2, 2.3, 4, time * 1.2);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  },
+
+  // 26. Corona Inferno: solar dragon-maw rocket-flamethrower belching braided corona plasma
+  corona_inferno(ctx, _spec, time) {
+    // Heavy twin-core solar cannon chassis
+    ctx.beginPath();
+    ctx.moveTo(-14, 5.5);
+    ctx.lineTo(4, -10.5);
+    ctx.lineTo(11, -3.5);
+    ctx.lineTo(-7, 12.5);
+    ctx.closePath();
+    const bodyG = ctx.createLinearGradient(-12, 8, 10, -8);
+    bodyG.addColorStop(0, '#ff4757');
+    bodyG.addColorStop(0.55, '#ff9f43');
+    bodyG.addColorStop(1, '#ffd166');
+    ctx.fillStyle = bodyG;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.3;
+    ctx.stroke();
+
+    // Solar fuel rings
+    ctx.strokeStyle = '#fff5cc';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(-6, 0.5);
+    ctx.lineTo(0.5, 7);
+    ctx.moveTo(-1.5, -4);
+    ctx.lineTo(5, 2.5);
+    ctx.stroke();
+
+    // Roaring corona flame + mini solar warhead at muzzle
+    const pulse = 1 + 0.1 * Math.sin(time * 9);
+    ctx.save();
+    ctx.translate(10.5, -9.5);
+    ctx.scale(pulse, pulse);
+    traceStar(ctx, 0, 0, 7.6, 3.6, 6, time * 1.4);
+    ctx.fillStyle = '#ff6b35';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.2, 0, TWO_PI);
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+    ctx.restore();
+  },
+
+  // 27. Thunder Kaleidoscope: crystalline diamond prism splitting lightning bolts in 3 directions
+  thunder_kaleidoscope(ctx, _spec, time) {
+    // Refracted lightning arcs radiating from prism
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-15, 7);
+    ctx.lineTo(-8, 1);
+    ctx.lineTo(-10, -3);
+    ctx.lineTo(-4, -5);
+    ctx.moveTo(4, -5);
+    ctx.lineTo(10, -12);
+    ctx.lineTo(15, -10);
+    ctx.moveTo(5, 2);
+    ctx.lineTo(11, 5);
+    ctx.lineTo(15, 11);
+    ctx.stroke();
+
+    // Central faceted kaleidoscope crystal
+    ctx.beginPath();
+    ctx.moveTo(0, -13.5);
+    ctx.lineTo(10.5, 0);
+    ctx.lineTo(0, 13.5);
+    ctx.lineTo(-10.5, 0);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(-10, -12, 10, 12);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.45, '#5cf2ff');
+    g.addColorStop(1, '#c77dff');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.3;
+    ctx.stroke();
+
+    // Inner kaleidoscope star
+    traceStar(ctx, 0, 0, 5.2, 2.2, 4, time * 1.5);
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+  },
+
+  // 28. Astral Orrery: arcane astrolabe staff crowned by double spinning celestial rings & orbs
+  astral_orrery(ctx, _spec, time) {
+    // Diagonal arcane rod
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 5.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-14, 14);
+    ctx.lineTo(2, -2);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // Spinning twin celestial armillary rings
+    ctx.save();
+    ctx.translate(4.5, -4.5);
+    ctx.strokeStyle = '#5cf2ff';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 11.5, 5.2, -0.5 + time * 0.5, 0, TWO_PI);
+    ctx.stroke();
+    ctx.strokeStyle = '#c77dff';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 11.5, 5.2, 0.9 - time * 0.5, 0, TWO_PI);
+    ctx.stroke();
+
+    // Radiant star core + 2 tiny orbiting planets
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.4, 0, TWO_PI);
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    for (let i = 0; i < 2; i++) {
+      const a = time * 1.8 + i * Math.PI;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 10.5, Math.sin(a) * 5.8, 2.4, 0, TWO_PI);
+      ctx.fillStyle = i === 0 ? '#ffd166' : '#5cf2ff';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  // 29. Starbane Railbow: twin magnetic rail-arcs strung like a cosmic longbow with a blazing rail-arrow
+  starbane_railbow(ctx, _spec, time) {
+    // Magnetic bow limbs (outer neon + inner rail coils)
+    ctx.beginPath();
+    ctx.arc(-3.5, 3.5, 14.5, -Math.PI * 0.62, Math.PI * 0.14);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 6.2;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.strokeStyle = '#ff70e0';
+    ctx.lineWidth = 3.4;
+    ctx.stroke();
+
+    // Energy bowstring
+    ctx.strokeStyle = '#5cf2ff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-8.5, -10);
+    ctx.lineTo(-9.5, 9.5);
+    ctx.lineTo(9.8, 9.5);
+    ctx.stroke();
+
+    // Blazing railgun star-arrow nocked diagonally
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 5.2;
+    ctx.beginPath();
+    ctx.moveTo(-11, 11);
+    ctx.lineTo(13, -13);
+    ctx.stroke();
+    ctx.strokeStyle = '#fff9db';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Arrowhead prism
+    ctx.beginPath();
+    ctx.moveTo(15.5, -15.5);
+    ctx.lineTo(6.5, -12.5);
+    ctx.lineTo(12.5, -6.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    drawFourPointSparkle(ctx, 11.5, -11.5, 4.4, '#5cf2ff', '#ffffff', time * 2);
+  },
 };
 
 // ============================================================================

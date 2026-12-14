@@ -2,6 +2,7 @@ import { sfx } from '../audio';
 import { getSectorDifficulty } from '../data/biomes';
 import {
   ALL_STAR_CORE_MOD_IDS,
+  getActiveWeaponSynergy,
   getEffectiveMpCost,
   getWeaponCritChance,
   getWeaponDamage,
@@ -43,12 +44,18 @@ import type {
   RunState,
   SlashEffect,
   StarCoreModId,
+  TetherBeam,
   Vec2,
   WeaponInstance,
 } from '../types';
 
 let combatIdSeq = 20000;
 const forceCritProjectiles = new WeakSet<Projectile>();
+const playerTethers = new WeakSet<TetherBeam>();
+
+export function isPlayerTether(tether: TetherBeam): boolean {
+  return playerTethers.has(tether);
+}
 
 export function isProjectileForceCrit(proj: Projectile): boolean {
   return forceCritProjectiles.has(proj);
@@ -100,7 +107,12 @@ export interface DamageOpts {
   applyBurn?: boolean;
   burnDps?: number;
   allowSplitStardust?: boolean;
+  isSecondaryReaction?: boolean; // prevents infinite recursion on resonance / elemental detonation
 }
+
+const reactionCooldownByEnemy = new WeakMap<object, number>();
+const rapidResonanceShotCount = new WeakMap<PlayerState, number>();
+const coronaTickCount = new WeakMap<PlayerState, number>();
 
 export function rollDamage(
   base: number,
@@ -794,6 +806,149 @@ export function applyDamageToEnemy(
     }
   }
 
+  // ===== Dual-Weapon Resonance & Elemental Status Detonations (guarded by !isSecondaryReaction) =====
+  if (!opts.isSecondaryReaction) {
+    const activeDef = getWeaponDef(activeInst.weaponId);
+    const synergy = getActiveWeaponSynergy(run.weapons);
+
+    // 1. Elemental Combo A: 热能引爆 (Burning enemy struck by Melee or Laser!)
+    if (
+      e.burnTimer > 0.12 &&
+      (activeDef.category === 'melee' || activeDef.category === 'laser')
+    ) {
+      const remBurnBonus = Math.round(e.burnDps * Math.min(3, e.burnTimer) * 0.65);
+      const detDmg = Math.max(18, 24 + remBurnBonus);
+      e.burnTimer = 0;
+      addFloatingText(level, e.x, e.y - 30, '✦ 热能引爆!', '#ff9f43', 1.18);
+      spawnParticles(level, e.x, e.y, 14, '#ff9f43', 65, 210, 3, 6, 'diamond');
+      level.slashes.push({
+        x: e.x,
+        y: e.y,
+        radius: 16,
+        maxRadius: 82,
+        timer: 0.24,
+        duration: 0.24,
+        color: '#ff9f43',
+        kind: 'nova',
+      });
+      destroyEnemyProjectilesInRadius(level, player, run, e.x, e.y, 82, '#ff9f43', false, false);
+      for (const other of level.enemies) {
+        if (other.dead || other.aiState === 'phased') continue;
+        if (Math.hypot(other.x - e.x, other.y - e.y) <= 82 + other.radius) {
+          applyDamageToEnemy(level, player, run, other.id, detDmg, {
+            isSecondaryReaction: true,
+            sourceX: e.x,
+            sourceY: e.y,
+          });
+        }
+      }
+    }
+
+    // 2. Elemental Combo B: 超导跳链 (Stunned enemy struck by Rapid or Blast!)
+    if (
+      e.stunTimer > 0.05 &&
+      (activeDef.category === 'rapid' || activeDef.category === 'blast')
+    ) {
+      const lastReact = reactionCooldownByEnemy.get(e) ?? -99;
+      if (level.timeElapsed - lastReact >= 0.75) {
+        reactionCooldownByEnemy.set(e, level.timeElapsed);
+        let nextTarget: { id: number; x: number; y: number } | null = null;
+        let bestD = 210;
+        for (const other of level.enemies) {
+          if (other.dead || other.id === e.id || other.aiState === 'phased') continue;
+          const d = Math.hypot(other.x - e.x, other.y - e.y);
+          if (d < bestD) {
+            bestD = d;
+            nextTarget = { id: other.id, x: other.x, y: other.y };
+          }
+        }
+        const arcDmg = Math.max(16, Math.round(amount * 0.55));
+        addFloatingText(level, e.x, e.y - 30, '✦ 超导跳链!', '#5cf2ff', 1.12);
+        if (nextTarget) {
+          level.lightnings.push({
+            points: [
+              { x: e.x, y: e.y },
+              { x: nextTarget.x, y: nextTarget.y },
+            ],
+            timer: 0.2,
+            duration: 0.2,
+            color: '#5cf2ff',
+          });
+          applyDamageToEnemy(level, player, run, nextTarget.id, arcDmg, {
+            isSecondaryReaction: true,
+            stunDur: 0.35,
+            sourceX: e.x,
+            sourceY: e.y,
+          });
+        } else {
+          applyDamageToEnemy(level, player, run, e.id, Math.round(arcDmg * 0.65), {
+            isSecondaryReaction: true,
+          });
+        }
+      }
+    }
+
+    // 3. Same-Category Resonance (Double Laser · 棱镜谐振): refract bonus mini-ray to 1 nearby enemy!
+    if (synergy.kind === 'resonance' && synergy.category === 'laser') {
+      let bounceTarget: { id: number; x: number; y: number } | null = null;
+      let bestD = 225;
+      for (const other of level.enemies) {
+        if (other.dead || other.id === e.id || other.aiState === 'phased') continue;
+        const d = Math.hypot(other.x - e.x, other.y - e.y);
+        if (d < bestD) {
+          bestD = d;
+          bounceTarget = { id: other.id, x: other.x, y: other.y };
+        }
+      }
+      if (bounceTarget) {
+        level.laserRays.push({
+          points: [
+            { x: e.x, y: e.y },
+            { x: bounceTarget.x, y: bounceTarget.y },
+          ],
+          timer: 0.16,
+          duration: 0.16,
+          width: 4,
+          color: '#74b9ff',
+          piercing: false,
+        });
+        applyDamageToEnemy(level, player, run, bounceTarget.id, Math.max(6, Math.round(amount * 0.38)), {
+          isSecondaryReaction: true,
+          ignoreShield: true,
+          sourceX: e.x,
+          sourceY: e.y,
+        });
+      }
+    }
+
+    // 4. Same-Category Resonance (Double Blast · 连锁殉爆): enemy death triggers secondary bullet-clearing blast!
+    if (e.hp <= 0 && synergy.kind === 'resonance' && synergy.category === 'blast') {
+      level.slashes.push({
+        x: e.x,
+        y: e.y,
+        radius: 14,
+        maxRadius: 78,
+        timer: 0.24,
+        duration: 0.24,
+        color: '#ff9f43',
+        kind: 'nova',
+      });
+      spawnParticles(level, e.x, e.y, 12, '#ff9f43', 55, 190, 2.5, 5.5, 'diamond');
+      destroyEnemyProjectilesInRadius(level, player, run, e.x, e.y, 78, '#ff9f43', false, false);
+      const chainDmg = Math.max(16, Math.round(amount * 0.55));
+      for (const other of level.enemies) {
+        if (other.dead || other.id === e.id || other.aiState === 'phased') continue;
+        if (Math.hypot(other.x - e.x, other.y - e.y) <= 78 + other.radius) {
+          applyDamageToEnemy(level, player, run, other.id, chainDmg, {
+            isSecondaryReaction: true,
+            sourceX: e.x,
+            sourceY: e.y,
+          });
+        }
+      }
+    }
+  }
+
   if (e.hp <= 0) {
     e.dead = true;
     if (e.kind === 'laser_tower' || e.kind === 'elite_frost_tower' || e.kind === 'elite_twin_oracle') {
@@ -1075,7 +1230,9 @@ export function grantParryManaIfEquipped(
   const active = getActiveWeapon(run);
   const stacks = countMod(active, 'parry_mana');
   if (stacks <= 0) return;
-  const gain = parriedCount * 4 * stacks;
+  const synergy = getActiveWeaponSynergy(run.weapons);
+  const perBullet = synergy.kind === 'resonance' && synergy.category === 'melee' ? 8 : 4;
+  const gain = parriedCount * perBullet * stacks;
   run.mp = Math.min(run.maxMp, run.mp + gain);
   addFloatingText(level, player.x, player.y - 26, `+${gain} MP`, '#54a0ff', 0.95);
   spawnParticles(level, player.x, player.y, 6, '#54a0ff', 35, 110, 2, 4, 'diamond');
@@ -1408,6 +1565,9 @@ function getEffectiveFireRateMult(
   }
   const lwStacks = countMod(inst, 'lightweight');
   if (lwStacks > 0) mult *= 1 + lwStacks * 0.15;
+  if (run.activeMutators?.includes('turbo_mana')) {
+    mult *= 2;
+  }
   return mult;
 }
 
@@ -2326,7 +2486,11 @@ function makePlayerProj(
   run: RunState,
   base: Omit<Projectile, 'id' | 'fromPlayer' | 'hitIds' | 'spin' | 'trail' | 'parryable' | 'dead'>
 ): Projectile {
-  const hasOrbitWrap = hasMod(inst, 'orbit_wrap');
+  const weaponDef = getWeaponDef(inst.weaponId);
+  const hasOrbitWrap =
+    Boolean(base.orbitWrap) ||
+    hasMod(inst, 'orbit_wrap') ||
+    (!weaponDef.melee && (run.activeMutators?.includes('auto_orbit_wrap') ?? false));
   const hasSplit = hasMod(inst, 'split_stardust');
   const hasBurnMod = hasMod(inst, 'ember_burn');
   const modPierce = countMod(inst, 'pierce_prism');
@@ -2356,6 +2520,12 @@ function makePlayerProj(
     damage = Math.round(base.damage * 1.15);
   }
 
+  const synergy = getActiveWeaponSynergy(run.weapons);
+  if (synergy.kind === 'resonance' && synergy.category === 'gravity' && getWeaponDef(inst.weaponId).category === 'gravity') {
+    damage = Math.round(damage * 1.22);
+    bonusHoming += 1.2;
+  }
+
   const proj: Projectile = {
     ...base,
     damage,
@@ -2382,8 +2552,7 @@ function makePlayerProj(
 
 function clearPlayerTethers(level: LevelState): void {
   for (let i = level.tethers.length - 1; i >= 0; i--) {
-    const k = level.tethers[i].kind;
-    if (k === 'magnet' || k === 'plasma') {
+    if (playerTethers.has(level.tethers[i])) {
       level.tethers.splice(i, 1);
     }
   }
@@ -2422,7 +2591,14 @@ export function fireWeapon(
     ? normalize(smartBarrel.x - player.x, smartBarrel.y - player.y)
     : getAimDir(player, target);
   const baseAngle = Math.atan2(dir.y, dir.x);
-  const mpCost = getEffectiveMpCost(inst);
+  let rawCost = getEffectiveMpCost(inst);
+  if (run.activeMutators?.includes('turbo_mana')) {
+    rawCost = rawCost * 2;
+  }
+  if (level.weather?.id === 'mana_storm') {
+    rawCost = Math.ceil(rawCost * 0.5);
+  }
+  const mpCost = rawCost;
   const continuousTickCost = mpCost > 0 ? Math.max(0.9, mpCost * def.fireInterval * 3.2) : 0;
   const quickSwapReady = run.mods.quickSwap && player.quickSwapTimer > 0;
   const extra = run.mods.extraProjectiles;
@@ -2451,7 +2627,7 @@ export function fireWeapon(
   }
 
   if (
-    inst.weaponId === 'core_flamethrower' &&
+    (inst.weaponId === 'core_flamethrower' || inst.weaponId === 'corona_inferno') &&
     !player.grounded &&
     (quickSwapReady || continuousTickCost === 0 || run.mp >= continuousTickCost)
   ) {
@@ -2476,7 +2652,7 @@ export function fireWeapon(
       target || smartBarrel
         ? computeGravitationalLensArc(level, player.x, player.y, rawEndX, rawEndY, player.facing)
         : { blocked: false };
-    level.tethers.push({
+    const plasmaTether: TetherBeam = {
       x1: player.x,
       y1: player.y,
       x2: rawEndX,
@@ -2486,7 +2662,9 @@ export function fireWeapon(
       color: def.color,
       width: 4.5 + player.plasmaRampStack * 1.4,
       kind: 'plasma',
-    });
+    };
+    playerTethers.add(plasmaTether);
+    level.tethers.push(plasmaTether);
   }
 
   if (inst.weaponId === 'magnet_chain' && (quickSwapReady || continuousTickCost === 0 || run.mp >= continuousTickCost)) {
@@ -2494,7 +2672,7 @@ export function fireWeapon(
     const lockedInRange = target && target.dist <= magnetMaxRange ? target : null;
     const endX = lockedInRange ? lockedInRange.x : smartBarrel ? smartBarrel.x : player.x + dir.x * 320;
     const endY = lockedInRange ? lockedInRange.y : smartBarrel ? smartBarrel.y : player.y + dir.y * 320;
-    level.tethers.push({
+    const magnetTether: TetherBeam = {
       x1: player.x,
       y1: player.y,
       x2: endX,
@@ -2502,7 +2680,9 @@ export function fireWeapon(
       color: def.color,
       width: 4.5,
       kind: 'magnet',
-    });
+    };
+    playerTethers.add(magnetTether);
+    level.tethers.push(magnetTether);
     // Airborne magnetic pull toward distant enemy out to full 620px range (借怪跨星)!
     if (!player.grounded && lockedInRange && lockedInRange.dist > 85) {
       player.vx += dir.x * 520 * dt;
@@ -2541,6 +2721,9 @@ export function fireWeapon(
   if (!spendMp(level, player, run, shotMpCost)) {
     performEmergencySwipe(level, player, run, inst);
     return;
+  }
+  if (!def.melee && !run.isTutorial) {
+    run.usedNonMeleeThisRun = true;
   }
   if (quickSwapTriggered) {
     player.quickSwapTimer = 0;
@@ -2628,6 +2811,11 @@ export function fireWeapon(
     if (prevShots >= 3) {
       addFloatingText(level, player.x, player.y - 34, '猎风强击!', '#ffd166', 1.16);
     }
+  }
+
+  // Mutator: glass_cannon (boost weapon damage by 1.7x!)
+  if (run.activeMutators?.includes('glass_cannon')) {
+    baseDmg = Math.round(baseDmg * 1.7);
   }
 
   // Split Chamber relic bonus on melee (+15% per stack)
@@ -3399,6 +3587,255 @@ export function fireWeapon(
       });
       break;
     }
+
+    // ===== F. HIDDEN LEGENDARY FUSION WEAPONS (5) =====
+    case 'star_ring_blade': {
+      player.fireCooldown = def.fireInterval / rateMult;
+      sfx.shoot('katana');
+      const isIai = player.landedNewPlanetTimer > 0;
+      const swingR = (isIai ? def.range * 1.3 : def.range) * (1 + countMod(inst, 'pierce_prism') * 0.25);
+      const ringMeleeAngle = getMeleeCenterAngle(level, player, swingR);
+      performMeleeArc(
+        level,
+        player,
+        run,
+        inst,
+        player.x,
+        player.y,
+        ringMeleeAngle,
+        Math.PI * 1.85,
+        swingR,
+        Math.round(baseDmg * 0.9),
+        '#ffd166',
+        'katana',
+        { forceCrit: forceCrit || isIai }
+      );
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const gAngle = Math.atan2(launchDir.y, launchDir.x);
+      const ringCount = (isIai ? 3 : 2) + extra;
+      for (let i = 0; i < ringCount; i++) {
+        const spread = (i - (ringCount - 1) / 2) * 0.28;
+        const a = gAngle + spread;
+        makePlayerProj(level, inst, run, {
+          kind: 'glaive',
+          x: player.x + Math.cos(a) * 18,
+          y: player.y + Math.sin(a) * 18,
+          vx: Math.cos(a) * 560,
+          vy: Math.sin(a) * 560,
+          radius: 15,
+          damage: Math.round(baseDmg * 0.88),
+          life: 1.15,
+          maxLife: 1.15,
+          gravityFactor: 0.55,
+          homing: 2.8,
+          pierce: 4,
+          color: i % 2 === 0 ? '#ffd166' : '#48f5ff',
+          cleaveProjectiles: true,
+        });
+      }
+      if (isIai) {
+        addFloatingText(level, player.x, player.y - 32, '星环断界!', '#ffd166', 1.24);
+      }
+      break;
+    }
+
+    case 'corona_inferno': {
+      player.fireCooldown = def.fireInterval / rateMult;
+      sfx.shoot('scatter');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
+      const count = 2 + (extra > 0 ? 1 : 0);
+      for (let i = 0; i < count; i++) {
+        const spread = (i - (count - 1) / 2) * 0.22 + (Math.random() - 0.5) * 0.14;
+        const a = launchAngle + spread;
+        makePlayerProj(level, inst, run, {
+          kind: 'flame',
+          x: player.x + Math.cos(a) * 16,
+          y: player.y + Math.sin(a) * 16,
+          vx: Math.cos(a) * 380,
+          vy: Math.sin(a) * 380,
+          radius: 13,
+          damage: baseDmg,
+          life: 0.86,
+          maxLife: 0.86,
+          gravityFactor: 0.78,
+          homing: 1.8,
+          pierce: 4,
+          color: '#ff9f43',
+          burn: true,
+        });
+      }
+      // Every 4th tick launches a homing solar corona rocket!
+      const cTick = (coronaTickCount.get(player) ?? 0) + 1;
+      coronaTickCount.set(player, cTick);
+      if (cTick % 4 === 0) {
+        const lobDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'lob', player.facing);
+        const la = Math.atan2(lobDir.y, lobDir.x);
+        sfx.shoot('heavy');
+        makePlayerProj(level, inst, run, {
+          kind: 'rocket',
+          x: player.x + Math.cos(la) * 18,
+          y: player.y + Math.sin(la) * 18,
+          vx: Math.cos(la) * 480,
+          vy: Math.sin(la) * 480,
+          radius: 9.5,
+          damage: Math.round(baseDmg * 2.4),
+          life: 1.5,
+          maxLife: 1.5,
+          gravityFactor: 0.54,
+          homing: 3.1,
+          planetSkims: 1,
+          pierce: 0,
+          color: '#ffd166',
+          blastRadius: 96,
+          burn: true,
+        });
+      }
+      break;
+    }
+
+    case 'thunder_kaleidoscope': {
+      player.fireCooldown = def.fireInterval / rateMult;
+      sfx.shoot('laser');
+      const bounces = 3 + (!player.grounded ? 1 : 0);
+      const maxHits = 3 + countMod(inst, 'pierce_prism');
+      firePrismLaser(level, player, run, player.x, player.y, dir, bounces, baseDmg, forceCrit, '#5cf2ff', maxHits, target);
+      const hops = 3 + (!player.grounded ? 1 : 0) + extra;
+      fireChainLightning(level, player, run, player.x, player.y, target, hops, Math.round(baseDmg * 0.78), 0.45, forceCrit, '#ffd166');
+      break;
+    }
+
+    case 'astral_orrery': {
+      player.fireCooldown = def.fireInterval / rateMult;
+      sfx.shoot('pulse');
+      const gDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const gAngle = Math.atan2(gDir.y, gDir.x);
+      const count = (firstHit ? 4 : 2) + extra;
+      for (let i = 0; i < count; i++) {
+        const spread = (i - (count - 1) / 2) * 0.24;
+        const a = gAngle + spread;
+        makePlayerProj(level, inst, run, {
+          kind: 'staff_orb',
+          x: player.x + Math.cos(a) * 16,
+          y: player.y + Math.sin(a) * 16,
+          vx: Math.cos(a) * 485,
+          vy: Math.sin(a) * 485,
+          radius: 8.5,
+          damage: firstHit ? Math.round(baseDmg * 0.82) : baseDmg,
+          life: 1.05,
+          maxLife: 1.05,
+          gravityFactor: 0.22,
+          homing: 3.4,
+          pierce: 1 + (stareyeFourth ? 1 : 0),
+          color: i % 2 === 0 ? '#c77dff' : '#5cf2ff',
+        });
+      }
+      // Maintain up to 4 celestial orrery satellites automatically on host planet!
+      const host =
+        findPlanetById(level, player.planetId ?? player.gravityPlanetId) ??
+        selectGravityPlanet(level, player.x, player.y, null);
+      if (host && isPlanetSolid(host) && level.orbitSatellites.length < 4) {
+        const orbitAngle = Math.atan2(player.y - host.y, player.x - host.x) + level.orbitSatellites.length * 1.5;
+        const orbitDist = planetOuterRadius(host) + 42;
+        level.orbitSatellites.push({
+          id: nextCombatId(),
+          planetId: host.id,
+          orbitAngle,
+          orbitDist,
+          x: host.x + Math.cos(orbitAngle) * orbitDist,
+          y: host.y + Math.sin(orbitAngle) * orbitDist,
+          migrating: false,
+          damage: Math.round(baseDmg * 0.95),
+          color: '#c77dff',
+          dead: false,
+        });
+      }
+      break;
+    }
+
+    case 'starbane_railbow': {
+      const airRate = player.grounded ? 1 : 1.35;
+      player.fireCooldown = def.fireInterval / (rateMult * airRate);
+      sfx.shoot('laser');
+      const maxTargets = 4 + countMod(inst, 'pierce_prism');
+      fireRailgunBeam(level, player, run, player.x, player.y, dir, baseDmg, forceCrit || !player.grounded, '#ff70e0', maxTargets);
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const la = Math.atan2(launchDir.y, launchDir.x);
+      const arrowCount = 3 + extra;
+      for (let i = 0; i < arrowCount; i++) {
+        const spread = (i - (arrowCount - 1) / 2) * 0.22;
+        const a = la + spread;
+        makePlayerProj(level, inst, run, {
+          kind: 'arrow',
+          x: player.x + Math.cos(a) * 16,
+          y: player.y + Math.sin(a) * 16,
+          vx: Math.cos(a) * 610,
+          vy: Math.sin(a) * 610,
+          radius: 7,
+          damage: Math.round(baseDmg * 0.58),
+          life: 1.45,
+          maxLife: 1.45,
+          gravityFactor: 0.78,
+          homing: 3.4,
+          pierce: 3,
+          color: '#5cf2ff',
+        });
+      }
+      break;
+    }
+  }
+
+  // ===== Same-Category Weapon Resonance Active Triggers (剑意共振 & 弹幕交响) =====
+  const activeSynergy = getActiveWeaponSynergy(run.weapons);
+  if (activeSynergy.kind === 'resonance') {
+    if (activeSynergy.category === 'melee' && def.category === 'melee' && inst.weaponId !== 'cyclone_ring') {
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const wa = Math.atan2(launchDir.y, launchDir.x);
+      makePlayerProj(level, inst, run, {
+        kind: 'katana_wave',
+        x: player.x + Math.cos(wa) * 16,
+        y: player.y + Math.sin(wa) * 16,
+        vx: Math.cos(wa) * 560,
+        vy: Math.sin(wa) * 560,
+        radius: 13,
+        damage: Math.max(10, Math.round(baseDmg * 0.5)),
+        life: 0.62,
+        maxLife: 0.62,
+        gravityFactor: 0.14,
+        homing: 1.6,
+        pierce: 3,
+        color: '#48f5ff',
+        cleaveProjectiles: true,
+      });
+    } else if (
+      activeSynergy.category === 'rapid' &&
+      def.category === 'rapid'
+    ) {
+      const rCnt = (rapidResonanceShotCount.get(player) ?? 0) + 1;
+      rapidResonanceShotCount.set(player, rCnt);
+      if (rCnt % 4 === 0) {
+        const offInst = run.weapons[run.activeWeaponIdx === 0 ? 1 : 0];
+        const offDmg = offInst ? Math.max(10, Math.round(getWeaponDamage(offInst) * 0.9)) : Math.round(baseDmg * 0.8);
+        const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+        const ba = Math.atan2(launchDir.y, launchDir.x);
+        makePlayerProj(level, inst, run, {
+          kind: 'bolt',
+          x: player.x + Math.cos(ba) * 16,
+          y: player.y + Math.sin(ba) * 16,
+          vx: Math.cos(ba) * 650,
+          vy: Math.sin(ba) * 650,
+          radius: 6.5,
+          damage: offDmg,
+          life: 1.12,
+          maxLife: 1.12,
+          gravityFactor: 0.52,
+          homing: 2.8,
+          planetSkims: 2,
+          pierce: 1,
+          color: '#2ed573',
+        });
+      }
+    }
   }
 
   // Zephyr empowered shots & guaranteed-crit projectiles
@@ -3438,6 +3875,114 @@ export function fireWeapon(
 }
 
 /**
+ * Cross-category Dual-Weapon Swap Strike (切武拔刀技):
+ * Switching between 2 weapons of DIFFERENT categories triggers a free instant signature burst (3.5s CD)!
+ */
+export function triggerCrossSwapStrike(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState
+): boolean {
+  if (run.weapons.length < 2) return false;
+  if ((player.swapStrikeCooldown ?? 0) > 0) return false;
+  const synergy = getActiveWeaponSynergy(run.weapons);
+  if (synergy.kind !== 'cross') return false;
+
+  const inst = getActiveWeapon(run);
+  const def = getWeaponDef(inst.weaponId);
+  const target = level.lockTarget;
+  const dir = getAimDir(player, target);
+  const baseDmg = Math.max(16, Math.round(getWeaponDamage(inst) * 0.95));
+
+  player.swapStrikeCooldown = 3.5;
+
+  if (def.category === 'melee') {
+    performMeleeArc(
+      level,
+      player,
+      run,
+      inst,
+      player.x,
+      player.y,
+      Math.atan2(dir.y, dir.x),
+      Math.PI * 2,
+      112,
+      Math.round(baseDmg * 1.15),
+      '#48f5ff',
+      'katana',
+      { forceCrit: true }
+    );
+    addFloatingText(level, player.x, player.y - 44, '✦ 拔刀环斩!', '#48f5ff', 1.16);
+  } else if (def.category === 'blast') {
+    triggerRadialBlast(
+      level,
+      player,
+      run,
+      player.x,
+      player.y,
+      118,
+      Math.round(baseDmg * 1.25),
+      '#ff9f43',
+      'nova',
+      0.3,
+      0,
+      true
+    );
+    addFloatingText(level, player.x, player.y - 44, '✦ 爆裂登场!', '#ff9f43', 1.16);
+  } else if (def.category === 'laser') {
+    firePrismLaser(level, player, run, player.x, player.y, dir, 2, Math.round(baseDmg * 1.1), true, '#5cf2ff', 3, target);
+    addFloatingText(level, player.x, player.y - 44, '✦ 折光瞬狙!', '#5cf2ff', 1.16);
+  } else if (def.category === 'rapid') {
+    const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+    const la = Math.atan2(launchDir.y, launchDir.x);
+    for (let i = 0; i < 5; i++) {
+      const a = la + (i - 2) * 0.16;
+      makePlayerProj(level, inst, run, {
+        kind: 'bolt',
+        x: player.x + Math.cos(a) * 14,
+        y: player.y + Math.sin(a) * 14,
+        vx: Math.cos(a) * 620,
+        vy: Math.sin(a) * 620,
+        radius: 5.5,
+        damage: Math.max(10, Math.round(baseDmg * 0.65)),
+        life: 1.05,
+        maxLife: 1.05,
+        gravityFactor: 0.5,
+        homing: 2.5,
+        planetSkims: 2,
+        pierce: 0,
+        color: '#ffd166',
+      });
+    }
+    addFloatingText(level, player.x, player.y - 44, '✦ 弧弹齐射!', '#ffd166', 1.16);
+  } else {
+    // gravity
+    const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+    const la = Math.atan2(launchDir.y, launchDir.x);
+    for (const side of [-1, 1]) {
+      const a = la + side * 0.35;
+      makePlayerProj(level, inst, run, {
+        kind: 'staff_orb',
+        x: player.x + Math.cos(a) * 16,
+        y: player.y + Math.sin(a) * 16,
+        vx: Math.cos(a) * 480,
+        vy: Math.sin(a) * 480,
+        radius: 8,
+        damage: Math.round(baseDmg * 0.9),
+        life: 1.05,
+        maxLife: 1.05,
+        gravityFactor: 0.25,
+        homing: 3.2,
+        pierce: 1,
+        color: '#c77dff',
+      });
+    }
+    addFloatingText(level, player.x, player.y - 44, '✦ 星轨共鸣!', '#c77dff', 1.16);
+  }
+  return true;
+}
+
+/**
  * Called by Stareye's floating wingmen to mirror the player's active weapon attacks!
  */
 export function fireWingmanMirroredShot(
@@ -3461,24 +4006,32 @@ export function fireWingmanMirroredShot(
     fireChainLightning(level, player, run, originX, originY, target, 2, dmg, 0.1, false, '#00f5d4');
     return;
   }
-  if (inst.weaponId === 'prism_cannon' || inst.weaponId === 'orbital_railgun' || inst.weaponId === 'plasma_beam') {
+  if (
+    inst.weaponId === 'prism_cannon' ||
+    inst.weaponId === 'orbital_railgun' ||
+    inst.weaponId === 'plasma_beam' ||
+    inst.weaponId === 'thunder_kaleidoscope'
+  ) {
     firePrismLaser(level, player, run, originX, originY, dir, 1, dmg, false, def.color, 2, target);
     return;
   }
 
-  const kind: Projectile['kind'] = def.melee
-    ? 'katana_wave'
-    : inst.weaponId === 'orbit_glaive'
+  const kind: Projectile['kind'] =
+    inst.weaponId === 'star_ring_blade'
       ? 'glaive'
-      : inst.weaponId === 'orbit_rivet'
-        ? 'rivet'
-        : inst.weaponId === 'pulse_rocket'
-          ? 'rocket'
-          : inst.weaponId === 'gravity_starbow'
-            ? 'arrow'
-            : inst.weaponId === 'stardust_staff'
-              ? 'staff_orb'
-              : 'bolt';
+      : def.melee
+        ? 'katana_wave'
+        : inst.weaponId === 'orbit_glaive'
+          ? 'glaive'
+          : inst.weaponId === 'orbit_rivet'
+            ? 'rivet'
+            : inst.weaponId === 'pulse_rocket' || inst.weaponId === 'corona_inferno'
+              ? 'rocket'
+              : inst.weaponId === 'gravity_starbow' || inst.weaponId === 'starbane_railbow'
+                ? 'arrow'
+                : inst.weaponId === 'stardust_staff' || inst.weaponId === 'astral_orrery'
+                  ? 'staff_orb'
+                  : 'bolt';
 
   makePlayerProj(level, inst, run, {
     kind,
@@ -3486,7 +4039,7 @@ export function fireWingmanMirroredShot(
     y: originY,
     vx: Math.cos(baseAngle) * 560,
     vy: Math.sin(baseAngle) * 560,
-    radius: kind === 'katana_wave' ? 11 : 5,
+    radius: kind === 'katana_wave' || inst.weaponId === 'star_ring_blade' ? 11 : 5,
     damage: dmg,
     life: 1.05,
     maxLife: 1.05,
@@ -3495,7 +4048,7 @@ export function fireWingmanMirroredShot(
     planetSkims: 2,
     pierce: def.melee ? 2 : 0,
     color: '#00f5d4',
-    cleaveProjectiles: def.melee,
+    cleaveProjectiles: def.melee || inst.weaponId === 'star_ring_blade',
     blastRadius: kind === 'rocket' ? 54 : undefined,
   });
 }

@@ -2,6 +2,7 @@ import { RARITY_META, WEAPONS } from '../data/weapons';
 import { clamp, isPlanetSolid, pointOnPlanetAtAngle } from '../math';
 import type {
   BiomePalette,
+  ClusterEventState,
   DroppedWeapon,
   ExplosiveBarrel,
   LevelState,
@@ -2083,6 +2084,17 @@ export function renderPlanets(
 ): void {
   const time = level.timeElapsed;
 
+  // Map active anomaly cluster events to their core planets for in-world aura rings
+  let anomalyByPlanet: Map<number, ClusterEventState> | null = null;
+  if (level.clusterEvents && level.clusterEvents.length > 0) {
+    for (const ev of level.clusterEvents) {
+      if (ev.kind === 'anomaly_pulse' || ev.kind === 'anomaly_double_elite') {
+        if (!anomalyByPlanet) anomalyByPlanet = new Map();
+        anomalyByPlanet.set(ev.corePlanetId, ev);
+      }
+    }
+  }
+
   for (const p of level.planets) {
     if (p.kind === 'crumble' && p.crumbleState === 'collapsed') {
       renderCollapsedPlanet(ctx, p, palette);
@@ -2098,6 +2110,7 @@ export function renderPlanets(
     const isIceLook = p.kind === 'ice' || p.frozenOverlayTimer > 0;
     const railPts = p.trackPoints && p.trackPoints.length >= 2 ? p.trackPoints : null;
     const railTheme = railPts ? getRailTheme(resolveRailTrackKind(p, railPts)) : null;
+    const anomalyEv = anomalyByPlanet ? anomalyByPlanet.get(p.id) : undefined;
 
     let jitterX = 0;
     let jitterY = 0;
@@ -2117,6 +2130,66 @@ export function renderPlanets(
     ctx.translate(p.x + jitterX, p.y + jitterY);
     ctx.rotate(p.rotation);
     ctx.globalAlpha = phaseAlpha;
+
+    // Subtle glowing pulsing ring around anomaly cluster core planets
+    if (anomalyEv) {
+      const isDoubleElite = anomalyEv.kind === 'anomaly_double_elite';
+      const primaryColor = isDoubleElite ? '#ff4757' : '#c77dff';
+      const secondaryColor = isDoubleElite ? '#e056fd' : '#5cf2ff';
+      const pulsePhase = anomalyEv.pulsePhase ?? time * 2.4;
+      const anomPulse = 0.5 + 0.5 * Math.sin(pulsePhase * 2.2 + time * 1.8);
+      const waveT = (time * 0.55 + (anomalyEv.id % 5) * 0.2) % 1;
+
+      // Soft pulsing ambient radial aura
+      const auraOuter = minR + 34 + anomPulse * 10;
+      const anomGrad = ctx.createRadialGradient(0, 0, minR * 0.88, 0, 0, auraOuter);
+      anomGrad.addColorStop(
+        0,
+        isDoubleElite
+          ? `rgba(255, 71, 87, ${(0.22 + anomPulse * 0.14).toFixed(3)})`
+          : `rgba(199, 125, 255, ${(0.2 + anomPulse * 0.14).toFixed(3)})`
+      );
+      anomGrad.addColorStop(
+        0.55,
+        isDoubleElite ? 'rgba(224, 86, 253, 0.08)' : 'rgba(92, 242, 255, 0.08)'
+      );
+      anomGrad.addColorStop(1, 'rgba(20, 12, 36, 0)');
+      ctx.fillStyle = anomGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraOuter, 0, TWO_PI);
+      ctx.fill();
+
+      // Expanding rhythmic anomaly pulse ring
+      tracePlanetPath(ctx, p, 8 + waveT * 24);
+      ctx.strokeStyle = primaryColor;
+      ctx.globalAlpha = (1 - waveT) * 0.52 * phaseAlpha;
+      ctx.lineWidth = 3.2 - waveT * 1.4;
+      ctx.stroke();
+
+      // Crisp counter-rotating dashed anomaly halo
+      tracePlanetPath(ctx, p, 12 + anomPulse * 4.5);
+      ctx.strokeStyle = secondaryColor;
+      ctx.globalAlpha = (0.36 + anomPulse * 0.28) * phaseAlpha;
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash(isDoubleElite ? [12, 8] : [8, 10]);
+      ctx.lineDashOffset = (isDoubleElite ? 1 : -1) * time * 30;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Orbiting anomaly beacon diamonds around core planet
+      const beaconCount = isDoubleElite ? 4 : 3;
+      const beaconOrbitR = Math.max(p.radius, p.halfW, p.halfH) + 16 + anomPulse * 3;
+      ctx.globalAlpha = (0.65 + anomPulse * 0.3) * phaseAlpha;
+      for (let bi = 0; bi < beaconCount; bi++) {
+        const ba = time * (isDoubleElite ? 1.15 : -0.85) + (bi * TWO_PI) / beaconCount;
+        const bx = Math.cos(ba) * beaconOrbitR;
+        const by = Math.sin(ba) * beaconOrbitR;
+        drawRegularPolygon(ctx, bx, by, isDoubleElite ? 3.8 : 3.2, 4, ba);
+        ctx.fillStyle = bi % 2 === 0 ? primaryColor : secondaryColor;
+        ctx.fill();
+      }
+      ctx.globalAlpha = phaseAlpha;
+    }
 
     // Subtle atmospheric outer ring for large macro planets
     const isMacroPlanet = minR >= 100;
@@ -3063,6 +3136,573 @@ function renderElitePoi(
   ctx.restore();
 }
 
+function renderForgePoi(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nx: number,
+  ny: number,
+  poi: StagePoi,
+  isNearby: boolean,
+  time: number,
+  isTouchUi = false
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5.4 + poi.id);
+  const floatBob = Math.sin(time * 3.8 + poi.id) * 2.2;
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(normalAngle(nx, ny));
+
+  // Warm molten-orange & cyan cosmic forge aura
+  const glowR = isNearby ? 48 : 38;
+  const forgeGlow = ctx.createRadialGradient(0, -18, 4, 0, -18, glowR);
+  forgeGlow.addColorStop(0, isNearby ? 'rgba(255, 159, 67, 0.42)' : 'rgba(255, 159, 67, 0.28)');
+  forgeGlow.addColorStop(0.52, 'rgba(92, 242, 255, 0.14)');
+  forgeGlow.addColorStop(1, 'rgba(255, 99, 72, 0)');
+  ctx.fillStyle = forgeGlow;
+  ctx.beginPath();
+  ctx.arc(0, -18, glowR, 0, TWO_PI);
+  ctx.fill();
+
+  // Rising glowing molten ember sparks drifting upward from crucible
+  for (let i = 0; i < 5; i++) {
+    const cycle = (time * (0.65 + (i % 3) * 0.18) + i * 0.23 + poi.id * 0.17) % 1;
+    const ex = Math.sin(time * 3.1 + i * 2.4) * (9 + (i % 2) * 4);
+    const ey = -14 - cycle * 38;
+    const eAlpha = Math.sin(cycle * Math.PI) * 0.92;
+    const er = (1 - cycle * 0.55) * (i % 2 === 0 ? 2.6 : 1.9);
+
+    ctx.save();
+    ctx.globalAlpha = eAlpha;
+    ctx.fillStyle = i === 2 ? '#5cf2ff' : i % 2 === 0 ? '#ffd166' : '#ff6348';
+    drawRegularPolygon(ctx, ex, ey, er, 4, time * 2 + i);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Heavy stepped cosmic rune pedestal base
+  traceRoundedRect(ctx, -21, -4.5, 42, 6.5, 2.5);
+  ctx.fillStyle = '#19102b';
+  ctx.fill();
+  ctx.strokeStyle = isNearby ? '#ffd166' : '#5cf2ff';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Crucible furnace chamber underneath anvil
+  traceRoundedRect(ctx, -15, -14.5, 30, 10.5, 3);
+  ctx.fillStyle = '#140c24';
+  ctx.fill();
+  ctx.strokeStyle = '#ff9f43';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Glowing molten hearth core window
+  const hearthGrad = ctx.createRadialGradient(0, -9, 1, 0, -9, 10);
+  hearthGrad.addColorStop(0, '#fff4b8');
+  hearthGrad.addColorStop(0.5, '#ff9f43');
+  hearthGrad.addColorStop(1, '#ff4757');
+  traceRoundedRect(ctx, -9.5, -12.2, 19, 6.2, 2.5);
+  ctx.fillStyle = hearthGrad;
+  ctx.globalAlpha = 0.8 + pulse * 0.2;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Vertical furnace grate bars across molten hearth
+  ctx.strokeStyle = '#140c24';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-4, -12.5);
+  ctx.lineTo(-4, -5.8);
+  ctx.moveTo(4, -12.5);
+  ctx.lineTo(4, -5.8);
+  ctx.stroke();
+
+  // Iconic bold Cosmic Anvil silhouette mounted atop crucible
+  ctx.beginPath();
+  ctx.moveTo(-11, -14);
+  ctx.lineTo(-8, -22);
+  ctx.lineTo(-19.5, -26.5); // pointed anvil horn left
+  ctx.lineTo(-12, -31.5);
+  ctx.lineTo(13.5, -31.5);
+  ctx.lineTo(18.5, -26.5); // beveled anvil heel right
+  ctx.lineTo(8, -22);
+  ctx.lineTo(11, -14);
+  ctx.closePath();
+  ctx.fillStyle = '#1c1330';
+  ctx.fill();
+  ctx.strokeStyle = '#140c24';
+  ctx.lineWidth = 3.2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  ctx.strokeStyle = isNearby ? '#ffd166' : '#ff9f43';
+  ctx.lineWidth = isNearby ? 2.1 : 1.7;
+  ctx.stroke();
+
+  // Glowing molten-orange top striking face sheen
+  ctx.strokeStyle = '#fff4b8';
+  ctx.globalAlpha = 0.72 + pulse * 0.28;
+  ctx.lineWidth = 2.0;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-11, -30.5);
+  ctx.lineTo(12.5, -30.5);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Carved glowing cyan star-rune emblem on anvil waist
+  ctx.strokeStyle = '#5cf2ff';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-4.2, -25.5);
+  ctx.lineTo(0, -21.5);
+  ctx.lineTo(4.2, -25.5);
+  ctx.moveTo(0, -27.2);
+  ctx.lineTo(0, -18.2);
+  ctx.stroke();
+
+  // Floating glowing star-core spark & arcane rune ring hovering over anvil
+  const orbY = -41 + floatBob;
+  ctx.save();
+  ctx.translate(0, orbY);
+  ctx.beginPath();
+  ctx.arc(0, 0, 7.5 + pulse * 1.4, 0, TWO_PI);
+  ctx.strokeStyle = '#5cf2ff';
+  ctx.globalAlpha = 0.55 + pulse * 0.35;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.rotate(time * 2.2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.rotate(-time * 2.2);
+  ctx.globalAlpha = 1;
+
+  drawFourPointStar(ctx, 0, 0, 5.6 + pulse * 0.9, 2.2);
+  ctx.fillStyle = '#ff9f43';
+  ctx.fill();
+  drawFourPointStar(ctx, 0, 0, 3.2, 1.2);
+  ctx.fillStyle = '#fff9db';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+
+  if (isNearby) {
+    const label = poi.label || '星穹锻造炉';
+    drawPoiPromptPill(
+      ctx,
+      sx + nx * 64,
+      sy + ny * 64,
+      isTouchUi ? label : `[E] ${label}`,
+      '#ff9f43',
+      '#fff4c2',
+      pulse
+    );
+  }
+}
+
+function renderVaultPoi(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nx: number,
+  ny: number,
+  poi: StagePoi,
+  isNearby: boolean,
+  time: number,
+  isTouchUi = false,
+  level?: LevelState
+): void {
+  const locked = !poi.used;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5.0 + poi.id);
+
+  // Resolve pylon progress from matching vault cluster event if present
+  let alivePylons = 0;
+  let totalPylons = 0;
+  if (locked && level?.clusterEvents) {
+    const vaultEv = level.clusterEvents.find(
+      (ev) => ev.kind === 'vault' && ev.corePlanetId === poi.planetId
+    );
+    if (vaultEv && vaultEv.pylonEnemyIds) {
+      totalPylons = vaultEv.pylonsTotal ?? vaultEv.pylonEnemyIds.length;
+      for (const id of vaultEv.pylonEnemyIds) {
+        if (level.enemies.some((e) => e.id === id && !e.dead)) {
+          alivePylons++;
+        }
+      }
+    }
+  }
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(normalAngle(nx, ny));
+
+  // Vault pedestal base pad
+  traceRoundedRect(ctx, -20, -4, 40, 5.8, 2.4);
+  ctx.fillStyle = '#18102b';
+  ctx.fill();
+  ctx.strokeStyle = locked ? '#5cf2ff' : '#ffd166';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  if (locked) {
+    // Gleaming locked treasure chest inside barrier
+    traceRoundedRect(ctx, -14, -22, 28, 18.5, 4);
+    ctx.fillStyle = '#241438';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Chest lid seam & vertical gold straps
+    ctx.fillStyle = '#ffd166';
+    ctx.fillRect(-13.5, -14.8, 27, 2.2);
+    ctx.fillRect(-8.5, -21.5, 2.6, 17.5);
+    ctx.fillRect(5.9, -21.5, 2.6, 17.5);
+
+    // Golden center clasp
+    traceRoundedRect(ctx, -3.5, -17.2, 7, 6.2, 1.6);
+    ctx.fillStyle = '#ff9f43';
+    ctx.fill();
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Hexagonal cyan energy barrier dome encasing the chest
+    const domeR = 26;
+    const domeCy = -12;
+
+    const domeGlow = ctx.createRadialGradient(0, domeCy, 6, 0, domeCy, domeR + 14);
+    domeGlow.addColorStop(0, 'rgba(92, 242, 255, 0.14)');
+    domeGlow.addColorStop(0.68, `rgba(92, 242, 255, ${(0.24 + pulse * 0.14).toFixed(3)})`);
+    domeGlow.addColorStop(1, 'rgba(92, 242, 255, 0)');
+    ctx.fillStyle = domeGlow;
+    ctx.beginPath();
+    ctx.arc(0, domeCy, domeR + 14, 0, TWO_PI);
+    ctx.fill();
+
+    // Clipped hexagonal shield dome fill + honeycomb energy lattice
+    ctx.save();
+    drawRegularPolygon(ctx, 0, domeCy, domeR, 6, Math.PI / 6);
+    ctx.fillStyle = `rgba(92, 242, 255, ${(0.12 + pulse * 0.08).toFixed(3)})`;
+    ctx.fill();
+    ctx.clip();
+
+    // Faint internal hexagonal energy facet lines
+    ctx.strokeStyle = 'rgba(180, 252, 255, 0.34)';
+    ctx.lineWidth = 1.05;
+    drawRegularPolygon(ctx, 0, domeCy, domeR * 0.62, 6, Math.PI / 6);
+    ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 6 + (i * TWO_PI) / 6;
+      ctx.moveTo(Math.cos(a) * domeR * 0.62, domeCy + Math.sin(a) * domeR * 0.62);
+      ctx.lineTo(Math.cos(a) * domeR, domeCy + Math.sin(a) * domeR);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Crisp outer hexagonal cyan barrier rim
+    drawRegularPolygon(ctx, 0, domeCy, domeR, 6, Math.PI / 6);
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+    ctx.strokeStyle = '#5cf2ff';
+    ctx.lineWidth = isNearby ? 2.4 : 2.0;
+    ctx.stroke();
+
+    // Pulsing lock emblem mounted at barrier dome crown
+    const lockY = domeCy - domeR - 1;
+    ctx.save();
+    ctx.translate(0, lockY);
+    const lockScale = 1 + pulse * 0.1;
+    ctx.scale(lockScale, lockScale);
+
+    // Lock shackle arc
+    ctx.beginPath();
+    ctx.arc(0, -3.5, 4.2, Math.PI, 0);
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+    ctx.strokeStyle = '#a8f9ff';
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    // Lock body
+    traceRoundedRect(ctx, -6, -3.5, 12, 9.5, 2.4);
+    ctx.fillStyle = '#140c24';
+    ctx.fill();
+    ctx.strokeStyle = '#5cf2ff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Keyhole dot
+    ctx.beginPath();
+    ctx.arc(0, 1.2, 1.8, 0, TWO_PI);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.restore();
+  } else {
+    // Open glowing golden treasure chest!
+    // Radiant golden treasure light beam pouring out of open chest
+    const beamGrad = ctx.createLinearGradient(0, -14, 0, -56);
+    beamGrad.addColorStop(0, 'rgba(255, 209, 102, 0.56)');
+    beamGrad.addColorStop(0.55, 'rgba(255, 244, 184, 0.22)');
+    beamGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
+    ctx.beginPath();
+    ctx.moveTo(-12, -14);
+    ctx.lineTo(-22, -56);
+    ctx.lineTo(22, -56);
+    ctx.lineTo(12, -14);
+    ctx.closePath();
+    ctx.fillStyle = beamGrad;
+    ctx.fill();
+
+    // Open tilted golden lid behind chest cavity
+    ctx.save();
+    ctx.translate(-12, -16);
+    ctx.rotate(-0.62);
+    traceRoundedRect(ctx, 0, -9, 24, 8.5, 3.5);
+    ctx.fillStyle = '#331d47';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.restore();
+
+    // Chest lower base brimming with gold shimmer
+    traceRoundedRect(ctx, -14, -16, 28, 12.5, 3);
+    ctx.fillStyle = '#241438';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    // Sparkling mound of golden coins peeking over chest rim
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(-6, -16, 4.2, Math.PI, 0);
+    ctx.arc(0, -17.2, 5.0, Math.PI, 0);
+    ctx.arc(6.5, -16, 4.0, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#fff9db';
+    ctx.beginPath();
+    ctx.arc(-1, -18.5, 2.1, 0, TWO_PI);
+    ctx.fill();
+
+    // Floating golden sparkle stars rising from open chest
+    for (let i = 0; i < 3; i++) {
+      const cyc = (time * 0.75 + i * 0.33) % 1;
+      const sxOff = (i - 1) * 9 + Math.sin(time * 4 + i * 2) * 2.5;
+      const syOff = -22 - cyc * 26;
+      ctx.save();
+      ctx.globalAlpha = Math.sin(cyc * Math.PI);
+      ctx.fillStyle = i === 1 ? '#ffffff' : '#ffd166';
+      drawFourPointStar(ctx, sxOff, syOff, 4.2 - cyc * 1.4, 1.5);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+
+  // Upright crisp status / interaction pill for locked vault
+  if (locked) {
+    let pillText = '供能宝库 · 需破晶柱';
+    let borderCol = '#5cf2ff';
+    let textCol = '#d8fcff';
+    if (totalPylons > 0 && alivePylons > 0) {
+      pillText = `供能宝库 · 需破晶柱 (${alivePylons}/${totalPylons})`;
+    } else if (totalPylons > 0 && alivePylons === 0 && isNearby) {
+      pillText = isTouchUi ? '开启供能宝库' : '[E] 开启供能宝库';
+      borderCol = '#ffd166';
+      textCol = '#fff4c2';
+    }
+    if (isNearby || alivePylons > 0) {
+      drawPoiPromptPill(
+        ctx,
+        sx + nx * 62,
+        sy + ny * 62,
+        pillText,
+        borderCol,
+        textCol,
+        pulse
+      );
+    }
+  }
+}
+
+function renderBountyPoi(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nx: number,
+  ny: number,
+  poi: StagePoi,
+  isNearby: boolean,
+  time: number,
+  isTouchUi = false,
+  level?: LevelState
+): void {
+  const active = !poi.used;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5.6 + poi.id);
+  const wave = Math.sin(time * 5.0 + poi.id) * 2.4;
+
+  const bountyEv = level?.clusterEvents?.find(
+    (ev) => ev.kind === 'bounty' && ev.corePlanetId === poi.planetId
+  );
+  const isTrialLive = bountyEv?.state === 'active';
+  const isCompleted = bountyEv?.state === 'completed' || (poi.used && bountyEv?.state !== 'failed');
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(normalAngle(nx, ny));
+
+  if (active) {
+    // Radiant golden aura behind trial obelisk
+    const auraR = isTrialLive ? 52 : isNearby ? 46 : 38;
+    const aura = ctx.createRadialGradient(0, -24, 4, 0, -24, auraR);
+    aura.addColorStop(
+      0,
+      isTrialLive ? 'rgba(255, 159, 67, 0.42)' : 'rgba(255, 209, 102, 0.34)'
+    );
+    aura.addColorStop(0.55, 'rgba(255, 209, 102, 0.12)');
+    aura.addColorStop(1, 'rgba(255, 209, 102, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, -24, auraR, 0, TWO_PI);
+    ctx.fill();
+  }
+
+  // Stepped obsidian & gold pedestal plinth
+  traceRoundedRect(ctx, -19, -4.5, 38, 6.2, 2.2);
+  ctx.fillStyle = active ? '#1b112e' : '#211c2e';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#ffd166' : '#5e5673';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  traceRoundedRect(ctx, -12, -9, 24, 5, 1.8);
+  ctx.fillStyle = active ? '#291a3d' : '#272236';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#ff9f43' : '#5e5673';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Tall golden obelisk / banner spire
+  ctx.beginPath();
+  ctx.moveTo(-6.5, -8.5);
+  ctx.lineTo(-4.8, -36);
+  ctx.lineTo(0, -43);
+  ctx.lineTo(4.8, -36);
+  ctx.lineTo(6.5, -8.5);
+  ctx.closePath();
+  ctx.fillStyle = active ? '#1a112b' : '#252033';
+  ctx.fill();
+  ctx.strokeStyle = active ? (isNearby || isTrialLive ? '#fff4b8' : '#ffd166') : '#615875';
+  ctx.lineWidth = active && isNearby ? 2.1 : 1.7;
+  ctx.stroke();
+
+  if (active) {
+    // Royal golden-crimson star-crest pennant fluttering from obelisk
+    ctx.beginPath();
+    ctx.moveTo(4.5, -35);
+    ctx.quadraticCurveTo(15, -34 + wave * 0.4, 24, -29 + wave);
+    ctx.lineTo(18.5, -24.5 + wave * 0.7);
+    ctx.lineTo(23.5, -19 + wave * 0.9);
+    ctx.quadraticCurveTo(14, -20 + wave * 0.4, 4.5, -21);
+    ctx.closePath();
+    ctx.fillStyle = isTrialLive ? '#ff6348' : '#ff9f43';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Crisp tiny star emblem on banner
+    drawFourPointStar(ctx, 12.5, -27.5 + wave * 0.4, 3.8, 1.5);
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+
+    // Central golden rune strip along obelisk
+    ctx.strokeStyle = '#ffd166';
+    ctx.globalAlpha = 0.78 + pulse * 0.22;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(0, -33);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Radiant hovering 4-point golden star-crest crown at apex
+    const crestY = -49 + Math.sin(time * 4.2 + poi.id) * 2.2;
+    ctx.save();
+    ctx.translate(0, crestY);
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.5 + pulse * 2.2, 0, TWO_PI);
+    ctx.strokeStyle = isTrialLive ? '#ff9f43' : '#ffd166';
+    ctx.globalAlpha = 0.4 + pulse * 0.45;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    drawFourPointStar(ctx, 0, 0, 8.2 + pulse * 1.1, 3.2);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    drawFourPointStar(ctx, 0, 0, 4.2, 1.6);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+  } else {
+    // Dimmed obelisk + crisp completed checkmark badge (or muted X if failed)
+    const badgeY = -48;
+    ctx.beginPath();
+    ctx.arc(0, badgeY, 8.8, 0, TWO_PI);
+    ctx.fillStyle = 'rgba(20, 12, 36, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = isCompleted ? '#38ef7d' : '#7f8fa6';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.strokeStyle = isCompleted ? '#a8ffdf' : '#9aa4b8';
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (isCompleted) {
+      ctx.moveTo(-4, badgeY + 0.5);
+      ctx.lineTo(-1, badgeY + 3.5);
+      ctx.lineTo(4.5, badgeY - 3);
+    } else {
+      ctx.moveTo(-3.2, badgeY - 3.2);
+      ctx.lineTo(3.2, badgeY + 3.2);
+      ctx.moveTo(3.2, badgeY - 3.2);
+      ctx.lineTo(-3.2, badgeY + 3.2);
+    }
+    ctx.stroke();
+  }
+
+  ctx.restore();
+
+  // Upright prompt pill while unused & not yet active
+  if (active && !isTrialLive && isNearby) {
+    const label = poi.label || '开启悬赏试炼';
+    drawPoiPromptPill(
+      ctx,
+      sx + nx * 66,
+      sy + ny * 66,
+      isTouchUi ? label : `[E] ${label}`,
+      '#ffd166',
+      '#fff4c2',
+      pulse
+    );
+  }
+}
+
 export function renderStagePois(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -3089,6 +3729,12 @@ export function renderStagePois(
       renderSacrificePoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, isNearby, time, isTouchUi);
     } else if (poi.kind === 'elite') {
       renderElitePoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, time);
+    } else if (poi.kind === 'forge') {
+      renderForgePoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, isNearby, time, isTouchUi);
+    } else if (poi.kind === 'vault') {
+      renderVaultPoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, isNearby, time, isTouchUi, level);
+    } else if (poi.kind === 'bounty') {
+      renderBountyPoi(ctx, pt.x, pt.y, pt.nx, pt.ny, poi, isNearby, time, isTouchUi, level);
     }
   }
 }

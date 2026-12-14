@@ -1,7 +1,9 @@
 import type {
   ClearRecord,
+  CodexData,
   GameDifficulty,
   MapComplexity,
+  MutatorId,
   RelicDef,
   SacrificeChoice,
   SaveSlotData,
@@ -48,6 +50,13 @@ export interface UiState {
   tutorialCompleted: boolean;
   selectedDifficulty: GameDifficulty;
   selectedMapComplexity: MapComplexity;
+  mutatorsEnabled?: boolean;
+  activeMutators?: MutatorId[];
+  chromaticEnabled?: boolean;
+  codexTab?: 'weapons' | 'relics' | 'enemies' | 'achievements';
+  codexPage?: number;
+  codexData?: CodexData;
+  forgeFeedback?: string | null;
 }
 
 export { renderHud } from './ui/hud';

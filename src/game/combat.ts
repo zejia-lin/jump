@@ -1,6 +1,13 @@
 import { sfx } from './audio';
 import { getStageDifficulty } from './data/biomes';
-import { getWeaponCritChance, getWeaponDef, RARITY_META } from './data/weapons';
+import {
+  ALL_STAR_CORE_MOD_IDS,
+  getWeaponCritChance,
+  getWeaponDef,
+  RARITY_META,
+  rollHighRarityWeaponInstance,
+  rollWeaponInstance,
+} from './data/weapons';
 import {
   angleDiff,
   clamp,
@@ -33,6 +40,7 @@ import type {
   PlayerState,
   Projectile,
   RunState,
+  WeaponInstance,
 } from './types';
 import {
   handlePlayerJump,
@@ -51,13 +59,16 @@ import {
   damageBarrel,
   destroyEnemyProjectilesInRadius,
   detonateBlackHole,
+  findWeaponDropHostPlanet,
   fireWeapon,
   getActiveWeapon,
   grantParryManaIfEquipped,
+  isPlayerTether,
   isProjectileForceCrit,
   nextCombatId,
   spawnSplitStardust,
   spawnSurfaceWaves,
+  triggerCrossSwapStrike,
 } from './combat/weapons';
 
 export {
@@ -381,6 +392,8 @@ export function selectActiveWeapon(
     spawnParticles(level, player.x, player.y, 10, '#ff6b81', 45, 160, 2, 5, 'diamond');
     addFloatingText(level, player.x, player.y - 42, '快切蓄能!', '#ff6b81', 1.05);
   }
+
+  triggerCrossSwapStrike(level, player, run);
   return true;
 }
 
@@ -490,7 +503,10 @@ export function findLockTarget(
     activeDef.id !== 'prism_cannon' &&
     activeDef.id !== 'plasma_beam' &&
     activeDef.id !== 'gravity_starbow' &&
-    activeDef.id !== 'core_flamethrower';
+    activeDef.id !== 'core_flamethrower' &&
+    activeDef.id !== 'thunder_kaleidoscope' &&
+    activeDef.id !== 'starbane_railbow' &&
+    activeDef.id !== 'astral_orrery';
   const losPenalty = (tx: number, ty: number, dist: number): number => {
     if (!checkLos || dist <= 16) return 1.0;
     const blocked = raycastPlanets(
@@ -3946,6 +3962,455 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
   m.bossTelegraph = 0;
 }
 
+function showEventBanner(
+  level: LevelState,
+  title: string,
+  sub: string,
+  color: string,
+  duration = 3.2
+): void {
+  level.eventBannerText = title;
+  level.eventBannerSub = sub;
+  level.eventBannerColor = color;
+  level.eventBannerTimer = duration;
+}
+
+function dropGuaranteedClusterWeapon(
+  level: LevelState,
+  run: RunState,
+  hostPlanetId: number,
+  fallbackX: number,
+  fallbackY: number,
+  forcePreinstalledMod: boolean
+): WeaponInstance {
+  const exclude = run.weapons.map((w) => w.weaponId);
+  let weapon = rollWeaponInstance(
+    run.nextWeaponUid++,
+    Math.max(1, level.sectorIndex),
+    0.85,
+    exclude
+  );
+  if (weapon.rarity === 'common' || weapon.rarity === 'uncommon') {
+    weapon = rollHighRarityWeaponInstance(run.nextWeaponUid++, level.sectorIndex, exclude);
+  }
+  if (forcePreinstalledMod && weapon.mods.length === 0) {
+    const modId = ALL_STAR_CORE_MOD_IDS[Math.floor(Math.random() * ALL_STAR_CORE_MOD_IDS.length)];
+    weapon.mods.push(modId);
+  }
+
+  const host =
+    findPlanetById(level, hostPlanetId) ??
+    findWeaponDropHostPlanet(level, fallbackX, fallbackY, hostPlanetId);
+  if (host) {
+    const altitude = 20;
+    const preferredAngle = Math.atan2(fallbackY - host.y, fallbackX - host.x) - host.rotation;
+    const clearAngle = findClearSurfaceAngle(level, host, preferredAngle, altitude, 56);
+    const pt = pointOnPlanetAtAngle(host, clearAngle, altitude);
+    level.droppedWeapons.push({
+      id: nextCombatId(),
+      weapon,
+      planetId: host.id,
+      angle: clearAngle,
+      altitude,
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      bobPhase: 0,
+    });
+    spawnParticles(level, pt.x, pt.y, 18, RARITY_META[weapon.rarity].color, 55, 200, 3, 7, 'diamond');
+  }
+  return weapon;
+}
+
+export function startBountyTrial(level: LevelState, poiId: number): boolean {
+  const poi = level.pois.find((p) => p.id === poiId && p.kind === 'bounty' && !p.used);
+  if (!poi) return false;
+  const events = level.clusterEvents;
+  if (!events || events.length === 0) return false;
+
+  const ev =
+    events.find((e) => e.kind === 'bounty' && e.corePlanetId === poi.planetId && e.state === 'idle') ??
+    events.find(
+      (e) => e.kind === 'bounty' && e.state === 'idle' && Math.hypot(e.x - poi.x, e.y - poi.y) < 140
+    );
+  if (!ev) return false;
+
+  ev.state = 'active';
+  ev.playerDamaged = false;
+  if (ev.bountyMode === 'timed') {
+    const maxT = ev.maxTimer && ev.maxTimer > 0 ? ev.maxTimer : 22;
+    ev.maxTimer = maxT;
+    ev.timer = maxT;
+  }
+  poi.used = true;
+
+  sfx.orbitFlow();
+  addScreenShake(level, 4, 0.14);
+  spawnParticles(level, poi.x, poi.y, 20, '#ffd166', 60, 210, 3, 7, 'diamond');
+  const modeLabel =
+    ev.bountyMode === 'no_hit'
+      ? '无伤肃清星团目标 · 丰厚奖励'
+      : `限时 ${Math.ceil(ev.timer ?? ev.maxTimer ?? 22)}s 肃清星团目标`;
+  showEventBanner(level, '⚔ 悬赏试炼开启!', modeLabel, '#ffd166', 3.0);
+  addFloatingText(level, poi.x, poi.y - 32, '悬赏试炼开启!', '#ffd166', 1.25);
+  return true;
+}
+
+function updateClusterEvents(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  dt: number
+): void {
+  const events = level.clusterEvents;
+  if (!events || events.length === 0) return;
+
+  for (const ev of events) {
+    if (ev.kind === 'vault') {
+      const vaultPoi = level.pois.find(
+        (poi) => poi.kind === 'vault' && poi.planetId === ev.corePlanetId
+      );
+      if (vaultPoi) {
+        ev.x = vaultPoi.x;
+        ev.y = vaultPoi.y;
+      }
+
+      if (ev.state !== 'completed') {
+        const pylonIds = ev.pylonEnemyIds ?? [];
+        let alivePylons = 0;
+        for (const pid of pylonIds) {
+          const pylon = level.enemies.find((en) => en.id === pid && !en.dead);
+          if (pylon) {
+            alivePylons += 1;
+            level.tethers.push({
+              x1: pylon.x,
+              y1: pylon.y,
+              x2: ev.x,
+              y2: ev.y,
+              color: '#48dbfb',
+              width: 3.6,
+              kind: 'plasma',
+            });
+          }
+        }
+
+        if (pylonIds.length > 0 && alivePylons === 0) {
+          ev.state = 'completed';
+          if (vaultPoi) {
+            vaultPoi.used = true;
+          }
+
+          const dropped = dropGuaranteedClusterWeapon(
+            level,
+            run,
+            ev.corePlanetId,
+            ev.x,
+            ev.y,
+            false
+          );
+          const host = findPlanetById(level, ev.corePlanetId);
+          const baseAng = host ? Math.atan2(ev.y - host.y, ev.x - host.x) - host.rotation : 0;
+
+          // Drop 5 gold coins + 1 MP orb on the core planet!
+          for (let i = 0; i < 5; i++) {
+            const angOff = (i - 2) * 0.24;
+            if (host) {
+              const pt = pointOnPlanetAtAngle(host, baseAng + angOff, 18);
+              level.pickups.push({
+                id: nextCombatId(),
+                kind: 'diamond',
+                x: pt.x,
+                y: pt.y,
+                planetId: host.id,
+                angle: baseAng + angOff,
+                altitude: 18,
+                vx: 0,
+                vy: 0,
+                freeFlying: false,
+                collected: false,
+                bobPhase: i * 0.9,
+                value: 1,
+              });
+            } else {
+              const a = (i / 5) * Math.PI * 2;
+              level.pickups.push({
+                id: nextCombatId(),
+                kind: 'diamond',
+                x: ev.x,
+                y: ev.y,
+                planetId: -1,
+                angle: 0,
+                altitude: 0,
+                vx: Math.cos(a) * 90,
+                vy: Math.sin(a) * 90,
+                freeFlying: true,
+                collected: false,
+                bobPhase: i * 0.9,
+                value: 1,
+              });
+            }
+          }
+
+          if (host) {
+            const mpAngle = baseAng + 0.72;
+            const mpPt = pointOnPlanetAtAngle(host, mpAngle, 20);
+            level.pickups.push({
+              id: nextCombatId(),
+              kind: 'mp_orb',
+              x: mpPt.x,
+              y: mpPt.y,
+              planetId: host.id,
+              angle: mpAngle,
+              altitude: 20,
+              vx: 0,
+              vy: 0,
+              freeFlying: false,
+              collected: false,
+              bobPhase: 0.4,
+              value: 20,
+            });
+          } else {
+            level.pickups.push({
+              id: nextCombatId(),
+              kind: 'mp_orb',
+              x: ev.x,
+              y: ev.y,
+              planetId: -1,
+              angle: 0,
+              altitude: 0,
+              vx: 0,
+              vy: -80,
+              freeFlying: true,
+              collected: false,
+              bobPhase: 0.4,
+              value: 20,
+            });
+          }
+
+          const wDef = getWeaponDef(dropped.weaponId);
+          sfx.weaponPickup();
+          addScreenShake(level, 6, 0.2);
+          spawnParticles(level, ev.x, ev.y, 26, '#48dbfb', 70, 250, 3, 7, 'diamond');
+          spawnParticles(level, ev.x, ev.y, 16, '#ffd166', 60, 210, 3, 6, 'diamond');
+          addFloatingText(level, ev.x, ev.y - 34, '✦ 宝库护盾解除!', '#48dbfb', 1.3);
+          showEventBanner(
+            level,
+            '✦ 宝库护盾已解除!',
+            `核心星掉落【${wDef.name}】· +5金币 · +1蓝球`,
+            '#48dbfb',
+            3.5
+          );
+        }
+      }
+    } else if (ev.kind === 'bounty') {
+      const bountyPoi = level.pois.find(
+        (poi) => poi.kind === 'bounty' && poi.planetId === ev.corePlanetId
+      );
+      if (bountyPoi) {
+        ev.x = bountyPoi.x;
+        ev.y = bountyPoi.y;
+      }
+
+      if (ev.state === 'active') {
+        if (ev.bountyMode === 'no_hit' && ev.playerDamaged) {
+          ev.state = 'failed';
+          showEventBanner(level, '试炼受击 · 无惩罚', '继续探索星系，未损失任何资源', '#95a5a6', 2.8);
+          addFloatingText(level, player.x, player.y - 38, '试炼受击 · 无惩罚', '#dfe6e9', 1.05);
+          continue;
+        }
+
+        if (ev.bountyMode === 'timed') {
+          ev.timer = Math.max(0, (ev.timer ?? 0) - dt);
+          if (ev.timer <= 0) {
+            ev.state = 'failed';
+            showEventBanner(level, '悬赏超时 · 无惩罚', '继续探索星系，未损失任何资源', '#95a5a6', 2.8);
+            addFloatingText(level, player.x, player.y - 38, '悬赏超时 · 无惩罚', '#dfe6e9', 1.05);
+            continue;
+          }
+        }
+
+        const targetIds = ev.targetEnemyIds ?? [];
+        const allDead =
+          targetIds.length > 0 &&
+          targetIds.every((tid) => {
+            const en = level.enemies.find((e) => e.id === tid);
+            return !en || en.dead;
+          });
+        if (allDead) {
+          ev.state = 'completed';
+          run.diamonds += 10;
+          level.diamondsCollected += 10;
+          run.shield = run.maxShield;
+          run.shieldRegenDelay = 0;
+          run.shieldRegenAccum = 0;
+
+          const dropped = dropGuaranteedClusterWeapon(
+            level,
+            run,
+            ev.corePlanetId,
+            ev.x,
+            ev.y,
+            true
+          );
+          const wDef = getWeaponDef(dropped.weaponId);
+
+          sfx.weaponPickup();
+          sfx.shieldRegen();
+          addScreenShake(level, 7, 0.22);
+          spawnParticles(level, player.x, player.y, 22, '#ffd166', 65, 230, 3, 7, 'diamond');
+          spawnParticles(level, ev.x, ev.y, 24, '#ffd166', 70, 240, 3, 7, 'diamond');
+          addFloatingText(level, player.x, player.y - 42, '★ 悬赏成功 +10💎 满盾!', '#ffd166', 1.3);
+          showEventBanner(
+            level,
+            '★ 悬赏试炼成功!',
+            `+10 金币 · 护盾全满 · 核心星掉落含星核【${wDef.name}】`,
+            '#ffd166',
+            3.6
+          );
+        }
+      }
+    } else if (ev.kind === 'anomaly_pulse') {
+      const host = findPlanetById(level, ev.corePlanetId);
+      if (host) {
+        ev.x = host.x;
+        ev.y = host.y;
+      }
+      ev.pulsePhase = ((ev.pulsePhase ?? 0) + dt) % 6;
+    }
+  }
+}
+
+function updateCosmicWeather(
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  dt: number,
+  worldScale: number,
+  onAegisPop: () => void,
+  onShieldBreak: () => void
+): void {
+  const w = level.weather;
+  if (!w) return;
+
+  if (w.id === 'solar_wind') {
+    w.cycleTimer = (w.cycleTimer + dt) % 7;
+    w.activePhase = w.cycleTimer < 3.5;
+  } else if (w.id === 'gravity_tide') {
+    w.cycleTimer = (w.cycleTimer + dt) % 6;
+    w.activePhase = w.cycleTimer < 3.0;
+  } else if (w.id === 'mana_storm') {
+    w.cycleTimer = (w.cycleTimer + dt) % 6;
+    w.activePhase = true;
+    if (!player.grounded && !player.eaten && run.mp < run.maxMp) {
+      run.mp = Math.min(run.maxMp, run.mp + 14 * dt);
+      if (Math.random() < dt * 14) {
+        spawnParticles(level, player.x, player.y, 1, '#5cf2ff', 25, 85, 2, 4.5, 'diamond');
+      }
+    }
+  } else if (w.id === 'meteor_shower') {
+    const wDt = dt * worldScale;
+    w.cycleTimer += wDt;
+    if (w.cycleTimer >= 2.4) {
+      w.cycleTimer -= 2.4;
+      const liveEnemies = level.enemies.filter((e) => !e.dead && e.aiState !== 'phased');
+      let targetX = player.x;
+      let targetY = player.y;
+      let chosenHost: Planet | undefined;
+
+      if (liveEnemies.length > 0 && Math.random() < 0.65) {
+        const nearby = liveEnemies.filter((e) => Math.hypot(e.x - player.x, e.y - player.y) < 680);
+        const pool = nearby.length > 0 ? nearby : liveEnemies;
+        const picked = pool[Math.floor(Math.random() * pool.length)];
+        targetX = picked.x + (Math.random() - 0.5) * 44;
+        targetY = picked.y + (Math.random() - 0.5) * 44;
+        chosenHost = picked.planetId >= 0 ? findPlanetById(level, picked.planetId) : undefined;
+      } else {
+        targetX = player.x + (Math.random() - 0.5) * 85;
+        targetY = player.y + (Math.random() - 0.5) * 85;
+        chosenHost =
+          player.planetId !== null
+            ? findPlanetById(level, player.planetId)
+            : (selectGravityPlanet(level, player.x, player.y, null) ?? undefined);
+      }
+
+      if (!chosenHost) {
+        chosenHost = selectGravityPlanet(level, targetX, targetY, null) ?? undefined;
+      }
+      if (chosenHost && isPlanetSolid(chosenHost)) {
+        const ang = Math.atan2(targetY - chosenHost.y, targetX - chosenHost.x) - chosenHost.rotation;
+        const pt = pointOnPlanetAtAngle(chosenHost, ang, 10);
+        targetX = pt.x;
+        targetY = pt.y;
+      }
+
+      w.meteors.push({
+        x: targetX,
+        y: targetY,
+        timer: 1.35,
+        maxTimer: 1.35,
+        radius: 56,
+      });
+    }
+
+    for (let i = w.meteors.length - 1; i >= 0; i--) {
+      const mt = w.meteors[i];
+      mt.timer -= wDt;
+      if (mt.timer <= 0) {
+        level.slashes.push({
+          x: mt.x,
+          y: mt.y,
+          radius: 12,
+          maxRadius: mt.radius,
+          timer: 0.32,
+          duration: 0.32,
+          color: '#ff9f43',
+          kind: 'mortar_blast',
+        });
+        sfx.mortarPop();
+        addScreenShake(level, 5.5, 0.16);
+        spawnParticles(level, mt.x, mt.y, 18, '#ff9f43', 60, 220, 3, 7, 'diamond');
+        spawnParticles(level, mt.x, mt.y, 10, '#ffd166', 45, 175, 2, 5, 'circle');
+
+        // Heavy damage (65 + 1.0s stun) to ANY enemy inside meteor radius!
+        for (const e of level.enemies) {
+          if (e.dead || e.aiState === 'phased') continue;
+          if (Math.hypot(e.x - mt.x, e.y - mt.y) <= mt.radius + e.radius) {
+            applyDamageToEnemy(level, player, run, e.id, 65, {
+              ignoreShield: true,
+              breakFrontShield: true,
+              stunDur: 1.0,
+              sourceX: mt.x,
+              sourceY: mt.y,
+              knockback: 160,
+            });
+          }
+        }
+
+        // Also detonate barrels inside meteor radius
+        for (const b of level.barrels) {
+          if (b.dead) continue;
+          if (Math.hypot(b.x - mt.x, b.y - mt.y) <= mt.radius + b.radius) {
+            damageBarrel(level, player, run, b.id, 65);
+          }
+        }
+
+        // 1 damage to player if inside radius & not invuln/dashing
+        if (!player.eaten) {
+          const distP = Math.hypot(player.x - mt.x, player.y - mt.y);
+          if (player.dashTimer > 0 && !player.evadeDodgedThisDash && distP <= mt.radius + 16) {
+            triggerZephyrEvadeSuccess(level, player, run);
+          } else if (player.dashTimer <= 0 && player.invulnTimer <= 0 && distP <= mt.radius) {
+            damagePlayer(level, player, run, mt.x, mt.y, 1, onAegisPop, onShieldBreak);
+          }
+        }
+
+        w.meteors.splice(i, 1);
+      }
+    }
+  }
+}
+
 export function updateCombatAndWorld(
   level: LevelState,
   player: PlayerState,
@@ -3956,6 +4421,10 @@ export function updateCombatAndWorld(
   const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const onAegisPop = () => triggerAegisEmp(level, player, run);
   const onShieldBreak = () => triggerChronoFold(level, player, run);
+
+  if ((player.swapStrikeCooldown ?? 0) > 0) {
+    player.swapStrikeCooldown = Math.max(0, (player.swapStrikeCooldown ?? 0) - dt);
+  }
 
   // Talent: allTerrain (全地形抓地: immune to frost chill slow!)
   if (run.mods.allTerrain && player.chillTimer > 0) {
@@ -4001,11 +4470,14 @@ export function updateCombatAndWorld(
 
   // Clear non-player tethers (preserve player magnet/plasma tethers from fireWeapon!)
   for (let i = level.tethers.length - 1; i >= 0; i--) {
-    const k = level.tethers[i].kind;
-    if (k === 'repair' || k === 'oracle') {
+    if (!isPlayerTether(level.tethers[i])) {
       level.tethers.splice(i, 1);
     }
   }
+
+  // ===== 2b. STAR CLUSTER THEME EVENTS & COSMIC WEATHER =====
+  updateClusterEvents(level, player, run, dt);
+  updateCosmicWeather(level, player, run, dt, worldScale, onAegisPop, onShieldBreak);
 
   // ===== 3. UPDATE ENEMIES =====
   for (const e of level.enemies) {
@@ -5258,10 +5730,26 @@ export function updateCombatAndWorld(
         }
       }
 
+      // Cosmic Weather: solar_wind tailwind boost for player projectiles while gusting!
+      let windSpeedMult = 1;
+      if (p.fromPlayer && level.weather?.id === 'solar_wind' && level.weather.activePhase) {
+        const wx = Math.cos(level.weather.windAngle);
+        const wy = Math.sin(level.weather.windAngle);
+        const curSpd = Math.hypot(p.vx, p.vy);
+        if (curSpd > 10) {
+          const align = (p.vx * wx + p.vy * wy) / curSpd;
+          if (align > 0.1) {
+            p.vx += wx * 165 * align * pDt;
+            p.vy += wy * 165 * align * pDt;
+            windSpeedMult = 1 + 0.15 * align;
+          }
+        }
+      }
+
       const prevX = p.x;
       const prevY = p.y;
-      p.x += p.vx * pDt;
-      p.y += p.vy * pDt;
+      p.x += p.vx * pDt * windSpeedMult;
+      p.y += p.vy * pDt * windSpeedMult;
 
       // Collide with solid planets (point check + swept segment anti-tunnel guard for fast/enemy shots)
       let hitPlanet = false;

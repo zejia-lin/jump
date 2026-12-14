@@ -2,10 +2,13 @@ import type {
   RunState,
   StarCoreModDef,
   StarCoreModId,
+  WeaponCategory,
   WeaponDef,
+  WeaponFusionRecipe,
   WeaponId,
   WeaponInstance,
   WeaponRarity,
+  WeaponSynergyInfo,
 } from '../types';
 
 export const RARITY_ORDER: WeaponRarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
@@ -378,9 +381,204 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     desc: '抛奇点吸怪吞弹，坍缩引爆',
     jumpSynergy: '换星引爆黑洞，伤害1.5倍',
   },
+
+  // ===== F. 隐藏传说融合神武 (5 · 仅限星穹锻造炉融合!) =====
+  star_ring_blade: {
+    id: 'star_ring_blade',
+    name: '星环断界刃',
+    category: 'melee',
+    rarity: 'legendary',
+    isFusion: true,
+    mpCost: 3,
+    melee: true,
+    damage: 58,
+    fireInterval: 0.36,
+    critChance: 0.3,
+    range: 108,
+    color: '#ffd166',
+    desc: '【融合神武】广域劈弹斩+双绕星巨月刃',
+    jumpSynergy: '换星首斩必暴并多甩1枚断界环',
+  },
+  corona_inferno: {
+    id: 'corona_inferno',
+    name: '日冕炼狱炮',
+    category: 'blast',
+    rarity: 'legendary',
+    isFusion: true,
+    continuous: true,
+    mpCost: 4,
+    damage: 18,
+    fireInterval: 0.11,
+    critChance: 0.18,
+    range: 320,
+    color: '#ff9f43',
+    desc: '【融合神武】绕星炽焰洪流+每4跳齐射追踪日冕弹',
+    jumpSynergy: '空中持续喷射缓降并增幅爆破',
+  },
+  thunder_kaleidoscope: {
+    id: 'thunder_kaleidoscope',
+    name: '雷光万花筒',
+    category: 'laser',
+    rarity: 'legendary',
+    isFusion: true,
+    mpCost: 4,
+    damage: 34,
+    fireInterval: 0.34,
+    critChance: 0.24,
+    range: 520,
+    color: '#5cf2ff',
+    desc: '【融合神武】绕星多折棱镜光束，折射点爆连锁雷弧',
+    jumpSynergy: '滞空折射与跳链次数各+1',
+  },
+  astral_orrery: {
+    id: 'astral_orrery',
+    name: '星神仪轨',
+    category: 'gravity',
+    rarity: 'legendary',
+    isFusion: true,
+    mpCost: 3,
+    damage: 30,
+    fireInterval: 0.3,
+    critChance: 0.2,
+    range: 420,
+    color: '#c77dff',
+    desc: '【融合神武】双发追踪奥术星球+自动列阵环星卫星',
+    jumpSynergy: '换星首击裂出4发追踪星球',
+  },
+  starbane_railbow: {
+    id: 'starbane_railbow',
+    name: '弑星贯日弓',
+    category: 'rapid',
+    rarity: 'legendary',
+    isFusion: true,
+    mpCost: 6,
+    damage: 56,
+    fireInterval: 0.56,
+    critChance: 0.32,
+    range: 720,
+    color: '#ff70e0',
+    desc: '【融合神武】贯星电磁重光+3支绕星穿透星矢齐发',
+    jumpSynergy: '滞空开火射速大增且星矢必暴',
+  },
 };
 
 export const ALL_WEAPON_IDS: WeaponId[] = Object.keys(WEAPONS) as WeaponId[];
+export const DROP_WEAPON_IDS: WeaponId[] = ALL_WEAPON_IDS.filter((id) => !WEAPONS[id].isFusion);
+
+export const WEAPON_FUSION_RECIPES: WeaponFusionRecipe[] = [
+  {
+    id: 'fuse_star_ring_blade',
+    ingredientA: 'star_katana',
+    ingredientB: 'orbit_glaive',
+    result: 'star_ring_blade',
+    name: '星环断界刃',
+    desc: '斩星太刀 + 引力回旋刃 → 巨型劈弹双月环',
+  },
+  {
+    id: 'fuse_corona_inferno',
+    ingredientA: 'core_flamethrower',
+    ingredientB: 'pulse_rocket',
+    result: 'corona_inferno',
+    name: '日冕炼狱炮',
+    desc: '星核喷火器 + 脉冲火箭筒 → 炽焰追踪日冕弹',
+  },
+  {
+    id: 'fuse_thunder_kaleidoscope',
+    ingredientA: 'arc_zapper',
+    ingredientB: 'prism_cannon',
+    result: 'thunder_kaleidoscope',
+    name: '雷光万花筒',
+    desc: '链式电弧 + 星际棱镜炮 → 折光爆雷万花筒',
+  },
+  {
+    id: 'fuse_astral_orrery',
+    ingredientA: 'stardust_staff',
+    ingredientB: 'satellite_gun',
+    result: 'astral_orrery',
+    name: '星神仪轨',
+    desc: '星尘法杖 + 行星卫星枪 → 奥术星轨卫星阵',
+  },
+  {
+    id: 'fuse_starbane_railbow',
+    ingredientA: 'gravity_starbow',
+    ingredientB: 'orbital_railgun',
+    result: 'starbane_railbow',
+    name: '弑星贯日弓',
+    desc: '引力星弓 + 轨道电磁炮 → 贯星电磁星矢齐发',
+  },
+];
+
+export function findMatchingFusionRecipe(weapons: WeaponInstance[]): WeaponFusionRecipe | null {
+  if (weapons.length < 2) return null;
+  const ids = new Set(weapons.map((w) => w.weaponId));
+  for (const r of WEAPON_FUSION_RECIPES) {
+    if (ids.has(r.ingredientA) && ids.has(r.ingredientB)) {
+      return r;
+    }
+  }
+  return null;
+}
+
+export function getFusionHintsForWeapon(weaponId: WeaponId): WeaponFusionRecipe[] {
+  return WEAPON_FUSION_RECIPES.filter(
+    (r) => r.ingredientA === weaponId || r.ingredientB === weaponId
+  );
+}
+
+const SAME_CATEGORY_RESONANCE: Record<
+  WeaponCategory,
+  { name: string; desc: string; color: string }
+> = {
+  melee: {
+    name: '剑意共振',
+    desc: '挥砍额外放出绕星剑气，劈弹回蓝翻倍',
+    color: '#48f5ff',
+  },
+  rapid: {
+    name: '弹幕交响',
+    desc: '每射4发副手自动协射1发追踪弧弹',
+    color: '#2ed573',
+  },
+  blast: {
+    name: '连锁殉爆',
+    desc: '击杀触发二次范围殉爆并清周围敌弹',
+    color: '#ff9f43',
+  },
+  laser: {
+    name: '棱镜谐振',
+    desc: '命中后向邻近敌怪额外折射1道副光束',
+    color: '#74b9ff',
+  },
+  gravity: {
+    name: '星轨万象',
+    desc: '引力弹道与召唤物伤+22%、追踪强化',
+    color: '#c77dff',
+  },
+};
+
+export function getActiveWeaponSynergy(weapons: WeaponInstance[]): WeaponSynergyInfo {
+  if (weapons.length < 2) {
+    return { kind: 'none', name: '', desc: '', color: '#95a5a6' };
+  }
+  const cat0 = WEAPONS[weapons[0].weaponId].category;
+  const cat1 = WEAPONS[weapons[1].weaponId].category;
+  if (cat0 === cat1) {
+    const meta = SAME_CATEGORY_RESONANCE[cat0];
+    return {
+      kind: 'resonance',
+      name: meta.name,
+      desc: meta.desc,
+      color: meta.color,
+      category: cat0,
+    };
+  }
+  return {
+    kind: 'cross',
+    name: '拔刀连携',
+    desc: '切武触发登场爆发技(3.5s CD)，灼烧/控场可触发元素引爆',
+    color: '#ffd166',
+  };
+}
 
 export const STAR_CORE_MODS: Record<StarCoreModId, StarCoreModDef> = {
   parry_mana: {
@@ -568,8 +766,8 @@ export function rollWeaponInstance(
   const targetRarity = rollDepthRarity(sectorIndex, rarityBoost, rng);
   const targetIdx = RARITY_ORDER.indexOf(targetRarity);
 
-  // 2. Pick a weapon whose canonical fixed rarity matches targetRarity
-  let pool = ALL_WEAPON_IDS.filter(
+  // 2. Pick a weapon whose canonical fixed rarity matches targetRarity (exclude hidden fusion weapons!)
+  let pool = DROP_WEAPON_IDS.filter(
     (id) => !excludeIds.includes(id) && WEAPONS[id].rarity === targetRarity
   );
 
@@ -579,18 +777,18 @@ export function rollWeaponInstance(
       const nearestTiers: WeaponRarity[] = [];
       if (targetIdx - dist >= 0) nearestTiers.push(RARITY_ORDER[targetIdx - dist]);
       if (targetIdx + dist < RARITY_ORDER.length) nearestTiers.push(RARITY_ORDER[targetIdx + dist]);
-      pool = ALL_WEAPON_IDS.filter(
+      pool = DROP_WEAPON_IDS.filter(
         (id) => !excludeIds.includes(id) && nearestTiers.includes(WEAPONS[id].rarity)
       );
     }
   }
 
-  // Final safety fallback if all 24 weapons were excluded
+  // Final safety fallback if all 24 droppable weapons were excluded
   if (pool.length === 0) {
-    pool = ALL_WEAPON_IDS.filter((id) => WEAPONS[id].rarity === targetRarity);
+    pool = DROP_WEAPON_IDS.filter((id) => WEAPONS[id].rarity === targetRarity);
   }
   if (pool.length === 0) {
-    pool = ALL_WEAPON_IDS;
+    pool = DROP_WEAPON_IDS;
   }
 
   let totalW = 0;
@@ -637,16 +835,16 @@ export function rollHighRarityWeaponInstance(
   const primaryTier: WeaponRarity = rng() < legendaryChance ? 'legendary' : 'epic';
   const secondaryTier: WeaponRarity = primaryTier === 'legendary' ? 'epic' : 'legendary';
 
-  let pool = ALL_WEAPON_IDS.filter(
+  let pool = DROP_WEAPON_IDS.filter(
     (id) => !excludeIds.includes(id) && WEAPONS[id].rarity === primaryTier
   );
   if (pool.length === 0) {
-    pool = ALL_WEAPON_IDS.filter(
+    pool = DROP_WEAPON_IDS.filter(
       (id) => !excludeIds.includes(id) && WEAPONS[id].rarity === secondaryTier
     );
   }
   if (pool.length === 0) {
-    pool = ALL_WEAPON_IDS.filter(
+    pool = DROP_WEAPON_IDS.filter(
       (id) => WEAPONS[id].rarity === 'epic' || WEAPONS[id].rarity === 'legendary'
     );
   }

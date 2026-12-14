@@ -904,6 +904,17 @@ export function damagePlayer(
 ): boolean {
   if (player.eaten || player.dashTimer > 0 || player.invulnTimer > 0 || amount <= 0) return false;
 
+  if (level.monster.isBoss && !level.monster.fed) {
+    run.bossDamagedThisStage = true;
+  }
+  if (level.clusterEvents) {
+    for (const ev of level.clusterEvents) {
+      if (ev.kind === 'bounty' && ev.state === 'active') {
+        ev.playerDamaged = true;
+      }
+    }
+  }
+
   let remaining = amount;
 
   // 0. Singularity defensive orb: consumes 1 orb to weaken this single attack's damage, then vanishes!
@@ -1895,6 +1906,24 @@ export function updatePlayerPhysics(
         gForce *= 1 - clamp(player.gatlingHeat, 0, 1) * 0.28;
       }
 
+      // Cosmic Weather & Anomaly Pulse gravity modulation (skip during guided spring flight!)
+      if (!isSpringFlight) {
+        if (level.weather?.id === 'low_gravity') {
+          gForce *= 0.65;
+        } else if (level.weather?.id === 'gravity_tide') {
+          gForce *= level.weather.activePhase ? 1.28 : 0.72;
+        }
+        if (level.clusterEvents) {
+          for (const ev of level.clusterEvents) {
+            if (ev.kind === 'anomaly_pulse' && Math.hypot(player.x - ev.x, player.y - ev.y) <= 340) {
+              const s = Math.sin(((ev.pulsePhase ?? 0) * Math.PI) / 3);
+              gForce *= lerp(0.78, 1.25, (s + 1) * 0.5);
+              break;
+            }
+          }
+        }
+      }
+
       player.vx -= gSample.normal.x * gForce * dt;
       player.vy -= gSample.normal.y * gForce * dt;
 
@@ -2041,6 +2070,18 @@ export function updatePlayerPhysics(
           );
         }
       }
+    }
+
+    // Cosmic Weather: solar_wind directional gust acceleration while airborne (not during spring flight!)
+    if (
+      level.weather?.id === 'solar_wind' &&
+      level.weather.activePhase &&
+      !player.grounded &&
+      player.springFlightTimer <= 0
+    ) {
+      const windAngle = level.weather.windAngle;
+      player.vx += Math.cos(windAngle) * 260 * dt;
+      player.vy += Math.sin(windAngle) * 260 * dt;
     }
 
     // Clamp airborne terminal speed (allowing high-speed spring-flight, slingshot & bounce/skillVault launches)

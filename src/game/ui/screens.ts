@@ -1,14 +1,21 @@
 import { DIFFICULTY_LABEL, getBiomePalette, MAP_COMPLEXITY_LABEL } from '../data/biomes';
 import { CHARACTERS, getCharacter, getEffectiveCharacterStats } from '../data/characters';
-import { getRelicById } from '../data/relics';
+import { ACHIEVEMENTS, getMutatorDef, MUTATORS } from '../data/meta';
+import { getRelicById, RELICS } from '../data/relics';
 import {
+  ALL_WEAPON_IDS,
+  findMatchingFusionRecipe,
+  getActiveWeaponSynergy,
   getEffectiveMpCost,
+  getFusionHintsForWeapon,
   getWeaponCritChance,
   getWeaponDamage,
   getWeaponDef,
   getWeaponFireRate,
   RARITY_META,
   STAR_CORE_MODS,
+  WEAPON_FUSION_RECIPES,
+  WEAPONS,
 } from '../data/weapons';
 import { formatStageCode } from '../mapGen';
 import { clamp } from '../math';
@@ -21,8 +28,11 @@ import {
 } from '../saveSystem';
 import type {
   BiomePalette,
+  BossId,
   CharacterDef,
   ClearRecord,
+  CodexData,
+  EnemyKind,
   GameDifficulty,
   GameScreen,
   MapComplexity,
@@ -31,6 +41,7 @@ import type {
   SacrificeChoice,
   SaveSlotData,
   ShopItem,
+  WeaponFusionRecipe,
   WeaponId,
   WeaponInstance,
   WeaponRarity,
@@ -160,6 +171,78 @@ function formatModeTag(
   return `${d}·${m}图`;
 }
 
+const DIFFICULTY_COLOR: Record<GameDifficulty, string> = {
+  easy: '#38ef7d',
+  normal: '#5cf2ff',
+  hard: '#ff9f43',
+  hell: '#ff4757',
+};
+
+const CODEX_BOSSES: Array<{ id: BossId; name: string; sectorTag: string; color: string }> = [
+  { id: 'glutton_prime', name: '贪食原初巨兽', sectorTag: '星域 I', color: '#ff9f43' },
+  { id: 'frost_whale', name: '冰冠巨鲸', sectorTag: '星域 II', color: '#74d7ff' },
+  { id: 'forge_tyrant', name: '锻炉暴君', sectorTag: '星域 III', color: '#ff6348' },
+  { id: 'twin_seraphs', name: '双子星灵', sectorTag: '巡游星神', color: '#ffd166' },
+  { id: 'prism_weaver', name: '棱镜织网者', sectorTag: '折射星神', color: '#00f5d4' },
+  { id: 'void_god', name: '噬星古神', sectorTag: '虚空深渊', color: '#ff3ea5' },
+];
+
+const ENEMY_KIND_LABEL: Record<EnemyKind, string> = {
+  crystal: '能量晶柱',
+  crawler: '星面爬虫',
+  spitter: '酸液喷吐虫',
+  laser_tower: '激光塔台',
+  sniper_bee: '狙击星蜂',
+  ice_beetle: '寒霜甲虫',
+  frost_cannon: '冰晶重炮',
+  bomber: '熔核爆弹虫',
+  gravity_jelly: '引力水母',
+  spark_bug: '电弧闪虫',
+  turret: '轨道炮台',
+  repair_bee: '护盾维修蜂',
+  phase_worm: '相位蠕虫',
+  shadow_blink: '暗影闪袭者',
+  elite_slime: '精英·巨型史莱姆',
+  elite_frost_tower: '精英·霜晶巨塔',
+  elite_shield_captain: '精英·圣盾队长',
+  elite_roller_mech: '精英·滚轮机甲',
+  elite_missile_carrier: '精英·导弹母舰',
+  elite_twin_oracle: '精英·双生神谕',
+};
+
+function getEnemyKindLabel(kind: string): string {
+  return (ENEMY_KIND_LABEL as Record<string, string>)[kind] ?? kind;
+}
+
+function getFusionHintLine(weaponId: WeaponId): {
+  text: string;
+  partnerId: WeaponId;
+  recipe: WeaponFusionRecipe;
+} | null {
+  const hints = getFusionHintsForWeapon(weaponId);
+  if (hints.length === 0) return null;
+  const recipe = hints[0];
+  const partnerId = recipe.ingredientA === weaponId ? recipe.ingredientB : recipe.ingredientA;
+  const partnerName = getWeaponDef(partnerId).name;
+  return {
+    text: `✦ 融合：+ ${partnerName} → ${recipe.name}`,
+    partnerId,
+    recipe,
+  };
+}
+
+function getEmptyCodexData(): CodexData {
+  return {
+    discoveredWeapons: [],
+    discoveredRelics: [],
+    enemyKills: {},
+    bossKills: {},
+    charBestDifficulty: {},
+    unlockedAchievements: [],
+    unlockedChromaticChars: [],
+  };
+}
+
 const TITLE_DIFF_OPTIONS: Array<{ value: GameDifficulty; id: string; accent: string }> = [
   { value: 'easy', id: 'title:diff:easy', accent: '#38ef7d' },
   { value: 'normal', id: 'title:diff:normal', accent: '#5cf2ff' },
@@ -173,6 +256,11 @@ const TITLE_MAP_OPTIONS: Array<{ value: MapComplexity; id: string; accent: strin
   { value: 'huge', id: 'title:map:huge', accent: '#ff9f43' },
 ];
 
+function getTitleModeSelectorsHeight(rowH: number, rowGap: number, compact: boolean): number {
+  const padY = compact ? 4 : 6;
+  return rowH * 3 + rowGap * 2 + padY * 2;
+}
+
 function drawTitleModeSelectors(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -184,8 +272,8 @@ function drawTitleModeSelectors(
   compact: boolean
 ): void {
   const padX = compact ? 6 : 10;
-  const padY = compact ? 5 : 7;
-  const totalH = rowH * 2 + rowGap + padY * 2;
+  const padY = compact ? 4 : 6;
+  const totalH = getTitleModeSelectorsHeight(rowH, rowGap, compact);
   drawPanel(
     ctx,
     x,
@@ -194,12 +282,12 @@ function drawTitleModeSelectors(
     totalH,
     compact ? 11 : 14,
     'rgba(16, 10, 32, 0.86)',
-    'rgba(255, 255, 255, 0.22)',
+    ui.mutatorsEnabled ? 'rgba(199, 125, 255, 0.52)' : 'rgba(255, 255, 255, 0.22)',
     1.3,
     false
   );
 
-  const labelW = compact ? 30 : 42;
+  const labelW = compact ? 28 : 42;
   const segGap = compact ? 4 : 6;
   const segStartX = x + padX + labelW + (compact ? 4 : 6);
   const segAvailW = w - padX * 2 - labelW - (compact ? 4 : 6);
@@ -215,7 +303,7 @@ function drawTitleModeSelectors(
     const rowGapX = compact && count >= 4 ? 3 : segGap;
     const segW = Math.floor((segAvailW - rowGapX * (count - 1)) / count);
 
-    ctx.font = `800 ${compact ? 10.5 : 12}px ${FONT_SANS}`;
+    ctx.font = `800 ${compact ? 10 : 12}px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(225, 232, 255, 0.88)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -244,7 +332,7 @@ function drawTitleModeSelectors(
         isSel ? 1.8 : 1.1
       );
 
-      ctx.font = `900 ${compact ? (count >= 4 ? 10 : 10.5) : 12}px ${FONT_SANS}`;
+      ctx.font = `900 ${compact ? (count >= 4 ? 9.5 : 10) : 12}px ${FONT_SANS}`;
       ctx.fillStyle = isSel ? '#140c24' : isHov ? '#ffffff' : 'rgba(235, 235, 250, 0.84)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -266,6 +354,110 @@ function drawTitleModeSelectors(
     TITLE_MAP_OPTIONS,
     MAP_COMPLEXITY_LABEL
   );
+
+  // Row 3: Toggleable & Rerollable Mutators (突变)
+  const mutRowY = y + padY + (rowH + rowGap) * 2;
+  const mutEnabled = Boolean(ui.mutatorsEnabled);
+
+  ctx.font = `800 ${compact ? 10 : 12}px ${FONT_SANS}`;
+  ctx.fillStyle = mutEnabled ? '#e0aaff' : 'rgba(225, 232, 255, 0.88)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('突变', x + padX + labelW / 2, mutRowY + rowH / 2 + 0.5, labelW);
+
+  const toggleW = compact ? 48 : 66;
+  const toggleId = 'title:mutator:toggle';
+  const toggleHov = ui.hoveredId === toggleId;
+  pushRect(ui, { id: toggleId, x: segStartX, y: mutRowY, w: toggleW, h: rowH });
+  drawPill(
+    ctx,
+    segStartX,
+    mutRowY,
+    toggleW,
+    rowH,
+    mutEnabled
+      ? '#c77dff'
+      : toggleHov
+        ? 'rgba(199, 125, 255, 0.28)'
+        : 'rgba(255, 255, 255, 0.06)',
+    mutEnabled ? '#ffd166' : toggleHov ? '#c77dff' : 'rgba(255, 255, 255, 0.18)',
+    mutEnabled ? 1.8 : 1.1
+  );
+  ctx.font = `900 ${compact ? 9.5 : 11.5}px ${FONT_SANS}`;
+  ctx.fillStyle = mutEnabled ? '#140c24' : toggleHov ? '#ffffff' : 'rgba(220, 224, 244, 0.72)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(mutEnabled ? '开启' : '关闭', segStartX + toggleW / 2, mutRowY + rowH / 2 + 0.5, toggleW - 6);
+
+  if (mutEnabled) {
+    const rerollW = compact ? 48 : 68;
+    const rerollX = x + w - padX - rerollW;
+    const rerollId = 'title:mutator:reroll';
+    const rerollHov = ui.hoveredId === rerollId;
+    pushRect(ui, { id: rerollId, x: rerollX, y: mutRowY, w: rerollW, h: rowH });
+    drawPill(
+      ctx,
+      rerollX,
+      mutRowY,
+      rerollW,
+      rowH,
+      rerollHov ? '#ffd166' : 'rgba(255, 209, 102, 0.16)',
+      rerollHov ? '#ffffff' : '#ffd166',
+      rerollHov ? 1.7 : 1.2
+    );
+    ctx.font = `900 ${compact ? 9.5 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = rerollHov ? '#140c24' : '#ffeaa7';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('↻ 刷新', rerollX + rerollW / 2, mutRowY + rowH / 2 + 0.5, rerollW - 4);
+
+    // Middle active mutator names display chip
+    const infoX = segStartX + toggleW + segGap;
+    const infoW = Math.max(40, rerollX - segGap - infoX);
+    const activeIds = ui.activeMutators && ui.activeMutators.length > 0
+      ? ui.activeMutators
+      : MUTATORS.slice(0, 2).map((m) => m.id);
+    const namesText = activeIds.map((id) => getMutatorDef(id).name).join(' · ');
+
+    drawPill(
+      ctx,
+      infoX,
+      mutRowY,
+      infoW,
+      rowH,
+      'rgba(199, 125, 255, 0.16)',
+      'rgba(255, 209, 102, 0.52)',
+      1.1
+    );
+    ctx.font = `800 ${compact ? 9.5 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffeaa7';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(namesText, infoX + infoW / 2, mutRowY + rowH / 2 + 0.5, infoW - 8);
+  } else {
+    const hintX = segStartX + toggleW + segGap;
+    const hintW = Math.max(40, x + w - padX - hintX);
+    drawPill(
+      ctx,
+      hintX,
+      mutRowY,
+      hintW,
+      rowH,
+      'rgba(255, 255, 255, 0.03)',
+      'rgba(255, 255, 255, 0.1)',
+      1
+    );
+    ctx.font = `700 ${compact ? 9 : 11}px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(205, 210, 235, 0.56)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      compact ? '开启随机双突变规则' : '开启后随机 2 项趣味规则 · 可随时刷新',
+      hintX + hintW / 2,
+      mutRowY + rowH / 2 + 0.5,
+      hintW - 8
+    );
+  }
 }
 
 function drawMenuBackdrop(
@@ -1236,6 +1428,7 @@ function renderTitleScreen(
     }
   };
 
+  const codexWeapCount = ui.codexData?.discoveredWeapons?.length ?? 0;
   const secondaryBtns = [
     {
       id: 'title:saves',
@@ -1255,18 +1448,24 @@ function renderTitleScreen(
       accent: '#ffd166',
       badge: historyCount > 0 ? `${historyCount}` : undefined,
     },
+    {
+      id: 'title:codex',
+      label: '星海图鉴',
+      accent: '#c77dff',
+      badge: codexWeapCount > 0 ? `${codexWeapCount}/${ALL_WEAPON_IDS.length}` : undefined,
+    },
   ];
 
   // =========================================================================
   // MOBILE LANDSCAPE: Sleek 2-Column Layout (Diorama + Title Left | Actions Right)
   // =========================================================================
   if (mobile && !portrait) {
-    const padX = tiny ? 12 : 18;
+    const padX = tiny ? 10 : 18;
     const topY = muteRect.y + muteRect.h + 6;
-    const botPad = tiny ? 10 : 14;
-    const colGap = tiny ? 14 : 22;
+    const botPad = tiny ? 8 : 12;
+    const colGap = tiny ? 12 : 20;
     const availW = width - padX * 2;
-    const leftW = Math.floor((availW - colGap) * 0.5);
+    const leftW = Math.floor((availW - colGap) * 0.51);
     const rightW = availW - colGap - leftW;
     const leftCx = padX + leftW * 0.5;
     const rightX = padX + leftW + colGap;
@@ -1275,8 +1474,8 @@ function renderTitleScreen(
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const titleSize = clamp(leftW * 0.086, 17, 27);
-    const titleY = tiny ? 19 : 26;
+    const titleSize = clamp(leftW * 0.084, 16, 26);
+    const titleY = tiny ? 17 : 24;
     ctx.font = `900 ${titleSize}px ${FONT_DISPLAY}`;
     ctx.fillStyle = 'rgba(20, 12, 36, 0.72)';
     ctx.fillText('THEY NEED TO BE FED', leftCx + 2.5, titleY + 2.5, leftW - 4);
@@ -1284,10 +1483,10 @@ function renderTitleScreen(
     ctx.fillText('THEY NEED TO BE FED', leftCx, titleY, leftW - 4);
 
     const tagline = '跃入引力海，喂饱星际巨兽';
-    ctx.font = `800 ${tiny ? 10 : 11.5}px ${FONT_SANS}`;
-    const tagH = tiny ? 19 : 22;
-    const tagY = titleY + (tiny ? 15 : 20);
-    const tagW = Math.min(leftW - 8, Math.max(156, ctx.measureText(tagline).width + 22));
+    ctx.font = `800 ${tiny ? 9.5 : 11.5}px ${FONT_SANS}`;
+    const tagH = tiny ? 18 : 21;
+    const tagY = titleY + (tiny ? 14 : 19);
+    const tagW = Math.min(leftW - 8, Math.max(152, ctx.measureText(tagline).width + 20));
     drawPill(ctx, leftCx - tagW / 2, tagY, tagW, tagH, 'rgba(20, 12, 36, 0.88)', '#5cf2ff', 1.5);
     ctx.fillStyle = '#5cf2ff';
     ctx.fillText(tagline, leftCx, tagY + tagH / 2 + 0.5, tagW - 10);
@@ -1320,24 +1519,24 @@ function renderTitleScreen(
       return;
     }
 
-    const selRowH = tiny ? 26 : 28;
-    const selRowGap = tiny ? 4 : 5;
-    const selTotalH = selRowH * 2 + selRowGap + 10;
+    const selRowH = tiny ? 22 : 25;
+    const selRowGap = tiny ? 3 : 4;
+    const selTotalH = getTitleModeSelectorsHeight(selRowH, selRowGap, true);
     const selY = height - botPad - selTotalH;
     drawTitleModeSelectors(ctx, padX, selY, leftW, selRowH, selRowGap, ui, true);
 
-    const bestH = ui.bestSector > 0 ? (tiny ? 18 : 20) : 0;
-    const bestY = selY - 5 - bestH;
+    const bestH = ui.bestSector > 0 ? (tiny ? 16 : 19) : 0;
+    const bestY = selY - 4 - bestH;
     const dioTop = tagY + tagH + 4;
-    const dioBot = (bestH > 0 ? bestY - 4 : selY - 5);
-    const dioAvailH = Math.max(52, dioBot - dioTop);
-    const dioR = clamp(Math.min(dioAvailH / 3.45, leftW / 4.0), 20, 48);
+    const dioBot = bestH > 0 ? bestY - 4 : selY - 4;
+    const dioAvailH = Math.max(46, dioBot - dioTop);
+    const dioR = clamp(Math.min(dioAvailH / 3.45, leftW / 4.0), 17, 46);
     drawMiniTitleDiorama(ctx, leftCx, dioTop + dioAvailH * 0.5, dioR, palette, time);
 
     if (ui.bestSector > 0) {
       const recText = `最佳：星域 ${ui.bestSector} · ${ui.bestStages} 关`;
-      ctx.font = `800 ${tiny ? 9.5 : 10.5}px ${FONT_SANS}`;
-      const rw = Math.min(leftW - 8, ctx.measureText(recText).width + 20);
+      ctx.font = `800 ${tiny ? 9 : 10.5}px ${FONT_SANS}`;
+      const rw = Math.min(leftW - 8, ctx.measureText(recText).width + 18);
       drawPill(ctx, leftCx - rw / 2, bestY, rw, bestH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.3);
       ctx.fillStyle = '#ffeaa7';
       ctx.textAlign = 'center';
@@ -1347,10 +1546,10 @@ function renderTitleScreen(
 
     // Right Column: Clean vertical stack of action buttons centered below mute pill
     const rightAvailH = height - topY - botPad;
-    const gapY = tiny ? 7 : 10;
+    const gapY = tiny ? 7 : 9;
     const priH = recentSave ? (tiny ? 46 : 52) : tiny ? 50 : 58;
     const subPriH = recentSave ? (tiny ? 36 : 42) : 0;
-    const secH = tiny ? 34 : 40;
+    const secH = tiny ? 34 : 39;
     const totalRightH =
       priH +
       (recentSave ? gapY + subPriH : 0) +
@@ -1428,15 +1627,15 @@ function renderTitleScreen(
       curY += priH + gapY;
     }
 
-    // Two-column compact row: 存档槽 + 新手引导
+    // Two-column compact rows: (存档槽 + 新手引导) & (通关记录 + 星海图鉴)
     const pairGap = 8;
     const halfW = Math.floor((rightW - pairGap) / 2);
-    drawSecBtn(rightX, curY, halfW, secH, secondaryBtns[0], tiny ? 11.5 : 12.5);
-    drawSecBtn(rightX + halfW + pairGap, curY, rightW - halfW - pairGap, secH, secondaryBtns[1], tiny ? 11.5 : 12.5);
+    drawSecBtn(rightX, curY, halfW, secH, secondaryBtns[0], tiny ? 11 : 12.5);
+    drawSecBtn(rightX + halfW + pairGap, curY, rightW - halfW - pairGap, secH, secondaryBtns[1], tiny ? 11 : 12.5);
     curY += secH + gapY;
 
-    // Full-width bottom pill: 通关记录
-    drawSecBtn(rightX, curY, rightW, secH, secondaryBtns[2], tiny ? 11.5 : 12.5);
+    drawSecBtn(rightX, curY, halfW, secH, secondaryBtns[2], tiny ? 11 : 12.5);
+    drawSecBtn(rightX + halfW + pairGap, curY, rightW - halfW - pairGap, secH, secondaryBtns[3], tiny ? 11 : 12.5);
     return;
   }
 
@@ -1447,7 +1646,7 @@ function renderTitleScreen(
     const padX = 18;
     const innerW = width - padX * 2;
     const titleSize = clamp(width * 0.072, 22, 32);
-    const titleY = muteRect.y + muteRect.h + 24;
+    const titleY = muteRect.y + muteRect.h + 20;
 
     ctx.save();
     ctx.textAlign = 'center';
@@ -1460,8 +1659,8 @@ function renderTitleScreen(
 
     const tagline = '跃入引力海，喂饱星际巨兽';
     ctx.font = `800 12.5px ${FONT_SANS}`;
-    const tagH = 26;
-    const tagY = titleY + 24;
+    const tagH = 25;
+    const tagY = titleY + 22;
     const tagW = Math.min(innerW, Math.max(200, ctx.measureText(tagline).width + 32));
     drawPill(ctx, cx - tagW / 2, tagY, tagW, tagH, 'rgba(20, 12, 36, 0.88)', '#5cf2ff', 1.6);
     ctx.fillStyle = '#5cf2ff';
@@ -1493,31 +1692,31 @@ function renderTitleScreen(
       return;
     }
 
-    const gapY = 10;
-    const priH = recentSave ? 52 : 54;
-    const subPriH = recentSave ? 42 : 0;
-    const secH = 40;
+    const gapY = 9;
+    const priH = recentSave ? 49 : 52;
+    const subPriH = recentSave ? 40 : 0;
+    const secH = 38;
     const buttonsTotalH =
       priH + (recentSave ? gapY + subPriH : 0) + gapY + secH + gapY + secH;
-    const buttonsTop = height - 20 - buttonsTotalH;
+    const buttonsTop = height - 16 - buttonsTotalH;
 
-    const selRowH = 32;
-    const selRowGap = 6;
-    const selTotalH = selRowH * 2 + selRowGap + 14;
-    const selY = buttonsTop - 12 - selTotalH;
+    const selRowH = 27;
+    const selRowGap = 5;
+    const selTotalH = getTitleModeSelectorsHeight(selRowH, selRowGap, false);
+    const selY = buttonsTop - 10 - selTotalH;
     drawTitleModeSelectors(ctx, padX, selY, innerW, selRowH, selRowGap, ui, false);
 
-    const bestH = ui.bestSector > 0 ? 24 : 0;
-    const bestY = selY - (bestH > 0 ? bestH + 10 : 0);
-    const dioTop = tagY + tagH + 12;
-    const dioBot = (bestH > 0 ? bestY - 10 : selY - 12);
-    const dioAvailH = Math.max(90, dioBot - dioTop);
-    const dioR = clamp(Math.min(dioAvailH / 3.5, innerW / 3.9), 34, 68);
+    const bestH = ui.bestSector > 0 ? 22 : 0;
+    const bestY = selY - (bestH > 0 ? bestH + 8 : 0);
+    const dioTop = tagY + tagH + 8;
+    const dioBot = bestH > 0 ? bestY - 8 : selY - 10;
+    const dioAvailH = Math.max(80, dioBot - dioTop);
+    const dioR = clamp(Math.min(dioAvailH / 3.5, innerW / 3.9), 30, 62);
     drawMiniTitleDiorama(ctx, cx, dioTop + dioAvailH * 0.5, dioR, palette, time);
 
     if (ui.bestSector > 0) {
       const recText = `最佳：星域 ${ui.bestSector} · ${ui.bestStages} 关`;
-      ctx.font = `800 11.5px ${FONT_SANS}`;
+      ctx.font = `800 11px ${FONT_SANS}`;
       const rw = Math.min(innerW, ctx.measureText(recText).width + 24);
       drawPill(ctx, cx - rw / 2, bestY, rw, bestH, 'rgba(20, 12, 36, 0.86)', '#ffd166', 1.4);
       ctx.fillStyle = '#ffeaa7';
@@ -1546,10 +1745,10 @@ function renderTitleScreen(
       );
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `900 18px ${FONT_SANS}`;
+      ctx.font = `900 17.5px ${FONT_SANS}`;
       ctx.fillStyle = contHov ? '#140c24' : '#ffffff';
       ctx.fillText('继续星旅', cx, curY + priH * 0.37, innerW - 24);
-      ctx.font = `700 11.5px ${FONT_SANS}`;
+      ctx.font = `700 11px ${FONT_SANS}`;
       ctx.fillStyle = contHov ? 'rgba(20, 12, 36, 0.85)' : '#9ceeff';
       ctx.fillText(contSub, cx, curY + priH * 0.74, innerW - 24);
       curY += priH + gapY;
@@ -1568,7 +1767,7 @@ function renderTitleScreen(
         newHov ? 2.6 : 2,
         true
       );
-      ctx.font = `900 16px ${FONT_SANS}`;
+      ctx.font = `900 15.5px ${FONT_SANS}`;
       ctx.fillStyle = newHov ? '#140c24' : '#ffeaa7';
       ctx.fillText('新的冒险', cx, curY + subPriH / 2 + 0.5, innerW - 20);
       curY += subPriH + gapY;
@@ -1597,10 +1796,11 @@ function renderTitleScreen(
 
     const pairGap = 10;
     const halfW = Math.floor((innerW - pairGap) / 2);
-    drawSecBtn(padX, curY, halfW, secH, secondaryBtns[0], 13);
-    drawSecBtn(padX + halfW + pairGap, curY, innerW - halfW - pairGap, secH, secondaryBtns[1], 13);
+    drawSecBtn(padX, curY, halfW, secH, secondaryBtns[0], 12.5);
+    drawSecBtn(padX + halfW + pairGap, curY, innerW - halfW - pairGap, secH, secondaryBtns[1], 12.5);
     curY += secH + gapY;
-    drawSecBtn(padX, curY, innerW, secH, secondaryBtns[2], 13);
+    drawSecBtn(padX, curY, halfW, secH, secondaryBtns[2], 12.5);
+    drawSecBtn(padX + halfW + pairGap, curY, innerW - halfW - pairGap, secH, secondaryBtns[3], 12.5);
     return;
   }
 
@@ -1610,8 +1810,8 @@ function renderTitleScreen(
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const titleSize = clamp(width * 0.044, 36, 54);
-  const titleY = 62;
+  const titleSize = clamp(width * 0.044, 36, 52);
+  const titleY = 56;
   ctx.font = `900 ${titleSize}px ${FONT_DISPLAY}`;
   ctx.fillStyle = 'rgba(20, 12, 36, 0.72)';
   ctx.fillText('THEY NEED TO BE FED', cx + 3.5, titleY + 3.5);
@@ -1620,8 +1820,8 @@ function renderTitleScreen(
 
   const tagline = '跃入引力海，喂饱星际巨兽';
   ctx.font = `800 13.5px ${FONT_SANS}`;
-  const tagH = 28;
-  const tagY = 94;
+  const tagH = 26;
+  const tagY = 88;
   const badgeW = Math.min(width - 40, Math.max(240, ctx.measureText(tagline).width + 38));
   drawPill(ctx, cx - badgeW / 2, tagY, badgeW, tagH, 'rgba(20, 12, 36, 0.88)', '#5cf2ff', 1.7);
   ctx.fillStyle = '#5cf2ff';
@@ -1662,30 +1862,31 @@ function renderTitleScreen(
     return;
   }
 
-  const secH = 40;
-  const secGap = 14;
-  const secBtnW = 162;
-  const secTotalW = secBtnW * 3 + secGap * 2;
+  const desktopSecBtns = [secondaryBtns[1], secondaryBtns[0], secondaryBtns[2], secondaryBtns[3]];
+  const secH = 38;
+  const secGap = 12;
+  const secBtnW = Math.min(158, Math.floor((width - 64 - secGap * (desktopSecBtns.length - 1)) / desktopSecBtns.length));
+  const secTotalW = secBtnW * desktopSecBtns.length + secGap * (desktopSecBtns.length - 1);
   const secStartX = Math.floor(cx - secTotalW / 2);
   const secY = Math.floor(height - bottomReserve - secH);
 
-  const rowGap = 12;
-  const priH = recentSave ? 56 : 52;
+  const rowGap = 10;
+  const priH = recentSave ? 54 : 50;
   const priY = secY - rowGap - priH;
 
-  const selW = Math.min(width - 64, 420);
-  const selRowH = 30;
-  const selRowGap = 6;
-  const selTotalH = selRowH * 2 + selRowGap + 14;
-  const selY = priY - 14 - selTotalH;
+  const selW = Math.min(width - 64, 460);
+  const selRowH = 26;
+  const selRowGap = 5;
+  const selTotalH = getTitleModeSelectorsHeight(selRowH, selRowGap, false);
+  const selY = priY - 12 - selTotalH;
   drawTitleModeSelectors(ctx, Math.floor(cx - selW / 2), selY, selW, selRowH, selRowGap, ui, false);
 
-  const bestPillH = ui.bestSector > 0 ? 24 : 0;
-  const bestPillGap = bestPillH > 0 ? 10 : 0;
-  const availTop = tagY + tagH + 10;
-  const availBottom = selY - bestPillH - bestPillGap - 10;
-  const availH = Math.max(76, availBottom - availTop);
-  const dioramaR = clamp(availH / 3.4, 30, 72);
+  const bestPillH = ui.bestSector > 0 ? 22 : 0;
+  const bestPillGap = bestPillH > 0 ? 8 : 0;
+  const availTop = tagY + tagH + 8;
+  const availBottom = selY - bestPillH - bestPillGap - 8;
+  const availH = Math.max(70, availBottom - availTop);
+  const dioramaR = clamp(availH / 3.45, 28, 66);
   const dioramaY = availTop + availH * 0.5;
 
   drawMiniTitleDiorama(ctx, cx, dioramaY, dioramaR, palette, time);
@@ -1778,9 +1979,8 @@ function renderTitleScreen(
     ctx.fillText('开始冒险', cx, priY + priH / 2 + 0.5);
   }
 
-  const desktopSecBtns = [secondaryBtns[1], secondaryBtns[0], secondaryBtns[2]];
   for (let i = 0; i < desktopSecBtns.length; i++) {
-    drawSecBtn(secStartX + i * (secBtnW + secGap), secY, secBtnW, secH, desktopSecBtns[i], 13.5);
+    drawSecBtn(secStartX + i * (secBtnW + secGap), secY, secBtnW, secH, desktopSecBtns[i], 13);
   }
 
   if (showKeyHints) {
@@ -2877,10 +3077,31 @@ function renderCharSelectScreen(
     const ix = px + pad;
     let cy = py + pad;
 
-    // 1. Header: Portrait + Name + Short Title + 3 Compact Stat Badges
+    // 1. Header: Portrait + Name + Short Title + Best Difficulty Medal + 3 Compact Stat Badges
+    const bestDiff = ui.codexData?.charBestDifficulty?.[focusedChar.id];
+    const chromaticUnlocked = Boolean(ui.codexData?.unlockedChromaticChars?.includes(focusedChar.id));
+    const chromaticActive = chromaticUnlocked && Boolean(ui.chromaticEnabled);
+
     const portR = compactPane ? (tiny ? 20 : 24) : 34;
     const portScale = compactPane ? (tiny ? 0.68 : 0.8) : 1.1;
-    drawCharacterPortrait(ctx, focusedChar, ix + portR + 2, cy + portR + 2, portScale, time, true);
+    const portCx = ix + portR + 2;
+    const portCy = cy + portR + 2;
+
+    if (chromaticActive) {
+      ctx.save();
+      const hue = (time * 90) % 360;
+      const grad = ctx.createLinearGradient(portCx - portR, portCy - portR, portCx + portR, portCy + portR);
+      grad.addColorStop(0, `hsl(${hue}, 100%, 70%)`);
+      grad.addColorStop(0.5, `hsl(${(hue + 120) % 360}, 100%, 72%)`);
+      grad.addColorStop(1, `hsl(${(hue + 240) % 360}, 100%, 70%)`);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = compactPane ? 2.5 : 3.2;
+      ctx.beginPath();
+      ctx.arc(portCx, portCy, portR + 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawCharacterPortrait(ctx, focusedChar, portCx, portCy, portScale, time, true);
 
     const infoX = ix + portR * 2 + (compactPane ? 10 : 16);
     const infoW = Math.max(80, px + pw - pad - infoX);
@@ -2888,20 +3109,42 @@ function renderCharSelectScreen(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const nameRowY = cy + (compactPane ? 11 : 16);
-    ctx.font = `900 ${compactPane ? (tiny ? 16 : 18) : 24}px ${FONT_SANS}`;
+    ctx.font = `900 ${compactPane ? (tiny ? 15.5 : 18) : 24}px ${FONT_SANS}`;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(focusedChar.name, infoX, nameRowY, infoW * 0.56);
-    const nameW = Math.min(infoW * 0.56, ctx.measureText(focusedChar.name).width);
+    const maxNameW = bestDiff ? infoW * 0.42 : infoW * 0.56;
+    ctx.fillText(focusedChar.name, infoX, nameRowY, maxNameW);
+    const nameW = Math.min(maxNameW, ctx.measureText(focusedChar.name).width);
 
-    ctx.font = `800 ${compactPane ? 10 : 12}px ${FONT_SANS}`;
-    const titlePillW = Math.min(infoW - nameW - 8, ctx.measureText(focusedChar.title).width + 14);
     const titlePillH = compactPane ? 18 : 22;
-    const tpX = infoX + nameW + 8;
+    let badgeCursorX = infoX + nameW + (compactPane ? 6 : 8);
+
+    // Optional Best Difficulty Medal Badge (right-aligned or inline next to hero title)
+    let medalW = 0;
+    const medalLabel = bestDiff ? `★ ${DIFFICULTY_LABEL[bestDiff]}通关` : '';
+    if (bestDiff) {
+      ctx.font = `900 ${compactPane ? 9.5 : 11}px ${FONT_SANS}`;
+      medalW = Math.min(compactPane ? 76 : 94, ctx.measureText(medalLabel).width + (compactPane ? 12 : 16));
+    }
+
+    const availTitlePillW = infoX + infoW - badgeCursorX - (medalW > 0 ? medalW + 6 : 0);
+    ctx.font = `800 ${compactPane ? 10 : 12}px ${FONT_SANS}`;
+    const titlePillW = Math.min(availTitlePillW, ctx.measureText(focusedChar.title).width + 14);
     if (titlePillW >= 34) {
-      drawPill(ctx, tpX, nameRowY - titlePillH / 2, titlePillW, titlePillH, `${focusedChar.accentColor}26`, focusedChar.accentColor, 1.1);
+      drawPill(ctx, badgeCursorX, nameRowY - titlePillH / 2, titlePillW, titlePillH, `${focusedChar.accentColor}26`, focusedChar.accentColor, 1.1);
       ctx.fillStyle = focusedChar.accentColor;
       ctx.textAlign = 'center';
-      ctx.fillText(focusedChar.title, tpX + titlePillW / 2, nameRowY + 0.5, titlePillW - 6);
+      ctx.fillText(focusedChar.title, badgeCursorX + titlePillW / 2, nameRowY + 0.5, titlePillW - 6);
+      badgeCursorX += titlePillW + 6;
+    }
+
+    if (bestDiff && medalW >= 40) {
+      const mCol = DIFFICULTY_COLOR[bestDiff];
+      const medalX = Math.min(badgeCursorX, infoX + infoW - medalW);
+      drawPill(ctx, medalX, nameRowY - titlePillH / 2, medalW, titlePillH, `${mCol}28`, bestDiff === 'hell' ? '#ffd166' : mCol, 1.25);
+      ctx.font = `900 ${compactPane ? 9.5 : 11}px ${FONT_SANS}`;
+      ctx.fillStyle = bestDiff === 'hell' ? '#ffeaa7' : mCol;
+      ctx.textAlign = 'center';
+      ctx.fillText(medalLabel, medalX + medalW / 2, nameRowY + 0.5, medalW - 6);
     }
 
     // Stat Badges Row (♥ HP / ◈ 护盾 / ✦ 蓝量) — reflects Hell mode stat reduction!
@@ -2948,28 +3191,92 @@ function renderCharSelectScreen(
 
     cy += portR * 2 + (compactPane ? (tiny ? 8 : 11) : 18);
 
-    // Reserve Bottom Prominent CTA Button: 出发启航 (`char:start`)
+    // Reserve Bottom Prominent CTA Row: [Optional ✦ 星耀炫彩 toggle] + [出发启航]
     const ctaH = compactPane ? (tiny ? 36 : 40) : 50;
     const ctaY = py + ph - pad - ctaH;
     const cHov = ui.hoveredId === 'char:start';
-    pushRect(ui, { id: 'char:start', x: ix, y: ctaY, w: innerW, h: ctaH });
-    drawPanel(
-      ctx,
-      ix,
-      ctaY,
-      innerW,
-      ctaH,
-      ctaH / 2,
-      cHov ? '#ffffff' : focusedChar.accentColor,
-      '#ffffff',
-      cHov ? 2.6 : 1.8,
-      true
-    );
-    ctx.font = `900 ${compactPane ? (tiny ? 14.5 : 16) : 18}px ${FONT_SANS}`;
-    ctx.fillStyle = '#140d21';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('出发启航', ix + innerW / 2, ctaY + ctaH / 2 + 0.5);
+
+    if (chromaticUnlocked) {
+      const ctaGap = compactPane ? 7 : 10;
+      const chromW = Math.floor(innerW * (compactPane ? 0.46 : 0.42));
+      const startW = innerW - chromW - ctaGap;
+      const chromX = ix;
+      const startX = ix + chromW + ctaGap;
+      const chromHov = ui.hoveredId === 'char:chromatic';
+
+      pushRect(ui, { id: 'char:chromatic', x: chromX, y: ctaY, w: chromW, h: ctaH });
+      ctx.save();
+      const hue = (time * 95) % 360;
+      const prismGrad = ctx.createLinearGradient(chromX, ctaY, chromX + chromW, ctaY + ctaH);
+      prismGrad.addColorStop(0, `hsl(${hue}, 95%, 68%)`);
+      prismGrad.addColorStop(0.5, `hsl(${(hue + 120) % 360}, 95%, 72%)`);
+      prismGrad.addColorStop(1, `hsl(${(hue + 240) % 360}, 95%, 68%)`);
+      if (chromaticActive) {
+        ctx.shadowColor = `hsla(${hue}, 95%, 65%, 0.5)`;
+        ctx.shadowBlur = 14;
+      }
+      roundRectPath(ctx, chromX, ctaY, chromW, ctaH, ctaH / 2);
+      ctx.fillStyle = chromaticActive
+        ? prismGrad
+        : chromHov
+          ? 'rgba(199, 125, 255, 0.28)'
+          : 'rgba(26, 15, 48, 0.92)';
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = chromHov ? '#ffffff' : prismGrad;
+      ctx.lineWidth = chromaticActive || chromHov ? 2.4 : 1.7;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.font = `900 ${compactPane ? (tiny ? 11.5 : 12.5) : 14.5}px ${FONT_SANS}`;
+      ctx.fillStyle = chromaticActive ? '#140c24' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        `✦ 星耀炫彩: ${chromaticActive ? '开' : '关'}`,
+        chromX + chromW / 2,
+        ctaY + ctaH / 2 + 0.5,
+        chromW - 12
+      );
+
+      pushRect(ui, { id: 'char:start', x: startX, y: ctaY, w: startW, h: ctaH });
+      drawPanel(
+        ctx,
+        startX,
+        ctaY,
+        startW,
+        ctaH,
+        ctaH / 2,
+        cHov ? '#ffffff' : focusedChar.accentColor,
+        '#ffffff',
+        cHov ? 2.6 : 1.8,
+        true
+      );
+      ctx.font = `900 ${compactPane ? (tiny ? 14.5 : 16) : 18}px ${FONT_SANS}`;
+      ctx.fillStyle = '#140d21';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('出发启航', startX + startW / 2, ctaY + ctaH / 2 + 0.5, startW - 12);
+    } else {
+      pushRect(ui, { id: 'char:start', x: ix, y: ctaY, w: innerW, h: ctaH });
+      drawPanel(
+        ctx,
+        ix,
+        ctaY,
+        innerW,
+        ctaH,
+        ctaH / 2,
+        cHov ? '#ffffff' : focusedChar.accentColor,
+        '#ffffff',
+        cHov ? 2.6 : 1.8,
+        true
+      );
+      ctx.font = `900 ${compactPane ? (tiny ? 14.5 : 16) : 18}px ${FONT_SANS}`;
+      ctx.fillStyle = '#140d21';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('出发启航', ix + innerW / 2, ctaY + ctaH / 2 + 0.5);
+    }
 
     // 2. Starting Weapon Row (1 clean compact card with unique weapon icon!)
     const blockGap = compactPane ? (tiny ? 6 : 8) : 12;
@@ -4604,6 +4911,32 @@ function renderShopScreen(
         ctx.fillStyle = item.sold ? 'rgba(255, 255, 255, 0.4)' : item.color;
         ctx.textAlign = 'center';
         ctx.fillText(typeTag, textX + tW / 2, ry + rowH * 0.72 + 0.5, tW - 6);
+
+        if (!item.sold && item.shelf === 'weapon' && item.weapon) {
+          const fh = getFusionHintLine(item.weapon.weaponId);
+          if (fh) {
+            const fuseTag = '✦融合';
+            ctx.font = `900 ${compactList ? 8.5 : 9.5}px ${FONT_SANS}`;
+            const fW = ctx.measureText(fuseTag).width + 10;
+            const fX = textX + tW + 5;
+            if (fX + fW <= textX + textMaxW) {
+              const hasPartner = run.weapons.some((w) => w.weaponId === fh.partnerId);
+              drawPill(
+                ctx,
+                fX,
+                ry + rowH * 0.72 - tH / 2,
+                fW,
+                tH,
+                hasPartner ? 'rgba(255, 209, 102, 0.34)' : 'rgba(255, 209, 102, 0.16)',
+                '#ffd166',
+                hasPartner ? 1.3 : 1
+              );
+              ctx.fillStyle = '#ffeaa7';
+              ctx.textAlign = 'center';
+              ctx.fillText(fuseTag, fX + fW / 2, ry + rowH * 0.72 + 0.5, fW - 4);
+            }
+          }
+        }
       } else {
         // Ultra-compact single row
         ctx.font = `900 ${tiny ? 11.5 : 13}px ${FONT_SANS}`;
@@ -4926,6 +5259,34 @@ function renderShopScreen(
           .join('  ');
         ctx.fillText(`星核 · ${modStr}`, ix + 2, cy, innerW - 4);
         cy += compactPane ? 16 : 22;
+      }
+
+      // Optional crisp 1-line golden fusion recipe hint
+      const shopFusionHint = getFusionHintLine(selectedItem.weapon.weaponId);
+      if (shopFusionHint && cy + (compactPane ? 16 : 22) <= bodyLimitY) {
+        const hasPartner = run.weapons.some((w) => w.weaponId === shopFusionHint.partnerId);
+        const fPillH = compactPane ? 18 : 23;
+        drawPill(
+          ctx,
+          ix,
+          cy,
+          innerW,
+          fPillH,
+          hasPartner ? 'rgba(255, 209, 102, 0.24)' : 'rgba(255, 209, 102, 0.12)',
+          '#ffd166',
+          hasPartner ? 1.4 : 1.0
+        );
+        ctx.font = `800 ${compactPane ? (tiny ? 9.5 : 10.5) : 12}px ${FONT_SANS}`;
+        ctx.fillStyle = hasPartner ? '#fff5cc' : '#ffd166';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          hasPartner ? `${shopFusionHint.text}（已持材料！）` : shopFusionHint.text,
+          ix + 8,
+          cy + fPillH / 2 + 0.5,
+          innerW - 16
+        );
+        cy += fPillH + (compactPane ? 5 : 8);
       }
 
       // 1 ultra-short description line
@@ -5472,13 +5833,33 @@ function renderPausedOverlay(
   const talentY = charY + charSecH + secGap;
 
   if (run) {
-    // Section 1: Equipped Weapons
-    const secHeadH = mobile ? 14 : 20;
+    // Section 1: Equipped Weapons + Active Dual-Weapon Synergy Pill
+    const activeSyn = run.weapons.length >= 2 ? getActiveWeaponSynergy(run.weapons) : null;
+    const hasSyn = Boolean(activeSyn && activeSyn.kind !== 'none');
+    const secHeadH = mobile ? (hasSyn ? 18 : 14) : (hasSyn ? 24 : 20);
     ctx.font = `800 ${mobile ? 10 : 12.5}px ${FONT_SANS}`;
     ctx.fillStyle = '#5cf2ff';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText('武器（点击切换）', bodyX + 2, weaponsY);
+    ctx.textBaseline = 'middle';
+    const secHeadText = '武器（点击切换）';
+    const secHeadMidY = weaponsY + secHeadH * 0.45;
+    ctx.fillText(secHeadText, bodyX + 2, secHeadMidY);
+
+    if (hasSyn && activeSyn) {
+      const labelW = ctx.measureText(secHeadText).width + (mobile ? 8 : 14);
+      const synMaxW = Math.max(80, leftW - labelW - 2);
+      const synTxt = `✦ 羁绊：${activeSyn.name} · ${activeSyn.desc}`;
+      ctx.font = `800 ${mobile ? 8.8 : 11}px ${FONT_SANS}`;
+      const synPillW = Math.min(synMaxW, ctx.measureText(synTxt).width + (mobile ? 14 : 20));
+      const synPillH = mobile ? 15 : 20;
+      const synX = bodyX + leftW - synPillW;
+      const synY = weaponsY + (secHeadH - synPillH) * 0.35;
+      drawPill(ctx, synX, synY, synPillW, synPillH, `${activeSyn.color}22`, activeSyn.color, 1.15);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(synTxt, synX + synPillW / 2, synY + synPillH / 2 + 0.5, synPillW - 10);
+    }
 
     const wGap = mobile ? 6 : 12;
     const wCardW = Math.floor((leftW - wGap) / 2);
@@ -5611,7 +5992,23 @@ function renderPausedOverlay(
         ctx.fillStyle = '#ffeaa7';
         const synLH = mobile ? 11.5 : 15;
         const synUsed = drawWrappedText(ctx, `跳联: ${wd.jumpSynergy}`, wx + cp, cy, wCardW - cp * 2, synLH, 'left', mobile ? 1 : 2);
-        cy += synUsed + (mobile ? 3 : 6);
+        cy += synUsed + (mobile ? 2 : 5);
+      }
+
+      const pauseFusionHint = getFusionHintLine(inst.weaponId);
+      if (pauseFusionHint && cy + (mobile ? 11 : 16) < wCardY + wCardH - 2) {
+        const hasPartner = run.weapons.some((w) => w.weaponId === pauseFusionHint.partnerId);
+        ctx.font = `800 ${mobile ? 8.5 : 11}px ${FONT_SANS}`;
+        ctx.fillStyle = hasPartner ? '#ffd166' : '#f6d365';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(
+          hasPartner ? `${pauseFusionHint.text}（可前往锻造炉融合）` : pauseFusionHint.text,
+          wx + cp,
+          cy,
+          wCardW - cp * 2
+        );
+        cy += mobile ? 12 : 17;
       }
 
       const remainH = wCardY + wCardH - cy - 3;
@@ -6639,6 +7036,1484 @@ function renderEndScreen(
 }
 
 // ============================================================================
+// Screen 9: FORGE (Cosmic Forge — Fusion, Dismantle Offhand, Escalating Gacha)
+// ============================================================================
+
+function renderForgeScreen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  run: RunState,
+  ui: UiState,
+  time: number
+): void {
+  const { portrait, mobile, tiny, showKeyHints } = getViewportMode(width, height, ui);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 4.2);
+
+  // Translucent molten-gold & cosmic violet scrim over live stage world
+  ctx.save();
+  const scrim = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.45,
+    Math.min(width, height) * 0.08,
+    width * 0.5,
+    height * 0.5,
+    Math.max(width, height) * 0.8
+  );
+  scrim.addColorStop(0, 'rgba(48, 22, 18, 0.86)');
+  scrim.addColorStop(0.55, 'rgba(20, 10, 34, 0.93)');
+  scrim.addColorStop(1, 'rgba(9, 4, 18, 0.97)');
+  ctx.fillStyle = scrim;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle rotating cosmic forge ring
+  ctx.save();
+  ctx.translate(width * 0.5, height * 0.52);
+  ctx.rotate(time * 0.16);
+  ctx.strokeStyle = 'rgba(255, 159, 67, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([12, 10]);
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.min(width, height) * 0.44, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.rotate(-time * 0.28);
+  ctx.strokeStyle = 'rgba(255, 209, 102, 0.14)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 8]);
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.min(width, height) * 0.34, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+
+  const margin = mobile ? 8 : 20;
+  const cx = width / 2;
+
+  const activeIdx = clamp(run.activeWeaponIdx, 0, Math.max(0, run.weapons.length - 1));
+  const activeWeapon: WeaponInstance | undefined = run.weapons[activeIdx] ?? run.weapons[0];
+  const offhandIdx = run.weapons.length >= 2 ? (activeIdx === 0 ? 1 : 0) : -1;
+  const offhandWeapon: WeaponInstance | null = offhandIdx >= 0 ? (run.weapons[offhandIdx] ?? null) : null;
+
+  const matchedRecipe = findMatchingFusionRecipe(run.weapons);
+  const gachaCount = run.forgeGachaCount ?? 0;
+  const gachaCost = 5 + gachaCount * 4;
+  const canAffordGacha = Boolean(activeWeapon && run.diamonds >= gachaCost);
+
+  // Top-right Leave Forge button (`forge:leave`)
+  const leaveW = mobile ? (tiny ? 86 : 98) : 124;
+  const leaveH = mobile ? (tiny ? 28 : 32) : 38;
+  const leaveX = width - margin - leaveW;
+  const leaveY = mobile ? 6 : 14;
+  const leaveHov = ui.hoveredId === 'forge:leave';
+  pushRect(ui, { id: 'forge:leave', x: leaveX, y: leaveY, w: leaveW, h: leaveH });
+  drawPill(
+    ctx,
+    leaveX,
+    leaveY,
+    leaveW,
+    leaveH,
+    leaveHov ? '#2ed573' : 'rgba(46, 213, 115, 0.2)',
+    leaveHov ? '#ffffff' : '#2ed573',
+    leaveHov ? 2.2 : 1.5
+  );
+  ctx.font = `900 ${mobile ? (tiny ? 11 : 12) : 13.5}px ${FONT_SANS}`;
+  ctx.fillStyle = leaveHov ? '#140c24' : '#d8ffec';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('离开锻造炉', leaveX + leaveW / 2, leaveY + leaveH / 2 + 0.5, leaveW - 10);
+
+  // Top Header Bar (Title + Gold Coin Pill + Held Weapons summary)
+  const topBarY = leaveY;
+  const topBarH = leaveH;
+  const topBarW = Math.max(160, leaveX - margin - (mobile ? 6 : 12));
+  drawPanel(
+    ctx,
+    margin,
+    topBarY,
+    topBarW,
+    topBarH,
+    mobile ? 11 : 14,
+    'rgba(24, 12, 34, 0.94)',
+    '#ff9f43',
+    1.7,
+    false
+  );
+
+  const headMidY = topBarY + topBarH / 2;
+  let hx = margin + (mobile ? 10 : 16);
+  ctx.font = `900 ${mobile ? (tiny ? 12.5 : 14.5) : 18}px ${FONT_SANS}`;
+  ctx.fillStyle = '#ffd166';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const forgeTitle = '⚒ 星穹锻造炉';
+  ctx.fillText(forgeTitle, hx, headMidY + 0.5);
+  hx += ctx.measureText(forgeTitle).width + (mobile ? 8 : 14);
+
+  const coinR = mobile ? 5.2 : 6.6;
+  const goldStr = `${run.diamonds}`;
+  ctx.font = `900 ${mobile ? (tiny ? 11 : 12.5) : 14}px ${FONT_DISPLAY}`;
+  const goldW = Math.max(mobile ? 46 : 58, ctx.measureText(goldStr).width + coinR * 2 + 18);
+  const gPillH = mobile ? 20 : 26;
+  drawPill(ctx, hx, headMidY - gPillH / 2, goldW, gPillH, 'rgba(255, 209, 102, 0.18)', '#ffd166', 1.2);
+  drawCoinText(ctx, goldStr, hx + goldW / 2, headMidY, coinR, '#ffeaa7', 'center');
+  hx += goldW + (mobile ? 8 : 14);
+
+  const headRightLimit = margin + topBarW - (mobile ? 8 : 14);
+  if (!portrait && headRightLimit - hx >= 90 && activeWeapon) {
+    const actName = getWeaponDef(activeWeapon.weaponId).name;
+    const offName = offhandWeapon ? getWeaponDef(offhandWeapon.weaponId).name : '空槽';
+    ctx.font = `800 ${mobile ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#dfe6ff';
+    ctx.textAlign = 'left';
+    ctx.fillText(`主手:${actName}  ·  副手:${offName}`, hx, headMidY + 0.5, headRightLimit - hx);
+  }
+
+  let bodyTopY = topBarY + topBarH + (mobile ? 6 : 12);
+
+  // Optional Forge Feedback Banner (`ui.forgeFeedback`)
+  if (ui.forgeFeedback) {
+    const fbH = mobile ? (tiny ? 22 : 26) : 32;
+    const fbW = Math.min(width - margin * 2, mobile ? 520 : 720);
+    const fbX = Math.floor(cx - fbW / 2);
+    drawPill(ctx, fbX, bodyTopY, fbW, fbH, 'rgba(255, 209, 102, 0.2)', '#ffd166', 1.5);
+    ctx.font = `900 ${mobile ? (tiny ? 10.5 : 11.5) : 13.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#fff5cc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`✦ ${ui.forgeFeedback}`, cx, bodyTopY + fbH / 2 + 0.5, fbW - 20);
+    bodyTopY += fbH + (mobile ? 6 : 12);
+  }
+
+  // Helper to draw a crisp weapon icon pedestal
+  const drawMiniWeaponPedestal = (
+    wId: WeaponId,
+    rarity: WeaponRarity,
+    px: number,
+    py: number,
+    sz: number,
+    glow = false
+  ) => {
+    const rar = RARITY_META[rarity];
+    const mCx = px + sz / 2;
+    const mCy = py + sz / 2;
+    ctx.save();
+    if (glow) {
+      const g = ctx.createRadialGradient(mCx, mCy, sz * 0.1, mCx, mCy, sz * 0.65);
+      g.addColorStop(0, `${rar.color}55`);
+      g.addColorStop(1, 'rgba(20, 12, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(mCx, mCy, sz * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    roundRectPath(ctx, px, py, sz, sz, Math.max(6, Math.round(sz * 0.22)));
+    ctx.fillStyle = 'rgba(14, 8, 28, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = rar.color;
+    ctx.lineWidth = glow ? 2 : 1.4;
+    ctx.stroke();
+    drawWeaponIcon(ctx, wId, rarity, mCx, mCy, sz * 0.82, time);
+    ctx.restore();
+  };
+
+  // =========================================================================
+  // Card 1: 武器融合 (`forge:fuse`)
+  // =========================================================================
+  const drawFusionCard = (x: number, y: number, w: number, h: number, compactCard: boolean) => {
+    const isMatched = matchedRecipe !== null;
+    const accent = isMatched ? '#ffd166' : '#c77dff';
+    drawPanel(
+      ctx,
+      x,
+      y,
+      w,
+      h,
+      compactCard ? 12 : 18,
+      isMatched ? 'rgba(38, 22, 16, 0.95)' : 'rgba(20, 12, 36, 0.92)',
+      isMatched ? '#ffd166' : 'rgba(199, 125, 255, 0.55)',
+      isMatched ? 2.4 + pulse * 0.4 : 1.6,
+      isMatched
+    );
+
+    const pad = compactCard ? (tiny ? 8 : 10) : 18;
+    const innerW = w - pad * 2;
+    const ix = x + pad;
+    const ctaH = compactCard ? (tiny ? 30 : 34) : 46;
+    const ctaY = y + h - pad - ctaH;
+
+    // Header tag + title
+    const tagH = compactCard ? 17 : 22;
+    const tagW = Math.min(innerW, compactCard ? 74 : 96);
+    drawPill(ctx, ix, y + pad, tagW, tagH, `${accent}26`, accent, 1.1);
+    ctx.font = `900 ${compactCard ? 9.5 : 11}px ${FONT_SANS}`;
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isMatched ? '✦ 可融合神武' : '隐藏融合配方', ix + tagW / 2, y + pad + tagH / 2 + 0.5, tagW - 6);
+
+    const titleY = y + pad + tagH + (compactCard ? 13 : 20);
+    ctx.font = `900 ${compactCard ? (tiny ? 13.5 : 15) : 19}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText('武器融合', ix, titleY, innerW);
+
+    const bodyTop = titleY + (compactCard ? 12 : 18);
+    const bodyLimit = ctaY - (compactCard ? 6 : 12);
+
+    ctx.save();
+    roundRectPath(ctx, x + 2, bodyTop, w - 4, Math.max(10, bodyLimit - bodyTop), 8);
+    ctx.clip();
+
+    if (isMatched && matchedRecipe) {
+      const defA = getWeaponDef(matchedRecipe.ingredientA);
+      const defB = getWeaponDef(matchedRecipe.ingredientB);
+      const defRes = getWeaponDef(matchedRecipe.result);
+
+      const iconSz = compactCard
+        ? clamp(Math.floor(Math.min((innerW - 38) / 3, (bodyLimit - bodyTop) * 0.45)), 26, 40)
+        : clamp(Math.floor((innerW - 56) / 3), 48, 66);
+      const symW = compactCard ? 14 : 22;
+      const rowW = iconSz * 3 + symW * 2;
+      const rowX = x + Math.floor((w - rowW) / 2);
+      const iconY = bodyTop + (compactCard ? 4 : 10);
+
+      drawMiniWeaponPedestal(defA.id, defA.rarity, rowX, iconY, iconSz, false);
+      ctx.font = `900 ${compactCard ? 13 : 18}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('+', rowX + iconSz + symW / 2, iconY + iconSz / 2);
+
+      const xB = rowX + iconSz + symW;
+      drawMiniWeaponPedestal(defB.id, defB.rarity, xB, iconY, iconSz, false);
+      ctx.fillStyle = '#5cf2ff';
+      ctx.fillText('→', xB + iconSz + symW / 2, iconY + iconSz / 2);
+
+      const xR = xB + iconSz + symW;
+      drawMiniWeaponPedestal(defRes.id, defRes.rarity, xR, iconY, iconSz, true);
+
+      // Result weapon name + desc
+      let ty = iconY + iconSz + (compactCard ? 8 : 16);
+      ctx.font = `900 ${compactCard ? (tiny ? 12 : 13.5) : 17}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`★ ${defRes.name}（传说融合）`, x + w / 2, ty, innerW);
+      ty += compactCard ? 16 : 24;
+
+      if (ty + 12 <= bodyLimit) {
+        ctx.font = `700 ${compactCard ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_SANS}`;
+        ctx.fillStyle = '#fff5cc';
+        const lh = compactCard ? 13 : 18;
+        const maxL = Math.max(1, Math.min(3, Math.floor((bodyLimit - ty) / lh)));
+        drawWrappedText(ctx, defRes.desc, ix, ty, innerW, lh, 'left', maxL);
+      }
+    } else {
+      // Collect fusion hints matching player's currently held weapons first, then sample recipes
+      const heldHints: WeaponFusionRecipe[] = [];
+      const seen = new Set<string>();
+      for (const inst of run.weapons) {
+        for (const r of getFusionHintsForWeapon(inst.weaponId)) {
+          if (!seen.has(r.id)) {
+            seen.add(r.id);
+            heldHints.push(r);
+          }
+        }
+      }
+      const list = heldHints.length > 0 ? heldHints : WEAPON_FUSION_RECIPES.slice(0, 3);
+      const subHeader = heldHints.length > 0 ? '当前武器可参与以下融合：' : '部分隐藏传说融合配方预览：';
+
+      let ty = bodyTop + 2;
+      ctx.font = `800 ${compactCard ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_SANS}`;
+      ctx.fillStyle = heldHints.length > 0 ? '#ffeaa7' : '#d6c8f5';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(subHeader, ix, ty, innerW);
+      ty += compactCard ? 15 : 22;
+
+      const rowH = compactCard ? (tiny ? 24 : 28) : 44;
+      const rowGap = compactCard ? 4 : 8;
+      for (const r of list) {
+        if (ty + rowH > bodyLimit) break;
+        const nA = getWeaponDef(r.ingredientA).name;
+        const nB = getWeaponDef(r.ingredientB).name;
+        const hasA = run.weapons.some((inst) => inst.weaponId === r.ingredientA);
+        const hasB = run.weapons.some((inst) => inst.weaponId === r.ingredientB);
+
+        roundRectPath(ctx, ix, ty, innerW, rowH, compactCard ? 7 : 10);
+        ctx.fillStyle = hasA || hasB ? 'rgba(255, 209, 102, 0.12)' : 'rgba(255, 255, 255, 0.05)';
+        ctx.fill();
+        ctx.strokeStyle = hasA || hasB ? 'rgba(255, 209, 102, 0.5)' : 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const resDef = getWeaponDef(r.result);
+        const miniSz = Math.min(rowH - 6, compactCard ? 18 : 28);
+        drawWeaponIcon(ctx, resDef.id, resDef.rarity, ix + 6 + miniSz / 2, ty + rowH / 2, miniSz, time);
+
+        const tx = ix + miniSz + 11;
+        const tw = Math.max(40, ix + innerW - tx - 6);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        if (compactCard && rowH < 32) {
+          ctx.font = `800 ${tiny ? 9 : 10}px ${FONT_SANS}`;
+          ctx.fillStyle = '#ffeaa7';
+          ctx.fillText(`${nA}+${nB} → ${r.name}`, tx, ty + rowH / 2 + 0.5, tw);
+        } else {
+          ctx.font = `900 ${compactCard ? 10 : 12.5}px ${FONT_SANS}`;
+          ctx.fillStyle = '#ffd166';
+          ctx.fillText(r.name, tx, ty + rowH * 0.34, tw);
+          ctx.font = `700 ${compactCard ? 9 : 11}px ${FONT_SANS}`;
+          ctx.fillStyle = '#e6e0f8';
+          ctx.fillText(`${nA} + ${nB}`, tx, ty + rowH * 0.72, tw);
+        }
+        ty += rowH + rowGap;
+      }
+    }
+    ctx.restore();
+
+    // Bottom CTA
+    if (isMatched) {
+      pushRect(ui, { id: 'forge:fuse', x: ix, y: ctaY, w: innerW, h: ctaH });
+      const hov = ui.hoveredId === 'forge:fuse';
+      ctx.save();
+      const grad = ctx.createLinearGradient(ix, ctaY, ix + innerW, ctaY + ctaH);
+      if (hov) {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(1, '#fff3bf');
+      } else {
+        grad.addColorStop(0, '#ffd166');
+        grad.addColorStop(1, '#ff9f43');
+      }
+      ctx.shadowColor = 'rgba(255, 209, 102, 0.55)';
+      ctx.shadowBlur = hov ? 16 : 10;
+      roundRectPath(ctx, ix, ctaY, innerW, ctaH, ctaH / 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = hov ? 2.4 : 1.7;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.font = `900 ${compactCard ? (tiny ? 12 : 13.5) : 16}px ${FONT_SANS}`;
+      ctx.fillStyle = '#140c24';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✦ 立即融合', ix + innerW / 2, ctaY + ctaH / 2 + 0.5, innerW - 12);
+    } else {
+      drawPanel(ctx, ix, ctaY, innerW, ctaH, ctaH / 2, 'rgba(255, 255, 255, 0.05)', 'rgba(255, 255, 255, 0.16)', 1.2, false);
+      ctx.font = `800 ${compactCard ? (tiny ? 10 : 11) : 13}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(220, 214, 244, 0.55)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('集齐配方双武器可融合', ix + innerW / 2, ctaY + ctaH / 2 + 0.5, innerW - 12);
+    }
+  };
+
+  // =========================================================================
+  // Card 2: 拆解副手取星核模组 (`forge:dismantle`)
+  // =========================================================================
+  const drawDismantleCard = (x: number, y: number, w: number, h: number, compactCard: boolean) => {
+    const canDismantle = run.weapons.length >= 2 && offhandWeapon !== null && activeWeapon !== undefined;
+    const accent = '#5cf2ff';
+    drawPanel(
+      ctx,
+      x,
+      y,
+      w,
+      h,
+      compactCard ? 12 : 18,
+      canDismantle ? 'rgba(16, 22, 42, 0.94)' : 'rgba(18, 12, 32, 0.86)',
+      canDismantle ? accent : 'rgba(255, 255, 255, 0.2)',
+      canDismantle ? 2 : 1.4,
+      canDismantle
+    );
+
+    const pad = compactCard ? (tiny ? 8 : 10) : 18;
+    const innerW = w - pad * 2;
+    const ix = x + pad;
+    const ctaH = compactCard ? (tiny ? 30 : 34) : 46;
+    const ctaY = y + h - pad - ctaH;
+
+    const tagH = compactCard ? 17 : 22;
+    const tagW = Math.min(innerW, compactCard ? 66 : 86);
+    drawPill(ctx, ix, y + pad, tagW, tagH, `${accent}24`, accent, 1.1);
+    ctx.font = `900 ${compactCard ? 9.5 : 11}px ${FONT_SANS}`;
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('免费提炼', ix + tagW / 2, y + pad + tagH / 2 + 0.5, tagW - 6);
+
+    const titleY = y + pad + tagH + (compactCard ? 13 : 20);
+    ctx.font = `900 ${compactCard ? (tiny ? 13.5 : 15) : 19}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText('拆解副手取星核', ix, titleY, innerW);
+
+    const bodyTop = titleY + (compactCard ? 12 : 18);
+    const bodyLimit = ctaY - (compactCard ? 6 : 12);
+
+    ctx.save();
+    roundRectPath(ctx, x + 2, bodyTop, w - 4, Math.max(10, bodyLimit - bodyTop), 8);
+    ctx.clip();
+
+    if (canDismantle && offhandWeapon && activeWeapon) {
+      const offDef = getWeaponDef(offhandWeapon.weaponId);
+      const actDef = getWeaponDef(activeWeapon.weaponId);
+      const iconSz = compactCard
+        ? clamp(Math.floor(Math.min((innerW - 32) / 2.6, (bodyLimit - bodyTop) * 0.44)), 28, 42)
+        : 60;
+      const arrowW = compactCard ? 28 : 42;
+      const rowW = iconSz * 2 + arrowW;
+      const rowX = x + Math.floor((w - rowW) / 2);
+      const iconY = bodyTop + (compactCard ? 4 : 12);
+
+      // Left: off-hand weapon to be dismantled
+      drawMiniWeaponPedestal(offDef.id, offhandWeapon.rarity, rowX, iconY, iconSz, false);
+      ctx.font = `900 ${compactCard ? 15 : 22}px ${FONT_SANS}`;
+      ctx.fillStyle = '#5cf2ff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('➔', rowX + iconSz + arrowW / 2, iconY + iconSz / 2);
+
+      // Right: Star Core Mod orb
+      const modCx = rowX + iconSz + arrowW + iconSz / 2;
+      const modCy = iconY + iconSz / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(modCx, modCy, iconSz * 0.48, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(92, 242, 255, 0.2)';
+      ctx.fill();
+      ctx.strokeStyle = '#5cf2ff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      drawStarIcon(ctx, modCx, modCy, iconSz * 0.28, iconSz * 0.13, 4, '#ffd166');
+      ctx.restore();
+
+      let ty = iconY + iconSz + (compactCard ? 8 : 16);
+      ctx.font = `800 ${compactCard ? (tiny ? 10 : 11) : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ff9eb5';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`拆解副手：${offDef.name}`, x + w / 2, ty, innerW);
+      ty += compactCard ? 15 : 22;
+
+      if (ty + 12 <= bodyLimit) {
+        ctx.font = `800 ${compactCard ? (tiny ? 10 : 11) : 13.5}px ${FONT_SANS}`;
+        ctx.fillStyle = '#9ceeff';
+        ctx.fillText(`装配主手：${actDef.name} (${activeWeapon.mods.length}/2 星核)`, x + w / 2, ty, innerW);
+        ty += compactCard ? 15 : 22;
+      }
+
+      if (ty + 12 <= bodyLimit) {
+        ctx.font = `700 ${compactCard ? (tiny ? 9.5 : 10.5) : 12}px ${FONT_SANS}`;
+        ctx.fillStyle = 'rgba(225, 236, 255, 0.78)';
+        const lh = compactCard ? 13 : 18;
+        drawWrappedText(ctx, '销毁副手武器，立刻为主手镶嵌 1 颗随机星核模组', ix, ty, innerW, lh, 'center', 2);
+      }
+    } else {
+      const midY = bodyTop + (bodyLimit - bodyTop) * 0.46;
+      ctx.font = `900 ${compactCard ? 12 : 15}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(255, 184, 198, 0.85)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('仅持有 1 把武器', x + w / 2, midY - (compactCard ? 9 : 14), innerW);
+      ctx.font = `700 ${compactCard ? 10 : 12.5}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(210, 220, 245, 0.65)';
+      ctx.fillText('需持有 2 把武器才可拆解副手', x + w / 2, midY + (compactCard ? 9 : 14), innerW);
+    }
+    ctx.restore();
+
+    if (canDismantle) {
+      pushRect(ui, { id: 'forge:dismantle', x: ix, y: ctaY, w: innerW, h: ctaH });
+      const hov = ui.hoveredId === 'forge:dismantle';
+      drawPanel(
+        ctx,
+        ix,
+        ctaY,
+        innerW,
+        ctaH,
+        ctaH / 2,
+        hov ? '#ffffff' : accent,
+        '#ffffff',
+        hov ? 2.4 : 1.7,
+        true
+      );
+      ctx.font = `900 ${compactCard ? (tiny ? 10.5 : 11.5) : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#140c24';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        compactCard && innerW < 185 ? '拆解副手 → +1星核' : '拆解副手 → 提取 1 颗星核模组',
+        ix + innerW / 2,
+        ctaY + ctaH / 2 + 0.5,
+        innerW - 10
+      );
+    } else {
+      drawPanel(ctx, ix, ctaY, innerW, ctaH, ctaH / 2, 'rgba(255, 255, 255, 0.05)', 'rgba(255, 255, 255, 0.16)', 1.2, false);
+      ctx.font = `800 ${compactCard ? (tiny ? 10 : 11) : 13}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(220, 214, 244, 0.48)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('需持有 2 把武器', ix + innerW / 2, ctaY + ctaH / 2 + 0.5, innerW - 10);
+    }
+  };
+
+  // =========================================================================
+  // Card 3: 武器置换抽卡 (`forge:gacha`)
+  // =========================================================================
+  const drawGachaCard = (x: number, y: number, w: number, h: number, compactCard: boolean) => {
+    const accent = '#ff9f43';
+    drawPanel(
+      ctx,
+      x,
+      y,
+      w,
+      h,
+      compactCard ? 12 : 18,
+      'rgba(28, 14, 38, 0.94)',
+      canAffordGacha ? accent : 'rgba(255, 107, 129, 0.45)',
+      canAffordGacha ? 2 : 1.5,
+      canAffordGacha
+    );
+
+    const pad = compactCard ? (tiny ? 8 : 10) : 18;
+    const innerW = w - pad * 2;
+    const ix = x + pad;
+    const ctaH = compactCard ? (tiny ? 30 : 34) : 46;
+    const ctaY = y + h - pad - ctaH;
+
+    const tagH = compactCard ? 17 : 22;
+    const tagW = Math.min(innerW, compactCard ? 80 : 104);
+    drawPill(ctx, ix, y + pad, tagW, tagH, `${accent}26`, accent, 1.1);
+    ctx.font = `900 ${compactCard ? 9.5 : 11}px ${FONT_SANS}`;
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('递增金币置换', ix + tagW / 2, y + pad + tagH / 2 + 0.5, tagW - 6);
+
+    const titleY = y + pad + tagH + (compactCard ? 13 : 20);
+    ctx.font = `900 ${compactCard ? (tiny ? 13.5 : 15) : 19}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText('武器置换抽卡', ix, titleY, innerW);
+
+    const bodyTop = titleY + (compactCard ? 12 : 18);
+    const bodyLimit = ctaY - (compactCard ? 6 : 12);
+
+    ctx.save();
+    roundRectPath(ctx, x + 2, bodyTop, w - 4, Math.max(10, bodyLimit - bodyTop), 8);
+    ctx.clip();
+
+    if (activeWeapon) {
+      const actDef = getWeaponDef(activeWeapon.weaponId);
+      const actRar = RARITY_META[activeWeapon.rarity];
+      const iconSz = compactCard
+        ? clamp(Math.floor(Math.min((innerW - 32) / 2.6, (bodyLimit - bodyTop) * 0.44)), 28, 42)
+        : 60;
+      const arrowW = compactCard ? 28 : 42;
+      const rowW = iconSz * 2 + arrowW;
+      const rowX = x + Math.floor((w - rowW) / 2);
+      const iconY = bodyTop + (compactCard ? 4 : 12);
+
+      // Left: current active weapon
+      drawMiniWeaponPedestal(actDef.id, activeWeapon.rarity, rowX, iconY, iconSz, false);
+      ctx.font = `900 ${compactCard ? 15 : 22}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('➔', rowX + iconSz + arrowW / 2, iconY + iconSz / 2);
+
+      // Right: Mystery weapon box
+      const boxX = rowX + iconSz + arrowW;
+      roundRectPath(ctx, boxX, iconY, iconSz, iconSz, Math.max(6, Math.round(iconSz * 0.22)));
+      ctx.fillStyle = 'rgba(255, 159, 67, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.font = `900 ${Math.round(iconSz * 0.48)}px ${FONT_DISPLAY}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText('?', boxX + iconSz / 2, iconY + iconSz / 2 + 1);
+
+      let ty = iconY + iconSz + (compactCard ? 8 : 16);
+      ctx.font = `800 ${compactCard ? (tiny ? 10 : 11) : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = actRar.color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`投入主手：${actDef.name} (${actRar.label})`, x + w / 2, ty, innerW);
+      ty += compactCard ? 15 : 22;
+
+      if (ty + 12 <= bodyLimit) {
+        ctx.font = `800 ${compactCard ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_SANS}`;
+        ctx.fillStyle = '#ffeaa7';
+        ctx.fillText(`已抽 ${gachaCount} 次（每次 +4 金币）`, x + w / 2, ty, innerW);
+        ty += compactCard ? 15 : 22;
+      }
+
+      if (ty + 12 <= bodyLimit) {
+        ctx.font = `700 ${compactCard ? (tiny ? 9.5 : 10.5) : 12}px ${FONT_SANS}`;
+        ctx.fillStyle = 'rgba(225, 236, 255, 0.76)';
+        const lh = compactCard ? 13 : 18;
+        drawWrappedText(ctx, '将当前主手投入锻炉，随机锻出 1 把全新武器', ix, ty, innerW, lh, 'center', 2);
+      }
+    }
+    ctx.restore();
+
+    pushRect(ui, { id: 'forge:gacha', x: ix, y: ctaY, w: innerW, h: ctaH });
+    const gachaHov = ui.hoveredId === 'forge:gacha';
+    drawPanel(
+      ctx,
+      ix,
+      ctaY,
+      innerW,
+      ctaH,
+      ctaH / 2,
+      !canAffordGacha
+        ? 'rgba(255, 71, 87, 0.18)'
+        : gachaHov
+          ? '#ffffff'
+          : accent,
+      !canAffordGacha ? '#ff6b81' : '#ffffff',
+      gachaHov && canAffordGacha ? 2.4 : 1.7,
+      canAffordGacha
+    );
+    ctx.font = `900 ${compactCard ? (tiny ? 11.5 : 12.5) : 15}px ${FONT_SANS}`;
+    drawCoinText(
+      ctx,
+      `${gachaCost}`,
+      ix + innerW / 2,
+      ctaY + ctaH / 2,
+      compactCard ? 5.2 : 6.8,
+      !canAffordGacha ? '#ff9eb5' : '#140c24',
+      'center',
+      {
+        prefix: canAffordGacha ? '置换抽卡' : '金币不足',
+        prefixColor: !canAffordGacha ? '#ffb8c4' : '#140c24',
+        gap: 5,
+        maxWidth: innerW - 14,
+      }
+    );
+  };
+
+  // Layout all 3 cards
+  const botReserve = showKeyHints ? 44 : mobile ? 8 : 20;
+  const availH = Math.max(160, height - bodyTopY - botReserve);
+
+  if (portrait) {
+    const contentW = width - margin * 2;
+    const gapY = 10;
+    const cardH = Math.floor((availH - gapY * 2) / 3);
+    drawFusionCard(margin, bodyTopY, contentW, cardH, true);
+    drawDismantleCard(margin, bodyTopY + cardH + gapY, contentW, cardH, true);
+    drawGachaCard(margin, bodyTopY + (cardH + gapY) * 2, contentW, cardH, true);
+    return;
+  }
+
+  const containerW = mobile ? width - margin * 2 : Math.min(width - 48, 1080);
+  const containerX = Math.floor(cx - containerW / 2);
+  const cardGap = mobile ? (tiny ? 6 : 10) : 18;
+  const cardW = Math.floor((containerW - cardGap * 2) / 3);
+  const cardH = mobile ? availH : Math.min(availH, 460);
+  const cardY = mobile ? bodyTopY : Math.floor(bodyTopY + (availH - cardH) * 0.5);
+
+  drawFusionCard(containerX, cardY, cardW, cardH, mobile);
+  drawDismantleCard(containerX + cardW + cardGap, cardY, cardW, cardH, mobile);
+  drawGachaCard(
+    containerX + (cardW + cardGap) * 2,
+    cardY,
+    containerW - (cardW + cardGap) * 2,
+    cardH,
+    mobile
+  );
+
+  if (showKeyHints) {
+    drawFooterHint(ctx, width, height, '点击卡片执行锻造操作 · Esc 离开锻造炉');
+  }
+}
+
+// ============================================================================
+// Screen 10: CODEX (Starlight Encyclopedia — Weapons, Relics, Enemies, Achievements)
+// ============================================================================
+
+function renderCodexScreen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  ui: UiState,
+  time: number
+): void {
+  const palette = getBiomePalette(0);
+  const { portrait, mobile, tiny, showKeyHints } = getViewportMode(width, height, ui);
+  drawMenuBackdrop(ctx, width, height, palette, time, 'normal');
+
+  const backRect = drawTopBackPill(ctx, ui, 'codex:back', mobile, '← 返回');
+  const muteRect = drawGlobalMutePill(ctx, width, ui, mobile);
+
+  const cx = width / 2;
+  const codex: CodexData = ui.codexData ?? getEmptyCodexData();
+  const discoveredWeaponSet = new Set<WeaponId>(codex.discoveredWeapons ?? []);
+  const discoveredRelicSet = new Set<string>(codex.discoveredRelics ?? []);
+  const unlockedAchSet = new Set<string>(codex.unlockedAchievements ?? []);
+  const chromaticSet = new Set<string>(codex.unlockedChromaticChars ?? []);
+
+  // Top Header Title cleanly centered between Back and Mute pills
+  const topMidY = muteRect.y + muteRect.h / 2;
+  const titleAvailW = Math.max(100, muteRect.x - (backRect.x + backRect.w) - 16);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${mobile ? (tiny ? 15.5 : 18) : 24}px ${FONT_SANS}`;
+  ctx.fillStyle = 'rgba(20, 12, 36, 0.7)';
+  ctx.fillText('星海图鉴', cx + 2, topMidY + 2, titleAvailW);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('星海图鉴', cx, topMidY + 0.5, titleAvailW);
+  ctx.restore();
+
+  const margin = mobile ? 8 : 24;
+  const contentW = mobile ? width - margin * 2 : Math.min(width - margin * 2, 1080);
+  const contentX = Math.floor(cx - contentW / 2);
+
+  // 4 Tab Pills Row
+  const activeTab = ui.codexTab ?? 'weapons';
+  const tabY = Math.max(backRect.y + backRect.h, muteRect.y + muteRect.h) + (mobile ? 5 : 12);
+  const tabH = mobile ? (tiny ? 24 : 28) : 34;
+  const tabGap = mobile ? 5 : 10;
+  const tabW = Math.floor((contentW - tabGap * 3) / 4);
+  const useShortTabs = tabW < 110;
+
+  const tabs: Array<{
+    key: 'weapons' | 'relics' | 'enemies' | 'achievements';
+    id: string;
+    label: string;
+    shortLabel: string;
+    accent: string;
+  }> = [
+    {
+      key: 'weapons',
+      id: 'codex:tab:weapons',
+      label: `武器 (${discoveredWeaponSet.size}/${ALL_WEAPON_IDS.length})`,
+      shortLabel: `武器 ${discoveredWeaponSet.size}/${ALL_WEAPON_IDS.length}`,
+      accent: '#5cf2ff',
+    },
+    {
+      key: 'relics',
+      id: 'codex:tab:relics',
+      label: `天赋 (${discoveredRelicSet.size}/${RELICS.length})`,
+      shortLabel: `天赋 ${discoveredRelicSet.size}/${RELICS.length}`,
+      accent: '#c77dff',
+    },
+    {
+      key: 'enemies',
+      id: 'codex:tab:enemies',
+      label: '敌怪与战绩',
+      shortLabel: '敌怪战绩',
+      accent: '#ff9f43',
+    },
+    {
+      key: 'achievements',
+      id: 'codex:tab:achievements',
+      label: `趣味成就 (${unlockedAchSet.size}/${ACHIEVEMENTS.length})`,
+      shortLabel: `成就 ${unlockedAchSet.size}/${ACHIEVEMENTS.length}`,
+      accent: '#ffd166',
+    },
+  ];
+
+  for (let i = 0; i < tabs.length; i++) {
+    const t = tabs[i];
+    const tx = contentX + i * (tabW + tabGap);
+    const tw = i === tabs.length - 1 ? contentX + contentW - tx : tabW;
+    const isSel = activeTab === t.key;
+    const isHov = ui.hoveredId === t.id;
+    pushRect(ui, { id: t.id, x: tx, y: tabY, w: tw, h: tabH });
+    drawPill(
+      ctx,
+      tx,
+      tabY,
+      tw,
+      tabH,
+      isSel ? t.accent : isHov ? `${t.accent}2e` : 'rgba(18, 11, 34, 0.88)',
+      isSel ? '#ffffff' : isHov ? t.accent : 'rgba(255, 255, 255, 0.22)',
+      isSel ? 2 : 1.2
+    );
+    ctx.font = `900 ${mobile ? (tiny ? 9.5 : 10.5) : 13}px ${FONT_SANS}`;
+    ctx.fillStyle = isSel ? '#140c24' : isHov ? '#ffffff' : 'rgba(235, 232, 255, 0.85)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(useShortTabs ? t.shortLabel : t.label, tx + tw / 2, tabY + tabH / 2 + 0.5, tw - 8);
+  }
+
+  // Compute pagination per active tab
+  let totalPages = 1;
+  let weaponCols = 4;
+  let weaponRows = 3;
+  let relicCols = 4;
+  let relicRows = 4;
+
+  if (activeTab === 'weapons') {
+    weaponCols = portrait ? 2 : mobile ? (tiny ? 3 : 4) : 4;
+    weaponRows = portrait ? 4 : mobile ? 2 : 3;
+    totalPages = Math.max(1, Math.ceil(ALL_WEAPON_IDS.length / (weaponCols * weaponRows)));
+  } else if (activeTab === 'relics') {
+    relicCols = portrait ? 2 : mobile ? (tiny ? 3 : 4) : 4;
+    relicRows = portrait ? 4 : mobile ? 2 : 4;
+    totalPages = Math.max(1, Math.ceil(RELICS.length / (relicCols * relicRows)));
+  } else if (activeTab === 'enemies') {
+    totalPages = mobile ? 2 : 1;
+  } else {
+    totalPages = 1;
+  }
+
+  const page = clamp(ui.codexPage ?? 0, 0, totalPages - 1);
+  const botReserve = showKeyHints ? 44 : mobile ? 6 : 16;
+  const pagH = totalPages > 1 ? (mobile ? (tiny ? 26 : 30) : 36) : 0;
+  const pagY = height - botReserve - pagH;
+
+  const gridTop = tabY + tabH + (mobile ? 6 : 12);
+  const gridBottom = totalPages > 1 ? pagY - (mobile ? 6 : 12) : height - botReserve;
+  const gridH = Math.max(100, gridBottom - gridTop);
+
+  // =========================================================================
+  // TAB 1: WEAPONS (29 total — 24 droppable + 5 hidden fusion legendaries)
+  // =========================================================================
+  if (activeTab === 'weapons') {
+    const pageSize = weaponCols * weaponRows;
+    const slice = ALL_WEAPON_IDS.slice(page * pageSize, page * pageSize + pageSize);
+    const gapX = mobile ? (tiny ? 5 : 7) : 12;
+    const gapY = mobile ? (tiny ? 5 : 7) : 12;
+    const cellW = Math.floor((contentW - gapX * (weaponCols - 1)) / weaponCols);
+    const cellH = Math.floor((gridH - gapY * (weaponRows - 1)) / weaponRows);
+
+    for (let i = 0; i < slice.length; i++) {
+      const wId = slice[i];
+      const def = WEAPONS[wId];
+      const rar = RARITY_META[def.rarity];
+      const discovered = discoveredWeaponSet.has(wId);
+      const col = i % weaponCols;
+      const row = Math.floor(i / weaponCols);
+      const cxCard = contentX + col * (cellW + gapX);
+      const cyCard = gridTop + row * (cellH + gapY);
+
+      drawPanel(
+        ctx,
+        cxCard,
+        cyCard,
+        cellW,
+        cellH,
+        mobile ? 9 : 14,
+        discovered ? 'rgba(20, 12, 38, 0.94)' : 'rgba(14, 9, 26, 0.72)',
+        discovered ? (def.isFusion ? '#ffd166' : rar.color) : 'rgba(255, 255, 255, 0.14)',
+        discovered ? (def.isFusion ? 2 : 1.5) : 1.1,
+        discovered && Boolean(def.isFusion)
+      );
+
+      ctx.save();
+      roundRectPath(ctx, cxCard + 1, cyCard + 1, cellW - 2, cellH - 2, mobile ? 8 : 13);
+      ctx.clip();
+
+      const pad = mobile ? 6 : 11;
+      const iconSz = mobile ? clamp(Math.floor(cellH * 0.42), 24, 34) : clamp(Math.floor(cellH * 0.44), 38, 52);
+      const iconX = cxCard + pad;
+      const iconY = cyCard + pad;
+
+      if (discovered) {
+        roundRectPath(ctx, iconX, iconY, iconSz, iconSz, mobile ? 7 : 10);
+        ctx.fillStyle = 'rgba(12, 7, 24, 0.9)';
+        ctx.fill();
+        ctx.strokeStyle = `${rar.color}aa`;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        drawWeaponIcon(ctx, wId, def.rarity, iconX + iconSz / 2, iconY + iconSz / 2, iconSz * 0.84, time);
+      } else {
+        roundRectPath(ctx, iconX, iconY, iconSz, iconSz, mobile ? 7 : 10);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = `900 ${Math.round(iconSz * 0.46)}px ${FONT_DISPLAY}`;
+        ctx.fillStyle = 'rgba(210, 214, 240, 0.35)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', iconX + iconSz / 2, iconY + iconSz / 2 + 1);
+      }
+
+      const tx = iconX + iconSz + (mobile ? 6 : 10);
+      const tw = Math.max(40, cxCard + cellW - pad - tx);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `900 ${mobile ? (tiny ? 10.5 : 11.5) : 14}px ${FONT_SANS}`;
+      ctx.fillStyle = discovered ? '#ffffff' : 'rgba(210, 214, 240, 0.42)';
+      ctx.fillText(discovered ? def.name : '???', tx, iconY + 1, tw);
+
+      // Rarity + Fusion badge pill
+      const badgeY = iconY + (mobile ? 15 : 21);
+      const badgeH = mobile ? 14 : 18;
+      const badgeTxt = def.isFusion ? '✦ 融合神武' : `${rar.label} · ${CATEGORY_LABEL[def.category]}`;
+      ctx.font = `800 ${mobile ? 8.5 : 10}px ${FONT_SANS}`;
+      const bW = Math.min(tw, ctx.measureText(badgeTxt).width + 10);
+      drawPill(
+        ctx,
+        tx,
+        badgeY,
+        bW,
+        badgeH,
+        discovered ? (def.isFusion ? 'rgba(255, 209, 102, 0.24)' : `${rar.color}24`) : 'rgba(255, 255, 255, 0.05)',
+        discovered ? (def.isFusion ? '#ffd166' : rar.color) : 'rgba(255, 255, 255, 0.2)',
+        1
+      );
+      ctx.fillStyle = discovered ? (def.isFusion ? '#ffeaa7' : rar.color) : 'rgba(205, 210, 235, 0.45)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeTxt, tx + bW / 2, badgeY + badgeH / 2 + 0.5, bW - 4);
+
+      // Bottom description / fusion recipe line
+      const descY = iconY + iconSz + (mobile ? 5 : 9);
+      const descAvailH = cyCard + cellH - pad - descY;
+      if (descAvailH >= 11) {
+        const lh = mobile ? 12 : 16;
+        const maxL = Math.max(1, Math.min(2, Math.floor(descAvailH / lh)));
+        ctx.font = `700 ${mobile ? (tiny ? 8.8 : 9.5) : 11.5}px ${FONT_SANS}`;
+        if (discovered) {
+          if (def.isFusion) {
+            const recipe = WEAPON_FUSION_RECIPES.find((r) => r.result === wId);
+            const recipeLine = recipe
+              ? `配方：${WEAPONS[recipe.ingredientA].name} + ${WEAPONS[recipe.ingredientB].name}`
+              : def.desc;
+            ctx.fillStyle = '#ffeaa7';
+            drawWrappedText(ctx, recipeLine, cxCard + pad, descY, cellW - pad * 2, lh, 'left', maxL);
+          } else {
+            ctx.fillStyle = '#dcd6f2';
+            drawWrappedText(ctx, def.desc, cxCard + pad, descY, cellW - pad * 2, lh, 'left', maxL);
+          }
+        } else {
+          ctx.fillStyle = def.isFusion ? 'rgba(255, 209, 102, 0.55)' : 'rgba(186, 194, 224, 0.42)';
+          drawWrappedText(
+            ctx,
+            def.isFusion ? '在星穹锻造炉融合对应双武器解锁' : '在星域冒险中拾取或购买以收录',
+            cxCard + pad,
+            descY,
+            cellW - pad * 2,
+            lh,
+            'left',
+            maxL
+          );
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // TAB 2: RELICS / TALENTS (16 total)
+  // =========================================================================
+  else if (activeTab === 'relics') {
+    const pageSize = relicCols * relicRows;
+    const slice = RELICS.slice(page * pageSize, page * pageSize + pageSize);
+    const gapX = mobile ? (tiny ? 5 : 7) : 12;
+    const gapY = mobile ? (tiny ? 5 : 7) : 10;
+    const cellW = Math.floor((contentW - gapX * (relicCols - 1)) / relicCols);
+    const cellH = Math.floor((gridH - gapY * (relicRows - 1)) / relicRows);
+
+    for (let i = 0; i < slice.length; i++) {
+      const rel = slice[i];
+      const discovered = discoveredRelicSet.has(rel.id);
+      const col = i % relicCols;
+      const row = Math.floor(i / relicCols);
+      const rx = contentX + col * (cellW + gapX);
+      const ry = gridTop + row * (cellH + gapY);
+
+      drawPanel(
+        ctx,
+        rx,
+        ry,
+        cellW,
+        cellH,
+        mobile ? 9 : 13,
+        discovered ? 'rgba(22, 13, 42, 0.94)' : 'rgba(14, 9, 26, 0.72)',
+        discovered ? rel.color : 'rgba(255, 255, 255, 0.14)',
+        discovered ? 1.8 : 1.1,
+        discovered
+      );
+
+      ctx.save();
+      roundRectPath(ctx, rx + 1, ry + 1, cellW - 2, cellH - 2, mobile ? 8 : 12);
+      ctx.clip();
+
+      const pad = mobile ? 6 : 10;
+      const iconR = mobile ? (tiny ? 12 : 14) : 18;
+      const iconCx = rx + pad + iconR;
+      const iconCy = ry + pad + iconR;
+
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+      ctx.fillStyle = discovered ? `${rel.color}28` : 'rgba(255, 255, 255, 0.05)';
+      ctx.fill();
+      ctx.strokeStyle = discovered ? rel.color : 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.font = `900 ${Math.round(iconR * 1.05)}px ${FONT_SANS}`;
+      ctx.fillStyle = discovered ? '#ffffff' : 'rgba(255, 255, 255, 0.35)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(rel.icon, iconCx, iconCy + 0.5);
+
+      const tx = iconCx + iconR + (mobile ? 6 : 9);
+      const tw = Math.max(40, rx + cellW - pad - tx);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `900 ${mobile ? (tiny ? 10.5 : 11.5) : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = discovered ? '#ffffff' : 'rgba(210, 214, 240, 0.55)';
+      ctx.fillText(rel.name, tx, ry + pad, tw);
+
+      const tagY = ry + pad + (mobile ? 14 : 19);
+      const tagH = mobile ? 13 : 16;
+      const tagTxt = discovered ? `✓ ${rel.tag}` : rel.tag;
+      ctx.font = `800 ${mobile ? 8 : 9.5}px ${FONT_SANS}`;
+      const tagW = Math.min(tw, ctx.measureText(tagTxt).width + 10);
+      drawPill(
+        ctx,
+        tx,
+        tagY,
+        tagW,
+        tagH,
+        discovered ? `${rel.color}28` : 'rgba(255, 255, 255, 0.05)',
+        discovered ? rel.color : 'rgba(255, 255, 255, 0.2)',
+        1
+      );
+      ctx.fillStyle = discovered ? rel.color : 'rgba(200, 204, 230, 0.48)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tagTxt, tx + tagW / 2, tagY + tagH / 2 + 0.5, tagW - 4);
+
+      const descY = iconCy + iconR + (mobile ? 5 : 8);
+      const descAvailH = ry + cellH - pad - descY;
+      if (descAvailH >= 11) {
+        const lh = mobile ? 12 : 16;
+        const maxL = Math.max(1, Math.min(3, Math.floor(descAvailH / lh)));
+        ctx.font = `700 ${mobile ? (tiny ? 8.8 : 9.5) : 11.5}px ${FONT_SANS}`;
+        ctx.fillStyle = discovered ? '#ebe5fa' : 'rgba(195, 200, 226, 0.48)';
+        drawWrappedText(ctx, rel.desc, rx + pad, descY, cellW - pad * 2, lh, 'left', maxL);
+      }
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // TAB 3: ENEMIES & RECORDS (7 Hero Medals + 6 Boss Kills + Top Enemy Kills)
+  // =========================================================================
+  else if (activeTab === 'enemies') {
+    const drawHeroMedalsSection = (sx: number, sy: number, sw: number, sh: number, compactSec: boolean) => {
+      drawPanel(ctx, sx, sy, sw, sh, compactSec ? 11 : 15, 'rgba(18, 11, 34, 0.9)', 'rgba(92, 242, 255, 0.36)', 1.4, false);
+      const pad = compactSec ? 8 : 12;
+      const headH = compactSec ? 18 : 22;
+      ctx.font = `900 ${compactSec ? 11 : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#5cf2ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★ 角色最高通关勋章（7 位旅人）', sx + pad, sy + pad + headH / 2 - 2);
+
+      const innerY = sy + pad + headH + 4;
+      const innerH = Math.max(40, sy + sh - pad - innerY);
+      const innerW = sw - pad * 2;
+
+      if (!compactSec) {
+        // Desktop: sleek single 7-card horizontal row
+        const cGap = 8;
+        const cW = Math.floor((innerW - cGap * (CHARACTERS.length - 1)) / CHARACTERS.length);
+        for (let i = 0; i < CHARACTERS.length; i++) {
+          const ch = CHARACTERS[i];
+          const best = codex.charBestDifficulty?.[ch.id];
+          const hasChrom = chromaticSet.has(ch.id);
+          const x = sx + pad + i * (cW + cGap);
+          const w = i === CHARACTERS.length - 1 ? sx + sw - pad - x : cW;
+          const mCol = best ? DIFFICULTY_COLOR[best] : 'rgba(255, 255, 255, 0.16)';
+
+          drawPanel(ctx, x, innerY, w, innerH, 10, best ? 'rgba(28, 17, 52, 0.94)' : 'rgba(14, 9, 26, 0.72)', mCol, best ? 1.6 : 1, false);
+          drawCharacterPortrait(ctx, ch, x + w / 2, innerY + innerH * 0.32, clamp(innerH / 160, 0.46, 0.66), time, Boolean(best));
+
+          ctx.font = `900 12px ${FONT_SANS}`;
+          ctx.fillStyle = best ? '#ffffff' : 'rgba(220, 224, 244, 0.56)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(ch.name, x + w / 2, innerY + innerH * 0.65, w - 8);
+
+          const bPillH = 18;
+          const bPillW = Math.min(w - 10, 74);
+          const bPillY = innerY + innerH - bPillH - 6;
+          const bLabel = best ? (hasChrom ? `✦ ${DIFFICULTY_LABEL[best]}` : `★ ${DIFFICULTY_LABEL[best]}`) : '未通关';
+          drawPill(ctx, x + (w - bPillW) / 2, bPillY, bPillW, bPillH, best ? `${mCol}26` : 'rgba(255, 255, 255, 0.05)', mCol, 1.1);
+          ctx.font = `800 10px ${FONT_SANS}`;
+          ctx.fillStyle = best ? (best === 'hell' ? '#ffeaa7' : mCol) : 'rgba(200, 204, 230, 0.45)';
+          ctx.fillText(bLabel, x + w / 2, bPillY + bPillH / 2 + 0.5, bPillW - 6);
+        }
+      } else {
+        // Mobile (Portrait or Landscape Page 0): clean 4+3 grid
+        const cols = portrait ? 2 : 4;
+        const rows = Math.ceil(CHARACTERS.length / cols);
+        const cGap = 6;
+        const cW = Math.floor((innerW - cGap * (cols - 1)) / cols);
+        const cH = Math.floor((innerH - cGap * (rows - 1)) / rows);
+
+        for (let i = 0; i < CHARACTERS.length; i++) {
+          const ch = CHARACTERS[i];
+          const best = codex.charBestDifficulty?.[ch.id];
+          const hasChrom = chromaticSet.has(ch.id);
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          const x = sx + pad + col * (cW + cGap);
+          const y = innerY + row * (cH + cGap);
+          const mCol = best ? DIFFICULTY_COLOR[best] : 'rgba(255, 255, 255, 0.16)';
+
+          drawPanel(ctx, x, y, cW, cH, 9, best ? 'rgba(28, 17, 52, 0.94)' : 'rgba(14, 9, 26, 0.72)', mCol, best ? 1.5 : 1, false);
+          const pScale = clamp(cH / 120, 0.36, 0.58);
+          drawCharacterPortrait(ctx, ch, x + (portrait ? 24 : 20), y + cH / 2, pScale, time, Boolean(best));
+
+          const tx = x + (portrait ? 46 : 38);
+          const tw = Math.max(36, x + cW - tx - 6);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.font = `900 ${tiny ? 10.5 : 12}px ${FONT_SANS}`;
+          ctx.fillStyle = best ? '#ffffff' : 'rgba(220, 224, 244, 0.58)';
+          ctx.fillText(ch.name, tx, y + cH * 0.34, tw);
+
+          const bLabel = best ? (hasChrom ? `✦ ${DIFFICULTY_LABEL[best]}·炫彩` : `★ ${DIFFICULTY_LABEL[best]}通关`) : '未通关';
+          ctx.font = `800 ${tiny ? 9 : 10}px ${FONT_SANS}`;
+          ctx.fillStyle = best ? (best === 'hell' ? '#ffeaa7' : mCol) : 'rgba(200, 204, 230, 0.45)';
+          ctx.fillText(bLabel, tx, y + cH * 0.7, tw);
+        }
+      }
+    };
+
+    const drawBossAndEnemiesSection = (sx: number, sy: number, sw: number, sh: number, compactSec: boolean) => {
+      const gap = compactSec ? 7 : 14;
+      const bossBoxX = sx;
+      const bossBoxY = sy;
+      const bossBoxW = portrait ? sw : Math.floor((sw - gap) * 0.52);
+      const bossBoxH = portrait ? Math.floor((sh - gap) * 0.52) : sh;
+
+      const enemyBoxX = portrait ? sx : sx + bossBoxW + gap;
+      const enemyBoxY = portrait ? sy + bossBoxH + gap : sy;
+      const enemyBoxW = portrait ? sw : sw - bossBoxW - gap;
+      const enemyBoxH = portrait ? sh - bossBoxH - gap : sh;
+
+      // Left / Top: All 6 Bosses Kill Counts
+      drawPanel(ctx, bossBoxX, bossBoxY, bossBoxW, bossBoxH, compactSec ? 11 : 15, 'rgba(20, 11, 34, 0.92)', 'rgba(255, 159, 67, 0.45)', 1.4, false);
+      const pad = compactSec ? 7 : 12;
+      const headH = compactSec ? 16 : 22;
+      ctx.font = `900 ${compactSec ? 10.5 : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ff9f43';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('👑 星域 Boss 讨伐记录 (6)', bossBoxX + pad, bossBoxY + pad + headH / 2 - 2);
+
+      const bGridY = bossBoxY + pad + headH + 4;
+      const bGridH = Math.max(40, bossBoxY + bossBoxH - pad - bGridY);
+      const bGridW = bossBoxW - pad * 2;
+      const bCols = 2;
+      const bRows = 3;
+      const bGap = compactSec ? 5 : 8;
+      const bW = Math.floor((bGridW - bGap * (bCols - 1)) / bCols);
+      const bH = Math.floor((bGridH - bGap * (bRows - 1)) / bRows);
+
+      for (let i = 0; i < CODEX_BOSSES.length; i++) {
+        const boss = CODEX_BOSSES[i];
+        const kills = codex.bossKills?.[boss.id] ?? 0;
+        const bx = bossBoxX + pad + (i % bCols) * (bW + bGap);
+        const by = bGridY + Math.floor(i / bCols) * (bH + bGap);
+
+        roundRectPath(ctx, bx, by, bW, bH, compactSec ? 7 : 10);
+        ctx.fillStyle = kills > 0 ? `${boss.color}1c` : 'rgba(255, 255, 255, 0.04)';
+        ctx.fill();
+        ctx.strokeStyle = kills > 0 ? boss.color : 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = kills > 0 ? 1.4 : 1;
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = `900 ${compactSec ? (tiny ? 9.5 : 10.5) : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = kills > 0 ? '#ffffff' : 'rgba(215, 218, 240, 0.5)';
+        ctx.fillText(boss.name, bx + (compactSec ? 6 : 10), by + bH * 0.35, bW - (compactSec ? 12 : 20));
+
+        ctx.font = `700 ${compactSec ? 8.5 : 10.5}px ${FONT_SANS}`;
+        ctx.fillStyle = kills > 0 ? boss.color : 'rgba(200, 204, 230, 0.42)';
+        ctx.fillText(boss.sectorTag, bx + (compactSec ? 6 : 10), by + bH * 0.72, bW * 0.5);
+
+        ctx.font = `900 ${compactSec ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_DISPLAY}`;
+        ctx.fillStyle = kills > 0 ? '#ffeaa7' : 'rgba(200, 204, 230, 0.4)';
+        ctx.textAlign = 'right';
+        ctx.fillText(`×${kills}`, bx + bW - (compactSec ? 6 : 10), by + bH * 0.72);
+      }
+
+      // Right / Bottom: Top Enemy Kill Counts
+      drawPanel(ctx, enemyBoxX, enemyBoxY, enemyBoxW, enemyBoxH, compactSec ? 11 : 15, 'rgba(18, 11, 34, 0.92)', 'rgba(255, 107, 129, 0.42)', 1.4, false);
+      ctx.font = `900 ${compactSec ? 10.5 : 13.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ff6b81';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⚔ 星海敌怪讨伐榜', enemyBoxX + pad, enemyBoxY + pad + headH / 2 - 2);
+
+      const eListY = enemyBoxY + pad + headH + 4;
+      const eListH = Math.max(40, enemyBoxY + enemyBoxH - pad - eListY);
+      const eListW = enemyBoxW - pad * 2;
+      const entries = Object.entries(codex.enemyKills ?? {})
+        .filter(([, cnt]) => cnt > 0)
+        .sort((a, b) => b[1] - a[1]);
+
+      if (entries.length === 0) {
+        ctx.font = `700 ${compactSec ? 10.5 : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = 'rgba(215, 212, 240, 0.52)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('尚未记录敌怪讨伐数据', enemyBoxX + enemyBoxW / 2, eListY + eListH / 2, eListW);
+      } else {
+        const maxRows = compactSec ? (tiny ? 5 : 6) : 8;
+        const shown = entries.slice(0, maxRows);
+        const topMax = Math.max(1, shown[0][1]);
+        const rGap = compactSec ? 3 : 6;
+        const rH = Math.min(compactSec ? 24 : 34, Math.floor((eListH - rGap * (shown.length - 1)) / shown.length));
+
+        for (let i = 0; i < shown.length; i++) {
+          const [kind, cnt] = shown[i];
+          const ry = eListY + i * (rH + rGap);
+          const ratio = clamp(cnt / topMax, 0.08, 1);
+
+          roundRectPath(ctx, enemyBoxX + pad, ry, eListW, rH, 6);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+          ctx.fill();
+          roundRectPath(ctx, enemyBoxX + pad, ry, Math.max(12, Math.floor(eListW * ratio)), rH, 6);
+          ctx.fillStyle = i < 3 ? 'rgba(255, 107, 129, 0.24)' : 'rgba(92, 242, 255, 0.14)';
+          ctx.fill();
+
+          ctx.font = `800 ${compactSec ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_SANS}`;
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${i + 1}. ${getEnemyKindLabel(kind)}`, enemyBoxX + pad + 8, ry + rH / 2 + 0.5, eListW - 56);
+
+          ctx.font = `900 ${compactSec ? (tiny ? 9.5 : 10.5) : 12.5}px ${FONT_DISPLAY}`;
+          ctx.fillStyle = '#ffeaa7';
+          ctx.textAlign = 'right';
+          ctx.fillText(`${cnt}`, enemyBoxX + pad + eListW - 8, ry + rH / 2 + 0.5);
+        }
+      }
+    };
+
+    if (!mobile) {
+      const heroSecH = Math.min(164, Math.floor(gridH * 0.34));
+      const secGap = 12;
+      drawHeroMedalsSection(contentX, gridTop, contentW, heroSecH, false);
+      drawBossAndEnemiesSection(contentX, gridTop + heroSecH + secGap, contentW, gridH - heroSecH - secGap, false);
+    } else if (page === 0) {
+      drawHeroMedalsSection(contentX, gridTop, contentW, gridH, true);
+    } else {
+      drawBossAndEnemiesSection(contentX, gridTop, contentW, gridH, true);
+    }
+  }
+
+  // =========================================================================
+  // TAB 4: ACHIEVEMENTS (6 cards with golden unlocked glow / locked state)
+  // =========================================================================
+  else {
+    const aCols = portrait ? 2 : 3;
+    const aRows = portrait ? 3 : 2;
+    const gapX = mobile ? (tiny ? 6 : 8) : 16;
+    const gapY = mobile ? (tiny ? 6 : 8) : 16;
+    const cellW = Math.floor((contentW - gapX * (aCols - 1)) / aCols);
+    const cellH = Math.floor((gridH - gapY * (aRows - 1)) / aRows);
+
+    for (let i = 0; i < ACHIEVEMENTS.length; i++) {
+      const ach = ACHIEVEMENTS[i];
+      const unlocked = unlockedAchSet.has(ach.id);
+      const col = i % aCols;
+      const row = Math.floor(i / aCols);
+      const ax = contentX + col * (cellW + gapX);
+      const ay = gridTop + row * (cellH + gapY);
+
+      ctx.save();
+      if (unlocked) {
+        ctx.shadowColor = `${ach.color}55`;
+        ctx.shadowBlur = mobile ? 10 : 16;
+      }
+      drawPanel(
+        ctx,
+        ax,
+        ay,
+        cellW,
+        cellH,
+        mobile ? 11 : 16,
+        unlocked ? 'rgba(34, 22, 46, 0.96)' : 'rgba(15, 10, 28, 0.78)',
+        unlocked ? '#ffd166' : 'rgba(255, 255, 255, 0.16)',
+        unlocked ? 2.2 : 1.2,
+        unlocked
+      );
+      ctx.restore();
+
+      ctx.save();
+      roundRectPath(ctx, ax + 1, ay + 1, cellW - 2, cellH - 2, mobile ? 10 : 15);
+      ctx.clip();
+
+      const pad = mobile ? (tiny ? 7 : 9) : 16;
+      const badgeR = mobile ? (tiny ? 13 : 16) : 24;
+      const badgeCx = ax + pad + badgeR;
+      const badgeCy = ay + pad + badgeR;
+
+      ctx.beginPath();
+      ctx.arc(badgeCx, badgeCy, badgeR, 0, Math.PI * 2);
+      ctx.fillStyle = unlocked ? `${ach.color}30` : 'rgba(255, 255, 255, 0.05)';
+      ctx.fill();
+      ctx.strokeStyle = unlocked ? '#ffd166' : 'rgba(255, 255, 255, 0.2)';
+      ctx.lineWidth = unlocked ? 2 : 1.3;
+      ctx.stroke();
+
+      if (unlocked) {
+        drawStarIcon(ctx, badgeCx, badgeCy, badgeR * 0.56, badgeR * 0.26, 5, '#ffd166');
+      } else {
+        ctx.font = `900 ${Math.round(badgeR * 0.9)}px ${FONT_SANS}`;
+        ctx.fillStyle = 'rgba(200, 204, 230, 0.4)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🔒', badgeCx, badgeCy + 1);
+      }
+
+      // Status pill top-right
+      const stW = mobile ? 48 : 64;
+      const stH = mobile ? 16 : 20;
+      const stX = ax + cellW - pad - stW;
+      const stY = ay + pad;
+      drawPill(
+        ctx,
+        stX,
+        stY,
+        stW,
+        stH,
+        unlocked ? 'rgba(255, 209, 102, 0.28)' : 'rgba(255, 255, 255, 0.06)',
+        unlocked ? '#ffd166' : 'rgba(255, 255, 255, 0.2)',
+        1.1
+      );
+      ctx.font = `800 ${mobile ? 8.5 : 10.5}px ${FONT_SANS}`;
+      ctx.fillStyle = unlocked ? '#ffeaa7' : 'rgba(200, 204, 230, 0.45)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(unlocked ? '✓ 已达成' : '未达成', stX + stW / 2, stY + stH / 2 + 0.5, stW - 4);
+
+      const titleX = badgeCx + badgeR + (mobile ? 7 : 12);
+      const titleMaxW = Math.max(40, stX - titleX - 5);
+      ctx.font = `900 ${mobile ? (tiny ? 11.5 : 13) : 17}px ${FONT_SANS}`;
+      ctx.fillStyle = unlocked ? '#ffffff' : 'rgba(220, 224, 244, 0.62)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ach.name, titleX, badgeCy + 0.5, titleMaxW);
+
+      // Reward strip at bottom of card
+      const rewH = mobile ? (tiny ? 20 : 24) : 30;
+      const rewY = ay + cellH - pad - rewH;
+      drawPill(
+        ctx,
+        ax + pad,
+        rewY,
+        cellW - pad * 2,
+        rewH,
+        unlocked ? `${ach.color}26` : 'rgba(255, 255, 255, 0.04)',
+        unlocked ? ach.color : 'rgba(255, 255, 255, 0.14)',
+        1.1
+      );
+      ctx.font = `800 ${mobile ? (tiny ? 9 : 10) : 12}px ${FONT_SANS}`;
+      ctx.fillStyle = unlocked ? '#ffeaa7' : 'rgba(200, 204, 230, 0.48)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`奖励：${ach.rewardText}`, ax + cellW / 2, rewY + rewH / 2 + 0.5, cellW - pad * 2 - 10);
+
+      // Description between badge and reward strip
+      const descY = badgeCy + badgeR + (mobile ? 6 : 12);
+      const descAvailH = rewY - descY - (mobile ? 4 : 8);
+      if (descAvailH >= 12) {
+        const lh = mobile ? 13 : 19;
+        const maxL = Math.max(1, Math.min(3, Math.floor(descAvailH / lh)));
+        ctx.font = `700 ${mobile ? (tiny ? 9.5 : 10.5) : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = unlocked ? '#f2ecff' : 'rgba(200, 204, 230, 0.56)';
+        drawWrappedText(ctx, ach.desc, ax + pad, descY, cellW - pad * 2, lh, 'left', maxL);
+      }
+      ctx.restore();
+    }
+  }
+
+  // Bottom Pagination Controls (`codex:prev`, `codex:next`)
+  if (totalPages > 1) {
+    const navW = mobile ? 78 : 112;
+    const indW = mobile ? 86 : 116;
+    const gap = mobile ? 8 : 14;
+    const totalBarW = navW * 2 + indW + gap * 2;
+    let bx = Math.floor(cx - totalBarW / 2);
+
+    const hasPrev = page > 0;
+    const hasNext = page < totalPages - 1;
+
+    if (hasPrev) {
+      pushRect(ui, { id: 'codex:prev', x: bx, y: pagY, w: navW, h: pagH });
+    }
+    const prevHov = hasPrev && ui.hoveredId === 'codex:prev';
+    drawPanel(
+      ctx,
+      bx,
+      pagY,
+      navW,
+      pagH,
+      pagH / 2,
+      prevHov ? '#5cf2ff' : hasPrev ? 'rgba(20, 12, 36, 0.88)' : 'rgba(20, 12, 36, 0.45)',
+      prevHov ? '#ffffff' : hasPrev ? '#5cf2ff' : 'rgba(255, 255, 255, 0.14)',
+      prevHov ? 2.2 : 1.4,
+      false
+    );
+    ctx.font = `800 ${mobile ? 11 : 13.5}px ${FONT_SANS}`;
+    ctx.fillStyle = prevHov ? '#140c24' : hasPrev ? '#ffffff' : 'rgba(255, 255, 255, 0.34)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('上一页', bx + navW / 2, pagY + pagH / 2 + 0.5);
+    bx += navW + gap;
+
+    drawPill(ctx, bx, pagY + 2, indW, pagH - 4, 'rgba(20, 12, 36, 0.82)', 'rgba(255, 255, 255, 0.2)', 1.2);
+    ctx.font = `800 ${mobile ? 10.5 : 13}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffeaa7';
+    ctx.fillText(`第 ${page + 1} / ${totalPages} 页`, bx + indW / 2, pagY + pagH / 2 + 0.5);
+    bx += indW + gap;
+
+    if (hasNext) {
+      pushRect(ui, { id: 'codex:next', x: bx, y: pagY, w: navW, h: pagH });
+    }
+    const nextHov = hasNext && ui.hoveredId === 'codex:next';
+    drawPanel(
+      ctx,
+      bx,
+      pagY,
+      navW,
+      pagH,
+      pagH / 2,
+      nextHov ? '#5cf2ff' : hasNext ? 'rgba(20, 12, 36, 0.88)' : 'rgba(20, 12, 36, 0.45)',
+      nextHov ? '#ffffff' : hasNext ? '#5cf2ff' : 'rgba(255, 255, 255, 0.14)',
+      nextHov ? 2.2 : 1.4,
+      false
+    );
+    ctx.font = `800 ${mobile ? 11 : 13.5}px ${FONT_SANS}`;
+    ctx.fillStyle = nextHov ? '#140c24' : hasNext ? '#ffffff' : 'rgba(255, 255, 255, 0.34)';
+    ctx.fillText('下一页', bx + navW / 2, pagY + pagH / 2 + 0.5);
+  }
+
+  if (showKeyHints) {
+    drawFooterHint(
+      ctx,
+      width,
+      height,
+      totalPages > 1 ? '点击标签切换分类 · ← / → 翻页 · Esc 返回' : '点击标签切换分类 · Esc 返回'
+    );
+  }
+}
+
+// ============================================================================
 // Main Menu Screen Router
 // ============================================================================
 
@@ -6668,6 +8543,9 @@ export function renderMenuScreen(
     case 'HISTORY':
       renderHistoryScreen(ctx, width, height, ui, time);
       break;
+    case 'CODEX':
+      renderCodexScreen(ctx, width, height, ui, time);
+      break;
     case 'TUTORIAL_DONE':
       renderTutorialDoneScreen(ctx, width, height, ui, time);
       break;
@@ -6677,6 +8555,10 @@ export function renderMenuScreen(
       break;
     case 'SHOP':
       if (run) renderShopScreen(ctx, width, height, run, ui, time);
+      else renderTitleScreen(ctx, width, height, ui, time);
+      break;
+    case 'FORGE':
+      if (run) renderForgeScreen(ctx, width, height, run, ui, time);
       else renderTitleScreen(ctx, width, height, ui, time);
       break;
     case 'SACRIFICE':

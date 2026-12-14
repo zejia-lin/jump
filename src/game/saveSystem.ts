@@ -1,11 +1,15 @@
+import { MUTATORS, isHigherDifficulty } from './data/meta';
 import { createDefaultModifiers } from './data/relics';
 import { WEAPONS } from './data/weapons';
 import type {
+  CharacterId,
   ClearHistoryStats,
   ClearRecord,
   ClearRecordWeapon,
+  CodexData,
   GameDifficulty,
   MapComplexity,
+  MutatorId,
   PlayerModifiers,
   RunState,
   SaveSlotData,
@@ -18,28 +22,56 @@ export const SAVE_SLOTS_KEY = 'fed_rogue_save_slots_v1';
 export const CLEAR_HISTORY_KEY = 'fed_rogue_clear_history_v1';
 export const TUTORIAL_DONE_KEY = 'fed_rogue_tutorial_done_v1';
 export const RUN_PREFS_KEY = 'fed_rogue_run_prefs_v2';
+export const CODEX_KEY = 'fed_rogue_codex_v1';
 
 export interface UserRunPrefs {
   difficulty: GameDifficulty;
   mapComplexity: MapComplexity;
+  mutatorsEnabled?: boolean;
+  activeMutators?: MutatorId[];
+  chromaticEnabled?: boolean;
 }
 
 export const DEFAULT_RUN_PREFS: UserRunPrefs = {
   difficulty: 'normal',
   mapComplexity: 'normal',
+  mutatorsEnabled: false,
+  activeMutators: [],
+  chromaticEnabled: false,
 };
 
 export const SAVE_SLOT_COUNT = 3;
 export const MAX_CLEAR_HISTORY = 30;
 
+const VALID_MUTATOR_IDS = new Set<MutatorId>(MUTATORS.map((m) => m.id));
+
+function isValidDifficulty(val: unknown): val is GameDifficulty {
+  return val === 'easy' || val === 'normal' || val === 'hard' || val === 'hell';
+}
+
 function normalizeDifficulty(val: unknown): GameDifficulty {
-  if (val === 'easy' || val === 'normal' || val === 'hard' || val === 'hell') return val;
+  if (isValidDifficulty(val)) return val;
   return DEFAULT_RUN_PREFS.difficulty;
 }
 
 function normalizeMapComplexity(val: unknown): MapComplexity {
   if (val === 'simple' || val === 'normal' || val === 'huge') return val;
   return DEFAULT_RUN_PREFS.mapComplexity;
+}
+
+function normalizeMutatorIds(val: unknown): MutatorId[] {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set<MutatorId>();
+  const result: MutatorId[] = [];
+  for (const item of val) {
+    if (typeof item !== 'string') continue;
+    const id = item as MutatorId;
+    if (VALID_MUTATOR_IDS.has(id) && !seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
 }
 
 function getStorage(): Storage | null {
@@ -135,7 +167,7 @@ function mergeModifiers(mods: unknown): PlayerModifiers {
   };
 }
 
-function normalizeCharacterId(raw: unknown): RunState['characterId'] {
+function normalizeOptionalCharacterId(raw: unknown): CharacterId | null {
   if (raw === 'pulse') return 'zephyr';
   if (
     raw === 'zephyr' ||
@@ -148,7 +180,11 @@ function normalizeCharacterId(raw: unknown): RunState['characterId'] {
   ) {
     return raw;
   }
-  return 'flare';
+  return null;
+}
+
+function normalizeCharacterId(raw: unknown): RunState['characterId'] {
+  return normalizeOptionalCharacterId(raw) ?? 'flare';
 }
 
 function normalizeRunState(rawRun: RunState, slotIndex: number): RunState {
@@ -174,6 +210,12 @@ function normalizeRunState(rawRun: RunState, slotIndex: number): RunState {
   cloned.mods = mergeModifiers(cloned.mods);
   cloned.difficulty = normalizeDifficulty(cloned.difficulty);
   cloned.mapComplexity = normalizeMapComplexity(cloned.mapComplexity);
+  if (cloned.activeMutators !== undefined) {
+    cloned.activeMutators = normalizeMutatorIds(cloned.activeMutators);
+  }
+  if (cloned.chromaticSkin !== undefined) {
+    cloned.chromaticSkin = Boolean(cloned.chromaticSkin);
+  }
   if (typeof cloned.runElapsedSec !== 'number' || !Number.isFinite(cloned.runElapsedSec) || cloned.runElapsedSec < 0) {
     cloned.runElapsedSec = 0;
   }
@@ -402,11 +444,17 @@ export function getClearHistoryStats(records: ClearRecord[]): ClearHistoryStats 
 export function loadUserRunPrefs(): UserRunPrefs {
   const parsed = readJson<Partial<UserRunPrefs>>(RUN_PREFS_KEY);
   if (!parsed || typeof parsed !== 'object') {
-    return { ...DEFAULT_RUN_PREFS };
+    return {
+      ...DEFAULT_RUN_PREFS,
+      activeMutators: [],
+    };
   }
   return {
     difficulty: normalizeDifficulty(parsed.difficulty),
     mapComplexity: normalizeMapComplexity(parsed.mapComplexity),
+    mutatorsEnabled: Boolean(parsed.mutatorsEnabled),
+    activeMutators: normalizeMutatorIds(parsed.activeMutators),
+    chromaticEnabled: Boolean(parsed.chromaticEnabled),
   };
 }
 
@@ -414,7 +462,210 @@ export function saveUserRunPrefs(prefs: UserRunPrefs): void {
   writeJson(RUN_PREFS_KEY, {
     difficulty: normalizeDifficulty(prefs.difficulty),
     mapComplexity: normalizeMapComplexity(prefs.mapComplexity),
+    mutatorsEnabled: Boolean(prefs.mutatorsEnabled),
+    activeMutators: normalizeMutatorIds(prefs.activeMutators),
+    chromaticEnabled: Boolean(prefs.chromaticEnabled),
   });
+}
+
+export function createEmptyCodex(): CodexData {
+  return {
+    discoveredWeapons: [],
+    discoveredRelics: [],
+    enemyKills: {},
+    bossKills: {},
+    charBestDifficulty: {},
+    unlockedAchievements: [],
+    unlockedChromaticChars: [],
+  };
+}
+
+function normalizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || item.length === 0) continue;
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function normalizeKillCounts(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (key.length === 0) continue;
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      out[key] = Math.floor(val);
+    }
+  }
+  return out;
+}
+
+function normalizeCodexData(raw: unknown): CodexData {
+  if (!raw || typeof raw !== 'object') return createEmptyCodex();
+  const candidate = raw as Partial<CodexData>;
+
+  const discoveredWeapons: WeaponId[] = [];
+  const weaponSeen = new Set<WeaponId>();
+  if (Array.isArray(candidate.discoveredWeapons)) {
+    for (const item of candidate.discoveredWeapons) {
+      if (typeof item !== 'string') continue;
+      const wid = item as WeaponId;
+      if (wid in WEAPONS && !weaponSeen.has(wid)) {
+        weaponSeen.add(wid);
+        discoveredWeapons.push(wid);
+      }
+    }
+  }
+
+  const charBestDifficulty: Partial<Record<CharacterId, GameDifficulty>> = {};
+  if (candidate.charBestDifficulty && typeof candidate.charBestDifficulty === 'object') {
+    for (const [key, val] of Object.entries(
+      candidate.charBestDifficulty as Record<string, unknown>,
+    )) {
+      const charId = normalizeOptionalCharacterId(key);
+      if (!charId || !isValidDifficulty(val)) continue;
+      if (isHigherDifficulty(val, charBestDifficulty[charId])) {
+        charBestDifficulty[charId] = val;
+      }
+    }
+  }
+
+  const unlockedChromaticChars: CharacterId[] = [];
+  const chromaticSeen = new Set<CharacterId>();
+  if (Array.isArray(candidate.unlockedChromaticChars)) {
+    for (const item of candidate.unlockedChromaticChars) {
+      const charId = normalizeOptionalCharacterId(item);
+      if (charId && !chromaticSeen.has(charId)) {
+        chromaticSeen.add(charId);
+        unlockedChromaticChars.push(charId);
+      }
+    }
+  }
+
+  return {
+    discoveredWeapons,
+    discoveredRelics: normalizeStringList(candidate.discoveredRelics),
+    enemyKills: normalizeKillCounts(candidate.enemyKills),
+    bossKills: normalizeKillCounts(candidate.bossKills),
+    charBestDifficulty,
+    unlockedAchievements: normalizeStringList(candidate.unlockedAchievements),
+    unlockedChromaticChars,
+  };
+}
+
+export function loadCodexData(): CodexData {
+  const parsed = readJson<unknown>(CODEX_KEY);
+  return normalizeCodexData(parsed);
+}
+
+export function saveCodexData(data: CodexData): void {
+  writeJson(CODEX_KEY, normalizeCodexData(data));
+}
+
+export function recordCodexWeapon(weaponId: WeaponId): CodexData {
+  const data = loadCodexData();
+  if (weaponId in WEAPONS && !data.discoveredWeapons.includes(weaponId)) {
+    data.discoveredWeapons.push(weaponId);
+    saveCodexData(data);
+  }
+  return data;
+}
+
+export function recordCodexRelic(relicId: string): CodexData {
+  const data = loadCodexData();
+  if (typeof relicId === 'string' && relicId.length > 0 && !data.discoveredRelics.includes(relicId)) {
+    data.discoveredRelics.push(relicId);
+    saveCodexData(data);
+  }
+  return data;
+}
+
+export function recordCodexEnemyKill(enemyKind: string): CodexData {
+  const data = loadCodexData();
+  if (typeof enemyKind === 'string' && enemyKind.length > 0) {
+    data.enemyKills[enemyKind] = (data.enemyKills[enemyKind] ?? 0) + 1;
+    saveCodexData(data);
+  }
+  return data;
+}
+
+export function recordCodexBossKill(bossId: string): CodexData {
+  const data = loadCodexData();
+  if (typeof bossId === 'string' && bossId.length > 0) {
+    data.bossKills[bossId] = (data.bossKills[bossId] ?? 0) + 1;
+    saveCodexData(data);
+  }
+  return data;
+}
+
+export function recordCodexAchievement(achId: string): { data: CodexData; newlyUnlocked: boolean } {
+  const data = loadCodexData();
+  if (typeof achId === 'string' && achId.length > 0 && !data.unlockedAchievements.includes(achId)) {
+    data.unlockedAchievements.push(achId);
+    saveCodexData(data);
+    return { data, newlyUnlocked: true };
+  }
+  return { data, newlyUnlocked: false };
+}
+
+export function recordCodexClear(
+  charId: CharacterId,
+  difficulty: GameDifficulty,
+  opts?: { abyss?: boolean; pureMelee?: boolean; fused?: boolean; mutators?: boolean },
+): { data: CodexData; newAchievements: string[]; unlockedChromatic: boolean } {
+  const data = loadCodexData();
+  const normCharId = normalizeCharacterId(charId);
+  const normDiff = normalizeDifficulty(difficulty);
+  const newAchievements: string[] = [];
+  let unlockedChromatic = false;
+  let dirty = false;
+
+  if (isHigherDifficulty(normDiff, data.charBestDifficulty[normCharId])) {
+    data.charBestDifficulty[normCharId] = normDiff;
+    dirty = true;
+  }
+
+  const unlockAchievement = (achId: string): void => {
+    if (!data.unlockedAchievements.includes(achId)) {
+      data.unlockedAchievements.push(achId);
+      newAchievements.push(achId);
+      dirty = true;
+    }
+  };
+
+  if (normDiff === 'hell') {
+    if (!data.unlockedChromaticChars.includes(normCharId)) {
+      data.unlockedChromaticChars.push(normCharId);
+      unlockedChromatic = true;
+      dirty = true;
+    }
+    unlockAchievement('hell_clear');
+  }
+
+  if (opts?.abyss) {
+    unlockAchievement('abyss_conqueror');
+  }
+  if (opts?.pureMelee) {
+    unlockAchievement('pure_melee');
+  }
+  if (opts?.fused) {
+    unlockAchievement('forge_fusion');
+  }
+  if (opts?.mutators) {
+    unlockAchievement('mutator_clear');
+  }
+
+  if (dirty) {
+    saveCodexData(data);
+  }
+
+  return { data, newAchievements, unlockedChromatic };
 }
 
 export function isTutorialCompleted(): boolean {

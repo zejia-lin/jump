@@ -23,6 +23,8 @@ import {
   TWO_PI,
   drawFourPointStar,
   drawRegularPolygon,
+  hash2D,
+  tracePlanetPath,
   type RenderCamera,
 } from './world';
 
@@ -791,7 +793,396 @@ function renderTether(
   ctx.restore();
 }
 
+interface FxViewportBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  cx: number;
+  cy: number;
+  spanW: number;
+  spanH: number;
+}
+
+function getFxViewportBounds(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState
+): FxViewportBounds {
+  const canvas = (ctx as unknown as { canvas?: { width?: number; height?: number } }).canvas;
+  if (
+    typeof ctx.getTransform === 'function' &&
+    canvas &&
+    typeof canvas.width === 'number' &&
+    typeof canvas.height === 'number' &&
+    canvas.width > 0 &&
+    canvas.height > 0
+  ) {
+    const m = ctx.getTransform();
+    const det = m.a * m.d - m.b * m.c;
+    if (Math.abs(det) > 1e-6) {
+      const invA = m.d / det;
+      const invB = -m.b / det;
+      const invC = -m.c / det;
+      const invD = m.a / det;
+      const invE = (m.c * m.f - m.d * m.e) / det;
+      const invF = (m.b * m.e - m.a * m.f) / det;
+
+      const cw = canvas.width;
+      const ch = canvas.height;
+      const x0 = invE;
+      const y0 = invF;
+      const x1 = invA * cw + invE;
+      const y1 = invB * cw + invF;
+      const x2 = invC * ch + invE;
+      const y2 = invD * ch + invF;
+      const x3 = invA * cw + invC * ch + invE;
+      const y3 = invB * cw + invD * ch + invF;
+
+      const minX = Math.min(x0, x1, x2, x3);
+      const maxX = Math.max(x0, x1, x2, x3);
+      const minY = Math.min(y0, y1, y2, y3);
+      const maxY = Math.max(y0, y1, y2, y3);
+      return {
+        minX,
+        maxX,
+        minY,
+        maxY,
+        cx: (minX + maxX) * 0.5,
+        cy: (minY + maxY) * 0.5,
+        spanW: Math.max(200, maxX - minX),
+        spanH: Math.max(200, maxY - minY),
+      };
+    }
+  }
+
+  const minX = level.boundsMinX;
+  const maxX = level.boundsMaxX;
+  const minY = level.boundsMinY;
+  const maxY = level.boundsMaxY;
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    cx: (minX + maxX) * 0.5,
+    cy: (minY + maxY) * 0.5,
+    spanW: Math.max(400, maxX - minX),
+    spanH: Math.max(400, maxY - minY),
+  };
+}
+
+export function renderCosmicWeather(ctx: CanvasRenderingContext2D, level: LevelState): void {
+  const weather = level.weather;
+  if (!weather) return;
+
+  const time = level.timeElapsed;
+  const view = getFxViewportBounds(ctx, level);
+
+  ctx.save();
+
+  if (weather.id === 'meteor_shower') {
+    const meteors = weather.meteors ?? [];
+    for (let i = 0; i < meteors.length; i++) {
+      const m = meteors[i];
+      const maxT = Math.max(0.05, m.maxTimer);
+      const frac = clamp(m.timer / maxT, 0, 1); // 1 = spawned, 0 = impact!
+      const prog = 1 - frac;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 16 + i * 2.1);
+
+      // 1. Pulsing crimson-gold ground impact telegraph circle
+      ctx.save();
+      ctx.translate(m.x, m.y);
+
+      const fillGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, m.radius);
+      fillGrad.addColorStop(0, `rgba(255, 209, 102, ${(0.12 + prog * 0.2).toFixed(3)})`);
+      fillGrad.addColorStop(0.62, `rgba(255, 36, 66, ${(0.16 + prog * 0.24).toFixed(3)})`);
+      fillGrad.addColorStop(1, 'rgba(255, 36, 66, 0.04)');
+      ctx.fillStyle = fillGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.radius, 0, TWO_PI);
+      ctx.fill();
+
+      // Dark-ink contrast backing + rotating crimson outer telegraph ring
+      ctx.save();
+      ctx.rotate(time * 1.4 + i);
+      ctx.beginPath();
+      ctx.arc(0, 0, m.radius, 0, TWO_PI);
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 4.4;
+      ctx.stroke();
+
+      ctx.strokeStyle = ENEMY_CRIMSON;
+      ctx.globalAlpha = 0.85 + pulse * 0.15;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([10, 7]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Shrinking golden-hot countdown ring showing exact impact moment
+      const shrinkR = Math.max(3.5, m.radius * frac);
+      ctx.beginPath();
+      ctx.arc(0, 0, shrinkR, 0, TWO_PI);
+      ctx.strokeStyle = prog > 0.72 ? '#fff4b8' : '#ffd166';
+      ctx.globalAlpha = 0.72 + prog * 0.28;
+      ctx.lineWidth = 2.2 + prog * 1.4;
+      ctx.stroke();
+
+      // Center hazard crosshair & warning diamond
+      const crossR = 7 + pulse * 2.5;
+      ctx.strokeStyle = '#ffd166';
+      ctx.globalAlpha = 0.75 + prog * 0.25;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-crossR, 0);
+      ctx.lineTo(crossR, 0);
+      ctx.moveTo(0, -crossR);
+      ctx.lineTo(0, crossR);
+      ctx.stroke();
+
+      drawRegularPolygon(ctx, 0, 0, 3.8 + prog * 2.2, 4, 0);
+      ctx.fillStyle = prog > 0.7 ? '#ffffff' : '#ff6348';
+      ctx.fill();
+      ctx.restore();
+
+      // 2. Blazing streaking meteor descending from the sky toward (m.x, m.y)
+      const skyAngle = -Math.PI * 0.36 + ((i % 3) - 1) * 0.09;
+      const skyDist = frac * 540;
+      const hx = m.x + Math.cos(skyAngle) * skyDist;
+      const hy = m.y + Math.sin(skyAngle) * skyDist;
+      const tailLen = 84 + prog * 46;
+      const tx = hx + Math.cos(skyAngle) * tailLen;
+      const ty = hy + Math.sin(skyAngle) * tailLen;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+
+      // Wide fiery crimson outer streak
+      const tailGrad = ctx.createLinearGradient(hx, hy, tx, ty);
+      tailGrad.addColorStop(0, 'rgba(255, 241, 168, 0.96)');
+      tailGrad.addColorStop(0.28, 'rgba(255, 138, 43, 0.88)');
+      tailGrad.addColorStop(0.68, 'rgba(255, 36, 66, 0.42)');
+      tailGrad.addColorStop(1, 'rgba(255, 36, 66, 0)');
+
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(tx, ty);
+      ctx.strokeStyle = tailGrad;
+      ctx.lineWidth = 16 + prog * 5;
+      ctx.stroke();
+
+      // Focused bright orange-gold inner fire jet
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(
+        hx + Math.cos(skyAngle) * tailLen * 0.65,
+        hy + Math.sin(skyAngle) * tailLen * 0.65
+      );
+      ctx.strokeStyle = '#ffd166';
+      ctx.globalAlpha = 0.88;
+      ctx.lineWidth = 7.5 + prog * 2.5;
+      ctx.stroke();
+
+      // White-hot core filament
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(
+        hx + Math.cos(skyAngle) * tailLen * 0.34,
+        hy + Math.sin(skyAngle) * tailLen * 0.34
+      );
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.95;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
+      // Bold dark-inked blazing comet head
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 10.5 + prog * 3.2, 0, TWO_PI);
+      ctx.fillStyle = ENEMY_CRIMSON;
+      ctx.fill();
+      ctx.strokeStyle = ENEMY_INK;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(hx, hy, 6.4 + prog * 2, 0, TWO_PI);
+      ctx.fillStyle = '#ff9f43';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(hx, hy, 3.6 + prog * 1.1, 0, TWO_PI);
+      ctx.fillStyle = '#fff9db';
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (weather.id === 'solar_wind') {
+    const angle = weather.windAngle;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    const nx = -dy;
+    const ny = dx;
+    const isGust = weather.activePhase;
+    const diag = Math.hypot(view.spanW, view.spanH) + 260;
+    const ribbonCount = isGust ? 16 : 7;
+    const speed = isGust ? 520 : 165;
+
+    ctx.lineCap = 'round';
+    for (let i = 0; i < ribbonCount; i++) {
+      const h1 = hash2D(i * 13 + 7, 101);
+      const h2 = hash2D(i * 29 + 3, 211);
+      const lane = (h1 - 0.5) * diag * 0.92;
+      const loopLen = diag * 1.15;
+      const along = (((time * (speed * (0.82 + h2 * 0.36)) + h2 * loopLen) % loopLen) + loopLen) % loopLen - loopLen * 0.5;
+      const segLen = (isGust ? 150 : 90) + h1 * (isGust ? 120 : 65);
+      const waveAmp = (isGust ? 11 : 6) * (0.6 + h2 * 0.6);
+
+      const sx = view.cx + nx * lane + dx * (along - segLen * 0.5);
+      const sy = view.cy + ny * lane + dy * (along - segLen * 0.5);
+      const ex = view.cx + nx * lane + dx * (along + segLen * 0.5);
+      const ey = view.cy + ny * lane + dy * (along + segLen * 0.5);
+      const wave = Math.sin(time * 5.2 + i * 1.9) * waveAmp;
+      const mx = (sx + ex) * 0.5 + nx * wave;
+      const my = (sy + ey) * 0.5 + ny * wave;
+
+      const edgeFade = Math.sin(clamp((along + loopLen * 0.5) / loopLen, 0, 1) * Math.PI);
+      const baseAlpha = (isGust ? 0.44 : 0.14) * edgeFade;
+      if (baseAlpha <= 0.01) continue;
+
+      const grad = ctx.createLinearGradient(sx, sy, ex, ey);
+      grad.addColorStop(0, 'rgba(255, 209, 102, 0)');
+      grad.addColorStop(0.28, isGust ? 'rgba(255, 159, 67, 0.72)' : 'rgba(255, 209, 102, 0.55)');
+      grad.addColorStop(0.65, isGust ? 'rgba(255, 244, 184, 0.95)' : 'rgba(255, 209, 102, 0.45)');
+      grad.addColorStop(1, 'rgba(255, 209, 102, 0)');
+
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(mx, my, ex, ey);
+      ctx.strokeStyle = grad;
+      ctx.globalAlpha = baseAlpha * 0.52;
+      ctx.lineWidth = isGust ? 6.2 : 3.2;
+      ctx.stroke();
+
+      ctx.globalAlpha = baseAlpha;
+      ctx.lineWidth = isGust ? 2.1 : 1.3;
+      ctx.stroke();
+
+      if (isGust && i % 2 === 0) {
+        ctx.beginPath();
+        ctx.arc(ex - dx * 18, ey - dy * 18, 2.2, 0, TWO_PI);
+        ctx.fillStyle = '#fff9db';
+        ctx.globalAlpha = baseAlpha * 1.15;
+        ctx.fill();
+      }
+    }
+  } else if (weather.id === 'gravity_tide') {
+    const pad = 220;
+    const isSurging = weather.activePhase;
+
+    for (const p of level.planets) {
+      if (!isPlanetSolid(p)) continue;
+      if (
+        p.x < view.minX - pad ||
+        p.x > view.maxX + pad ||
+        p.y < view.minY - pad ||
+        p.y > view.maxY + pad
+      ) {
+        continue;
+      }
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+
+      for (let wi = 0; wi < 2; wi++) {
+        const rawT = (time * 0.48 + wi * 0.5 + (p.seed % 7) * 0.13) % 1;
+        const t = isSurging ? rawT : 1 - rawT;
+        const expand = 8 + t * 52;
+        const alpha = Math.sin(rawT * Math.PI) * (isSurging ? 0.34 : 0.24);
+
+        tracePlanetPath(ctx, p, expand);
+        ctx.strokeStyle = wi === 0 ? '#c77dff' : '#5cf2ff';
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = wi === 0 ? 2.4 : 1.7;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else if (weather.id === 'low_gravity' || weather.id === 'mana_storm') {
+    const isMana = weather.id === 'mana_storm';
+    const cell = isMana ? 150 : 175;
+    const startCol = Math.floor(view.minX / cell) - 1;
+    const endCol = Math.ceil(view.maxX / cell) + 1;
+    const startRow = Math.floor(view.minY / cell) - 1;
+    const endRow = Math.ceil(view.maxY / cell) + 1;
+
+    for (let gx = startCol; gx <= endCol; gx++) {
+      for (let gy = startRow; gy <= endRow; gy++) {
+        const h1 = hash2D(gx * 7 + 19, gy * 11 - 31);
+        if (h1 < (isMana ? 0.42 : 0.48)) continue;
+        const h2 = hash2D(gx * 17 - 5, gy * 3 + 47);
+        const h3 = hash2D(gx * 5 + 83, gy * 13 + 7);
+
+        const driftX = isMana
+          ? Math.sin(time * 2.2 + h2 * TWO_PI) * 14
+          : Math.sin(time * 0.9 + h2 * TWO_PI) * 18;
+        const driftY = isMana
+          ? Math.cos(time * 2.5 + h3 * TWO_PI) * 14
+          : -(((time * (16 + h3 * 16) + h2 * cell) % cell) - cell * 0.5);
+
+        const px = (gx + 0.15 + h2 * 0.7) * cell + driftX;
+        const py = (gy + 0.15 + h3 * 0.7) * cell + driftY;
+        const twinkle = 0.5 + 0.5 * Math.sin(time * (isMana ? 8.5 : 3.6) + h1 * 18);
+
+        if (isMana) {
+          const sparkColor = h3 > 0.5 ? '#5cf2ff' : '#c77dff';
+          const r = 2.6 + twinkle * 2.6;
+          ctx.globalAlpha = 0.24 + twinkle * (weather.activePhase ? 0.44 : 0.3);
+          ctx.fillStyle = sparkColor;
+          drawFourPointStar(ctx, px, py, r, r * 0.32);
+          ctx.fill();
+
+          if (twinkle > 0.78) {
+            // Subtle crackling electric mana micro-arc
+            const a = h2 * TWO_PI + time * 4;
+            const len = 10 + h3 * 12;
+            const mx = px + Math.cos(a) * len * 0.5 - Math.sin(a) * 3.5;
+            const my = py + Math.sin(a) * len * 0.5 + Math.cos(a) * 3.5;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(mx, my);
+            ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
+            ctx.strokeStyle = '#ffffff';
+            ctx.globalAlpha = (twinkle - 0.78) * 2.4;
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+          }
+        } else {
+          // Low-gravity buoyant stardust sparkles
+          const r = 2.2 + twinkle * 2.4;
+          ctx.globalAlpha = 0.22 + twinkle * 0.38;
+          ctx.fillStyle = h3 > 0.55 ? '#a8f9ff' : '#e0c3fc';
+          drawFourPointStar(ctx, px, py, r, r * 0.34);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(px, py, 1.1, 0, TWO_PI);
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = 0.3 + twinkle * 0.45;
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
 export function renderTethers(ctx: CanvasRenderingContext2D, level: LevelState): void {
+  // World-space Cosmic Weather FX rendered every frame cleanly under beams & projectiles
+  renderCosmicWeather(ctx, level);
+
   const time = level.timeElapsed;
   for (const t of level.tethers) {
     renderTether(ctx, t, time);

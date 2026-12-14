@@ -2454,6 +2454,119 @@ function renderZephyrEmpoweredAura(
   ctx.restore();
 }
 
+function renderChromaticHaloAura(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  time: number
+): void {
+  const baseHue = (time * 130) % 360;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 6.5);
+  const haloR = player.radius + 9.5 + pulse * 1.6;
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+
+  // 1. Soft radial prismatic shimmer aura behind hero
+  const glowR = player.radius + 20;
+  const auraGrad = ctx.createRadialGradient(0, 0, player.radius * 0.35, 0, 0, glowR);
+  auraGrad.addColorStop(0, `hsla(${baseHue.toFixed(1)}, 95%, 68%, 0.30)`);
+  auraGrad.addColorStop(0.55, `hsla(${((baseHue + 65) % 360).toFixed(1)}, 95%, 68%, 0.15)`);
+  auraGrad.addColorStop(1, `hsla(${((baseHue + 130) % 360).toFixed(1)}, 95%, 68%, 0)`);
+  ctx.fillStyle = auraGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, glowR, 0, TWO_PI);
+  ctx.fill();
+
+  // 2. Crisp dark-ink backing ring so prismatic arcs stay razor-sharp against bright backgrounds
+  ctx.beginPath();
+  ctx.arc(0, 0, haloR, 0, TWO_PI);
+  ctx.strokeStyle = '#140c24';
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 4.2;
+  ctx.stroke();
+
+  // 3. Rotating multi-hue prismatic halo arcs
+  ctx.save();
+  ctx.rotate(time * 2.1);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const startA = (i * TWO_PI) / 3;
+    const segHue = (baseHue + i * 115) % 360;
+    ctx.beginPath();
+    ctx.arc(0, 0, haloR, startA + 0.12, startA + TWO_PI / 3 - 0.18);
+    ctx.strokeStyle = `hsl(${segHue.toFixed(1)}, 95%, 68%)`;
+    ctx.globalAlpha = 0.78 + pulse * 0.18;
+    ctx.lineWidth = 2.3;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 4. Counter-rotating delicate starlight-gold filigree shimmer
+  ctx.save();
+  ctx.rotate(-time * 1.45);
+  ctx.beginPath();
+  ctx.arc(0, 0, haloR - 2.6, 0, TWO_PI);
+  ctx.strokeStyle = '#fff3b0';
+  ctx.globalAlpha = 0.45 + pulse * 0.2;
+  ctx.lineWidth = 1.15;
+  ctx.setLineDash([4, 8]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function renderChromaticStarMotes(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  time: number
+): void {
+  const baseHue = (time * 130) % 360;
+  const moteCount = 6;
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+
+  for (let i = 0; i < moteCount; i++) {
+    const orbitSpeed = 1.55 + (i % 3) * 0.42;
+    const angle = time * orbitSpeed + (i * TWO_PI) / moteCount;
+    const radialWave = Math.sin(time * (3.2 + i * 0.7) + i * 1.9) * 3.2;
+    const dist = player.radius + 10.5 + (i % 2) * 5.2 + radialWave;
+    const mx = Math.cos(angle) * dist;
+    const my = Math.sin(angle) * dist;
+
+    const twinkle = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(time * (6.0 + i * 1.1) + i * 2.3), 1.4);
+    const outerR = (2.6 + (i % 2) * 1.15) * (0.7 + twinkle * 0.45);
+    const innerR = outerR * 0.36;
+    const isGold = i % 2 === 1;
+    const moteHue = (baseHue + i * 58) % 360;
+    const fillColor = isGold ? '#ffd166' : `hsl(${moteHue.toFixed(1)}, 95%, 70%)`;
+
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(time * 2.4 + i);
+    ctx.globalAlpha = 0.45 + twinkle * 0.55;
+
+    drawFourPointStar(ctx, 0, 0, outerR, innerR);
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+
+    if (twinkle > 0.62) {
+      ctx.fillStyle = '#fff9db';
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(0.85, outerR * 0.24), 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderPlayer(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
@@ -2464,9 +2577,14 @@ export function renderPlayer(
 
   const char = getCharacter(run.characterId);
   const time = level.timeElapsed;
+  const isChromatic = Boolean(run.chromaticSkin);
+  const chromaHue = (time * 130) % 360;
+  const chromaColor = `hsl(${chromaHue.toFixed(1)}, 95%, 68%)`;
+  const heroAccent = isChromatic ? chromaColor : char.accentColor;
+  const heroEyeColor = isChromatic ? '#fff7d6' : char.eyeColor;
 
   // 0. Dash Afterimage Ghosts (rendered cleanly behind the player)
-  renderDashGhosts(ctx, player, run.characterId, char.accentColor);
+  renderDashGhosts(ctx, player, run.characterId, heroAccent);
 
   // 1. Scarf / Energy Ribbon Trail
   if (player.scarfTrail.length >= 2) {
@@ -2481,13 +2599,47 @@ export function renderPlayer(
       const a = player.scarfTrail[i];
       const b = player.scarfTrail[i + 1];
       const frac = 1 - i / (player.scarfTrail.length - 1);
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = isZephyr && i % 2 === 1 ? '#ffd166' : ribbonColor;
-      ctx.globalAlpha = frac * (isBlade ? 0.8 : isZephyr ? 0.66 : 0.48);
-      ctx.lineWidth = Math.max(1.5, frac * (isBlade ? 8.5 : isZephyr ? 6.6 : 5.6));
-      ctx.stroke();
+      const baseWidth = Math.max(1.5, frac * (isBlade ? 8.5 : isZephyr ? 6.6 : 5.6));
+
+      if (isChromatic) {
+        const segHue = (chromaHue + i * 26) % 360;
+        // Crisp dark ink edge under iridescent scarf for clean figure-ground pop
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = '#140c24';
+        ctx.globalAlpha = frac * 0.55;
+        ctx.lineWidth = baseWidth + 2.2;
+        ctx.stroke();
+
+        // Iridescent prismatic ribbon sweep
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = `hsl(${segHue.toFixed(1)}, 95%, 68%)`;
+        ctx.globalAlpha = frac * (isBlade ? 0.9 : 0.78);
+        ctx.lineWidth = baseWidth;
+        ctx.stroke();
+
+        // Warm starlight-gold core filament along the leading portion of the scarf
+        if (frac > 0.35) {
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = '#fff3b0';
+          ctx.globalAlpha = frac * 0.65;
+          ctx.lineWidth = Math.max(1.0, baseWidth * 0.32);
+          ctx.stroke();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = isZephyr && i % 2 === 1 ? '#ffd166' : ribbonColor;
+        ctx.globalAlpha = frac * (isBlade ? 0.8 : isZephyr ? 0.66 : 0.48);
+        ctx.lineWidth = baseWidth;
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -2631,7 +2783,12 @@ export function renderPlayer(
 
   // 4.5 Active Dash Invulnerability Aura & Directional Wind Streaks
   if (player.dashTimer > 0) {
-    renderDashAura(ctx, player, char.accentColor, time);
+    renderDashAura(ctx, player, heroAccent, time);
+  }
+
+  // 4.8 Chromatic Prismatic Skin (星耀炫彩) Shimmering Halo Aura behind hero
+  if (isChromatic) {
+    renderChromaticHaloAura(ctx, player, time);
   }
 
   // 5. Player Silhouette Body
@@ -2652,7 +2809,7 @@ export function renderPlayer(
   ctx.scale(player.squashX, player.squashY);
   ctx.translate(0, -player.radius);
 
-  drawCharacterSilhouette(ctx, run.characterId, char.accentColor, char.eyeColor, player, time);
+  drawCharacterSilhouette(ctx, run.characterId, heroAccent, heroEyeColor, player, time);
 
   // Subtle frost chill sheen if chilled
   if (player.chillTimer > 0) {
@@ -2665,10 +2822,15 @@ export function renderPlayer(
   ctx.restore();
 
   // 5.5 Held Active Weapon rendered in the hero's hands
-  renderHeldWeapon(ctx, level, player, run, blinkAlpha, bodyAngle, char.accentColor);
+  renderHeldWeapon(ctx, level, player, run, blinkAlpha, bodyAngle, heroAccent);
 
   // 6. Energy Shield & Aegis Hex Barrier
   renderPlayerShields(ctx, player, run, time);
+
+  // 6.2 Chromatic Prismatic Skin (星耀炫彩) Twinkling Rainbow-Gold Star Motes
+  if (isChromatic) {
+    renderChromaticStarMotes(ctx, player, time);
+  }
 
   // 6.5 Zephyr Ranger Empowered Attack Ring & Remaining Shot Pips (1..3)
   renderZephyrEmpoweredAura(ctx, player, time, bodyAngle);

@@ -8,11 +8,13 @@ export type GameScreen =
   | 'CHAR_SELECT'
   | 'SAVES'
   | 'HISTORY'
+  | 'CODEX'
   | 'TUTORIAL_DONE'
   | 'PLAYING'
   | 'PAUSED'
   | 'REWARD'
   | 'SHOP'
+  | 'FORGE'
   | 'SACRIFICE'
   | 'SECTOR3_CHOICE'
   | 'VICTORY'
@@ -68,7 +70,13 @@ export type WeaponId =
   | 'stardust_staff'
   | 'satellite_gun'
   | 'magnet_chain'
-  | 'micro_blackhole';
+  | 'micro_blackhole'
+  // F. Hidden Legendary Fusion Weapons (5 — forged only at Cosmic Forge!)
+  | 'star_ring_blade'
+  | 'corona_inferno'
+  | 'thunder_kaleidoscope'
+  | 'astral_orrery'
+  | 'starbane_railbow';
 
 export type WeaponCategory = 'melee' | 'rapid' | 'blast' | 'laser' | 'gravity';
 export type WeaponRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
@@ -101,6 +109,24 @@ export interface WeaponDef {
   desc: string;
   jumpSynergy: string;
   earlyDropWeight?: number; // higher weight in Sector 1
+  isFusion?: boolean; // true for hidden legendary weapons forged via Cosmic Forge fusion
+}
+
+export interface WeaponFusionRecipe {
+  id: string;
+  ingredientA: WeaponId;
+  ingredientB: WeaponId;
+  result: WeaponId;
+  name: string;
+  desc: string;
+}
+
+export interface WeaponSynergyInfo {
+  kind: 'resonance' | 'cross' | 'none';
+  name: string;
+  desc: string;
+  color: string;
+  category?: WeaponCategory;
 }
 
 export interface WeaponInstance {
@@ -725,7 +751,96 @@ export interface RelicDef {
 
 export type MapNodeKind = 'normal' | 'boss';
 
-export type StagePoiKind = 'shop' | 'sacrifice' | 'elite';
+export type StagePoiKind = 'shop' | 'sacrifice' | 'elite' | 'forge' | 'vault' | 'bounty';
+
+export type ClusterEventKind =
+  | 'vault'
+  | 'bounty'
+  | 'forge'
+  | 'anomaly_pulse'
+  | 'anomaly_double_elite';
+
+export interface ClusterEventState {
+  id: number;
+  kind: ClusterEventKind;
+  corePlanetId: number;
+  companionPlanetIds: number[];
+  x: number;
+  y: number;
+  label: string;
+  color: string;
+  state: 'idle' | 'active' | 'completed' | 'failed';
+  // Shielded Vault: energy pylons on companion planets (tracked by enemy IDs!)
+  pylonEnemyIds?: number[];
+  pylonsTotal?: number;
+  // Bounty Trial: opt-in timed / no-hit clear
+  bountyMode?: 'timed' | 'no_hit';
+  timer?: number;
+  maxTimer?: number;
+  playerDamaged?: boolean;
+  targetEnemyIds?: number[];
+  // Anomaly: pulsing gravity or high-speed slingshot
+  pulsePhase?: number;
+}
+
+export type CosmicWeatherId =
+  | 'solar_wind'
+  | 'meteor_shower'
+  | 'low_gravity'
+  | 'gravity_tide'
+  | 'mana_storm';
+
+export interface CosmicWeatherMeteor {
+  x: number;
+  y: number;
+  timer: number;
+  maxTimer: number;
+  radius: number;
+}
+
+export interface CosmicWeatherState {
+  id: CosmicWeatherId;
+  name: string;
+  desc: string;
+  color: string;
+  windAngle: number;
+  cycleTimer: number;
+  activePhase: boolean;
+  meteors: CosmicWeatherMeteor[];
+}
+
+export type MutatorId =
+  | 'all_clusters'
+  | 'turbo_mana'
+  | 'all_rotating'
+  | 'auto_orbit_wrap'
+  | 'double_chaos'
+  | 'glass_cannon';
+
+export interface MutatorDef {
+  id: MutatorId;
+  name: string;
+  desc: string;
+  color: string;
+}
+
+export interface AchievementDef {
+  id: string;
+  name: string;
+  desc: string;
+  rewardText: string;
+  color: string;
+}
+
+export interface CodexData {
+  discoveredWeapons: WeaponId[];
+  discoveredRelics: string[];
+  enemyKills: Record<string, number>;
+  bossKills: Record<string, number>;
+  charBestDifficulty: Partial<Record<CharacterId, GameDifficulty>>;
+  unlockedAchievements: string[];
+  unlockedChromaticChars: CharacterId[];
+}
 
 export interface StagePoi {
   id: number;
@@ -841,6 +956,7 @@ export interface PlayerState {
   tacticalCooldown: number;
   tacticalMaxCooldown: number;
   fireCooldown: number;
+  swapStrikeCooldown?: number; // Cross-category Swap Strike internal cooldown (3.5s)
   invulnTimer: number;
   hazardTickTimer: number; // per-floor/spike tick guard only (NOT global post-hit invuln)
   portalCooldown: number;
@@ -903,6 +1019,8 @@ export interface LevelState {
   barrels: ExplosiveBarrel[];
   springs: SpringPad[];
   pois: StagePoi[];
+  clusterEvents?: ClusterEventState[];
+  weather?: CosmicWeatherState | null;
   nearbyPoi: StagePoi | null;
   nearbyPortal: WormholePortal | null;
   nearbyMonsterFeed: boolean;
@@ -975,6 +1093,12 @@ export interface RunState {
   mods: PlayerModifiers;
   shopRerollCost: number;
   shopTalentRerollCost?: number; // escalating gold cost to reroll a talent in shop
+  forgeGachaCount?: number; // escalating cost counter for Cosmic Forge weapon gacha
+  activeMutators?: MutatorId[]; // enabled rerollable mutators for this run
+  chromaticSkin?: boolean; // unlocked Hell-clear chromatic hero palette
+  bossDamagedThisStage?: boolean; // tracks boss no-hit achievement
+  usedNonMeleeThisRun?: boolean; // tracks pure-melee achievement
+  fusedWeaponThisRun?: boolean; // tracks fusion achievement
   difficulty?: GameDifficulty;
   mapComplexity?: MapComplexity;
   isTutorial?: boolean;
