@@ -2,6 +2,7 @@ import { sfx } from './audio';
 import { getStageDifficulty } from './data/biomes';
 import { getCharacter } from './data/characters';
 import {
+  angleDiff,
   clamp,
   dot,
   isPlanetSolid,
@@ -58,6 +59,7 @@ const springTargetByPlayer = new WeakMap<
     releasedForLanding?: boolean;
   }
 >();
+const springLandingGraceByPlayer = new WeakMap<PlayerState, number>();
 const PHASE_GHOST_DUR = 2.1;
 
 export function spawnParticles(
@@ -336,6 +338,128 @@ export function findClearSurfaceAngle(
   }
 
   return bestAngle;
+}
+
+/**
+ * After landing on a normal main-route planet from a dead-end branch / star-cluster return spring,
+ * spawns a golden return springpad on the side flank of the landing planet so the player can
+ * bounce back to that remote branch tip anytime — strictly OFF the arrival flight path & OFF
+ * the player's landing spot so accidental back-and-forth ping-pong bouncing can NEVER happen!
+ */
+function maybeSpawnPairedReturnSpring(
+  level: LevelState,
+  player: PlayerState,
+  landingPlanet: Planet
+): void {
+  const spInfo = springTargetByPlayer.get(player);
+  if (!spInfo) return;
+  if (landingPlanet.id === spInfo.sourcePlanetId) return;
+  if (landingPlanet.kind !== 'normal' && landingPlanet.kind !== 'start') return;
+
+  const sourceSpring = level.springs.find((s) => s.id === spInfo.sourceSpringId);
+  if (!sourceSpring || !sourceSpring.isBranchReturn || sourceSpring.pairedReturnSpawned) return;
+
+  const originPlanet = level.planets.find((pl) => pl.id === spInfo.sourcePlanetId);
+  if (!originPlanet || !isPlanetSolid(originPlanet)) return;
+  if (originPlanet.kind !== 'normal' && originPlanet.kind !== 'start') return;
+
+  // Compute angles to strictly avoid:
+  // 1) player's exact landing angle (never spawn beneath/beside player's feet!)
+  // 2) incoming arrival path angle from originPlanet -> landingPlanet (never sit on the flight corridor!)
+  const landingAngle = Math.atan2(player.y - landingPlanet.y, player.x - landingPlanet.x) - landingPlanet.rotation;
+  const incomingAngle = Math.atan2(originPlanet.y - landingPlanet.y, originPlanet.x - landingPlanet.x) - landingPlanet.rotation;
+
+  const forbiddenAngles: number[] = [
+    ...level.springs.filter((s) => s.planetId === landingPlanet.id).map((s) => s.angle),
+    ...level.portals.filter((pt) => pt.planetId === landingPlanet.id).map((pt) => pt.angle),
+    ...level.pois.filter((poi) => poi.planetId === landingPlanet.id).map((poi) => poi.angle),
+    ...level.spikes.filter((sk) => sk.planetId === landingPlanet.id).map((sk) => sk.angle),
+    ...level.barrels.filter((b) => b.planetId === landingPlanet.id).map((b) => b.angle),
+    ...level.droppedWeapons.filter((dw) => dw.planetId === landingPlanet.id).map((dw) => dw.angle),
+  ];
+
+  // Sample side-flank & back-shoulder offsets strictly OFF the incoming path (±1.05..±2.65 rad)
+  const flankOffsets = [1.25, -1.25, 1.55, -1.55, 1.85, -1.85, 2.15, -2.15, 2.5, -2.5, 1.05, -1.05];
+  let bestAngle: number | null = null;
+  let bestScore = -Infinity;
+
+  for (const off of flankOffsets) {
+    const candAngle = incomingAngle + off;
+    const distFromLanding = Math.abs(angleDiff(candAngle, landingAngle));
+    const distFromIncoming = Math.abs(angleDiff(candAngle, incomingAngle));
+    if (distFromLanding < 1.45) continue; // >= ~83° away from player's feet!
+    if (distFromIncoming < 0.98) continue; // >= ~56° off the incoming flight corridor!
+
+    let blocked = false;
+    for (const fa of forbiddenAngles) {
+      if (Math.abs(angleDiff(candAngle, fa)) < 0.7) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    const pt = pointOnPlanetAtAngle(landingPlanet, candAngle, 12);
+    for (const other of level.planets) {
+      if (other.id === landingPlanet.id || !isPlanetSolid(other)) continue;
+      const dOther = Math.hypot(pt.x - other.x, pt.y - other.y) - planetOuterRadius(other);
+      if (dOther < 42) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    // Prefer clean lateral flank (~1.3..1.8 rad off incoming) that is well clear of player landing angle
+    const flankIdeal = 1.45;
+    const score = distFromLanding * 1.4 - Math.abs(Math.abs(off) - flankIdeal) * 0.9;
+    if (score > bestScore) {
+      bestScore = score;
+      bestAngle = candAngle;
+    }
+  }
+
+  if (bestAngle === null) return;
+
+  const padPt = pointOnPlanetAtAngle(landingPlanet, bestAngle, 6);
+  const toTarget = normalize(originPlanet.baseX - padPt.x, originPlanet.baseY - padPt.y);
+  // Launch cleanly along the side shoulder outward from landingPlanet toward originPlanet
+  const rawLaunch = normalize(
+    toTarget.x * 0.84 + padPt.nx * 0.44,
+    toTarget.y * 0.84 + padPt.ny * 0.44
+  );
+  const travelDist = Math.hypot(originPlanet.baseX - padPt.x, originPlanet.baseY - padPt.y);
+  const launchSpeed = clamp(820 + travelDist * 0.36, 860, 1320);
+
+  let maxId = 90000;
+  for (const sp of level.springs) {
+    if (sp.id >= maxId) maxId = sp.id + 1;
+  }
+
+  sourceSpring.pairedReturnSpawned = true;
+  level.springs.push({
+    id: maxId,
+    planetId: landingPlanet.id,
+    angle: bestAngle,
+    x: padPt.x,
+    y: padPt.y,
+    nx: padPt.nx,
+    ny: padPt.ny,
+    targetX: originPlanet.baseX,
+    targetY: originPlanet.baseY,
+    launchDirX: rawLaunch.x,
+    launchDirY: rawLaunch.y,
+    launchSpeed,
+    compressAnim: 0,
+    color: '#ffd166',
+    isBranchReturn: false,
+    pairedReturnSpawned: true,
+    spawnAnim: 1.0,
+  });
+
+  spawnParticles(level, padPt.x, padPt.y, 14, '#ffd166', 55, 190, 2.5, 5.5, 'diamond');
+  spawnParticles(level, padPt.x, padPt.y, 8, '#00f5d4', 40, 140, 2, 4.5, 'circle');
+  addFloatingText(level, padPt.x, padPt.y - 24, '回程弹簧已展开!', '#ffd166', 1.12);
 }
 
 /**
@@ -974,6 +1098,10 @@ export function updatePlayerPhysics(
   }
 
   // Track pre-step grounded & velocity state so SpringPads ONLY trigger when jumped onto from air!
+  const prevGrace = springLandingGraceByPlayer.get(player) ?? 0;
+  if (prevGrace > 0) {
+    springLandingGraceByPlayer.set(player, Math.max(0, prevGrace - dt));
+  }
   const wasGroundedAtStepStart = player.grounded;
   const preStepVx = player.vx;
   const preStepVy = player.vy;
@@ -1332,6 +1460,10 @@ export function updatePlayerPhysics(
               break;
             } else if (intoDot <= -0.35) {
               // Direct impact into a solid planet: land cleanly (preserving remaining invulnTimer!)
+              if (springTargetByPlayer.has(player)) {
+                maybeSpawnPairedReturnSpring(level, player, p);
+                springLandingGraceByPlayer.set(player, 0.4);
+              }
               player.springFlightTimer = 0;
               springTargetByPlayer.delete(player);
               const peakAlt = player.peakAltitude;
@@ -1975,7 +2107,11 @@ export function updatePlayerPhysics(
         player.gravityPlanetId = p.id;
 
         if (vRad <= 40) {
-          // Cancel spring flight cleanly on landing
+          // Cancel spring flight cleanly on landing & deploy side-flank return spring if arriving from a branch tip!
+          if (springTargetByPlayer.has(player)) {
+            maybeSpawnPairedReturnSpring(level, player, p);
+            springLandingGraceByPlayer.set(player, 0.4);
+          }
           player.springFlightTimer = 0;
           springTargetByPlayer.delete(player);
 
@@ -2062,10 +2198,12 @@ export function updatePlayerPhysics(
 
   // Trigger Remote Return SpringPads ONLY when jumping onto them from the air (NEVER by walking, dashing, or descending from an incoming spring flight!)
   const incomingSpringLanding = springTargetByPlayer.get(player)?.releasedForLanding === true;
+  const landingGraceActive = (springLandingGraceByPlayer.get(player) ?? 0) > 0;
   if (
     !player.eaten &&
     !wasGroundedAtStepStart &&
     !incomingSpringLanding &&
+    !landingGraceActive &&
     player.dashTimer <= 0 &&
     player.springFlightTimer <= 0.15
   ) {
@@ -2103,9 +2241,9 @@ export function updatePlayerPhysics(
           }
         }
         player.springFlightTimer = clamp(
-          (travelDist / Math.max(360, spring.launchSpeed)) * 1.25,
-          0.42,
-          3.6
+          (travelDist / Math.max(360, spring.launchSpeed)) * 1.45,
+          0.48,
+          4.2
         );
         springTargetByPlayer.set(player, {
           tx: spring.targetX,

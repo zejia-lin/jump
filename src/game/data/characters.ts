@@ -9,7 +9,7 @@ export const CHARACTERS: CharacterDef[] = [
     eyeColor: '#ffeaa7',
     maxHp: 5,
     maxShield: 6,
-    maxMp: 150,
+    maxMp: 155,
     moveSpeed: 250,
     jumpForce: 570,
     weaponId: 'stardust_staff',
@@ -28,7 +28,7 @@ export const CHARACTERS: CharacterDef[] = [
     eyeColor: '#fff8d6',
     maxHp: 5,
     maxShield: 5,
-    maxMp: 150,
+    maxMp: 140,
     moveSpeed: 266,
     jumpForce: 572,
     weaponId: 'recoil_crossbow',
@@ -47,7 +47,7 @@ export const CHARACTERS: CharacterDef[] = [
     eyeColor: '#ffeaa7',
     maxHp: 6,
     maxShield: 5,
-    maxMp: 150,
+    maxMp: 135,
     moveSpeed: 282,
     jumpForce: 582,
     weaponId: 'orbit_glaive',
@@ -66,7 +66,7 @@ export const CHARACTERS: CharacterDef[] = [
     eyeColor: '#ffffff',
     maxHp: 5,
     maxShield: 6,
-    maxMp: 150,
+    maxMp: 175,
     moveSpeed: 248,
     jumpForce: 566,
     weaponId: 'starburst_scatter',
@@ -83,9 +83,9 @@ export const CHARACTERS: CharacterDef[] = [
     title: '护盾先锋',
     accentColor: '#a29bfe',
     eyeColor: '#74f2ff',
-    maxHp: 5,
-    maxShield: 7,
-    maxMp: 150,
+    maxHp: 1,
+    maxShield: 10,
+    maxMp: 170,
     moveSpeed: 236,
     jumpForce: 556,
     weaponId: 'arc_zapper',
@@ -102,8 +102,8 @@ export const CHARACTERS: CharacterDef[] = [
     title: '奇点工匠',
     accentColor: '#ff9f43',
     eyeColor: '#fff5e6',
-    maxHp: 6,
-    maxShield: 6,
+    maxHp: 5,
+    maxShield: 5,
     maxMp: 150,
     moveSpeed: 244,
     jumpForce: 564,
@@ -123,7 +123,7 @@ export const CHARACTERS: CharacterDef[] = [
     eyeColor: '#ffffff',
     maxHp: 5,
     maxShield: 5,
-    maxMp: 150,
+    maxMp: 145,
     moveSpeed: 262,
     jumpForce: 574,
     weaponId: 'twin_pulse_rifle',
@@ -173,8 +173,10 @@ export function getEffectiveCharacterStats(
     };
   }
 
-  const maxHp = Math.max(3, char.maxHp - 1);
-  const maxShield = Math.max(3, char.maxShield - 2);
+  // Glass-HP shield tanks (like Volt 1 HP / 10 Shield) keep 1 HP and lose 3 Shield instead of increasing HP!
+  const isGlassHp = char.maxHp <= 1;
+  const maxHp = isGlassHp ? 1 : Math.max(3, char.maxHp - 1);
+  const maxShield = isGlassHp ? Math.max(4, char.maxShield - 3) : Math.max(3, char.maxShield - 2);
   const maxMp = Math.max(90, char.maxMp - 35);
   const cooldownMult = 1.15;
 

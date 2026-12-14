@@ -799,6 +799,7 @@ export function generateLevel(
     if (host.id === target.id) return false;
     if (
       !isSpringEligiblePlanet(host) ||
+      (target.kind !== 'normal' && target.kind !== 'start') ||
       target.orbitParentId !== null ||
       isTrackPlanet(target) ||
       isStandaloneOrbiting(target)
@@ -4329,13 +4330,16 @@ export function generateLevel(
     //   and <= 2 medium-range planets within 540px so springs NEVER appear in dense planet clusters
     // - At most 1 spring per major side branch off the main route, >= 780px apart, tightly capped per map size.
     const mainRouteIds = new Set(mainRoute.map((p) => p.id));
+    const isNormalSpringTarget = (p: Planet): boolean =>
+      (p.kind === 'normal' || p.kind === 'start') &&
+      p.id !== endPlanet.id &&
+      p.orbitParentId === null &&
+      !isTrackPlanet(p) &&
+      !isStandaloneOrbiting(p);
+
     const staticMainTargets = mainRoute.filter(
       (p, idx, arr) =>
-        p.id !== endPlanet.id &&
-        p.orbitParentId === null &&
-        !isTrackPlanet(p) &&
-        !isStandaloneOrbiting(p) &&
-        arr.findIndex((q) => q.id === p.id) === idx
+        isNormalSpringTarget(p) && arr.findIndex((q) => q.id === p.id) === idx
     );
 
     const findBranchRootInfo = (w: WingRecord): { mainRoot: Planet; topBranchKey: number } => {
@@ -4461,11 +4465,8 @@ export function generateLevel(
         .filter((p) => {
           if (
             p.id === host.id ||
-            p.id === endPlanet.id ||
             mainRouteIds.has(p.id) ||
-            p.orbitParentId !== null ||
-            isTrackPlanet(p) ||
-            isStandaloneOrbiting(p)
+            !isNormalSpringTarget(p)
           ) {
             return false;
           }
@@ -4485,10 +4486,7 @@ export function generateLevel(
       const ordered: Planet[] = [];
       if (
         branchRoot.id !== host.id &&
-        branchRoot.id !== endPlanet.id &&
-        !isTrackPlanet(branchRoot) &&
-        !isStandaloneOrbiting(branchRoot) &&
-        branchRoot.orbitParentId === null &&
+        isNormalSpringTarget(branchRoot) &&
         rootDist >= branchSpringMinDist &&
         rootDist <= branchSpringMaxDist
       ) {
@@ -4542,7 +4540,9 @@ export function generateLevel(
       let placedForWing = false;
       const targets = buildReturnTargetCandidates(cand, w, branchRoot);
 
-      if (isSpringEligiblePlanet(cand)) {
+      // Require BOTH ends of a bidirectional branch spring pair to be strictly normal/start planets!
+      const isNormalHost = cand.kind === 'normal' || cand.kind === 'start';
+      if (isNormalHost && isSpringEligiblePlanet(cand)) {
         for (const target of targets) {
           if (
             tryAddSpringPad(
@@ -4551,7 +4551,7 @@ export function generateLevel(
               '#00f5d4',
               branchSpringMinDist,
               branchSpringMaxDist,
-              false
+              true
             )
           ) {
             placedForWing = true;
@@ -4559,7 +4559,7 @@ export function generateLevel(
           }
         }
       } else {
-        // If the isolated literal tip is rotating/bounce/molten, calm it ONLY if spring placement succeeds
+        // Calm non-normal branch tip to 'normal' ONLY if spring placement succeeds (so return spring also lands on a normal planet!)
         const savedKind = cand.kind;
         const savedSpin = cand.spinSpeed;
         const savedConveyor = cand.conveyorDir;
@@ -4574,7 +4574,7 @@ export function generateLevel(
               '#00f5d4',
               branchSpringMinDist,
               branchSpringMaxDist,
-              false
+              true
             )
           ) {
             placedForWing = true;
