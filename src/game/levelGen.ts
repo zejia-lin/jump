@@ -296,7 +296,9 @@ export function generateLevel(
     y: number,
     outerR: number,
     minClearance = 224,
-    ignorePlanetId: number | null = null
+    ignorePlanetId: number | null = null,
+    clusterPeerIds?: Set<number>,
+    clusterPeerClearance = 122
   ): boolean => {
     for (const p of planets) {
       if (p.orbitParentId !== null) continue; // accounted for via parent's sweptRadiusForPlanet
@@ -308,7 +310,9 @@ export function generateLevel(
         if (d < outerR + planetOuterRadius(p) + railMargin) return true;
       } else {
         const d = Math.hypot(x - p.baseX, y - p.baseY);
-        const minD = outerR + sweptRadiusForPlanet(p) + minClearance;
+        const effClearance =
+          clusterPeerIds && clusterPeerIds.has(p.id) ? clusterPeerClearance : minClearance;
+        const minD = outerR + sweptRadiusForPlanet(p) + effClearance;
         if (d < minD) return true;
       }
     }
@@ -2120,7 +2124,9 @@ export function generateLevel(
         : clampedSector === 0 && clampedStage <= 1
           ? 1
           : 2;
-    const wingStaticCap = isHugeMap ? 52 : isNormalMap ? 36 : 22;
+    const wingStaticCap = isHugeMap ? 58 : isNormalMap ? 40 : 26;
+    const starClusterPlanetIds = new Set<number>();
+    const clusterOuterTipIds = new Set<number>();
     const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
 
     const countStaticPlanets = (): number =>
@@ -3463,6 +3469,153 @@ export function generateLevel(
       if (!tryPlaceBranchRailZone(isHugeMap ? 1 : 0)) break;
     }
 
+    // Helper: bloom a cohesive Star Cluster (星系团: core + 2..4 closely interconnected companion planets)
+    // Intra-cluster jump gaps are cozy (124..158px) so players fight & leap in 360° inside the constellation,
+    // while strictly keeping >=355px wide open cosmic void against all OTHER tree branches & clusters!
+    const buildStarClusterPocket = (
+      core: Planet,
+      outwardDir: number,
+      companionCount: number,
+      opts: {
+        isBranchCluster?: boolean;
+        markOuterTip?: boolean;
+        attachWing?: WingRecord | null;
+        parentNeighborIds?: number[];
+      } = {}
+    ): Planet[] => {
+      if (
+        core.orbitParentId !== null ||
+        isTrackPlanet(core) ||
+        isStandaloneOrbiting(core) ||
+        orbitalHubIds.has(core.id) ||
+        railAnchorIds.has(core.id) ||
+        core.id === startPlanet.id ||
+        core.id === endPlanet.id
+      ) {
+        return [];
+      }
+
+      const peerIds = new Set<number>([core.id, ...(opts.parentNeighborIds ?? [])]);
+      const added: Planet[] = [];
+      const coreOuter = sweptRadiusForPlanet(core);
+
+      // Arrange companions in an inviting constellation arc (fan / diamond / triad) facing outward + flanks
+      const baseAngleOffsets: number[] =
+        companionCount >= 4
+          ? [-1.22, -0.42, 0.42, 1.22]
+          : companionCount === 3
+            ? [-1.06, 0.0, 1.06]
+            : [-0.88, 0.88];
+
+      for (let ci = 0; ci < baseAngleOffsets.length; ci++) {
+        if (countStaticPlanets() >= wingStaticCap) break;
+        const baseAng = outwardDir + baseAngleOffsets[ci];
+        let placedCompanion: Planet | null = null;
+
+        for (let attempt = 0; attempt < 22; attempt++) {
+          const jitter = attempt < 10 ? 0.24 : 0.46;
+          const ang = baseAng + (rng() - 0.5) * 2 * jitter;
+          const gap = 126 + rng() * 34; // cozy 126..160px intra-cluster jump gap
+          const kind = pickBiomePlanetKind(
+            ci === 1 && rng() < 0.4,
+            ci === 0 && rng() < 0.4,
+            true
+          );
+          const cand = makePlanet(0, 0, kind, false, 'medium');
+          const candOuter = planetOuterRadius(cand);
+          const dist = coreOuter + candOuter + gap;
+          const cx = core.baseX + Math.cos(ang) * dist;
+          const cy = core.baseY + Math.sin(ang) * dist;
+
+          // Cozy >=120px clearance from sibling planets in THIS star cluster,
+          // strict >=355px wide void from ALL other branches/clusters!
+          if (!overlapsExisting(cx, cy, candOuter, 355, core.id, peerIds, 120)) {
+            cand.x = cx;
+            cand.y = cy;
+            cand.baseX = cx;
+            cand.baseY = cy;
+            cand.prevX = cx;
+            cand.prevY = cy;
+            cand.isBranch = opts.isBranchCluster ?? core.isBranch;
+            planets.push(cand);
+            peerIds.add(cand.id);
+            added.push(cand);
+            starClusterPlanetIds.add(cand.id);
+
+            const dirToChild = Math.atan2(cand.baseY - core.baseY, cand.baseX - core.baseX);
+            markSafe(core.id, dirToChild - core.rotation);
+            markSafe(cand.id, dirToChild + Math.PI - cand.rotation);
+            placedCompanion = cand;
+            break;
+          }
+        }
+        void placedCompanion;
+      }
+
+      if (added.length >= 2) {
+        starClusterPlanetIds.add(core.id);
+        // Optional 4th/5th outer bridge planet linking 2 companions into a true constellation diamond!
+        if (companionCount >= 3 && added.length >= 2 && countStaticPlanets() < wingStaticCap && rng() < 0.65) {
+          const anchor = added[Math.floor(added.length / 2)];
+          const extAng = outwardDir + (rng() - 0.5) * 0.45;
+          const extGap = 128 + rng() * 30;
+          const extCand = makePlanet(0, 0, pickBiomePlanetKind(true, false, true), true, 'medium');
+          const extOuter = planetOuterRadius(extCand);
+          const extDist = sweptRadiusForPlanet(anchor) + extOuter + extGap;
+          const ex = anchor.baseX + Math.cos(extAng) * extDist;
+          const ey = anchor.baseY + Math.sin(extAng) * extDist;
+          if (!overlapsExisting(ex, ey, extOuter, 355, anchor.id, peerIds, 120)) {
+            extCand.x = ex;
+            extCand.y = ey;
+            extCand.baseX = ex;
+            extCand.baseY = ey;
+            extCand.prevX = ex;
+            extCand.prevY = ey;
+            extCand.isBranch = opts.isBranchCluster ?? core.isBranch;
+            planets.push(extCand);
+            peerIds.add(extCand.id);
+            added.push(extCand);
+            starClusterPlanetIds.add(extCand.id);
+            const dirToExt = Math.atan2(extCand.baseY - anchor.baseY, extCand.baseX - anchor.baseX);
+            markSafe(anchor.id, dirToExt - anchor.rotation);
+            markSafe(extCand.id, dirToExt + Math.PI - extCand.rotation);
+          }
+        }
+
+        // Register cluster planets cleanly into wing topology so hop-depth, POIs & springs know about them!
+        if (opts.attachWing) {
+          // Put the farthest planet last so wing tip = outermost star of the cluster
+          added.sort(
+            (a, b) =>
+              Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY) -
+              Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY)
+          );
+          for (const cp of added) {
+            opts.attachWing.planets.push(cp);
+          }
+        } else {
+          wings.push({
+            direction: outwardDir,
+            anchor: core,
+            planets: [...added],
+            tier: mainRouteStaticIds.has(core.id) ? 'primary' : 'secondary',
+          });
+        }
+
+        if (opts.markOuterTip && added.length > 0) {
+          const farthest = added.reduce((best, p) =>
+            Math.hypot(p.baseX - startPlanet.baseX, p.baseY - startPlanet.baseY) >
+            Math.hypot(best.baseX - startPlanet.baseX, best.baseY - startPlanet.baseY)
+              ? p
+              : best
+          );
+          clusterOuterTipIds.add(farthest.id);
+        }
+      }
+
+      return added;
+    };
+
     // 4) Clean Outward Secondary Y-Forks (树形二级分叉: split cleanly at ±52°..64° outward from mid/outer primary arms!)
     const primaryWingSnapshot = wings.filter(
       (w) => (w.tier ?? 'primary') === 'primary' && w.planets.length >= 2
@@ -3503,11 +3656,11 @@ export function generateLevel(
     }
 
     // 5) Optional crisp outward tertiary Y-forks on 'huge' maps only (keeps a sprawling multi-tier tree canopy!)
-    if (isHugeMap && secondaryWings.length > 0 && countStaticPlanets() < wingStaticCap - 2) {
+    if (isHugeMap && secondaryWings.length > 0 && countStaticPlanets() < wingStaticCap - 8) {
       let tertBuilt = 0;
       let tertSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
       for (const sw of secondaryWings) {
-        if (tertBuilt >= 2 || countStaticPlanets() >= wingStaticCap - 2) break;
+        if (tertBuilt >= 2 || countStaticPlanets() >= wingStaticCap - 8) break;
         const staticNodes = sw.planets.filter(
           (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
         );
@@ -3526,6 +3679,94 @@ export function generateLevel(
             tertSide = (side * -1) as 1 | -1;
             break;
           }
+        }
+      }
+    }
+
+    // 6) Bloom Lush Star Clusters (星系团) at Key Branch Tips & Mid-Trunk Arenas!
+    //    Gives every map BOTH crisp multi-directional tree branches AND lively 3-5 planet Star Cluster constellations!
+    //    - simple: 1-2 Star Clusters (1 branch-end cluster + optional 1 mid-trunk/second-branch mini cluster)
+    //    - normal: 2-3 Star Clusters (2 branch-end clusters + 1 mid-trunk/third-branch cluster)
+    //    - huge:   3-4 Star Clusters (3 branch-end clusters + 1 mid-trunk constellation)
+    const targetBranchClusters = isHugeMap ? 3 : isNormalMap ? 2 : 1;
+    let clustersBuilt = 0;
+
+    // 6A) Branch-End Star Clusters on distinct primary / outer dead-end tree arms
+    const clusterWingPool = wings
+      .filter((w) => {
+        if (w.planets.length < 2) return false;
+        const tip = w.planets[w.planets.length - 1];
+        if (
+          tip.orbitParentId !== null ||
+          isTrackPlanet(tip) ||
+          isStandaloneOrbiting(tip) ||
+          orbitalHubIds.has(tip.id) ||
+          railAnchorIds.has(tip.id)
+        ) {
+          return false;
+        }
+        // Only bloom on outer dead-end tips (not internal fork junctions)
+        const hasChildWing = wings.some((o) => o !== w && o.planets.length > 0 && o.anchor.id === tip.id);
+        return !hasChildWing;
+      })
+      .sort((a, b) => {
+        const ta = a.planets[a.planets.length - 1];
+        const tb = b.planets[b.planets.length - 1];
+        return (
+          Math.hypot(tb.baseX - startPlanet.baseX, tb.baseY - startPlanet.baseY) -
+          Math.hypot(ta.baseX - startPlanet.baseX, ta.baseY - startPlanet.baseY)
+        );
+      });
+
+    for (const cw of clusterWingPool) {
+      if (clustersBuilt >= targetBranchClusters) break;
+      if (countStaticPlanets() >= wingStaticCap - 2) break;
+      const tip = cw.planets[cw.planets.length - 1];
+      const prev = cw.planets[cw.planets.length - 2];
+      const outDir = Math.atan2(tip.baseY - prev.baseY, tip.baseX - prev.baseX);
+      const compCount = isHugeMap ? 3 : isNormalMap ? (clustersBuilt === 0 ? 3 : 2) : 2;
+      const added = buildStarClusterPocket(tip, outDir, compCount, {
+        isBranchCluster: true,
+        markOuterTip: true,
+        attachWing: cw,
+        parentNeighborIds: [prev.id],
+      });
+      if (added.length >= 2) {
+        clustersBuilt++;
+      }
+    }
+
+    // 6B) Main-Trunk / Mid-Map Star Cluster (gives the main journey itself a rich multi-planet constellation pocket!)
+    const mainClusterCandidates = mainRoute.filter(
+      (p) =>
+        p.orbitParentId === null &&
+        !isTrackPlanet(p) &&
+        !isStandaloneOrbiting(p) &&
+        !orbitalHubIds.has(p.id) &&
+        !railAnchorIds.has(p.id) &&
+        p.id !== startPlanet.id &&
+        p.id !== endPlanet.id &&
+        !starClusterPlanetIds.has(p.id)
+    );
+    if (mainClusterCandidates.length > 0 && countStaticPlanets() < wingStaticCap - 2) {
+      // Pick a spacious mid-trunk planet (preferring one after the rail exit or midway along trunk)
+      const core = mainClusterCandidates[Math.floor(mainClusterCandidates.length * 0.65)];
+      const coreMainIdx = mainRoute.findIndex((p) => p.id === core.id);
+      const adjIds: number[] = [];
+      if (coreMainIdx > 0) adjIds.push(mainRoute[coreMainIdx - 1].id);
+      if (coreMainIdx >= 0 && coreMainIdx + 1 < mainRoute.length) adjIds.push(mainRoute[coreMainIdx + 1].id);
+      const sideSign = rng() < 0.5 ? 1 : -1;
+      for (const sSign of [sideSign, -sideSign]) {
+        const mainClusterDir = compassHeading + sSign * (Math.PI * 0.5);
+        const added = buildStarClusterPocket(core, mainClusterDir, isHugeMap ? 3 : 2, {
+          isBranchCluster: false,
+          markOuterTip: false,
+          attachWing: null,
+          parentNeighborIds: adjIds,
+        });
+        if (added.length >= 2) {
+          clustersBuilt++;
+          break;
         }
       }
     }
@@ -4291,7 +4532,7 @@ export function generateLevel(
       const cand = w.planets[w.planets.length - 1];
       if ((branchHopDepth.get(cand.id) ?? 0) < minTipHopDepth) continue;
       if (getMinMainRouteDist(cand) < minTipDistFromMain) continue;
-      if (!isIsolatedOuterTip(cand)) continue;
+      if (!isIsolatedOuterTip(cand) && !clusterOuterTipIds.has(cand.id)) continue;
       if (isNearExistingSpring(cand)) continue;
       if (isInvalidBranchHostBase(cand)) continue;
 
