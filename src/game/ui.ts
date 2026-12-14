@@ -1,7 +1,10 @@
 import type {
+  CharacterId,
   ClearRecord,
   CodexData,
+  CoopRole,
   GameDifficulty,
+  LanRoomInfo,
   MapComplexity,
   MutatorId,
   RelicDef,
@@ -57,6 +60,23 @@ export interface UiState {
   codexPage?: number;
   codexData?: CodexData;
   forgeFeedback?: string | null;
+
+  // 2P Android APK Direct-LAN Co-op Lobby State
+  lanRole?: CoopRole;
+  lanTab?: 'host' | 'join';
+  lanStatus?: 'idle' | 'hosting' | 'scanning' | 'connecting' | 'connected' | 'error';
+  lanIsApk?: boolean;
+  lanLocalIp?: string;
+  lanRoomCode?: string;
+  lanManualIp?: string;
+  lanDiscoveredRooms?: LanRoomInfo[];
+  lanHostHero?: CharacterId;
+  lanGuestHero?: CharacterId;
+  lanGuestConnected?: boolean;
+  lanGuestReady?: boolean;
+  lanPingMs?: number;
+  lanErrorText?: string | null;
+  lanWaitingHostText?: string | null;
 }
 
 export { renderHud } from './ui/hud';

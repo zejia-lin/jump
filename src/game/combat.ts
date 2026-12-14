@@ -188,6 +188,72 @@ function triggerZephyrEvadeSuccess(level: LevelState, player: PlayerState, run: 
   addFloatingText(level, player.x, player.y - 30, '闪避成功! 强化攻击 x3', '#ffd166', 1.22);
 }
 
+export function getNearestLivingPlayer(
+  level: LevelState,
+  x: number,
+  y: number,
+  primary: PlayerState
+): PlayerState {
+  const partner = level.coopPartner;
+  if (partner && !partner.downed && !partner.player.downed && !partner.player.eaten) {
+    if (primary.downed || primary.eaten) {
+      return partner.player;
+    }
+    const d1Sq = (primary.x - x) * (primary.x - x) + (primary.y - y) * (primary.y - y);
+    const d2Sq =
+      (partner.player.x - x) * (partner.player.x - x) +
+      (partner.player.y - y) * (partner.player.y - y);
+    return d2Sq < d1Sq ? partner.player : primary;
+  }
+  return primary;
+}
+
+function damageCoopGuestPlayer(
+  level: LevelState,
+  hostPlayer: PlayerState,
+  hostRun: RunState,
+  coopGuest: { player: PlayerState; run: RunState },
+  sourceX: number,
+  sourceY: number,
+  amount: number
+): boolean {
+  const gp = coopGuest.player;
+  const gr = coopGuest.run;
+  if (gp.eaten || gp.downed) return false;
+  const savedPartner = level.coopPartner;
+  level.coopPartner = {
+    slot: 1,
+    label: 'P1 房主',
+    characterId: hostRun.characterId,
+    chromaticSkin: hostRun.chromaticSkin,
+    player: hostPlayer,
+    hp: hostRun.hp,
+    maxHp: hostRun.maxHp,
+    shield: hostRun.shield,
+    maxShield: hostRun.maxShield,
+    mp: hostRun.mp,
+    maxMp: hostRun.maxMp,
+    downed: Boolean(hostPlayer.downed),
+    reviveProgress: hostPlayer.reviveProgress ?? 0,
+    weapons: hostRun.weapons,
+    activeWeaponIdx: hostRun.activeWeaponIdx,
+  };
+  try {
+    return damagePlayer(
+      level,
+      gp,
+      gr,
+      sourceX,
+      sourceY,
+      amount,
+      () => triggerAegisEmp(level, gp, gr),
+      () => triggerChronoFold(level, gp, gr)
+    );
+  } finally {
+    level.coopPartner = savedPartner;
+  }
+}
+
 function detonateMortar(
   level: LevelState,
   player: PlayerState,
@@ -196,7 +262,8 @@ function detonateMortar(
   y: number,
   damage: number,
   onAegisPop: () => void,
-  onShieldBreak: () => void
+  onShieldBreak: () => void,
+  coopGuest: { player: PlayerState; run: RunState } | null = null
 ): void {
   const blastRadius = 50;
   level.slashes.push({
@@ -211,12 +278,21 @@ function detonateMortar(
   });
   sfx.mortarPop();
   spawnParticles(level, x, y, 12, ENEMY_HAZARD_ORANGE, 45, 165, 3, 6, 'circle');
-  if (!player.eaten) {
+  if (!player.eaten && !player.downed) {
     const dist = Math.hypot(player.x - x, player.y - y);
     if (player.dashTimer > 0 && !player.evadeDodgedThisDash && dist <= blastRadius + 16) {
       triggerZephyrEvadeSuccess(level, player, run);
     } else if (player.dashTimer <= 0 && player.invulnTimer <= 0 && dist <= blastRadius) {
       damagePlayer(level, player, run, x, y, damage, onAegisPop, onShieldBreak);
+    }
+  }
+  if (coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+    const gp = coopGuest.player;
+    const distG = Math.hypot(gp.x - x, gp.y - y);
+    if (gp.dashTimer > 0 && !gp.evadeDodgedThisDash && distG <= blastRadius + 16) {
+      triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+    } else if (gp.dashTimer <= 0 && gp.invulnTimer <= 0 && distG <= blastRadius) {
+      damageCoopGuestPlayer(level, player, run, coopGuest, x, y, damage);
     }
   }
 }
@@ -821,7 +897,10 @@ function updateEnemyAI(
   dt: number,
   eDt: number,
   onAegisPop: () => void,
-  onShieldBreak: () => void
+  onShieldBreak: () => void,
+  hostPlayer: PlayerState = player,
+  hostRun: RunState = run,
+  coopGuest: { player: PlayerState; run: RunState } | null = null
 ): void {
   const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const isHell = !level.isTutorial && level.difficulty === 'hell';
@@ -1500,7 +1579,17 @@ function updateEnemyAI(
       if (e.aiTimer <= 0 || (!player.eaten && Math.hypot(player.x - e.x, player.y - e.y) < 36)) {
         e.dead = true;
         emitRoseBurst(e.x, e.y);
-        detonateMortar(level, player, run, e.x, e.y, diff.mediumDmg, onAegisPop, onShieldBreak);
+        detonateMortar(
+          level,
+          hostPlayer,
+          hostRun,
+          e.x,
+          e.y,
+          diff.mediumDmg,
+          onAegisPop,
+          onShieldBreak,
+          coopGuest
+        );
       }
       return; // Skip planet re-projection while flying in self-destruct lunge!
     } else if (e.aiState === 'charge') {
@@ -4336,7 +4425,8 @@ function updateCosmicWeather(
   dt: number,
   worldScale: number,
   onAegisPop: () => void,
-  onShieldBreak: () => void
+  onShieldBreak: () => void,
+  coopGuest: { player: PlayerState; run: RunState } | null = null
 ): void {
   const w = level.weather;
   if (!w) return;
@@ -4443,13 +4533,22 @@ function updateCosmicWeather(
           }
         }
 
-        // 1 damage to player if inside radius & not invuln/dashing
-        if (!player.eaten) {
+        // 1 damage to player(s) if inside radius & not invuln/dashing
+        if (!player.eaten && !player.downed) {
           const distP = Math.hypot(player.x - mt.x, player.y - mt.y);
           if (player.dashTimer > 0 && !player.evadeDodgedThisDash && distP <= mt.radius + 16) {
             triggerZephyrEvadeSuccess(level, player, run);
           } else if (player.dashTimer <= 0 && player.invulnTimer <= 0 && distP <= mt.radius) {
             damagePlayer(level, player, run, mt.x, mt.y, 1, onAegisPop, onShieldBreak);
+          }
+        }
+        if (coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+          const gp = coopGuest.player;
+          const distG = Math.hypot(gp.x - mt.x, gp.y - mt.y);
+          if (gp.dashTimer > 0 && !gp.evadeDodgedThisDash && distG <= mt.radius + 16) {
+            triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+          } else if (gp.dashTimer <= 0 && gp.invulnTimer <= 0 && distG <= mt.radius) {
+            damageCoopGuestPlayer(level, player, run, coopGuest, mt.x, mt.y, 1);
           }
         }
 
@@ -4464,7 +4563,8 @@ export function updateCombatAndWorld(
   player: PlayerState,
   run: RunState,
   dt: number,
-  worldScale: number
+  worldScale: number,
+  coopGuest: { player: PlayerState; run: RunState } | null = null
 ): void {
   const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
   const onAegisPop = () => triggerAegisEmp(level, player, run);
@@ -4491,7 +4591,7 @@ export function updateCombatAndWorld(
   if (run.shieldRegenDelay > 0) {
     run.shieldRegenDelay = Math.max(0, run.shieldRegenDelay - dt);
   }
-  if (run.shieldRegenDelay <= 0 && run.shield < run.maxShield && !player.eaten) {
+  if (run.shieldRegenDelay <= 0 && run.shield < run.maxShield && !player.eaten && !player.downed) {
     run.shieldRegenAccum += dt;
     const regenInterval = 0.55 / Math.max(0.25, run.mods.shieldRegenSpeedMult);
     if (run.shieldRegenAccum >= regenInterval) {
@@ -4510,13 +4610,15 @@ export function updateCombatAndWorld(
 
   // MP natural regen (gentle baseline 1.2 MP/s for all heroes + relic mpRegenBonus, boosted by Style Rank)
   const mpRegenRate = (1.2 + run.mods.mpRegenBonus) * getStyleBuffs(player.styleEnergy).mpRegenMult;
-  if (mpRegenRate > 0 && run.mp < run.maxMp && !player.eaten) {
+  if (mpRegenRate > 0 && run.mp < run.maxMp && !player.eaten && !player.downed) {
     run.mp = Math.min(run.maxMp, run.mp + mpRegenRate * dt);
   }
 
   // ===== 2. CHARACTER PASSIVES & PLAYER SUMMONS =====
-  updateCharacterPassives(level, player, run, dt);
-  level.lockTarget = findLockTarget(level, player, run);
+  if (!player.downed) {
+    updateCharacterPassives(level, player, run, dt);
+  }
+  level.lockTarget = player.downed ? null : findLockTarget(level, player, run);
   updatePlayerSummons(level, player, run, dt);
 
   // Clear non-player tethers (preserve player magnet/plasma tethers from fireWeapon!)
@@ -4528,7 +4630,7 @@ export function updateCombatAndWorld(
 
   // ===== 2b. STAR CLUSTER THEME EVENTS & COSMIC WEATHER =====
   updateClusterEvents(level, player, run, dt);
-  updateCosmicWeather(level, player, run, dt, worldScale, onAegisPop, onShieldBreak);
+  updateCosmicWeather(level, player, run, dt, worldScale, onAegisPop, onShieldBreak, coopGuest);
 
   // ===== 3. UPDATE ENEMIES =====
   for (const e of level.enemies) {
@@ -4574,13 +4676,27 @@ export function updateCombatAndWorld(
       }
     } else {
       const slowScale = e.slowTimer > 0 ? 0.55 : 1;
-      updateEnemyAI(e, level, player, run, dt, dt * worldScale * slowScale, onAegisPop, onShieldBreak);
+      const targetPlayer = getNearestLivingPlayer(level, e.x, e.y, player);
+      const targetRun = coopGuest && targetPlayer === coopGuest.player ? coopGuest.run : run;
+      updateEnemyAI(
+        e,
+        level,
+        targetPlayer,
+        targetRun,
+        dt,
+        dt * worldScale * slowScale,
+        onAegisPop,
+        onShieldBreak,
+        player,
+        run,
+        coopGuest
+      );
     }
 
     if (e.dead) continue;
 
     // Contact damage with player & Zephyr dodge-through detection (crystals & phased enemies don't hurt)
-    if (e.kind !== 'crystal' && e.aiState !== 'phased' && !player.eaten) {
+    if (e.kind !== 'crystal' && e.aiState !== 'phased' && !player.eaten && !player.downed) {
       const dist = Math.hypot(player.x - e.x, player.y - e.y);
       if (
         player.dashTimer > 0 &&
@@ -4599,6 +4715,28 @@ export function updateCombatAndWorld(
         e.contactCooldown = 0.48;
       }
     }
+    if (
+      coopGuest &&
+      e.kind !== 'crystal' &&
+      e.aiState !== 'phased' &&
+      !coopGuest.player.eaten &&
+      !coopGuest.player.downed
+    ) {
+      const gp = coopGuest.player;
+      const distG = Math.hypot(gp.x - e.x, gp.y - e.y);
+      if (gp.dashTimer > 0 && !gp.evadeDodgedThisDash && distG < gp.radius + e.radius + 16) {
+        triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+      } else if (
+        gp.dashTimer <= 0 &&
+        gp.invulnTimer <= 0 &&
+        (e.contactCooldown ?? 0) <= 0 &&
+        distG < gp.radius + e.radius - 3
+      ) {
+        const contactDmg = e.tier === 'elite' ? diff.heavyDmg : diff.lightDmg;
+        damageCoopGuestPlayer(level, player, run, coopGuest, e.x, e.y, contactDmg);
+        e.contactCooldown = 0.48;
+      }
+    }
   }
 
   // ===== 3b. UPDATE EXPLOSIVE PLASMA BARRELS =====
@@ -4610,7 +4748,7 @@ export function updateCombatAndWorld(
   }
 
   // ===== 4. UPDATE SPIKES =====
-  if (!player.eaten) {
+  if (!player.eaten && !player.downed) {
     if (player.dashTimer > 0 && !player.evadeDodgedThisDash) {
       for (const s of level.spikes) {
         if (s.dead) continue;
@@ -4640,6 +4778,43 @@ export function updateCombatAndWorld(
           if (Math.hypot(player.x - pt.x, player.y - pt.y) < player.radius + 7) {
             damagePlayer(level, player, run, pt.x, pt.y, diff.lightDmg, onAegisPop, onShieldBreak);
             player.hazardTickTimer = 0.48;
+            hitSpike = true;
+            break;
+          }
+        }
+        if (hitSpike) break;
+      }
+    }
+  }
+  if (coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+    const gp = coopGuest.player;
+    if (gp.dashTimer > 0 && !gp.evadeDodgedThisDash) {
+      for (const s of level.spikes) {
+        if (s.dead) continue;
+        const host = findPlanetById(level, s.planetId);
+        if (!host || !isPlanetSolid(host)) continue;
+        for (let i = 0; i < s.count; i++) {
+          const offset = (i - (s.count - 1) / 2) * (s.widthAngle / Math.max(1, s.count - 1));
+          const pt = pointOnPlanetAtAngle(host, s.angle + offset, 9);
+          if (Math.hypot(gp.x - pt.x, gp.y - pt.y) < gp.radius + 18) {
+            triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+            break;
+          }
+        }
+        if (gp.evadeDodgedThisDash) break;
+      }
+    } else if (gp.hazardTickTimer <= 0 && gp.dashTimer <= 0 && gp.invulnTimer <= 0) {
+      let hitSpike = false;
+      for (const s of level.spikes) {
+        if (s.dead) continue;
+        const host = findPlanetById(level, s.planetId);
+        if (!host || !isPlanetSolid(host)) continue;
+        for (let i = 0; i < s.count; i++) {
+          const offset = (i - (s.count - 1) / 2) * (s.widthAngle / Math.max(1, s.count - 1));
+          const pt = pointOnPlanetAtAngle(host, s.angle + offset, 9);
+          if (Math.hypot(gp.x - pt.x, gp.y - pt.y) < gp.radius + 7) {
+            damageCoopGuestPlayer(level, player, run, coopGuest, pt.x, pt.y, diff.lightDmg);
+            gp.hazardTickTimer = 0.48;
             hitSpike = true;
             break;
           }
@@ -4680,6 +4855,8 @@ export function updateCombatAndWorld(
     }
 
     if (m.isBoss && !m.fed) {
+      const bossTarget = getNearestLivingPlayer(level, m.x, m.y, player);
+      const bossTargetRun = coopGuest && bossTarget === coopGuest.player ? coopGuest.run : run;
       const aux = getBossAuxState(m);
       const { diffAggro, bossTempo, telegraphScale } = getBossDifficultyScaling(level, m);
       const bDt = dt * worldScale;
@@ -4691,7 +4868,7 @@ export function updateCombatAndWorld(
       }
 
       if (freeFloat) {
-        updateFreeFloatBossMovement(level, player, run, dt, bDt, onAegisPop, onShieldBreak);
+        updateFreeFloatBossMovement(level, bossTarget, bossTargetRun, dt, bDt, onAegisPop, onShieldBreak);
       }
 
       const coreOriginX = freeFloat ? m.x : monsterPlanet!.x;
@@ -4703,7 +4880,7 @@ export function updateCombatAndWorld(
         c.x = coreOriginX + Math.cos(a) * c.orbitDist;
         c.y = coreOriginY + Math.sin(a) * c.orbitDist;
 
-        if (!player.eaten) {
+        if (!player.eaten && !player.downed) {
           const coreDist = Math.hypot(player.x - c.x, player.y - c.y);
           if (
             player.dashTimer > 0 &&
@@ -4721,10 +4898,25 @@ export function updateCombatAndWorld(
             player.hazardTickTimer = 0.48;
           }
         }
+        if (coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+          const gp = coopGuest.player;
+          const coreDistG = Math.hypot(gp.x - c.x, gp.y - c.y);
+          if (gp.dashTimer > 0 && !gp.evadeDodgedThisDash && coreDistG < gp.radius + c.radius + 16) {
+            triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+          } else if (
+            gp.hazardTickTimer <= 0 &&
+            gp.dashTimer <= 0 &&
+            gp.invulnTimer <= 0 &&
+            coreDistG < gp.radius + c.radius - 2
+          ) {
+            damageCoopGuestPlayer(level, player, run, coopGuest, c.x, c.y, diff.heavyDmg);
+            gp.hazardTickTimer = 0.48;
+          }
+        }
       }
 
       // Free-floating boss body contact damage & Zephyr dodge-through detection
-      if (freeFloat && !m.vulnerable && !player.eaten) {
+      if (freeFloat && !m.vulnerable && !player.eaten && !player.downed) {
         const bodyDist = Math.hypot(player.x - m.x, player.y - m.y);
         if (
           player.dashTimer > 0 &&
@@ -4741,6 +4933,22 @@ export function updateCombatAndWorld(
           const contactDmg = m.bossMoveState === 'swoop' ? diff.heavyDmg : diff.mediumDmg;
           damagePlayer(level, player, run, m.x, m.y, contactDmg, onAegisPop, onShieldBreak);
           player.hazardTickTimer = 0.52;
+        }
+      }
+      if (freeFloat && !m.vulnerable && coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+        const gp = coopGuest.player;
+        const bodyDistG = Math.hypot(gp.x - m.x, gp.y - m.y);
+        if (gp.dashTimer > 0 && !gp.evadeDodgedThisDash && bodyDistG < m.radius + gp.radius + 16) {
+          triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+        } else if (
+          gp.hazardTickTimer <= 0 &&
+          gp.dashTimer <= 0 &&
+          gp.invulnTimer <= 0 &&
+          bodyDistG < m.radius + gp.radius - 4
+        ) {
+          const contactDmg = m.bossMoveState === 'swoop' ? diff.heavyDmg : diff.mediumDmg;
+          damageCoopGuestPlayer(level, player, run, coopGuest, m.x, m.y, contactDmg);
+          gp.hazardTickTimer = 0.52;
         }
       }
 
@@ -4869,14 +5077,14 @@ export function updateCombatAndWorld(
             aux.antiCampTimer = clamp(antiCampCadence * 0.85, 3.0, 5.4);
           }
           aux.antiCampTimer -= bDt;
-          if (aux.antiCampTimer <= 0 && !player.eaten) {
-            triggerStationaryAntiCampStrike(level, player, monsterPlanet);
+          if (aux.antiCampTimer <= 0 && !bossTarget.eaten && !bossTarget.downed) {
+            triggerStationaryAntiCampStrike(level, bossTarget, monsterPlanet);
             aux.antiCampTimer = antiCampCadence;
           }
         }
 
-        if (!inChoreoMove && !inPostBlinkGrace && m.bossFireTimer <= 0 && !player.eaten) {
-          fireBossPattern(level, player);
+        if (!inChoreoMove && !inPostBlinkGrace && m.bossFireTimer <= 0 && !bossTarget.eaten && !bossTarget.downed) {
+          fireBossPattern(level, bossTarget);
         }
       } else {
         m.bossTelegraph = 0;
@@ -5014,7 +5222,7 @@ export function updateCombatAndWorld(
       if (coverHit && Math.random() < dt * 20) {
         spawnParticles(level, coverHit.point.x, coverHit.point.y, 1, beam.color, 35, 115, 2, 4, 'diamond');
       }
-      if (!player.eaten) {
+      if (!player.eaten && !player.downed) {
         const endX = beam.x + cosA * beam.actualLength;
         const endY = beam.y + sinA * beam.actualLength;
         const hit = closestPointOnSegment(player.x, player.y, beam.x, beam.y, endX, endY);
@@ -5033,6 +5241,29 @@ export function updateCombatAndWorld(
           const knockX = hit.dist > 1e-3 ? hit.x : beam.x;
           const knockY = hit.dist > 1e-3 ? hit.y : beam.y;
           damagePlayer(level, player, run, knockX, knockY, beam.damage, onAegisPop, onShieldBreak);
+          beam.hitCooldown = 0.42;
+        }
+      }
+      if (coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+        const gp = coopGuest.player;
+        const endX = beam.x + cosA * beam.actualLength;
+        const endY = beam.y + sinA * beam.actualLength;
+        const hitG = closestPointOnSegment(gp.x, gp.y, beam.x, beam.y, endX, endY);
+        if (
+          gp.dashTimer > 0 &&
+          !gp.evadeDodgedThisDash &&
+          hitG.dist < beam.width * 0.5 + gp.radius + 16
+        ) {
+          triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+        } else if (
+          gp.dashTimer <= 0 &&
+          gp.invulnTimer <= 0 &&
+          (beam.hitCooldown ?? 0) <= 0 &&
+          hitG.dist < beam.width * 0.5 + gp.radius - 3
+        ) {
+          const knockX = hitG.dist > 1e-3 ? hitG.x : beam.x;
+          const knockY = hitG.dist > 1e-3 ? hitG.y : beam.y;
+          damageCoopGuestPlayer(level, player, run, coopGuest, knockX, knockY, beam.damage);
           beam.hitCooldown = 0.42;
         }
       }
@@ -5110,22 +5341,43 @@ export function updateCombatAndWorld(
         }
       }
       destroyEnemyProjectilesInRadius(level, player, run, pt.x, pt.y, w.radius + 6, w.color, true, true);
-    } else if (!player.eaten) {
-      const waveDist = Math.hypot(player.x - pt.x, player.y - pt.y);
-      if (
-        player.dashTimer > 0 &&
-        !player.evadeDodgedThisDash &&
-        waveDist <= w.radius + player.radius + 18
-      ) {
-        triggerZephyrEvadeSuccess(level, player, run);
-      } else if (
-        player.dashTimer <= 0 &&
-        player.invulnTimer <= 0 &&
-        !w.hitIds.has(-999) &&
-        waveDist <= w.radius + player.radius - 4
-      ) {
-        w.hitIds.add(-999);
-        damagePlayer(level, player, run, pt.x, pt.y, w.damage, onAegisPop, onShieldBreak);
+    } else {
+      if (!player.eaten && !player.downed) {
+        const waveDist = Math.hypot(player.x - pt.x, player.y - pt.y);
+        if (
+          player.dashTimer > 0 &&
+          !player.evadeDodgedThisDash &&
+          waveDist <= w.radius + player.radius + 18
+        ) {
+          triggerZephyrEvadeSuccess(level, player, run);
+        } else if (
+          player.dashTimer <= 0 &&
+          player.invulnTimer <= 0 &&
+          !w.hitIds.has(-999) &&
+          waveDist <= w.radius + player.radius - 4
+        ) {
+          w.hitIds.add(-999);
+          damagePlayer(level, player, run, pt.x, pt.y, w.damage, onAegisPop, onShieldBreak);
+        }
+      }
+      if (coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+        const gp = coopGuest.player;
+        const waveDistG = Math.hypot(gp.x - pt.x, gp.y - pt.y);
+        if (
+          gp.dashTimer > 0 &&
+          !gp.evadeDodgedThisDash &&
+          waveDistG <= w.radius + gp.radius + 18
+        ) {
+          triggerZephyrEvadeSuccess(level, gp, coopGuest.run);
+        } else if (
+          gp.dashTimer <= 0 &&
+          gp.invulnTimer <= 0 &&
+          !w.hitIds.has(-997) &&
+          waveDistG <= w.radius + gp.radius - 4
+        ) {
+          w.hitIds.add(-997);
+          damageCoopGuestPlayer(level, player, run, coopGuest, pt.x, pt.y, w.damage);
+        }
       }
     }
   }
@@ -5407,12 +5659,21 @@ export function updateCombatAndWorld(
           'diamond'
         );
       }
-      if (!player.eaten && !player.grounded && player.dashTimer <= 0) {
+      if (!player.eaten && !player.downed && !player.grounded && player.dashTimer <= 0) {
         const d = Math.hypot(player.x - bh.x, player.y - bh.y);
         if (d < bh.pullRadius && d > 18) {
           const pull = normalize(bh.x - player.x, bh.y - player.y);
           player.vx += pull.x * 230 * bhDt;
           player.vy += pull.y * 230 * bhDt;
+        }
+      }
+      if (coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed && !coopGuest.player.grounded && coopGuest.player.dashTimer <= 0) {
+        const gp = coopGuest.player;
+        const d = Math.hypot(gp.x - bh.x, gp.y - bh.y);
+        if (d < bh.pullRadius && d > 18) {
+          const pull = normalize(bh.x - gp.x, bh.y - gp.y);
+          gp.vx += pull.x * 230 * bhDt;
+          gp.vy += pull.y * 230 * bhDt;
         }
       }
       // Gently curve nearby bullets passing through the void well!
@@ -5427,7 +5688,7 @@ export function updateCombatAndWorld(
       }
       if (bh.timer <= 0) {
         bh.dead = true;
-        detonateMortar(level, player, run, bh.x, bh.y, bh.damage, onAegisPop, onShieldBreak);
+        detonateMortar(level, player, run, bh.x, bh.y, bh.damage, onAegisPop, onShieldBreak, coopGuest);
         level.blackHoles.splice(i, 1);
       }
     }
@@ -5449,13 +5710,16 @@ export function updateCombatAndWorld(
     const exceededRange =
       rangeInfo !== undefined &&
       Math.hypot(p.x - rangeInfo.originX, p.y - rangeInfo.originY) > rangeInfo.maxRange;
+    const farFromAllPlayers =
+      Math.hypot(p.x - player.x, p.y - player.y) > 780 &&
+      (!coopGuest || Math.hypot(p.x - coopGuest.player.x, p.y - coopGuest.player.y) > 780);
     const outOfBounds =
       !p.fromPlayer &&
       (p.x < level.boundsMinX - 220 ||
         p.x > level.boundsMaxX + 220 ||
         p.y < level.boundsMinY - 220 ||
         p.y > level.boundsMaxY + 220 ||
-        (level.nodeKind !== 'boss' && Math.hypot(p.x - player.x, p.y - player.y) > 780));
+        (level.nodeKind !== 'boss' && farFromAllPlayers));
     const invalidState =
       !Number.isFinite(p.life) || !Number.isFinite(p.x) || !Number.isFinite(p.y);
     if (invalidState || outOfBounds || exceededRange) {
@@ -5489,7 +5753,7 @@ export function updateCombatAndWorld(
 
     if (p.life <= 0) {
       if (p.kind === 'mortar') {
-        detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+        detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak, coopGuest);
       } else if (p.kind === 'firework') {
         detonateFirework(level, p, run);
       } else if (p.kind === 'rocket' || p.kind === 'meteor') {
@@ -5752,9 +6016,12 @@ export function updateCombatAndWorld(
               }
             }
           }
-        } else if (!p.fromPlayer && !player.eaten) {
-          tx = player.x;
-          ty = player.y;
+        } else if (!p.fromPlayer) {
+          const homingTarget = getNearestLivingPlayer(level, p.x, p.y, player);
+          if (!homingTarget.eaten && !homingTarget.downed) {
+            tx = homingTarget.x;
+            ty = homingTarget.y;
+          }
         }
         if (tx !== null && ty !== null) {
           const spd = Math.hypot(p.vx, p.vy) || 200;
@@ -5928,7 +6195,7 @@ export function updateCombatAndWorld(
       }
       if (hitPlanet) {
         if (p.kind === 'mortar') {
-          detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+          detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak, coopGuest);
         } else if (p.kind === 'firework') {
           detonateFirework(level, p, run);
         } else if (p.kind === 'rocket' || p.kind === 'meteor' || p.kind === 'firework_sub') {
@@ -6169,74 +6436,146 @@ export function updateCombatAndWorld(
           }
         }
       }
-    } else if (!player.eaten) {
-      // Enemy projectile hits player & Zephyr dodge-through detection (dashing slices cleanly through bullets!)
-      const distToPlayer = Math.hypot(p.x - player.x, p.y - player.y);
-      if (
-        player.dashTimer > 0 &&
-        !player.evadeDodgedThisDash &&
-        distToPlayer <= p.radius + player.radius + 18
-      ) {
-        triggerZephyrEvadeSuccess(level, player, run);
-      }
-      if (
-        player.dashTimer <= 0 &&
-        distToPlayer <= p.radius + player.radius - 2
-      ) {
-        p.dead = true;
-        level.projectiles.splice(i, 1);
-        if (player.invulnTimer <= 0) {
-          if (p.chill) {
-            if (run.mods.allTerrain) {
-              player.chillTimer = 0;
-            } else {
-              player.chillTimer = Math.max(player.chillTimer, 1.6);
+    } else {
+      let consumedByPlayer = false;
+      if (!player.eaten && !player.downed) {
+        // Enemy projectile hits player & Zephyr dodge-through detection (dashing slices cleanly through bullets!)
+        const distToPlayer = Math.hypot(p.x - player.x, p.y - player.y);
+        if (
+          player.dashTimer > 0 &&
+          !player.evadeDodgedThisDash &&
+          distToPlayer <= p.radius + player.radius + 18
+        ) {
+          triggerZephyrEvadeSuccess(level, player, run);
+        }
+        if (
+          player.dashTimer <= 0 &&
+          distToPlayer <= p.radius + player.radius - 2
+        ) {
+          p.dead = true;
+          level.projectiles.splice(i, 1);
+          consumedByPlayer = true;
+          if (player.invulnTimer <= 0) {
+            if (p.chill) {
+              if (run.mods.allTerrain) {
+                player.chillTimer = 0;
+              } else {
+                player.chillTimer = Math.max(player.chillTimer, 1.6);
+              }
             }
-          }
-          if (p.kind === 'mortar') {
-            detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+            if (p.kind === 'mortar') {
+              detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak, coopGuest);
+            } else {
+              damagePlayer(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+            }
           } else {
-            damagePlayer(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak);
+            // Harmlessly dissipate bullets contacting the player during invulnerability frames
+            spawnParticles(level, p.x, p.y, 5, '#74f2ff', 30, 105, 2, 4.2, 'diamond');
           }
+          continue;
         } else {
-          // Harmlessly dissipate bullets contacting the player during invulnerability frames
-          spawnParticles(level, p.x, p.y, 5, '#74f2ff', 30, 105, 2, 4.2, 'diamond');
+          if (
+            run.mods.grazeCharge &&
+            player.grazeCooldown <= 0 &&
+            !p.hitIds.has(-999) &&
+            distToPlayer < player.radius + p.radius + 28 &&
+            distToPlayer > player.radius + p.radius
+          ) {
+            p.hitIds.add(-999);
+            player.grazeCooldown = 0.28;
+            run.mp = Math.min(run.maxMp, run.mp + 4);
+            player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 0.45);
+            spawnParticles(
+              level,
+              (player.x + p.x) * 0.5,
+              (player.y + p.y) * 0.5,
+              8,
+              '#ffeaa7',
+              45,
+              155,
+              2,
+              5,
+              'diamond'
+            );
+            addFloatingText(level, player.x, player.y - 24, '擦弹 +4蓝', '#ffeaa7', 0.9);
+          }
+          // Unconditional Star Orbit Style Rank graze detection (works with or without grazeCharge relic)
+          if (
+            (player.styleGrazeCd ?? 0) <= 0 &&
+            !p.hitIds.has(-998) &&
+            distToPlayer <= player.radius + p.radius + 26
+          ) {
+            p.hitIds.add(-998);
+            awardStylePoints(level, player, run, 'graze');
+          }
         }
-        continue;
-      } else {
+      }
+
+      if (!consumedByPlayer && coopGuest && !coopGuest.player.eaten && !coopGuest.player.downed) {
+        const gp = coopGuest.player;
+        const gr = coopGuest.run;
+        const distToGuest = Math.hypot(p.x - gp.x, p.y - gp.y);
         if (
-          run.mods.grazeCharge &&
-          player.grazeCooldown <= 0 &&
-          !p.hitIds.has(-999) &&
-          distToPlayer < player.radius + p.radius + 28 &&
-          distToPlayer > player.radius + p.radius
+          gp.dashTimer > 0 &&
+          !gp.evadeDodgedThisDash &&
+          distToGuest <= p.radius + gp.radius + 18
         ) {
-          p.hitIds.add(-999);
-          player.grazeCooldown = 0.28;
-          run.mp = Math.min(run.maxMp, run.mp + 4);
-          player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 0.45);
-          spawnParticles(
-            level,
-            (player.x + p.x) * 0.5,
-            (player.y + p.y) * 0.5,
-            8,
-            '#ffeaa7',
-            45,
-            155,
-            2,
-            5,
-            'diamond'
-          );
-          addFloatingText(level, player.x, player.y - 24, '擦弹 +4蓝', '#ffeaa7', 0.9);
+          triggerZephyrEvadeSuccess(level, gp, gr);
         }
-        // Unconditional Star Orbit Style Rank graze detection (works with or without grazeCharge relic)
-        if (
-          (player.styleGrazeCd ?? 0) <= 0 &&
-          !p.hitIds.has(-998) &&
-          distToPlayer <= player.radius + p.radius + 26
-        ) {
-          p.hitIds.add(-998);
-          awardStylePoints(level, player, run, 'graze');
+        if (gp.dashTimer <= 0 && distToGuest <= p.radius + gp.radius - 2) {
+          p.dead = true;
+          level.projectiles.splice(i, 1);
+          if (gp.invulnTimer <= 0) {
+            if (p.chill) {
+              if (gr.mods.allTerrain) {
+                gp.chillTimer = 0;
+              } else {
+                gp.chillTimer = Math.max(gp.chillTimer, 1.6);
+              }
+            }
+            if (p.kind === 'mortar') {
+              detonateMortar(level, player, run, p.x, p.y, p.damage, onAegisPop, onShieldBreak, coopGuest);
+            } else {
+              damageCoopGuestPlayer(level, player, run, coopGuest, p.x, p.y, p.damage);
+            }
+          } else {
+            spawnParticles(level, p.x, p.y, 5, '#74f2ff', 30, 105, 2, 4.2, 'diamond');
+          }
+          continue;
+        } else {
+          if (
+            gr.mods.grazeCharge &&
+            gp.grazeCooldown <= 0 &&
+            !p.hitIds.has(-996) &&
+            distToGuest < gp.radius + p.radius + 28 &&
+            distToGuest > gp.radius + p.radius
+          ) {
+            p.hitIds.add(-996);
+            gp.grazeCooldown = 0.28;
+            gr.mp = Math.min(gr.maxMp, gr.mp + 4);
+            gp.tacticalCooldown = Math.max(0, gp.tacticalCooldown - 0.45);
+            spawnParticles(
+              level,
+              (gp.x + p.x) * 0.5,
+              (gp.y + p.y) * 0.5,
+              8,
+              '#ffeaa7',
+              45,
+              155,
+              2,
+              5,
+              'diamond'
+            );
+            addFloatingText(level, gp.x, gp.y - 24, '擦弹 +4蓝', '#ffeaa7', 0.9);
+          }
+          if (
+            (gp.styleGrazeCd ?? 0) <= 0 &&
+            !p.hitIds.has(-995) &&
+            distToGuest <= gp.radius + p.radius + 26
+          ) {
+            p.hitIds.add(-995);
+            awardStylePoints(level, gp, gr, 'graze');
+          }
         }
       }
     }
@@ -6263,7 +6602,7 @@ export function updateCombatAndWorld(
     }
 
     const d = Math.hypot(player.x - pk.x, player.y - pk.y);
-    if (!player.eaten && d < run.mods.magnetRadius) {
+    if (!player.eaten && !player.downed && d < run.mods.magnetRadius) {
       pk.freeFlying = true;
       const pull = normalize(player.x - pk.x, player.y - pk.y);
       const speed = 420 * (1 - d / (run.mods.magnetRadius * 1.25));
@@ -6271,7 +6610,7 @@ export function updateCombatAndWorld(
       pk.vy = pull.y * Math.max(195, speed);
     }
 
-    if (!player.eaten && d < player.radius + 14) {
+    if (!player.eaten && !player.downed && d < player.radius + 14) {
       pk.collected = true;
       if (pk.kind === 'diamond') {
         run.diamonds += pk.value;

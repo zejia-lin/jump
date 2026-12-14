@@ -15,6 +15,16 @@ import {
   triggerTacticalSkill,
   updateCombatAndWorld,
 } from './combat';
+import {
+  anchorDownedPlayer,
+  buildCoopPartnerView,
+  createCoopGuestRun,
+  scaleLevelForCoop2P,
+  spawnCoopGuestPlayer,
+  syncHostEconomyAndTalentsToGuest,
+  updateCoopDownedAndRevive,
+  updateCoopGuestOnHost,
+} from './coopRuntime';
 import { CHARACTERS, getCharacter, getEffectiveCharacterStats } from './data/characters';
 import { ACHIEVEMENTS, rollRandomMutators } from './data/meta';
 import {
@@ -41,6 +51,18 @@ import {
   STAGES_PER_SECTOR,
 } from './mapGen';
 import { clamp, lerp, pointOnPlanetAtAngle } from './math';
+import {
+  applyWorldSnapshotToGuest,
+  createEmptyGuestInput,
+  generateRoomCode,
+  LAN_DEFAULT_PORT,
+  type LanCoopEvent,
+  LanCoopSession,
+  type LanHostMeta,
+  type LanWireMessage,
+  type LanWorldSnapshot,
+  serializeWorldSnapshot,
+} from './net/lanCoop';
 import {
   addFloatingText,
   addScreenShake,
@@ -85,12 +107,17 @@ import {
 import type {
   BossId,
   CharacterId,
+  CoopGuestInput,
+  CoopPartnerView,
+  CoopRole,
+  DroppedWeapon,
   Enemy,
   GameDifficulty,
   GameScreen,
   LevelState,
   MapComplexity,
   Monster,
+  MutatorId,
   PlayerState,
   RunState,
   SacrificeChoice,
@@ -102,6 +129,7 @@ import type {
   WeaponId,
   WeaponInstance,
   WeaponRarity,
+  WormholePortal,
 } from './types';
 import {
   type ClickRect,
@@ -195,6 +223,23 @@ export class GameEngine {
   private readonly codexRecordedEnemies = new WeakSet<Enemy>();
   private readonly codexRecordedBosses = new WeakSet<Monster>();
 
+  // 2P Direct-LAN Co-op Session & Runtime State
+  private readonly lanSession = new LanCoopSession();
+  private coopRole: CoopRole = 'none';
+  private coopGuestRun: RunState | null = null;
+  private coopGuestPlayer: PlayerState | null = null;
+  private coopGuestInput: CoopGuestInput = createEmptyGuestInput(0);
+  private coopGuestChromatic = false;
+  private coopHostPartnerView: CoopPartnerView | null = null;
+  private coopLatestSnap: LanWorldSnapshot | null = null;
+  private coopSnapshotLevel: LevelState | null = null;
+  private coopSnapshotHostPlayer: PlayerState | null = null;
+  private lanSnapAccum = 0;
+  private lanInputAccum = 0;
+  private lanInputSeq = 0;
+  private lanLastSentMoveDir = 0;
+  private lanLastSentFiring = false;
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -245,7 +290,26 @@ export class GameEngine {
       codexPage: 0,
       codexData: loadCodexData(),
       forgeFeedback: null,
+
+      lanRole: 'none',
+      lanTab: 'host',
+      lanStatus: 'idle',
+      lanIsApk: this.lanSession.isApk,
+      lanLocalIp: this.lanSession.getLocalIp(),
+      lanRoomCode: generateRoomCode(),
+      lanManualIp: '',
+      lanDiscoveredRooms: [],
+      lanHostHero: 'flare',
+      lanGuestHero: 'zephyr',
+      lanGuestConnected: false,
+      lanGuestReady: false,
+      lanPingMs: 0,
+      lanErrorText: null,
+      lanWaitingHostText: null,
     };
+
+    this.lanSession.onEvent = (ev) => this.handleLanEvent(ev);
+    this.lanSession.onMessage = (msg) => this.handleLanMessage(msg);
 
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
@@ -288,6 +352,7 @@ export class GameEngine {
   }
 
   public destroy(): void {
+    this.lanSession.close();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -779,6 +844,9 @@ export class GameEngine {
           this.ui.saveSlots = loadAllSaveSlots();
           this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
           this.setScreen('CHAR_SELECT');
+        } else if (id === 'title:lan') {
+          sfx.uiConfirm();
+          this.openLanLobby();
         } else if (id === 'title:saves') {
           sfx.uiConfirm();
           this.ui.saveSlots = loadAllSaveSlots();
@@ -830,6 +898,11 @@ export class GameEngine {
             sfx.uiMove();
           }
         }
+        break;
+      }
+
+      case 'LAN_LOBBY': {
+        this.handleLanLobbyClick(id);
         break;
       }
 
@@ -1087,8 +1160,11 @@ export class GameEngine {
           const idx = this.getPauseActionIds().indexOf(id);
           if (idx >= 0) this.ui.selectedIndex = idx;
           sfx.uiConfirm();
-          if (this.run && !this.run.isTutorial) {
+          if (this.run && !this.run.isTutorial && this.coopRole !== 'guest') {
             this.autoSaveCurrentRun();
+          }
+          if (this.coopRole !== 'none') {
+            this.closeCoopSession();
           }
           this.ui.saveSlots = loadAllSaveSlots();
           this.clearTransientInputs();
@@ -1194,6 +1270,8 @@ export class GameEngine {
         return 1;
       case 'CHAR_SELECT':
         return CHARACTERS.length;
+      case 'LAN_LOBBY':
+        return 0;
       case 'REWARD':
         return Math.max(1, this.ui.rewardChoices.length);
       case 'SHOP':
@@ -1264,6 +1342,8 @@ export class GameEngine {
     } else if (this.screen === 'CHAR_SELECT') {
       sfx.uiMove();
       this.setScreen('TITLE');
+    } else if (this.screen === 'LAN_LOBBY') {
+      this.handleLanLobbyClick('lan:back');
     } else if (this.screen === 'SHOP') {
       this.leaveShop();
     } else if (this.screen === 'FORGE') {
@@ -1286,6 +1366,7 @@ export class GameEngine {
   }
 
   private resetRunToTitle(): void {
+    this.closeCoopSession();
     this.run = null;
     this.level = null;
     this.player = null;
@@ -1347,6 +1428,9 @@ export class GameEngine {
     this.run.relicOrder.push(relic.id);
     if (!this.run.isTutorial) {
       this.ui.codexData = recordCodexRelic(relic.id);
+    }
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      syncHostEconomyAndTalentsToGuest(this.run, this.coopGuestRun);
     }
 
     if (this.pendingAfterReward === 'RETURN_TO_SHOP') {
@@ -1441,6 +1525,9 @@ export class GameEngine {
         this.startNewRun(char.id);
         break;
       }
+
+      case 'LAN_LOBBY':
+        break;
 
       case 'REWARD': {
         if (!this.run) return;
@@ -1550,9 +1637,10 @@ export class GameEngine {
 
       case 'VICTORY': {
         sfx.uiConfirm();
-        if (this.ui.selectedIndex === 1) {
+        if (this.ui.selectedIndex === 1 || this.coopRole === 'guest') {
           this.resetRunToTitle();
         } else {
+          this.closeCoopSession();
           this.run = null;
           this.level = null;
           this.player = null;
@@ -1577,11 +1665,18 @@ export class GameEngine {
 
       case 'GAME_OVER': {
         sfx.uiConfirm();
+        if (this.coopRole === 'guest') {
+          if (this.ui.selectedIndex === 2) {
+            this.resetRunToTitle();
+          }
+          break;
+        }
         if (this.ui.selectedIndex === 0) {
           this.retryCurrentStage();
         } else if (this.ui.selectedIndex === 2) {
           this.resetRunToTitle();
         } else {
+          this.closeCoopSession();
           this.run = null;
           this.level = null;
           this.player = null;
@@ -1632,13 +1727,16 @@ export class GameEngine {
       this.mouseLeftDown = false;
       this.clearTouchHeldInputs();
     }
-    if (screen === 'PAUSED') {
+    if (screen === 'PAUSED' && this.coopRole !== 'guest') {
       this.autoSaveCurrentRun();
+    }
+    if (this.coopRole === 'host' && this.lanSession.status === 'connected') {
+      this.sendHostSnapshotNow();
     }
   }
 
   private autoSaveCurrentRun(): void {
-    if (!this.run || this.run.isTutorial) return;
+    if (!this.run || this.run.isTutorial || this.coopRole !== 'none') return;
     const slot = clamp(
       this.run.saveSlotIndex ?? this.ui.activeSaveSlot,
       0,
@@ -1897,7 +1995,8 @@ export class GameEngine {
     stageIndex: number,
     customSeed?: number,
     forcedBossId?: BossId,
-    preserveStyle = true
+    preserveStyle = true,
+    sendCoopStageInit = true
   ): void {
     if (!this.run) return;
     const run = this.run;
@@ -1946,6 +2045,45 @@ export class GameEngine {
     initPlayerStyleFields(player, carryEnergy);
     level.lockTarget = findLockTarget(level, player, run);
 
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      if (this.coopGuestRun.hp <= 0) {
+        this.coopGuestRun.hp = Math.max(2, Math.ceil(this.coopGuestRun.maxHp * 0.5));
+      }
+      syncHostEconomyAndTalentsToGuest(run, this.coopGuestRun, { fullShield: true });
+      scaleLevelForCoop2P(level);
+      const guestPlayer = spawnCoopGuestPlayer(level, this.coopGuestRun);
+      this.coopGuestPlayer = guestPlayer;
+      level.coopPartner = buildCoopPartnerView(2, guestPlayer, this.coopGuestRun);
+      level.coopPingMs = this.lanSession.pingMs;
+      this.coopSnapshotLevel = level;
+      this.coopSnapshotHostPlayer = player;
+      this.coopGuestInput = createEmptyGuestInput(this.coopGuestInput.seq);
+
+      if (sendCoopStageInit && this.lanSession.status === 'connected') {
+        this.lanSession.send({
+          t: 'stage_init',
+          sectorIndex: s,
+          stageIndex: st,
+          seed,
+          forcedBossId,
+          hostHero: run.characterId,
+          guestHero: this.coopGuestRun.characterId,
+          hostHp: run.hp,
+          hostMaxHp: run.maxHp,
+          hostShield: run.shield,
+          hostMaxShield: run.maxShield,
+          guestHp: this.coopGuestRun.hp,
+          guestMaxHp: this.coopGuestRun.maxHp,
+          guestShield: this.coopGuestRun.shield,
+          guestMaxShield: this.coopGuestRun.maxShield,
+          guestWeapons: this.coopGuestRun.weapons.map((w) => ({ ...w, mods: [...w.mods] })),
+          guestActiveWeaponIdx: this.coopGuestRun.activeWeaponIdx,
+          diamonds: run.diamonds,
+          relicCounts: { ...run.relicCounts },
+        });
+      }
+    }
+
     this.level = level;
     this.player = player;
     this.camera.x = player.x;
@@ -1977,6 +2115,17 @@ export class GameEngine {
     run.shieldRegenDelay = 0;
     run.shieldRegenAccum = 0;
     run.diamonds = Math.min(run.diamonds, attempt.entryDiamonds);
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      this.coopGuestRun.hp = Math.max(
+        Math.ceil(this.coopGuestRun.maxHp * 0.6),
+        this.coopGuestRun.hp
+      );
+      this.coopGuestRun.mp = Math.max(
+        Math.round(this.coopGuestRun.maxMp * 0.45),
+        this.coopGuestRun.mp
+      );
+      syncHostEconomyAndTalentsToGuest(run, this.coopGuestRun, { fullShield: true });
+    }
 
     this.keys.clear();
     this.mouseLeftDown = false;
@@ -2232,6 +2381,9 @@ export class GameEngine {
 
     this.run.diamonds -= cost;
     this.run.forgeGachaCount = count + 1;
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      syncHostEconomyAndTalentsToGuest(this.run, this.coopGuestRun);
+    }
 
     const heldIds = this.run.weapons.map((w) => w.weaponId);
     const rarityBoost = Math.min(0.85, 0.3 + count * 0.12);
@@ -2762,6 +2914,9 @@ export class GameEngine {
     }
     sfx.flavor();
     sfx.uiConfirm();
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      syncHostEconomyAndTalentsToGuest(run, this.coopGuestRun);
+    }
     this.activePoi = null;
     this.ui.sacrificeChoices = [];
     this.autoSaveCurrentRun();
@@ -3150,23 +3305,32 @@ export class GameEngine {
       if (!run.isTutorial) {
         this.ui.codexData = recordCodexWeapon(item.weapon.weaponId);
       }
+      if (this.coopRole === 'host' && this.coopGuestRun) {
+        syncHostEconomyAndTalentsToGuest(run, this.coopGuestRun);
+      }
       sfx.weaponPickup();
       this.selectNextUnsoldShopItem(index + 1);
       return;
     }
 
     if (item.shelf === 'supply') {
+      let healingDelta: { hpHeal?: number; fullShield?: boolean; mpRefill?: boolean } | undefined;
       switch (item.supplyKind) {
         case 'heal':
           run.hp = Math.min(run.maxHp, run.hp + 3);
+          healingDelta = { hpHeal: 3 };
           break;
         case 'mp_refill':
           run.mp = run.maxMp;
+          healingDelta = { mpRefill: true };
           break;
         case 'max_mp':
           run.maxMp += 30;
           run.mp = Math.min(run.maxMp, run.mp + 30);
           break;
+      }
+      if (this.coopRole === 'host' && this.coopGuestRun) {
+        syncHostEconomyAndTalentsToGuest(run, this.coopGuestRun, healingDelta);
       }
       sfx.uiConfirm();
       this.selectNextUnsoldShopItem(index + 1);
@@ -3180,6 +3344,9 @@ export class GameEngine {
     }
     this.run.diamonds -= this.run.shopRerollCost;
     this.run.shopRerollCost += 3;
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      syncHostEconomyAndTalentsToGuest(this.run, this.coopGuestRun);
+    }
     const nextItems = this.generateShopItems(this.run);
     this.ui.shopItems = nextItems;
     this.ui.selectedIndex = 0;
@@ -3223,6 +3390,9 @@ export class GameEngine {
     if (removedRelicId === 'vampire_spice' && run.mods.vampireKills === 0) {
       run.vampireCounter = 0;
     }
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      syncHostEconomyAndTalentsToGuest(run, this.coopGuestRun);
+    }
   }
 
   // ==========================================================================
@@ -3234,6 +3404,12 @@ export class GameEngine {
     this.lastTime = now;
     this.elapsedTime += dt;
 
+    this.lanSession.tick(Date.now());
+    this.ui.lanPingMs = this.lanSession.pingMs;
+    if (this.level && this.coopRole !== 'none') {
+      this.level.coopPingMs = this.lanSession.pingMs;
+    }
+
     if (this.ui.saveToastTimer > 0) {
       this.ui.saveToastTimer = Math.max(0, this.ui.saveToastTimer - dt);
       if (this.ui.saveToastTimer === 0) {
@@ -3243,6 +3419,12 @@ export class GameEngine {
 
     if (this.screen === 'PLAYING') {
       this.updatePlaying(dt);
+    } else if (this.coopRole === 'host' && this.lanSession.status === 'connected') {
+      this.lanSnapAccum += dt;
+      if (this.lanSnapAccum >= 0.2) {
+        this.lanSnapAccum = 0;
+        this.sendHostSnapshotNow();
+      }
     }
 
     this.render();
@@ -3250,10 +3432,23 @@ export class GameEngine {
   };
 
   private updatePlaying(dt: number): void {
+    if (this.coopRole === 'guest') {
+      this.updatePlayingAsCoopGuest(dt);
+      return;
+    }
+
     const level = this.level;
     const player = this.player;
     const run = this.run;
     if (!level || !player || !run) return;
+
+    const isCoopHost = Boolean(
+      this.coopRole === 'host' && this.coopGuestPlayer && this.coopGuestRun
+    );
+    const coopGuestPair =
+      isCoopHost && this.coopGuestPlayer && this.coopGuestRun
+        ? { player: this.coopGuestPlayer, run: this.coopGuestRun }
+        : null;
 
     if (!run.isTutorial) {
       run.runElapsedSec = (run.runElapsedSec ?? 0) + dt;
@@ -3324,99 +3519,146 @@ export class GameEngine {
     // 1. Update dynamic planets (rotating, orbiting moons, crumble, molten, phase)
     updatePlanets(level, player, dt, worldScale);
 
-    // 2. Dual-weapon swap & In-map POI interaction / ground weapon pickup
-    if (wantSwap) {
-      swapActiveWeapon(level, player, run);
-    }
-    if (wantPickup) {
-      if (level.nearbyMonsterFeed) {
-        confirmFeedMonster(level, player);
-      } else {
-        const poi = level.nearbyPoi;
-        if (poi && poi.kind === 'shop') {
-          this.openPoiShop(poi, run);
-          return;
-        }
-        if (poi && poi.kind === 'sacrifice' && !poi.used) {
-          this.openPoiSacrifice(poi, run);
-          return;
-        }
-        if (poi && poi.kind === 'forge') {
-          this.openPoiForge(poi);
-          return;
-        }
-        if (poi && poi.kind === 'bounty' && !poi.used) {
-          if (startBountyTrial(level, poi.id)) {
-            sfx.uiConfirm();
+    // 2. Dual-weapon swap & In-map POI interaction / ground weapon pickup (skip if Host is downed)
+    if (!player.downed) {
+      if (wantSwap) {
+        swapActiveWeapon(level, player, run);
+      }
+      if (wantPickup) {
+        if (level.nearbyMonsterFeed) {
+          confirmFeedMonster(level, player);
+        } else {
+          const poi = level.nearbyPoi;
+          if (poi && poi.kind === 'shop') {
+            this.openPoiShop(poi, run);
+            return;
           }
-          return;
-        }
-        if (poi && poi.kind === 'vault' && !poi.used) {
-          addFloatingText(
-            level,
-            poi.x,
-            poi.y - 34,
-            '需打碎伴星供能晶柱破盾!',
-            '#5cf2ff',
-            1.15
-          );
-          sfx.uiMove();
-          return;
-        }
-        if (level.nearbyPortal) {
-          useNearbyPortal(level, player);
-        } else if (pickupOrSwapDroppedWeapon(level, player, run)) {
-          const equipped = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
-          if (equipped && !run.isTutorial) {
-            this.ui.codexData = recordCodexWeapon(equipped.weaponId);
+          if (poi && poi.kind === 'sacrifice' && !poi.used) {
+            this.openPoiSacrifice(poi, run);
+            return;
+          }
+          if (poi && poi.kind === 'forge') {
+            this.openPoiForge(poi);
+            return;
+          }
+          if (poi && poi.kind === 'bounty' && !poi.used) {
+            if (startBountyTrial(level, poi.id)) {
+              sfx.uiConfirm();
+            }
+            return;
+          }
+          if (poi && poi.kind === 'vault' && !poi.used) {
+            addFloatingText(
+              level,
+              poi.x,
+              poi.y - 34,
+              '需打碎伴星供能晶柱破盾!',
+              '#5cf2ff',
+              1.15
+            );
+            sfx.uiMove();
+            return;
+          }
+          if (level.nearbyPortal) {
+            useNearbyPortal(level, player);
+          } else if (pickupOrSwapDroppedWeapon(level, player, run)) {
+            const equipped = run.weapons[run.activeWeaponIdx] ?? run.weapons[0];
+            if (equipped && !run.isTutorial) {
+              this.ui.codexData = recordCodexWeapon(equipped.weaponId);
+            }
           }
         }
       }
-    }
 
-    // 3. Character Active Tactical Skill (Mouse Right or K/X)
-    if (wantTactical) {
-      triggerTacticalSkill(level, player, run);
-    }
+      // 3. Character Active Tactical Skill (Mouse Right or K/X)
+      if (wantTactical) {
+        triggerTacticalSkill(level, player, run);
+      }
 
-    // 4. 360° Planetary Gravity Physics + Orbit Flow Hooks
-    const hooks: PhysicsHooks = {
-      onAegisPop: () => triggerAegisEmp(level, player, run),
-      onShieldBreak: () => triggerChronoFold(level, player, run),
-      onJump: () => handlePlayerJump(level, player, run),
-      onLandNewPlanet: (planet, peakAltitude) =>
-        handlePlayerLandNewPlanet(level, player, run, planet, peakAltitude),
-      onMeteorSlam: (peakAltitude) => handleMeteorSlam(level, player, run, peakAltitude),
-    };
-    updatePlayerPhysics(level, player, run, moveInput, dt, hooks);
+      // 4. 360° Planetary Gravity Physics + Orbit Flow Hooks
+      const hooks: PhysicsHooks = {
+        onAegisPop: () => triggerAegisEmp(level, player, run),
+        onShieldBreak: () => triggerChronoFold(level, player, run),
+        onJump: () => handlePlayerJump(level, player, run),
+        onLandNewPlanet: (planet, peakAltitude) =>
+          handlePlayerLandNewPlanet(level, player, run, planet, peakAltitude),
+        onMeteorSlam: (peakAltitude) => handleMeteorSlam(level, player, run, peakAltitude),
+      };
+      updatePlayerPhysics(level, player, run, moveInput, dt, hooks);
+    } else {
+      anchorDownedPlayer(level, player, dt);
+    }
 
     // 5. Enemies, Bosses, Pickups, Summons, Shield/MP Regen, Monster Feeding & VFX
-    updateCombatAndWorld(level, player, run, dt, worldScale);
+    updateCombatAndWorld(level, player, run, dt, worldScale, coopGuestPair);
 
     // 6. Auto-Lock Weapon Fire (Mouse Left, J/Z, or Virtual Touch Fire — passed every frame)
-    let weaponChanged = false;
-    if (wantSelectWeaponSlot !== null) {
-      weaponChanged = selectActiveWeapon(level, player, run, wantSelectWeaponSlot) || weaponChanged;
-    }
-    if (
-      this.touchFireHeld &&
-      this.touchFireWeaponSlot !== null &&
-      this.touchFireWeaponSlot < run.weapons.length &&
-      run.activeWeaponIdx !== this.touchFireWeaponSlot
-    ) {
-      weaponChanged =
-        selectActiveWeapon(level, player, run, this.touchFireWeaponSlot) || weaponChanged;
-    }
-    if (weaponChanged) {
-      level.lockTarget = findLockTarget(level, player, run);
+    if (!player.downed) {
+      let weaponChanged = false;
+      if (wantSelectWeaponSlot !== null) {
+        weaponChanged = selectActiveWeapon(level, player, run, wantSelectWeaponSlot) || weaponChanged;
+      }
+      if (
+        this.touchFireHeld &&
+        this.touchFireWeaponSlot !== null &&
+        this.touchFireWeaponSlot < run.weapons.length &&
+        run.activeWeaponIdx !== this.touchFireWeaponSlot
+      ) {
+        weaponChanged =
+          selectActiveWeapon(level, player, run, this.touchFireWeaponSlot) || weaponChanged;
+      }
+      if (weaponChanged) {
+        level.lockTarget = findLockTarget(level, player, run);
+      }
+
+      const holdingFire =
+        this.mouseLeftDown ||
+        this.keys.has('KeyJ') ||
+        this.keys.has('KeyZ') ||
+        this.touchFireHeld;
+      fireWeapon(level, player, run, dt, holdingFire);
     }
 
-    const holdingFire =
-      this.mouseLeftDown ||
-      this.keys.has('KeyJ') ||
-      this.keys.has('KeyZ') ||
-      this.touchFireHeld;
-    fireWeapon(level, player, run, dt, holdingFire);
+    // 6b. 2P Co-op Guest authoritative simulation, shared economy & downed/revive check
+    let bothCoopDowned = false;
+    if (coopGuestPair) {
+      updateCoopGuestOnHost(
+        level,
+        player,
+        run,
+        coopGuestPair.player,
+        coopGuestPair.run,
+        this.coopGuestInput,
+        dt,
+        {
+          onStageFeed: () => {
+            if (!level.monster.fed && level.monster.vulnerable) {
+              level.nearbyMonsterFeed = true;
+              confirmFeedMonster(level, coopGuestPair.player);
+            }
+          },
+        }
+      );
+      this.coopGuestInput.jumpPressed = false;
+      this.coopGuestInput.dashPressed = false;
+      this.coopGuestInput.skillPressed = false;
+      this.coopGuestInput.swapPressed = false;
+      this.coopGuestInput.interactPressed = false;
+
+      coopGuestPair.run.diamonds = run.diamonds;
+      const reviveStatus = updateCoopDownedAndRevive(
+        level,
+        player,
+        run,
+        coopGuestPair.player,
+        coopGuestPair.run,
+        dt
+      );
+      bothCoopDowned = reviveStatus.bothDowned;
+      level.coopPartner = buildCoopPartnerView(2, coopGuestPair.player, coopGuestPair.run);
+      level.coopWaitingBanner = null;
+      level.coopPingMs = this.lanSession.pingMs;
+    }
 
     // Track Codex enemy & boss kills once per entity instance
     if (!run.isTutorial) {
@@ -3462,8 +3704,9 @@ export class GameEngine {
     // 7. Smooth camera tracking
     this.updateCamera(level, player, dt);
 
-    // 8. Check defeat
-    if (run.hp <= 0) {
+    // 8. Check defeat (2P Co-op only loses when BOTH players are downed!)
+    const isDefeated = coopGuestPair ? bothCoopDowned : run.hp <= 0;
+    if (isDefeated) {
       this.saveBestRecord(run);
       this.setScreen('GAME_OVER');
       return;
@@ -3474,6 +3717,16 @@ export class GameEngine {
       level.stageCompleteTimer -= dt;
       if (level.stageCompleteTimer <= 0) {
         this.completeStage(level, run);
+        return;
+      }
+    }
+
+    // 10. Broadcast authoritative 20Hz world snapshot to Guest
+    if (coopGuestPair && this.lanSession.status === 'connected') {
+      this.lanSnapAccum += dt;
+      if (this.lanSnapAccum >= 0.05) {
+        this.lanSnapAccum = 0;
+        this.sendHostSnapshotNow();
       }
     }
   }
@@ -3564,9 +3817,23 @@ export class GameEngine {
     }
 
     // Strictly preserve HP & MP across stages; only refill Shield on stage transition
+    // In 2P Co-op, automatically revive any downed teammate at 50% HP + full shield!
+    if (this.coopRole === 'host' && run.hp <= 0) {
+      run.hp = Math.max(2, Math.ceil(run.maxHp * 0.5));
+    }
     run.shield = run.maxShield;
     run.shieldRegenDelay = 0;
     run.shieldRegenAccum = 0;
+    if (this.coopRole === 'host' && this.coopGuestRun) {
+      if (this.coopGuestRun.hp <= 0) {
+        this.coopGuestRun.hp = Math.max(2, Math.ceil(this.coopGuestRun.maxHp * 0.5));
+      }
+      if (this.coopGuestPlayer) {
+        this.coopGuestPlayer.downed = false;
+        this.coopGuestPlayer.reviveProgress = 0;
+      }
+      syncHostEconomyAndTalentsToGuest(run, this.coopGuestRun, { fullShield: true });
+    }
 
     this.ui.lastStageSummary = {
       diamondsEarned: level.diamondsCollected + clearBonus,
@@ -4107,6 +4374,991 @@ export class GameEngine {
     addFloatingText(this.level, pt.x, pt.y - 30, `传送至: ${poi.label}`, color, 1.1);
     sfx.uiConfirm();
     return labelWithMeta;
+  }
+
+  // ==========================================================================
+  // 2P Direct-LAN Co-op Lobby, Authoritative Host & Guest Runtime
+  // ==========================================================================
+
+  private isHeroChromaticUnlocked(hero: CharacterId): boolean {
+    return Boolean(
+      this.ui.chromaticEnabled && this.ui.codexData?.unlockedChromaticChars?.includes(hero)
+    );
+  }
+
+  private buildLanHostMeta(): LanHostMeta {
+    const hostHero = this.ui.lanHostHero ?? 'flare';
+    const hostName = getCharacter(hostHero).name;
+    if (!this.ui.lanRoomCode) {
+      this.ui.lanRoomCode = generateRoomCode();
+    }
+    return {
+      roomCode: this.ui.lanRoomCode,
+      roomName: `${hostName}的星舰房间`,
+      hostHero,
+      difficulty: this.ui.selectedDifficulty,
+      mapComplexity: this.ui.selectedMapComplexity,
+      port: LAN_DEFAULT_PORT,
+    };
+  }
+
+  private getWaitingTextForScreen(screen: GameScreen): string | null {
+    switch (screen) {
+      case 'REWARD':
+        return '房主正在选择天赋...';
+      case 'SHOP':
+        return '房主正在商店选购...';
+      case 'FORGE':
+        return '房主正在使用锻造炉...';
+      case 'SACRIFICE':
+        return '房主正在祭坛抉择...';
+      case 'SECTOR3_CHOICE':
+        return '房主正在抉择星域终局...';
+      case 'PAUSED':
+        return '房主已暂停...';
+      default:
+        return null;
+    }
+  }
+
+  private closeCoopSession(): void {
+    this.lanSession.close();
+    this.coopRole = 'none';
+    this.coopGuestRun = null;
+    this.coopGuestPlayer = null;
+    this.coopGuestInput = createEmptyGuestInput(0);
+    this.coopGuestChromatic = false;
+    this.coopHostPartnerView = null;
+    this.coopLatestSnap = null;
+    this.coopSnapshotLevel = null;
+    this.coopSnapshotHostPlayer = null;
+    this.lanSnapAccum = 0;
+    this.lanInputAccum = 0;
+    this.lanInputSeq = 0;
+    this.lanLastSentMoveDir = 0;
+    this.lanLastSentFiring = false;
+    this.ui.lanRole = 'none';
+    this.ui.lanStatus = 'idle';
+    this.ui.lanGuestConnected = false;
+    this.ui.lanGuestReady = false;
+    this.ui.lanPingMs = 0;
+    this.ui.lanErrorText = null;
+    this.ui.lanWaitingHostText = null;
+    this.ui.lanDiscoveredRooms = [];
+  }
+
+  private openLanLobby(): void {
+    this.ui.lanIsApk = this.lanSession.isApk;
+    this.ui.lanLocalIp = this.lanSession.getLocalIp();
+    this.ui.lanErrorText = null;
+    this.ui.lanWaitingHostText = null;
+    if (!this.ui.lanRoomCode) {
+      this.ui.lanRoomCode = generateRoomCode();
+    }
+    const tab = this.ui.lanTab ?? 'host';
+    this.ui.lanTab = tab;
+    this.setScreen('LAN_LOBBY');
+
+    if (tab === 'host') {
+      this.ui.lanRole = 'host';
+      this.lanSession.startHost(this.buildLanHostMeta());
+      this.ui.lanStatus = this.lanSession.status;
+      this.ui.lanLocalIp = this.lanSession.localIp || this.lanSession.getLocalIp();
+    } else {
+      this.ui.lanRole = 'guest';
+      this.lanSession.startScan();
+      this.ui.lanStatus = 'scanning';
+      this.ui.lanDiscoveredRooms = this.lanSession.getDiscoveredRooms();
+    }
+  }
+
+  private cycleHeroId(current: CharacterId, delta: number): CharacterId {
+    const idx = CHARACTERS.findIndex((c) => c.id === current);
+    const cur = idx >= 0 ? idx : 0;
+    const next = (cur + delta + CHARACTERS.length) % CHARACTERS.length;
+    return CHARACTERS[next].id;
+  }
+
+  private handleLanLobbyClick(id: string): void {
+    if (id === 'lan:back') {
+      sfx.uiMove();
+      this.closeCoopSession();
+      this.setScreen('TITLE');
+      return;
+    }
+
+    if (id === 'lan:disconnect') {
+      sfx.uiMove();
+      const prevTab = this.ui.lanTab ?? 'host';
+      this.closeCoopSession();
+      this.ui.lanTab = prevTab;
+      if (prevTab === 'host') {
+        this.ui.lanRoomCode = generateRoomCode();
+        this.lanSession.startHost(this.buildLanHostMeta());
+        this.ui.lanRole = 'host';
+        this.ui.lanStatus = this.lanSession.status;
+        this.ui.lanLocalIp = this.lanSession.localIp || this.lanSession.getLocalIp();
+      } else {
+        this.lanSession.startScan();
+        this.ui.lanRole = 'guest';
+        this.ui.lanStatus = 'scanning';
+      }
+      return;
+    }
+
+    if (id === 'lan:tab:host') {
+      if (this.ui.lanTab === 'host' && this.lanSession.status === 'hosting') return;
+      sfx.uiMove();
+      if (this.lanSession.status !== 'idle') {
+        this.closeCoopSession();
+      }
+      this.ui.lanTab = 'host';
+      this.ui.lanRole = 'host';
+      this.ui.lanLocalIp = this.lanSession.getLocalIp();
+      this.ui.lanRoomCode = generateRoomCode();
+      this.lanSession.startHost(this.buildLanHostMeta());
+      this.ui.lanStatus = this.lanSession.status;
+      this.ui.lanLocalIp = this.lanSession.localIp || this.lanSession.getLocalIp();
+      return;
+    }
+
+    if (id === 'lan:tab:join') {
+      if (this.ui.lanTab === 'join' && this.lanSession.status === 'scanning') return;
+      sfx.uiMove();
+      if (this.lanSession.status !== 'idle') {
+        this.closeCoopSession();
+      }
+      this.ui.lanTab = 'join';
+      this.ui.lanRole = 'guest';
+      this.lanSession.startScan();
+      this.ui.lanStatus = 'scanning';
+      this.ui.lanDiscoveredRooms = this.lanSession.getDiscoveredRooms();
+      return;
+    }
+
+    if (id === 'lan:host:start_room') {
+      sfx.uiConfirm();
+      this.ui.lanErrorText = null;
+      this.ui.lanLocalIp = this.lanSession.getLocalIp();
+      this.ui.lanRoomCode = generateRoomCode();
+      if (this.lanSession.status !== 'connected') {
+        this.lanSession.startHost(this.buildLanHostMeta());
+        this.ui.lanStatus = this.lanSession.status;
+        this.ui.lanLocalIp = this.lanSession.localIp || this.lanSession.getLocalIp();
+      } else {
+        this.lanSession.updateHostMeta(this.buildLanHostMeta());
+        this.broadcastLobbyState();
+      }
+      return;
+    }
+
+    if (id === 'lan:host:hero_prev' || id === 'lan:host:hero_next') {
+      const delta = id === 'lan:host:hero_prev' ? -1 : 1;
+      this.ui.lanHostHero = this.cycleHeroId(this.ui.lanHostHero ?? 'flare', delta);
+      sfx.uiMove();
+      this.lanSession.updateHostMeta(this.buildLanHostMeta());
+      this.broadcastLobbyState();
+      return;
+    }
+
+    if (id === 'lan:host:launch') {
+      if (this.lanSession.status !== 'connected' || !this.ui.lanGuestConnected) {
+        sfx.hurt();
+        this.ui.lanErrorText = '请等待队友连接后再一起出发';
+        return;
+      }
+      sfx.uiConfirm();
+      this.startCoopHostRun();
+      return;
+    }
+
+    if (id === 'lan:join:scan') {
+      sfx.uiMove();
+      this.ui.lanErrorText = null;
+      this.lanSession.startScan();
+      this.ui.lanStatus = 'scanning';
+      this.ui.lanDiscoveredRooms = this.lanSession.getDiscoveredRooms();
+      return;
+    }
+
+    if (id.startsWith('lan:join:room:')) {
+      const idx = Number(id.slice('lan:join:room:'.length));
+      const rooms = this.ui.lanDiscoveredRooms ?? [];
+      const room = Number.isInteger(idx) ? rooms[idx] : undefined;
+      if (!room) {
+        sfx.hurt();
+        return;
+      }
+      sfx.uiConfirm();
+      this.ui.lanErrorText = null;
+      this.ui.lanManualIp = room.hostIp;
+      this.ui.lanStatus = 'connecting';
+      this.ui.lanRole = 'guest';
+      this.lanSession.connect(room.hostIp, room.port || LAN_DEFAULT_PORT);
+      return;
+    }
+
+    if (id === 'lan:join:manual_ip') {
+      const entered = window.prompt(
+        '请输入房主手机显示的局域网 IP（例如 192.168.43.1）',
+        this.ui.lanManualIp || '192.168.'
+      );
+      if (!entered || !entered.trim()) return;
+      const trimmed = entered.trim();
+      let ip = trimmed;
+      let port = LAN_DEFAULT_PORT;
+      const colonIdx = trimmed.lastIndexOf(':');
+      if (colonIdx > 0) {
+        const parsedPort = Number(trimmed.slice(colonIdx + 1));
+        if (Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536) {
+          ip = trimmed.slice(0, colonIdx).trim();
+          port = parsedPort;
+        }
+      }
+      if (!ip) return;
+      sfx.uiConfirm();
+      this.ui.lanManualIp = ip;
+      this.ui.lanErrorText = null;
+      this.ui.lanStatus = 'connecting';
+      this.ui.lanRole = 'guest';
+      this.lanSession.connect(ip, port);
+      return;
+    }
+
+    if (id === 'lan:join:hero_prev' || id === 'lan:join:hero_next') {
+      const delta = id === 'lan:join:hero_prev' ? -1 : 1;
+      this.ui.lanGuestHero = this.cycleHeroId(this.ui.lanGuestHero ?? 'zephyr', delta);
+      sfx.uiMove();
+      this.sendGuestHeroState();
+      return;
+    }
+
+    if (id === 'lan:join:ready') {
+      this.ui.lanGuestReady = !this.ui.lanGuestReady;
+      sfx.uiConfirm();
+      this.sendGuestHeroState();
+      return;
+    }
+  }
+
+  private broadcastLobbyState(): void {
+    if (this.lanSession.status !== 'connected' || this.lanSession.role !== 'host') return;
+    const hostHero = this.ui.lanHostHero ?? 'flare';
+    this.lanSession.send({
+      t: 'lobby_state',
+      hostHero,
+      hostChromatic: this.isHeroChromaticUnlocked(hostHero),
+      guestHero: this.ui.lanGuestHero ?? 'zephyr',
+      guestReady: Boolean(this.ui.lanGuestReady),
+      difficulty: this.ui.selectedDifficulty,
+      mapComplexity: this.ui.selectedMapComplexity,
+      mutatorsEnabled: Boolean(this.ui.mutatorsEnabled),
+      activeMutators: this.ui.mutatorsEnabled ? [...(this.ui.activeMutators ?? [])] : [],
+      roomCode: this.ui.lanRoomCode ?? '',
+    });
+  }
+
+  private sendGuestHeroState(): void {
+    if (this.lanSession.status !== 'connected' || this.lanSession.role !== 'guest') return;
+    const hero = this.ui.lanGuestHero ?? 'zephyr';
+    this.lanSession.send({
+      t: 'guest_hero',
+      hero,
+      chromatic: this.isHeroChromaticUnlocked(hero),
+      ready: Boolean(this.ui.lanGuestReady),
+    });
+  }
+
+  private handleLanEvent(ev: LanCoopEvent): void {
+    switch (ev.type) {
+      case 'host_started': {
+        this.ui.lanLocalIp = ev.ip || this.lanSession.getLocalIp();
+        this.ui.lanRoomCode = ev.roomCode || this.ui.lanRoomCode;
+        this.ui.lanStatus = 'hosting';
+        this.ui.lanRole = 'host';
+        this.ui.lanErrorText = null;
+        break;
+      }
+
+      case 'rooms_updated': {
+        this.ui.lanDiscoveredRooms = ev.rooms;
+        break;
+      }
+
+      case 'peer_connected': {
+        this.ui.lanStatus = 'connected';
+        this.ui.lanGuestConnected = true;
+        this.ui.lanErrorText = null;
+        this.ui.lanRole = this.lanSession.role;
+        sfx.flavor();
+        if (this.lanSession.role === 'host') {
+          this.ui.lanGuestReady = false;
+          const hostHero = this.ui.lanHostHero ?? 'flare';
+          this.lanSession.send({
+            t: 'hello',
+            role: 'host',
+            hero: hostHero,
+            chromatic: this.isHeroChromaticUnlocked(hostHero),
+          });
+          this.broadcastLobbyState();
+        } else if (this.lanSession.role === 'guest') {
+          const guestHero = this.ui.lanGuestHero ?? 'zephyr';
+          this.lanSession.send({
+            t: 'hello',
+            role: 'guest',
+            hero: guestHero,
+            chromatic: this.isHeroChromaticUnlocked(guestHero),
+          });
+          this.sendGuestHeroState();
+        }
+        break;
+      }
+
+      case 'peer_disconnected': {
+        this.ui.lanGuestConnected = false;
+        this.ui.lanGuestReady = false;
+        this.ui.lanPingMs = 0;
+        this.ui.lanWaitingHostText = null;
+
+        if (this.coopRole === 'host') {
+          // Host continues seamlessly as a solo run
+          this.coopRole = 'none';
+          this.coopGuestRun = null;
+          this.coopGuestPlayer = null;
+          this.coopSnapshotLevel = null;
+          this.coopSnapshotHostPlayer = null;
+          if (this.level) {
+            this.level.coopPartner = null;
+            this.level.coopWaitingBanner = null;
+            this.level.coopPingMs = undefined;
+          }
+          if (this.player?.downed && this.run) {
+            this.player.downed = false;
+            this.player.reviveProgress = 0;
+            this.run.hp = Math.max(1, this.run.hp);
+            this.run.shield = this.run.maxShield;
+          }
+          this.lanSession.close();
+          this.ui.lanRole = 'none';
+          this.ui.lanStatus = 'idle';
+          this.ui.saveToastText = '队友已断开连接，切换为单人继续';
+          this.ui.saveToastTimer = 3.6;
+        } else if (this.coopRole === 'guest') {
+          // Guest cleanly returns to LAN_LOBBY with clear error notice
+          this.coopRole = 'none';
+          this.coopHostPartnerView = null;
+          this.coopLatestSnap = null;
+          this.run = null;
+          this.level = null;
+          this.player = null;
+          this.lanSession.close();
+          this.ui.lanRole = 'none';
+          this.ui.lanTab = 'join';
+          this.ui.lanStatus = 'error';
+          this.ui.lanErrorText =
+            ev.reason === 'timeout'
+              ? '与房主连接超时已断开，请重新加入'
+              : '房主已断开连接，请重新加入房间';
+          this.setScreen('LAN_LOBBY');
+        } else if (this.screen === 'LAN_LOBBY') {
+          this.ui.lanStatus = 'idle';
+          this.ui.lanErrorText =
+            ev.reason === 'timeout' ? '连接超时，请检查同一 Wi-Fi/热点后重试' : '对方已断开连接';
+          if (this.ui.lanTab === 'host') {
+            this.lanSession.startHost(this.buildLanHostMeta());
+            this.ui.lanStatus = this.lanSession.status;
+          }
+        }
+        break;
+      }
+
+      case 'error': {
+        this.ui.lanStatus = 'error';
+        this.ui.lanErrorText = ev.message;
+        break;
+      }
+    }
+  }
+
+  private handleLanMessage(msg: LanWireMessage): void {
+    switch (msg.t) {
+      case 'hello': {
+        if (this.lanSession.role === 'host' && msg.role === 'guest') {
+          this.ui.lanGuestHero = msg.hero;
+          this.coopGuestChromatic = Boolean(msg.chromatic);
+          this.ui.lanGuestConnected = true;
+          this.broadcastLobbyState();
+        } else if (this.lanSession.role === 'guest' && msg.role === 'host') {
+          this.ui.lanHostHero = msg.hero;
+        }
+        break;
+      }
+
+      case 'lobby_state': {
+        if (this.lanSession.role === 'guest') {
+          this.ui.lanHostHero = msg.hostHero;
+          this.ui.lanGuestHero = msg.guestHero;
+          this.ui.lanGuestReady = msg.guestReady;
+          this.ui.selectedDifficulty = msg.difficulty;
+          this.ui.selectedMapComplexity = msg.mapComplexity;
+          this.ui.mutatorsEnabled = msg.mutatorsEnabled;
+          this.ui.activeMutators = [...msg.activeMutators];
+          this.ui.lanRoomCode = msg.roomCode;
+        }
+        break;
+      }
+
+      case 'guest_hero': {
+        if (this.lanSession.role === 'host') {
+          this.ui.lanGuestHero = msg.hero;
+          this.coopGuestChromatic = Boolean(msg.chromatic);
+          this.ui.lanGuestReady = msg.ready;
+          this.broadcastLobbyState();
+        }
+        break;
+      }
+
+      case 'start_run': {
+        if (this.lanSession.role === 'guest') {
+          this.startCoopGuestRun(msg);
+        }
+        break;
+      }
+
+      case 'stage_init': {
+        if (this.lanSession.role === 'guest') {
+          this.applyCoopGuestStageInit(msg);
+        }
+        break;
+      }
+
+      case 'input': {
+        if (this.coopRole === 'host') {
+          const incoming = msg.input;
+          if (incoming.seq >= this.coopGuestInput.seq || incoming.seq === 0) {
+            this.coopGuestInput = {
+              seq: incoming.seq,
+              moveDir: clamp(incoming.moveDir, -1, 1),
+              aimX: incoming.aimX,
+              aimY: incoming.aimY,
+              aimIsDir: incoming.aimIsDir,
+              aimActive: incoming.aimActive,
+              firing: incoming.firing,
+              jumpPressed: this.coopGuestInput.jumpPressed || incoming.jumpPressed,
+              jumpHeld: incoming.jumpHeld,
+              dashPressed: this.coopGuestInput.dashPressed || incoming.dashPressed,
+              skillPressed: this.coopGuestInput.skillPressed || incoming.skillPressed,
+              swapPressed: this.coopGuestInput.swapPressed || incoming.swapPressed,
+              interactPressed: this.coopGuestInput.interactPressed || incoming.interactPressed,
+            };
+          }
+        }
+        break;
+      }
+
+      case 'snap': {
+        if (this.coopRole === 'guest') {
+          const snap = msg.snap;
+          this.coopLatestSnap = snap;
+          this.ui.lanWaitingHostText = snap.waitingText;
+          if (this.level) {
+            this.level.coopWaitingBanner = snap.waitingText;
+          }
+
+          if (snap.screen === 'VICTORY') {
+            if (this.run) {
+              this.run.diamonds = snap.diamonds;
+              this.run.totalKills = snap.totalKills;
+              this.ui.trueVictory = this.run.sectorIndex >= 3;
+            }
+            if (this.screen !== 'VICTORY') {
+              this.setScreen('VICTORY');
+            }
+          } else if (snap.screen === 'GAME_OVER') {
+            if (this.run) {
+              this.run.diamonds = snap.diamonds;
+              this.run.totalKills = snap.totalKills;
+            }
+            if (this.screen !== 'GAME_OVER') {
+              this.setScreen('GAME_OVER');
+            }
+          } else if (
+            (this.screen === 'VICTORY' || this.screen === 'GAME_OVER') &&
+            snap.screen === 'PLAYING' &&
+            this.level &&
+            this.player
+          ) {
+            this.setScreen('PLAYING');
+          }
+        }
+        break;
+      }
+
+      case 'leave':
+      case 'ping':
+      case 'pong':
+        break;
+    }
+  }
+
+  private sendHostSnapshotNow(): void {
+    if (this.coopRole !== 'host' || this.lanSession.status !== 'connected') return;
+    const snapLevel = this.level ?? this.coopSnapshotLevel;
+    const snapHostPlayer = this.player ?? this.coopSnapshotHostPlayer;
+    if (!snapLevel || !snapHostPlayer || !this.run || !this.coopGuestPlayer || !this.coopGuestRun) {
+      return;
+    }
+    const waitingText = this.getWaitingTextForScreen(this.screen);
+    const snap = serializeWorldSnapshot(
+      snapLevel,
+      snapHostPlayer,
+      this.run,
+      this.coopGuestPlayer,
+      this.coopGuestRun,
+      this.screen,
+      waitingText
+    );
+    this.lanSession.send({ t: 'snap', snap });
+  }
+
+  private createCoopBaseRun(
+    characterId: CharacterId,
+    difficulty: GameDifficulty,
+    mapComplexity: MapComplexity,
+    activeMutators: MutatorId[],
+    chromaticSkin: boolean
+  ): RunState {
+    const char = getCharacter(characterId);
+    const starterWeapon = createWeaponInstance(1, char.weaponId);
+    const effectiveStats = getEffectiveCharacterStats(char, difficulty);
+    const baseMods = createDefaultModifiers();
+    baseMods.damageMult = effectiveStats.damageMult;
+    baseMods.cooldownMult = effectiveStats.cooldownMult;
+    baseMods.shieldRegenSpeedMult = effectiveStats.shieldRegenSpeedMult;
+    const maxShield = activeMutators.includes('glass_cannon')
+      ? Math.max(1, effectiveStats.maxShield - 2)
+      : effectiveStats.maxShield;
+
+    return {
+      characterId: char.id,
+      sectorIndex: 0,
+      stageIndex: 0,
+      stagesPerSector: STAGES_PER_SECTOR,
+      mainSectors: 3,
+      inVoidAbyss: false,
+      hp: effectiveStats.maxHp,
+      maxHp: effectiveStats.maxHp,
+      shield: maxShield,
+      maxShield,
+      shieldRegenDelay: 0,
+      shieldRegenAccum: 0,
+      mp: effectiveStats.maxMp,
+      maxMp: effectiveStats.maxMp,
+      diamonds: 4,
+      totalKills: 0,
+      vampireCounter: 0,
+      stagesCleared: 0,
+      weapons: [starterWeapon],
+      activeWeaponIdx: 0,
+      nextWeaponUid: 2,
+      relicCounts: {},
+      relicOrder: [],
+      mods: baseMods,
+      shopRerollCost: 4,
+      shopTalentRerollCost: 8,
+      forgeGachaCount: 0,
+      activeMutators: [...activeMutators],
+      chromaticSkin,
+      bossDamagedThisStage: false,
+      usedNonMeleeThisRun: false,
+      fusedWeaponThisRun: false,
+      maxStyleRank: 'NONE',
+      styleSTimeSec: 0,
+      difficulty,
+      mapComplexity,
+      isTutorial: false,
+      saveSlotIndex: undefined,
+      runElapsedSec: 0,
+    };
+  }
+
+  private startCoopHostRun(): void {
+    const hostHero = this.ui.lanHostHero ?? 'flare';
+    const guestHero = this.ui.lanGuestHero ?? 'zephyr';
+    const hostChromatic = this.isHeroChromaticUnlocked(hostHero);
+    const difficulty = this.ui.selectedDifficulty;
+    const mapComplexity = this.ui.selectedMapComplexity;
+    const activeMutators = this.ui.mutatorsEnabled ? [...(this.ui.activeMutators ?? [])] : [];
+
+    this.coopRole = 'host';
+    this.ui.lanRole = 'host';
+    this.runSeed = Math.floor(Math.random() * 1_000_000_000) + 1;
+    const stageSeed = getStageSeed(this.runSeed, 0, 0);
+
+    this.run = this.createCoopBaseRun(
+      hostHero,
+      difficulty,
+      mapComplexity,
+      activeMutators,
+      hostChromatic
+    );
+    this.coopGuestRun = createCoopGuestRun(this.run, guestHero, this.coopGuestChromatic);
+    this.coopGuestInput = createEmptyGuestInput(0);
+    this.lanSnapAccum = 0;
+
+    this.level = null;
+    this.player = null;
+    this.activePoi = null;
+    this.pendingAfterReward = 'NEXT_STAGE';
+    this.pendingStageCarryStyleEnergy = 0;
+    this.ui.lastStageSummary = null;
+    this.ui.rewardChoices = [];
+    this.ui.rewardTitle = undefined;
+    this.ui.rewardSubtitle = undefined;
+    this.ui.rewardFocusedIndex = null;
+    this.ui.shopItems = [];
+    this.ui.shopContext = 'poi';
+    this.ui.sacrificeChoices = [];
+    this.ui.forgeFeedback = null;
+    this.ui.trueVictory = false;
+
+    this.lanSession.send({
+      t: 'start_run',
+      runSeed: this.runSeed,
+      stageSeed,
+      hostHero,
+      hostChromatic,
+      guestHero,
+      guestChromatic: this.coopGuestChromatic,
+      difficulty,
+      mapComplexity,
+      activeMutators,
+    });
+
+    this.startStage(0, 0, stageSeed, undefined, false, false);
+    this.sendHostSnapshotNow();
+  }
+
+  private startCoopGuestRun(msg: Extract<LanWireMessage, { t: 'start_run' }>): void {
+    this.coopRole = 'guest';
+    this.ui.lanRole = 'guest';
+    this.runSeed = msg.runSeed;
+    this.lanInputAccum = 0;
+    this.lanInputSeq = 0;
+    this.lanLastSentMoveDir = 0;
+    this.lanLastSentFiring = false;
+    this.coopLatestSnap = null;
+
+    const hostRunStub = this.createCoopBaseRun(
+      msg.hostHero,
+      msg.difficulty,
+      msg.mapComplexity,
+      msg.activeMutators,
+      Boolean(msg.hostChromatic)
+    );
+    const guestRun = createCoopGuestRun(hostRunStub, msg.guestHero, Boolean(msg.guestChromatic));
+
+    const level = generateLevel(0, 0, msg.stageSeed, guestRun);
+    scaleLevelForCoop2P(level);
+    const hostPlayer = createInitialPlayer(level, hostRunStub);
+    const guestPlayer = spawnCoopGuestPlayer(level, guestRun);
+    this.coopHostPartnerView = buildCoopPartnerView(1, hostPlayer, hostRunStub);
+    level.coopPartner = this.coopHostPartnerView;
+    level.coopWaitingBanner = null;
+    level.coopPingMs = this.lanSession.pingMs;
+
+    this.run = guestRun;
+    this.level = level;
+    this.player = guestPlayer;
+    this.activePoi = null;
+    this.ui.trueVictory = false;
+    this.ui.lanWaitingHostText = null;
+    this.camera.x = guestPlayer.x;
+    this.camera.y = guestPlayer.y;
+    this.camera.zoom = this.computeTargetZoom(level, guestPlayer);
+    this.setScreen('PLAYING');
+  }
+
+  private applyCoopGuestStageInit(msg: Extract<LanWireMessage, { t: 'stage_init' }>): void {
+    const difficulty = this.run?.difficulty ?? this.ui.selectedDifficulty;
+    const mapComplexity = this.run?.mapComplexity ?? this.ui.selectedMapComplexity;
+    const activeMutators = this.run?.activeMutators ?? [];
+
+    if (!this.run) {
+      const hostStub = this.createCoopBaseRun(
+        msg.hostHero,
+        difficulty,
+        mapComplexity,
+        activeMutators,
+        false
+      );
+      this.run = createCoopGuestRun(hostStub, msg.guestHero, false);
+    }
+
+    const guestRun = this.run;
+    guestRun.characterId = msg.guestHero;
+    guestRun.sectorIndex = msg.sectorIndex;
+    guestRun.stageIndex = msg.stageIndex;
+    guestRun.inVoidAbyss = msg.sectorIndex >= 3;
+    guestRun.diamonds = msg.diamonds;
+    guestRun.relicCounts = { ...msg.relicCounts };
+    this.recomputeRunModifiersFromRelics(guestRun);
+    guestRun.maxHp = msg.guestMaxHp;
+    guestRun.hp = msg.guestHp;
+    guestRun.maxShield = msg.guestMaxShield;
+    guestRun.shield = msg.guestShield;
+    guestRun.weapons =
+      msg.guestWeapons.length > 0
+        ? msg.guestWeapons.map((w) => ({ ...w, mods: [...w.mods] }))
+        : guestRun.weapons;
+    guestRun.activeWeaponIdx = clamp(
+      msg.guestActiveWeaponIdx,
+      0,
+      Math.max(0, guestRun.weapons.length - 1)
+    );
+
+    const hostRunStub = this.createCoopBaseRun(
+      msg.hostHero,
+      difficulty,
+      mapComplexity,
+      activeMutators,
+      Boolean(this.coopHostPartnerView?.chromaticSkin)
+    );
+    hostRunStub.hp = msg.hostHp;
+    hostRunStub.maxHp = msg.hostMaxHp;
+    hostRunStub.shield = msg.hostShield;
+    hostRunStub.maxShield = msg.hostMaxShield;
+    hostRunStub.diamonds = msg.diamonds;
+    hostRunStub.relicCounts = { ...msg.relicCounts };
+
+    const level = generateLevel(
+      msg.sectorIndex,
+      msg.stageIndex,
+      msg.seed,
+      guestRun,
+      msg.forcedBossId
+    );
+    scaleLevelForCoop2P(level);
+    const hostPlayer = createInitialPlayer(level, hostRunStub);
+    const guestPlayer = spawnCoopGuestPlayer(level, guestRun);
+    this.coopHostPartnerView = buildCoopPartnerView(1, hostPlayer, hostRunStub);
+    level.coopPartner = this.coopHostPartnerView;
+    level.coopWaitingBanner = null;
+    level.coopPingMs = this.lanSession.pingMs;
+
+    this.level = level;
+    this.player = guestPlayer;
+    this.coopLatestSnap = null;
+    this.ui.lanWaitingHostText = null;
+    this.camera.x = guestPlayer.x;
+    this.camera.y = guestPlayer.y;
+    this.camera.zoom = this.computeTargetZoom(level, guestPlayer);
+    this.setScreen('PLAYING');
+  }
+
+  private updateGuestLocalProximityPrompts(level: LevelState, player: PlayerState): void {
+    // Dropped weapon prompt
+    let closestDrop: DroppedWeapon | null = null;
+    let closestDropDist = 58;
+    for (const dw of level.droppedWeapons) {
+      dw.bobPhase += 0.05;
+      const d = Math.hypot(player.x - dw.x, player.y - dw.y);
+      if (d <= closestDropDist) {
+        closestDropDist = d;
+        closestDrop = dw;
+      }
+    }
+    level.nearbyWeapon = player.eaten || player.downed ? null : closestDrop;
+
+    // POI prompt
+    let closestPoi: StagePoi | null = null;
+    let closestPoiDist = 68;
+    for (const poi of level.pois) {
+      if (
+        poi.kind === 'shop' ||
+        poi.kind === 'forge' ||
+        (poi.kind === 'sacrifice' && !poi.used) ||
+        (poi.kind === 'bounty' && !poi.used) ||
+        (poi.kind === 'vault' && !poi.used)
+      ) {
+        const d = Math.hypot(player.x - poi.x, player.y - poi.y);
+        if (d < closestPoiDist) {
+          closestPoiDist = d;
+          closestPoi = poi;
+        }
+      }
+    }
+    level.nearbyPoi = player.eaten || player.downed ? null : closestPoi;
+
+    // Wormhole portal prompt
+    let closestPortal: WormholePortal | null = null;
+    let closestPortalDist = Infinity;
+    if (!player.eaten && !player.downed && player.portalCooldown <= 0) {
+      for (const portal of level.portals) {
+        const d = Math.hypot(player.x - portal.x, player.y - portal.y);
+        if (d <= portal.radius + player.radius + 26 && d < closestPortalDist) {
+          closestPortalDist = d;
+          closestPortal = portal;
+        }
+      }
+    }
+    level.nearbyPortal = closestPortal;
+
+    // Monster feed prompt
+    const m = level.monster;
+    const feedRadius =
+      m.isBoss && m.bossFreeFloat
+        ? Math.max(m.radius + 66, m.radius + player.radius + 54)
+        : m.radius + 66;
+    level.nearbyMonsterFeed =
+      !m.fed &&
+      m.vulnerable &&
+      !player.eaten &&
+      !player.downed &&
+      Math.hypot(player.x - m.x, player.y - m.y) < feedRadius;
+  }
+
+  private updatePlayingAsCoopGuest(dt: number): void {
+    const level = this.level;
+    const player = this.player;
+    const run = this.run;
+    if (!level || !player || !run || !this.coopHostPartnerView) return;
+
+    // 1. Read Guest's own keyboard / multi-touch controls
+    const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
+    const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
+    const moveDir =
+      this.touchMoveDir !== 0 ? this.touchMoveDir : (right ? 1 : 0) - (left ? 1 : 0);
+
+    const jumpPressed = this.jumpJustPressed;
+    const jumpHeld = this.isJumpDown() || this.touchJumpHeld;
+    const dashPressed = this.dashJustPressed;
+    const skillPressed = this.tacticalJustPressed;
+    let swapPressed = this.swapWeaponJustPressed;
+    const interactPressed = this.pickupJustPressed;
+    const wantSelectSlot = this.pendingSelectWeaponSlot;
+    if (
+      wantSelectSlot !== null &&
+      wantSelectSlot < run.weapons.length &&
+      wantSelectSlot !== run.activeWeaponIdx
+    ) {
+      swapPressed = true;
+    }
+    if (
+      this.touchFireHeld &&
+      this.touchFireWeaponSlot !== null &&
+      this.touchFireWeaponSlot < run.weapons.length &&
+      run.activeWeaponIdx !== this.touchFireWeaponSlot
+    ) {
+      swapPressed = true;
+    }
+    const firing =
+      this.mouseLeftDown ||
+      this.keys.has('KeyJ') ||
+      this.keys.has('KeyZ') ||
+      this.touchFireHeld;
+    this.clearTransientInputs();
+
+    const hasUrgent =
+      jumpPressed ||
+      dashPressed ||
+      skillPressed ||
+      swapPressed ||
+      interactPressed ||
+      moveDir !== this.lanLastSentMoveDir ||
+      firing !== this.lanLastSentFiring;
+
+    // 2. Send Guest input to Host at 30Hz (and immediately on urgent actions)
+    this.lanInputAccum += dt;
+    if (this.lanSession.status === 'connected' && (hasUrgent || this.lanInputAccum >= 1 / 30)) {
+      this.lanInputAccum = 0;
+      this.lanLastSentMoveDir = moveDir;
+      this.lanLastSentFiring = firing;
+      const input: CoopGuestInput = {
+        seq: ++this.lanInputSeq,
+        moveDir,
+        aimX: 0,
+        aimY: 0,
+        aimIsDir: false,
+        aimActive: false,
+        firing,
+        jumpPressed,
+        jumpHeld,
+        dashPressed,
+        skillPressed,
+        swapPressed,
+        interactPressed,
+      };
+      this.lanSession.send({ t: 'input', input });
+    }
+
+    // 3. Apply latest authoritative Host snapshot with smooth interpolation
+    if (this.coopLatestSnap) {
+      applyWorldSnapshotToGuest(
+        level,
+        player,
+        run,
+        this.coopHostPartnerView,
+        this.coopLatestSnap,
+        dt
+      );
+      level.coopPartner = this.coopHostPartnerView;
+    }
+    level.coopPingMs = this.lanSession.pingMs;
+    level.lockTarget = player.downed ? null : findLockTarget(level, player, run);
+    this.updateGuestLocalProximityPrompts(level, player);
+
+    // 4. Tick local banners, shake & transient VFX on Guest
+    if (level.shakeTime > 0) {
+      level.shakeTime = Math.max(0, level.shakeTime - dt);
+      if (level.shakeTime === 0) level.shakeIntensity = 0;
+    }
+    if (level.stageBannerTimer > 0) {
+      level.stageBannerTimer = Math.max(0, level.stageBannerTimer - dt);
+    }
+    if (level.eventBannerTimer && level.eventBannerTimer > 0) {
+      level.eventBannerTimer = Math.max(0, level.eventBannerTimer - dt);
+      if (level.eventBannerTimer <= 0) {
+        level.eventBannerText = null;
+        level.eventBannerSub = null;
+      }
+    }
+    for (let i = level.particles.length - 1; i >= 0; i--) {
+      const pt = level.particles[i];
+      pt.life -= dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= Math.pow(0.18, dt);
+      pt.vy *= Math.pow(0.18, dt);
+      pt.rotation += pt.vRot * dt;
+      if (pt.life <= 0) level.particles.splice(i, 1);
+    }
+    for (let i = level.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = level.floatingTexts[i];
+      ft.life -= dt;
+      ft.y += ft.vy * dt;
+      if (ft.life <= 0) level.floatingTexts.splice(i, 1);
+    }
+    for (let i = level.slashes.length - 1; i >= 0; i--) {
+      const s = level.slashes[i];
+      s.timer -= dt;
+      if (s.timer <= 0) level.slashes.splice(i, 1);
+    }
+    for (let i = level.laserRays.length - 1; i >= 0; i--) {
+      level.laserRays[i].timer -= dt;
+      if (level.laserRays[i].timer <= 0) level.laserRays.splice(i, 1);
+    }
+    for (let i = level.meleeSwings.length - 1; i >= 0; i--) {
+      level.meleeSwings[i].timer -= dt;
+      if (level.meleeSwings[i].timer <= 0) level.meleeSwings.splice(i, 1);
+    }
+    for (let i = level.lightnings.length - 1; i >= 0; i--) {
+      level.lightnings[i].timer -= dt;
+      if (level.lightnings[i].timer <= 0) level.lightnings.splice(i, 1);
+    }
+
+    // 5. Independent camera tracking Guest (true 自由分兵!)
+    this.updateCamera(level, player, dt);
   }
 
   // ==========================================================================

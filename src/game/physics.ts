@@ -639,6 +639,10 @@ export function updatePlanets(
             player.grounded = false;
             player.planetId = null;
           }
+          if (level.coopPartner && level.coopPartner.player.planetId === p.id) {
+            level.coopPartner.player.grounded = false;
+            level.coopPartner.player.planetId = null;
+          }
         }
       } else if (p.crumbleState === 'collapsed') {
         // Respawn countdown runs at full speed so Chrono Field never delays recovery
@@ -650,6 +654,9 @@ export function updatePlanets(
           sfx.crumbleRespawn();
           spawnParticles(level, p.x, p.y, 12, '#ffbe76', 35, 110, 3, 6, 'diamond');
           pushPlayerOutIfTrapped(p, player);
+          if (level.coopPartner) {
+            pushPlayerOutIfTrapped(p, level.coopPartner.player);
+          }
         }
       }
     }
@@ -684,12 +691,19 @@ export function updatePlanets(
           player.grounded = false;
           player.planetId = null;
         }
+        if (level.coopPartner && level.coopPartner.player.planetId === p.id) {
+          level.coopPartner.player.grounded = false;
+          level.coopPartner.player.planetId = null;
+        }
       } else if (p.phaseState === 'ghost' && p.phaseTimer >= PHASE_GHOST_DUR) {
         p.phaseState = 'solid';
         p.phaseTimer = 0;
         p.respawnFlash = 1;
         spawnParticles(level, p.x, p.y, 10, '#ffffff', 35, 115, 3, 5, 'diamond');
         pushPlayerOutIfTrapped(p, player);
+        if (level.coopPartner) {
+          pushPlayerOutIfTrapped(p, level.coopPartner.player);
+        }
       }
     }
   }
@@ -913,7 +927,7 @@ export function damagePlayer(
   onAegisPop?: () => void,
   onShieldBreak?: () => void
 ): boolean {
-  if (player.eaten || player.dashTimer > 0 || player.invulnTimer > 0 || amount <= 0) return false;
+  if (player.eaten || player.downed || player.dashTimer > 0 || player.invulnTimer > 0 || amount <= 0) return false;
 
   if (level.monster.isBoss && !level.monster.fed) {
     run.bossDamagedThisStage = true;
@@ -1019,6 +1033,28 @@ export function damagePlayer(
   const shieldLost = Math.max(0, shieldBefore - run.shield);
   const hpLost = Math.max(0, hpBefore - run.hp);
   applyStyleHitPenalty(player, shieldLost, hpLost);
+
+  // 2P Co-op downed beacon mechanic: when partner is still alive, enter downed state instead of instant death
+  if (run.hp <= 0 && level.coopPartner) {
+    run.hp = 0;
+    player.downed = true;
+    player.reviveProgress = 0;
+    if (!level.coopPartner.downed) {
+      player.vx = 0;
+      player.vy = 0;
+      player.dashTimer = 0;
+      player.dashMode = 'none';
+      player.invulnTimer = 1.0;
+      sfx.hurt();
+      addScreenShake(level, 10, 0.28);
+      level.hitstopTimer = 0.06;
+      spawnParticles(level, player.x, player.y, 18, '#ff4d6d', 70, 240, 4, 8, 'square');
+      spawnParticles(level, player.x, player.y, 14, '#ffd166', 55, 200, 3, 7, 'diamond');
+      addFloatingText(level, player.x, player.y - 30, '🆘 已倒地 · 等待队友救援!', '#ffd166', 1.25);
+      return true;
+    }
+  }
+
   player.invulnTimer = 0.25;
   sfx.hurt();
   addScreenShake(level, 9, 0.25);

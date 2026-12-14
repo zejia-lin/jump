@@ -5,6 +5,7 @@ import { STYLE_BURST_RADIUS, getStyleRank } from '../styleRank';
 import type {
   BiomePalette,
   CharacterId,
+  CoopPartnerView,
   Enemy,
   LevelState,
   Monster,
@@ -2971,11 +2972,414 @@ function renderStyleOrbitHalo(
   ctx.restore();
 }
 
+export function renderDownedBeacon(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  label: string,
+  accent: string,
+  time: number
+): void {
+  const progress = clamp(player.reviveProgress ?? 0, 0, 1);
+  const isRescuing = progress > 0.01;
+  const pulse = 0.5 + 0.5 * Math.sin(time * (isRescuing ? 11 : 6.8));
+  const wavePhase = (time * 0.95) % 1;
+  const coreR = Math.max(12, player.radius + 1);
+  const hexR = coreR + 11.5 + pulse * 1.8;
+  const ringR = coreR + 17.5;
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+
+  // 1. Dramatic pulsing golden / cyan radial SOS halo
+  const haloR = ringR + 18 + pulse * 6;
+  const haloGrad = ctx.createRadialGradient(0, 0, coreR * 0.35, 0, 0, haloR);
+  if (isRescuing) {
+    haloGrad.addColorStop(0, `rgba(46, 213, 115, ${(0.34 + pulse * 0.14).toFixed(3)})`);
+    haloGrad.addColorStop(0.55, `rgba(255, 209, 102, ${(0.22 + pulse * 0.1).toFixed(3)})`);
+    haloGrad.addColorStop(1, 'rgba(72, 245, 255, 0)');
+  } else {
+    haloGrad.addColorStop(0, `rgba(255, 209, 102, ${(0.34 + pulse * 0.16).toFixed(3)})`);
+    haloGrad.addColorStop(0.55, `rgba(72, 245, 255, ${(0.2 + pulse * 0.1).toFixed(3)})`);
+    haloGrad.addColorStop(1, 'rgba(72, 245, 255, 0)');
+  }
+  ctx.fillStyle = haloGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, haloR, 0, TWO_PI);
+  ctx.fill();
+
+  // Expanding SOS pulse ripple ring
+  ctx.beginPath();
+  ctx.arc(0, 0, coreR + 8 + wavePhase * 32, 0, TWO_PI);
+  ctx.strokeStyle = isRescuing ? '#2ed573' : wavePhase < 0.5 ? '#ffd166' : '#48f5ff';
+  ctx.globalAlpha = (1 - wavePhase) * 0.65;
+  ctx.lineWidth = 2.4 * (1 - wavePhase * 0.5);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // 2. Rotating broken hexagonal ring (6 detached golden/cyan shards)
+  ctx.save();
+  ctx.rotate(time * 1.45);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i * TWO_PI) / 6;
+    const a1 = ((i + 1) * TWO_PI) / 6;
+    const x0 = Math.cos(a0) * hexR;
+    const y0 = Math.sin(a0) * hexR;
+    const x1 = Math.cos(a1) * hexR;
+    const y1 = Math.sin(a1) * hexR;
+    const sx = x0 + (x1 - x0) * 0.14;
+    const sy = y0 + (y1 - y0) * 0.14;
+    const ex = x0 + (x1 - x0) * 0.86;
+    const ey = y0 + (y1 - y0) * 0.86;
+
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(ex, ey);
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 4.6;
+    ctx.stroke();
+
+    ctx.strokeStyle = isRescuing
+      ? i % 2 === 0
+        ? '#2ed573'
+        : '#ffd166'
+      : i % 2 === 0
+        ? '#ffd166'
+        : '#48f5ff';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Counter-rotating inner dashed hex lattice
+  ctx.save();
+  drawRegularPolygon(ctx, 0, 0, hexR * 0.72, 6, -time * 1.9);
+  ctx.strokeStyle = accent || '#48f5ff';
+  ctx.globalAlpha = 0.55 + pulse * 0.25;
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([4, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // 3. Dormant Star Core crystal orb
+  ctx.beginPath();
+  ctx.arc(0, 0, coreR * 0.82, 0, TWO_PI);
+  ctx.fillStyle = '#120b22';
+  ctx.fill();
+  ctx.strokeStyle = isRescuing ? '#2ed573' : accent || '#ffd166';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Pulsing inner 4-point dormant star core
+  ctx.save();
+  ctx.rotate(time * 2.2);
+  ctx.fillStyle = isRescuing ? '#55efc4' : '#ffd166';
+  drawFourPointStar(ctx, 0, 0, coreR * (0.58 + pulse * 0.14), coreR * 0.22);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  drawFourPointStar(ctx, 0, 0, coreR * 0.28, coreR * 0.11);
+  ctx.fill();
+  ctx.restore();
+
+  // 4. Circular Rescue Progress Arc (0..1, bright #2ed573 -> #ffd166 thick arc)
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, TWO_PI);
+  ctx.strokeStyle = 'rgba(18, 12, 34, 0.72)';
+  ctx.lineWidth = 5.4;
+  ctx.stroke();
+
+  if (isRescuing) {
+    const startA = -Math.PI * 0.5;
+    const endA = startA + progress * TWO_PI;
+    const arcGrad = ctx.createLinearGradient(-ringR, -ringR, ringR, ringR);
+    arcGrad.addColorStop(0, '#2ed573');
+    arcGrad.addColorStop(0.55, '#7bed9f');
+    arcGrad.addColorStop(1, '#ffd166');
+
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, startA, endA);
+    ctx.strokeStyle = '#2ed573';
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 8.4;
+    ctx.stroke();
+
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, startA, endA);
+    ctx.strokeStyle = arcGrad;
+    ctx.lineWidth = 4.4;
+    ctx.stroke();
+
+    // Glowing leading progress spark
+    const tipX = Math.cos(endA) * ringR;
+    const tipY = Math.sin(endA) * ringR;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 3.6, 0, TWO_PI);
+    ctx.fillStyle = '#fff9db';
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, TWO_PI);
+    ctx.strokeStyle = pulse > 0.5 ? 'rgba(255, 209, 102, 0.45)' : 'rgba(72, 245, 255, 0.38)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 5. Crisp upright floating tag above the beacon
+  const tagText = isRescuing
+    ? `✦ 救援中 ${Math.round(progress * 100)}%`
+    : `🆘 ${label} 倒地 · 靠近救援`;
+  const tagY = -(ringR + 18) - Math.sin(time * 5.2) * 2.2;
+
+  ctx.font = '900 11px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+  const textW = ctx.measureText(tagText).width;
+  const pillW = Math.max(82, textW + 16);
+  const pillH = 20;
+
+  traceRoundedRect(ctx, -pillW * 0.5, tagY - pillH * 0.5, pillW, pillH, pillH * 0.5);
+  ctx.fillStyle = isRescuing ? 'rgba(10, 28, 22, 0.9)' : 'rgba(24, 10, 28, 0.9)';
+  ctx.fill();
+  ctx.strokeStyle = isRescuing
+    ? '#2ed573'
+    : pulse > 0.5
+      ? '#ffd166'
+      : '#ff5e7e';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.fillStyle = isRescuing ? '#d4ffea' : '#fff4c2';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tagText, 0, tagY + 0.5);
+
+  ctx.restore();
+}
+
+function renderRescueTether(
+  ctx: CanvasRenderingContext2D,
+  from: PlayerState,
+  to: PlayerState,
+  time: number
+): void {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 4) return;
+
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 14);
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Soft golden-green outer glow beam
+  const grad = ctx.createLinearGradient(from.x, from.y, to.x, to.y);
+  grad.addColorStop(0, '#2ed573');
+  grad.addColorStop(0.5, '#7bed9f');
+  grad.addColorStop(1, '#ffd166');
+
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.strokeStyle = '#2ed573';
+  ctx.globalAlpha = 0.28 + pulse * 0.14;
+  ctx.lineWidth = 10 + pulse * 2.5;
+  ctx.stroke();
+
+  // Mid vivid golden-green tether core
+  ctx.strokeStyle = grad;
+  ctx.globalAlpha = 0.92;
+  ctx.lineWidth = 3.8;
+  ctx.stroke();
+
+  // Crisp bright filament
+  ctx.strokeStyle = '#fff9db';
+  ctx.globalAlpha = 0.95;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Harmonic energy wave ribbon spiraling from rescuer -> downed ally
+  const steps = clamp(Math.floor(dist / 10), 6, 18);
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const env = Math.sin(u * Math.PI);
+    const wave = Math.sin(u * Math.PI * 4 - time * 13) * 5.2 * env;
+    const wx = from.x + dx * u + nx * wave;
+    const wy = from.y + dy * u + ny * wave;
+    if (i === 0) ctx.moveTo(wx, wy);
+    else ctx.lineTo(wx, wy);
+  }
+  ctx.strokeStyle = '#ffd166';
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Animated flowing energy beads traveling from rescuer -> downed ally
+  const beadCount = 5;
+  for (let i = 0; i < beadCount; i++) {
+    const u = (time * 1.45 + i / beadCount) % 1;
+    const bx = from.x + dx * u;
+    const by = from.y + dy * u;
+    const beadSize = 2.6 + Math.sin(u * Math.PI) * 2.1;
+
+    ctx.beginPath();
+    ctx.arc(bx, by, beadSize + 2.4, 0, TWO_PI);
+    ctx.fillStyle = i % 2 === 0 ? '#2ed573' : '#ffd166';
+    ctx.globalAlpha = 0.42;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(bx, by, beadSize, 0, TWO_PI);
+    ctx.fillStyle = '#fff9db';
+    ctx.globalAlpha = 1;
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function renderPartnerHeadBadge(
+  ctx: CanvasRenderingContext2D,
+  partner: CoopPartnerView
+): void {
+  const p = partner.player;
+  const label = partner.label || (partner.slot === 1 ? 'P1 房主' : 'P2 队友');
+  const accent = partner.slot === 1 ? '#ffd166' : '#48f5ff';
+  const badgeY = p.y - (p.radius + 25);
+
+  ctx.save();
+  ctx.translate(p.x, badgeY);
+
+  // Compact translucent pill
+  ctx.font = '800 9.5px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+  const textW = ctx.measureText(label).width;
+  const pillW = Math.max(44, textW + 12);
+  const pillH = 14.5;
+
+  traceRoundedRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, pillH * 0.5);
+  ctx.fillStyle = 'rgba(12, 8, 26, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 0.5);
+
+  // Crisp micro HP + Shield bars directly beneath the pill
+  const barW = Math.max(34, Math.min(46, pillW - 4));
+  const barH = 3.2;
+  const barX = -barW * 0.5;
+  const hpY = pillH * 0.5 + 2.5;
+  const hpRatio = clamp(partner.hp / Math.max(1, partner.maxHp), 0, 1);
+
+  traceRoundedRect(ctx, barX, hpY, barW, barH, 1.6);
+  ctx.fillStyle = 'rgba(10, 6, 20, 0.82)';
+  ctx.fill();
+  if (hpRatio > 0.005) {
+    traceRoundedRect(ctx, barX, hpY, Math.max(2.5, barW * hpRatio), barH, 1.6);
+    ctx.fillStyle = '#ff5e7e';
+    ctx.fill();
+  }
+
+  if (partner.maxShield > 0) {
+    const shY = hpY + barH + 1.4;
+    const shRatio = clamp(partner.shield / Math.max(1, partner.maxShield), 0, 1);
+    traceRoundedRect(ctx, barX, shY, barW, 2.5, 1.25);
+    ctx.fillStyle = 'rgba(10, 6, 20, 0.82)';
+    ctx.fill();
+    if (shRatio > 0.005) {
+      traceRoundedRect(ctx, barX, shY, Math.max(2.5, barW * shRatio), 2.5, 1.25);
+      ctx.fillStyle = '#48f5ff';
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+export function renderCoopPartner(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  partner: CoopPartnerView,
+  localPlayer: PlayerState,
+  baseRun: RunState
+): void {
+  const partnerRunView: RunState = {
+    ...baseRun,
+    characterId: partner.characterId,
+    chromaticSkin: partner.chromaticSkin,
+    hp: partner.hp,
+    maxHp: partner.maxHp,
+    shield: partner.shield,
+    maxShield: partner.maxShield,
+    mp: partner.mp,
+    maxMp: partner.maxMp,
+    weapons: partner.weapons,
+    activeWeaponIdx: partner.activeWeaponIdx,
+  };
+
+  const partnerDowned = Boolean(partner.downed || partner.player.downed);
+  const localDowned = Boolean(localPlayer.downed);
+  const dist = Math.hypot(
+    localPlayer.x - partner.player.x,
+    localPlayer.y - partner.player.y
+  );
+  const char = getCharacter(partner.characterId);
+  const heroAccent = partner.chromaticSkin
+    ? `hsl(${((level.timeElapsed * 130) % 360).toFixed(1)}, 95%, 68%)`
+    : char.accentColor;
+
+  if (partnerDowned) {
+    if (!localDowned && !localPlayer.eaten && dist <= 105) {
+      renderRescueTether(ctx, localPlayer, partner.player, level.timeElapsed);
+    }
+    const revProg = Math.max(
+      partner.reviveProgress ?? 0,
+      partner.player.reviveProgress ?? 0
+    );
+    const downedPlayer: PlayerState = {
+      ...partner.player,
+      downed: true,
+      reviveProgress: revProg,
+    };
+    renderDownedBeacon(
+      ctx,
+      downedPlayer,
+      partner.label || (partner.slot === 1 ? 'P1 房主' : 'P2 队友'),
+      heroAccent,
+      level.timeElapsed
+    );
+    return;
+  }
+
+  // Partner is alive: draw rescue tether if rescuing downed local player
+  if (localDowned && !localPlayer.eaten && !partner.player.eaten && dist <= 105) {
+    renderRescueTether(ctx, partner.player, localPlayer, level.timeElapsed);
+  }
+
+  renderPlayer(ctx, level, partner.player, partnerRunView, true);
+
+  if (!partner.player.eaten) {
+    renderPartnerHeadBadge(ctx, partner);
+  }
+}
+
 export function renderPlayer(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
   player: PlayerState,
-  run: RunState
+  run: RunState,
+  skipGlobalAccents = false
 ): void {
   const time = level.timeElapsed;
 
@@ -2991,6 +3395,15 @@ export function renderPlayer(
   const chromaColor = `hsl(${chromaHue.toFixed(1)}, 95%, 68%)`;
   const heroAccent = isChromatic ? chromaColor : char.accentColor;
   const heroEyeColor = isChromatic ? '#fff7d6' : char.eyeColor;
+
+  // 2P Co-op: Downed player becomes a pulsing Star Core Dormant Beacon
+  if (player.downed) {
+    renderDownedBeacon(ctx, player, '已倒地', heroAccent, time);
+    if (!skipGlobalAccents) {
+      renderMathPatternProjectileAccents(ctx, level);
+    }
+    return;
+  }
 
   // 0. Dash Afterimage Ghosts (rendered cleanly behind the player)
   renderDashGhosts(ctx, player, run.characterId, heroAccent);
@@ -3255,7 +3668,9 @@ export function renderPlayer(
   renderZephyrEmpoweredAura(ctx, player, time, bodyAngle);
 
   // 7. Crisp parametric math-function enemy projectile silhouettes & trails
-  renderMathPatternProjectileAccents(ctx, level);
+  if (!skipGlobalAccents) {
+    renderMathPatternProjectileAccents(ctx, level);
+  }
 }
 
 function renderMathPatternProjectileAccent(

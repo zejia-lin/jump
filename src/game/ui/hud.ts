@@ -732,6 +732,289 @@ function renderTopLeftHud(
   return { panelX: x, panelY: y, panelW, panelH, rightX: x + panelW, bottomY };
 }
 
+function renderCoopPartnerCard(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  topLeft: {
+    panelX: number;
+    panelY: number;
+    panelW: number;
+    panelH: number;
+    rightX: number;
+    bottomY: number;
+  },
+  level: LevelState,
+  nowSec: number
+): number {
+  const partner = level.coopPartner;
+  if (!partner) return topLeft.bottomY;
+
+  const isCompact = height < 500 || width < 820;
+  const x = topLeft.panelX;
+  const y = topLeft.bottomY + 6;
+  const cardW = isCompact ? 138 : 172;
+  const cardH = isCompact ? 38 : 44;
+  const pad = isCompact ? 6 : 7;
+  const innerW = cardW - pad * 2;
+  const isDowned = Boolean(partner.downed || partner.player.downed);
+  const revProg = clamp(
+    Math.max(partner.reviveProgress ?? 0, partner.player.reviveProgress ?? 0),
+    0,
+    1
+  );
+  const sosPulse = isDowned ? 0.5 + 0.5 * Math.sin(nowSec * 10) : 0;
+  const char = getCharacter(partner.characterId);
+  const roleLabel = partner.label || (partner.slot === 1 ? 'P1 房主' : 'P2 队友');
+  const slotColor = partner.slot === 1 ? '#ffd166' : '#48f5ff';
+
+  // Compact translucent glass card directly below top-left HUD
+  drawPanel(
+    ctx,
+    x,
+    y,
+    cardW,
+    cardH,
+    isCompact ? 9 : 10,
+    isDowned ? 'rgba(32, 10, 24, 0.84)' : 'rgba(14, 9, 28, 0.78)',
+    isDowned
+      ? sosPulse > 0.5
+        ? '#ffd166'
+        : '#ff4757'
+      : 'rgba(72, 245, 255, 0.42)',
+    isDowned ? 1.7 : 1.25,
+    false
+  );
+
+  // Row 1: Role + Hero Short Name (left) + Live Ping Pill (right)
+  const row1Y = y + (isCompact ? 10 : 12);
+  let pingW = 0;
+  const hasPing =
+    typeof level.coopPingMs === 'number' && Number.isFinite(level.coopPingMs);
+  if (hasPing) {
+    const pingMs = Math.max(0, Math.round(level.coopPingMs!));
+    const pingText = `${pingMs}ms`;
+    const pingColor =
+      pingMs < 60 ? '#2ed573' : pingMs < 130 ? '#ffd166' : '#ff4757';
+    ctx.font = `800 ${isCompact ? 8 : 8.5}px ${FONT_DISPLAY}`;
+    pingW = Math.max(isCompact ? 26 : 30, ctx.measureText(pingText).width + 8);
+    const pingH = isCompact ? 12 : 13;
+    const pingX = x + cardW - pad - pingW;
+    const pingY = row1Y - pingH * 0.5;
+    drawPill(ctx, pingX, pingY, pingW, pingH, 'rgba(8, 12, 24, 0.72)', pingColor, 0.95);
+    ctx.fillStyle = pingColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pingText, pingX + pingW * 0.5, row1Y + 0.5);
+  }
+
+  // Tiny hero accent pip + "P1 房主 · 流风"
+  ctx.beginPath();
+  ctx.arc(x + pad + 3.2, row1Y, 2.7, 0, Math.PI * 2);
+  ctx.fillStyle = isDowned ? (sosPulse > 0.5 ? '#ffd166' : '#ff4757') : slotColor;
+  ctx.fill();
+
+  const headerText = `${roleLabel} · ${char.name}`;
+  ctx.font = `800 ${isCompact ? 9 : 10}px ${FONT_SANS}`;
+  ctx.fillStyle = isDowned ? '#ffe8b8' : '#f4f8ff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const maxHeaderW = Math.max(36, innerW - 10 - (hasPing ? pingW + 4 : 0));
+  ctx.fillText(headerText, x + pad + 9, row1Y + 0.5, maxHeaderW);
+
+  // Row 2: Compact HP (red) + Shield (cyan) bars OR pulsing SOS Downed bar
+  const row2Y = y + cardH - pad - (isCompact ? 12 : 14);
+  const barH = isCompact ? 12 : 14;
+
+  if (isDowned) {
+    roundRectPath(ctx, x + pad, row2Y, innerW, barH, barH * 0.5);
+    ctx.fillStyle = `rgba(255, 71, 87, ${(0.22 + sosPulse * 0.24).toFixed(3)})`;
+    ctx.fill();
+
+    if (revProg > 0.01) {
+      ctx.save();
+      roundRectPath(ctx, x + pad, row2Y, innerW, barH, barH * 0.5);
+      ctx.clip();
+      const revGrad = ctx.createLinearGradient(x + pad, row2Y, x + pad + innerW, row2Y);
+      revGrad.addColorStop(0, '#2ed573');
+      revGrad.addColorStop(1, '#ffd166');
+      ctx.fillStyle = revGrad;
+      ctx.fillRect(x + pad, row2Y, Math.max(4, innerW * revProg), barH);
+      ctx.restore();
+    }
+
+    roundRectPath(ctx, x + pad, row2Y, innerW, barH, barH * 0.5);
+    ctx.strokeStyle =
+      revProg > 0.01
+        ? '#2ed573'
+        : sosPulse > 0.5
+          ? '#ffd166'
+          : '#ff5e7e';
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    const sosText =
+      revProg > 0.01
+        ? `✦ 救援中 ${Math.round(revProg * 100)}%`
+        : '🆘 倒地 · 靠近救援';
+    ctx.font = `900 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
+    ctx.fillStyle = revProg > 0.01 ? '#ffffff' : '#fff5c4';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sosText, x + cardW * 0.5, row2Y + barH * 0.5 + 0.5, innerW - 6);
+  } else {
+    const colGap = 4;
+    const halfW = (innerW - colGap) * 0.5;
+
+    // Partner HP bar (red)
+    const hpRatio = clamp(partner.hp / Math.max(1, partner.maxHp), 0, 1);
+    roundRectPath(ctx, x + pad, row2Y, halfW, barH, barH * 0.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fill();
+    if (hpRatio > 0.005) {
+      ctx.save();
+      roundRectPath(ctx, x + pad, row2Y, halfW, barH, barH * 0.5);
+      ctx.clip();
+      const hpGrad = ctx.createLinearGradient(x + pad, row2Y, x + pad + halfW, row2Y);
+      hpGrad.addColorStop(0, '#e63956');
+      hpGrad.addColorStop(1, '#ff6b81');
+      ctx.fillStyle = hpGrad;
+      ctx.fillRect(x + pad, row2Y, Math.max(3, halfW * hpRatio), barH);
+      ctx.restore();
+    }
+    roundRectPath(ctx, x + pad, row2Y, halfW, barH, barH * 0.5);
+    ctx.strokeStyle = 'rgba(255, 118, 146, 0.48)';
+    ctx.lineWidth = 0.95;
+    ctx.stroke();
+
+    drawHeart(ctx, x + pad + 6.5, row2Y + barH * 0.5, isCompact ? 7 : 8, partner.hp > 0);
+    ctx.font = `800 ${isCompact ? 8.2 : 9}px ${FONT_DISPLAY}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      `${Math.max(0, Math.ceil(partner.hp))}/${partner.maxHp}`,
+      x + pad + halfW - 3.5,
+      row2Y + barH * 0.5 + 0.5
+    );
+
+    // Partner Shield bar (cyan)
+    const shX = x + pad + halfW + colGap;
+    const shRatio = clamp(partner.shield / Math.max(1, partner.maxShield), 0, 1);
+    roundRectPath(ctx, shX, row2Y, halfW, barH, barH * 0.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fill();
+    if (shRatio > 0.005) {
+      ctx.save();
+      roundRectPath(ctx, shX, row2Y, halfW, barH, barH * 0.5);
+      ctx.clip();
+      const shGrad = ctx.createLinearGradient(shX, row2Y, shX + halfW, row2Y);
+      shGrad.addColorStop(0, '#0ea5e9');
+      shGrad.addColorStop(1, '#74f2ff');
+      ctx.fillStyle = shGrad;
+      ctx.fillRect(shX, row2Y, Math.max(3, halfW * shRatio), barH);
+      ctx.restore();
+    }
+    roundRectPath(ctx, shX, row2Y, halfW, barH, barH * 0.5);
+    ctx.strokeStyle = 'rgba(116, 242, 255, 0.5)';
+    ctx.lineWidth = 0.95;
+    ctx.stroke();
+
+    drawShieldIcon(
+      ctx,
+      shX + 6.5,
+      row2Y + barH * 0.5,
+      isCompact ? 7 : 8,
+      '#74f2ff',
+      partner.shield > 0
+    );
+    ctx.font = `800 ${isCompact ? 8.2 : 9}px ${FONT_DISPLAY}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      `${Math.max(0, Math.ceil(partner.shield))}/${partner.maxShield}`,
+      shX + halfW - 3.5,
+      row2Y + barH * 0.5 + 0.5
+    );
+  }
+
+  return y + cardH;
+}
+
+function renderCoopWaitingBanner(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  bannerText: string,
+  nowSec: number
+): void {
+  const trimmed = bannerText.trim();
+  if (!trimmed) return;
+
+  const isCompact = height < 500 || width < 820;
+  const dotCount = (Math.floor(nowSec * 2.6) % 3) + 1;
+  const dots = '.'.repeat(dotCount);
+  const fullText = `⏳ ${trimmed}${dots}`;
+  const pulse = 0.5 + 0.5 * Math.sin(nowSec * 4.5);
+
+  ctx.save();
+  ctx.font = `900 ${isCompact ? 12.5 : 14}px ${FONT_SANS}`;
+  const measuredW = ctx.measureText(`⏳ ${trimmed}...`).width;
+  const pillW = clamp(Math.ceil(measuredW + (isCompact ? 34 : 44)), 176, Math.max(200, width - 32));
+  const pillH = isCompact ? 34 : 40;
+  const px = (width - pillW) * 0.5;
+  const py = clamp(height * 0.2, isCompact ? 68 : 84, 152);
+
+  // Sleek translucent dark glass pill with subtle breathing cyan-gold glow
+  ctx.shadowColor = `rgba(72, 245, 255, ${(0.28 + pulse * 0.2).toFixed(3)})`;
+  ctx.shadowBlur = 14 + pulse * 6;
+  drawPill(
+    ctx,
+    px,
+    py,
+    pillW,
+    pillH,
+    'rgba(12, 8, 28, 0.84)',
+    pulse > 0.5 ? '#48f5ff' : '#ffd166',
+    1.7
+  );
+  ctx.shadowBlur = 0;
+
+  // Inner subtle top highlight sheen
+  ctx.save();
+  roundRectPath(ctx, px, py, pillW, pillH, pillH * 0.5);
+  ctx.clip();
+  const sheen = ctx.createLinearGradient(px, py, px, py + pillH);
+  sheen.addColorStop(0, 'rgba(72, 245, 255, 0.16)');
+  sheen.addColorStop(0.5, 'rgba(255, 209, 102, 0.04)');
+  sheen.addColorStop(1, 'rgba(12, 8, 28, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(px, py, pillW, pillH);
+  ctx.restore();
+
+  // Pulsing status orb indicators flanking text
+  const orbR = 2.6 + pulse * 0.8;
+  ctx.fillStyle = '#48f5ff';
+  ctx.globalAlpha = 0.75 + pulse * 0.25;
+  ctx.beginPath();
+  ctx.arc(px + 14, py + pillH * 0.5, orbR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.arc(px + pillW - 14, py + pillH * 0.5, orbR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = '#f4faff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fullText, width * 0.5, py + pillH * 0.5 + 0.5, pillW - 40);
+
+  ctx.restore();
+}
+
 function renderStyleRankBadge(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -2055,6 +2338,62 @@ function renderStarClusterMinimap(
 
   ctx.restore();
 
+  // 4. Co-op Teammate dot: glowing #48f5ff cyan diamond with white border (or flashing SOS ring when downed)
+  if (level.coopPartner && !level.coopPartner.player.eaten) {
+    const partner = level.coopPartner;
+    const tx = clamp(toX(partner.player.x), mapX + 6, mapX + mapW - 6);
+    const ty = clamp(toY(partner.player.y), mapY + 6, mapY + mapH - 6);
+    const isPartnerDowned = Boolean(partner.downed || partner.player.downed);
+    const tPulse = 0.5 + 0.5 * Math.sin(nowSec * (isPartnerDowned ? 12 : 7));
+
+    ctx.save();
+    ctx.translate(tx, ty);
+    if (isPartnerDowned) {
+      // Flashing crimson/gold SOS pulsing halo ring
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2 + tPulse * 3.0, 0, Math.PI * 2);
+      ctx.strokeStyle = tPulse > 0.5 ? '#ff4757' : '#ffd166';
+      ctx.globalAlpha = 0.55 + 0.45 * (1 - tPulse);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, -4.1);
+      ctx.lineTo(4.1, 0);
+      ctx.lineTo(0, 4.1);
+      ctx.lineTo(-4.1, 0);
+      ctx.closePath();
+      ctx.fillStyle = tPulse > 0.5 ? '#ffd166' : '#ff4757';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    } else {
+      // Distinct glowing cyan diamond with crisp white border
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.6 + tPulse * 1.8, 0, Math.PI * 2);
+      ctx.strokeStyle = '#48f5ff';
+      ctx.globalAlpha = 0.38 + 0.44 * (1 - tPulse);
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, -3.8);
+      ctx.lineTo(3.8, 0);
+      ctx.lineTo(0, 3.8);
+      ctx.lineTo(-3.8, 0);
+      ctx.closePath();
+      ctx.fillStyle = '#48f5ff';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // Restore outer card clip
   ctx.restore();
 }
@@ -2735,6 +3074,7 @@ export function renderHud(
       document.body?.classList?.contains('has-touch-controls') === true);
 
   const leftLayout = renderTopLeftHud(ctx, width, height, level, player, run, nowSec);
+  const leftBottomY = renderCoopPartnerCard(ctx, width, height, leftLayout, level, nowSec);
   const pauseLayout = renderPauseButton(ctx, width, height, clickRects);
   const mapRect = computeHudMinimapRect(width, height);
   renderStarClusterMinimap(ctx, mapRect, level, player, run, nowSec);
@@ -2755,7 +3095,7 @@ export function renderHud(
   const rightOccupied = width - rightEdgeX;
   const safeDropY =
     Math.max(
-      leftLayout.bottomY,
+      leftBottomY,
       styleLayout ? styleLayout.bottomY : 0,
       mapRect.y + mapRect.h
     ) + 8;
@@ -2775,6 +3115,11 @@ export function renderHud(
   // Desktop / Web Tactical Dock: Primary & Off-Hand Weapons + Skill Cooldown
   if (!effectiveTouchUi) {
     renderDesktopTacticalDock(ctx, width, height, level, player, run, nowSec);
+  }
+
+  // 2P Co-op Waiting-for-Host translucent top-middle glass banner (Guest overlay)
+  if (level.coopWaitingBanner) {
+    renderCoopWaitingBanner(ctx, width, height, level.coopWaitingBanner, nowSec);
   }
 
   ctx.restore();

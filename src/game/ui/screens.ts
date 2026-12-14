@@ -35,6 +35,7 @@ import type {
   EnemyKind,
   GameDifficulty,
   GameScreen,
+  LanRoomInfo,
   MapComplexity,
   RelicDef,
   RunState,
@@ -1323,7 +1324,14 @@ function renderTitleScreen(
     by: number,
     bw: number,
     bh: number,
-    btn: { id: string; label: string; accent: string; badge?: string; highlightNew?: boolean },
+    btn: {
+      id: string;
+      label: string;
+      accent: string;
+      badge?: string;
+      highlightNew?: boolean;
+      isCoop?: boolean;
+    },
     fontSize: number
   ) => {
     const hov = ui.hoveredId === btn.id;
@@ -1332,6 +1340,9 @@ function renderTitleScreen(
     ctx.save();
     if (btn.highlightNew && !hov) {
       ctx.shadowColor = `rgba(255, 209, 102, ${0.28 + pulse * 0.28})`;
+      ctx.shadowBlur = 12;
+    } else if (btn.isCoop && !hov) {
+      ctx.shadowColor = `rgba(72, 245, 255, ${0.24 + pulse * 0.2})`;
       ctx.shadowBlur = 12;
     }
     drawPanel(
@@ -1343,13 +1354,31 @@ function renderTitleScreen(
       bh / 2,
       hov
         ? btn.accent
-        : btn.highlightNew
-          ? 'rgba(42, 27, 20, 0.9)'
-          : 'rgba(20, 12, 36, 0.86)',
-      hov ? '#ffffff' : btn.highlightNew ? '#ffd166' : 'rgba(255, 255, 255, 0.28)',
-      hov ? 2.4 : btn.highlightNew ? 1.8 + pulse * 0.5 : 1.5,
+        : btn.isCoop
+          ? 'rgba(20, 14, 42, 0.92)'
+          : btn.highlightNew
+            ? 'rgba(42, 27, 20, 0.9)'
+            : 'rgba(20, 12, 36, 0.86)',
+      hov
+        ? '#ffffff'
+        : btn.isCoop
+          ? '#48f5ff'
+          : btn.highlightNew
+            ? '#ffd166'
+            : 'rgba(255, 255, 255, 0.28)',
+      hov ? 2.4 : btn.isCoop ? 1.85 + pulse * 0.35 : btn.highlightNew ? 1.8 + pulse * 0.5 : 1.5,
       false
     );
+    if (btn.isCoop && !hov) {
+      ctx.save();
+      roundRectPath(ctx, bx + 1.5, by + 1.5, bw - 3, bh - 3, Math.max(4, bh / 2 - 1.5));
+      const coopGrad = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+      coopGrad.addColorStop(0, 'rgba(72, 245, 255, 0.18)');
+      coopGrad.addColorStop(1, 'rgba(162, 110, 255, 0.22)');
+      ctx.fillStyle = coopGrad;
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
 
     ctx.font = `800 ${fontSize}px ${FONT_SANS}`;
@@ -1365,7 +1394,7 @@ function renderTitleScreen(
       const groupX = bx + (bw - groupW) / 2;
 
       ctx.font = `800 ${fontSize}px ${FONT_SANS}`;
-      ctx.fillStyle = hov ? '#140c24' : '#ffffff';
+      ctx.fillStyle = hov ? '#140c24' : btn.isCoop ? '#e8fdff' : '#ffffff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(btn.label, groupX, by + bh / 2 + 0.5, Math.max(36, groupW - bPillW - gap));
@@ -1378,7 +1407,7 @@ function renderTitleScreen(
         pillY,
         bPillW,
         bPillH,
-        hov ? 'rgba(20, 12, 36, 0.24)' : `${btn.accent}28`,
+        hov ? 'rgba(20, 12, 36, 0.24)' : btn.isCoop ? 'rgba(72, 245, 255, 0.22)' : `${btn.accent}28`,
         hov ? '#140c24' : btn.accent,
         1.1
       );
@@ -1429,6 +1458,13 @@ function renderTitleScreen(
   };
 
   const codexWeapCount = ui.codexData?.discoveredWeapons?.length ?? 0;
+  const lanBtn = {
+    id: 'title:lan',
+    label: '双人联机',
+    accent: '#48f5ff',
+    badge: '2P',
+    isCoop: true,
+  };
   const secondaryBtns = [
     {
       id: 'title:saves',
@@ -1547,17 +1583,20 @@ function renderTitleScreen(
     // Right Column: Clean vertical stack of action buttons centered below mute pill
     const rightAvailH = height - topY - botPad;
     const gapY = tiny ? 7 : 9;
-    const priH = recentSave ? (tiny ? 46 : 52) : tiny ? 50 : 58;
-    const subPriH = recentSave ? (tiny ? 36 : 42) : 0;
-    const secH = tiny ? 34 : 39;
+    const priH = recentSave ? (tiny ? 46 : 52) : tiny ? 48 : 54;
+    const subPriH = tiny ? 36 : 40;
+    const secH = tiny ? 34 : 38;
     const totalRightH =
       priH +
-      (recentSave ? gapY + subPriH : 0) +
+      gapY +
+      subPriH +
       gapY +
       secH +
       gapY +
       secH;
     let curY = topY + Math.max(0, Math.floor((rightAvailH - totalRightH) * 0.5));
+    const pairGap = 8;
+    const halfW = Math.floor((rightW - pairGap) / 2);
 
     if (recentSave) {
       const recentChar = getCharacter(recentSave.run.characterId);
@@ -1587,12 +1626,12 @@ function renderTitleScreen(
       curY += priH + gapY;
 
       const newHov = ui.hoveredId === 'title:start';
-      pushRect(ui, { id: 'title:start', x: rightX, y: curY, w: rightW, h: subPriH });
+      pushRect(ui, { id: 'title:start', x: rightX, y: curY, w: halfW, h: subPriH });
       drawPanel(
         ctx,
         rightX,
         curY,
-        rightW,
+        halfW,
         subPriH,
         subPriH / 2,
         newHov ? '#ffd166' : 'rgba(20, 12, 36, 0.9)',
@@ -1600,9 +1639,18 @@ function renderTitleScreen(
         newHov ? 2.6 : 1.9,
         true
       );
-      ctx.font = `900 ${tiny ? 14 : 15.5}px ${FONT_SANS}`;
+      ctx.font = `900 ${tiny ? 13 : 14.5}px ${FONT_SANS}`;
       ctx.fillStyle = newHov ? '#140c24' : '#ffeaa7';
-      ctx.fillText('新的冒险', rightX + rightW / 2, curY + subPriH / 2 + 0.5, rightW - 20);
+      ctx.fillText('新的冒险', rightX + halfW / 2, curY + subPriH / 2 + 0.5, halfW - 14);
+
+      drawSecBtn(
+        rightX + halfW + pairGap,
+        curY,
+        rightW - halfW - pairGap,
+        subPriH,
+        lanBtn,
+        tiny ? 11.5 : 13
+      );
       curY += subPriH + gapY;
     } else {
       const startHov = ui.hoveredId === 'title:start';
@@ -1621,15 +1669,16 @@ function renderTitleScreen(
       );
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `900 ${tiny ? 16.5 : 18.5}px ${FONT_SANS}`;
+      ctx.font = `900 ${tiny ? 16 : 18}px ${FONT_SANS}`;
       ctx.fillStyle = startHov ? '#140c24' : '#ffffff';
       ctx.fillText('开始冒险', rightX + rightW / 2, curY + priH / 2 + 0.5, rightW - 20);
       curY += priH + gapY;
+
+      drawSecBtn(rightX, curY, rightW, subPriH, lanBtn, tiny ? 12.5 : 14);
+      curY += subPriH + gapY;
     }
 
     // Two-column compact rows: (存档槽 + 新手引导) & (通关记录 + 星海图鉴)
-    const pairGap = 8;
-    const halfW = Math.floor((rightW - pairGap) / 2);
     drawSecBtn(rightX, curY, halfW, secH, secondaryBtns[0], tiny ? 11 : 12.5);
     drawSecBtn(rightX + halfW + pairGap, curY, rightW - halfW - pairGap, secH, secondaryBtns[1], tiny ? 11 : 12.5);
     curY += secH + gapY;
@@ -1693,11 +1742,11 @@ function renderTitleScreen(
     }
 
     const gapY = 9;
-    const priH = recentSave ? 49 : 52;
-    const subPriH = recentSave ? 40 : 0;
+    const priH = recentSave ? 49 : 50;
+    const subPriH = 40;
     const secH = 38;
     const buttonsTotalH =
-      priH + (recentSave ? gapY + subPriH : 0) + gapY + secH + gapY + secH;
+      priH + gapY + subPriH + gapY + secH + gapY + secH;
     const buttonsTop = height - 16 - buttonsTotalH;
 
     const selRowH = 27;
@@ -1725,6 +1774,8 @@ function renderTitleScreen(
       ctx.fillText(recText, cx, bestY + bestH / 2 + 0.5, rw - 14);
     }
 
+    const pairGap = 10;
+    const halfW = Math.floor((innerW - pairGap) / 2);
     let curY = buttonsTop;
     if (recentSave) {
       const recentChar = getCharacter(recentSave.run.characterId);
@@ -1754,12 +1805,12 @@ function renderTitleScreen(
       curY += priH + gapY;
 
       const newHov = ui.hoveredId === 'title:start';
-      pushRect(ui, { id: 'title:start', x: padX, y: curY, w: innerW, h: subPriH });
+      pushRect(ui, { id: 'title:start', x: padX, y: curY, w: halfW, h: subPriH });
       drawPanel(
         ctx,
         padX,
         curY,
-        innerW,
+        halfW,
         subPriH,
         subPriH / 2,
         newHov ? '#ffd166' : 'rgba(20, 12, 36, 0.9)',
@@ -1767,9 +1818,18 @@ function renderTitleScreen(
         newHov ? 2.6 : 2,
         true
       );
-      ctx.font = `900 15.5px ${FONT_SANS}`;
+      ctx.font = `900 14.5px ${FONT_SANS}`;
       ctx.fillStyle = newHov ? '#140c24' : '#ffeaa7';
-      ctx.fillText('新的冒险', cx, curY + subPriH / 2 + 0.5, innerW - 20);
+      ctx.fillText('新的冒险', padX + halfW / 2, curY + subPriH / 2 + 0.5, halfW - 14);
+
+      drawSecBtn(
+        padX + halfW + pairGap,
+        curY,
+        innerW - halfW - pairGap,
+        subPriH,
+        lanBtn,
+        13
+      );
       curY += subPriH + gapY;
     } else {
       const startHov = ui.hoveredId === 'title:start';
@@ -1792,10 +1852,11 @@ function renderTitleScreen(
       ctx.fillStyle = startHov ? '#140c24' : '#ffffff';
       ctx.fillText('开始冒险', cx, curY + priH / 2 + 0.5);
       curY += priH + gapY;
+
+      drawSecBtn(padX, curY, innerW, subPriH, lanBtn, 14);
+      curY += subPriH + gapY;
     }
 
-    const pairGap = 10;
-    const halfW = Math.floor((innerW - pairGap) / 2);
     drawSecBtn(padX, curY, halfW, secH, secondaryBtns[0], 12.5);
     drawSecBtn(padX + halfW + pairGap, curY, innerW - halfW - pairGap, secH, secondaryBtns[1], 12.5);
     curY += secH + gapY;
@@ -1862,10 +1923,16 @@ function renderTitleScreen(
     return;
   }
 
-  const desktopSecBtns = [secondaryBtns[1], secondaryBtns[0], secondaryBtns[2], secondaryBtns[3]];
+  const desktopSecBtns = [
+    lanBtn,
+    secondaryBtns[1],
+    secondaryBtns[0],
+    secondaryBtns[2],
+    secondaryBtns[3],
+  ];
   const secH = 38;
   const secGap = 12;
-  const secBtnW = Math.min(158, Math.floor((width - 64 - secGap * (desktopSecBtns.length - 1)) / desktopSecBtns.length));
+  const secBtnW = Math.min(156, Math.floor((width - 64 - secGap * (desktopSecBtns.length - 1)) / desktopSecBtns.length));
   const secTotalW = secBtnW * desktopSecBtns.length + secGap * (desktopSecBtns.length - 1);
   const secStartX = Math.floor(cx - secTotalW / 2);
   const secY = Math.floor(height - bottomReserve - secH);
@@ -8581,6 +8648,989 @@ function renderCodexScreen(
 }
 
 // ============================================================================
+// Screen: LAN_LOBBY (2P Android APK Direct-LAN Co-op Lobby)
+// ============================================================================
+
+function renderLanLobbyScreen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  ui: UiState,
+  time: number
+): void {
+  const palette = getBiomePalette(1);
+  const { portrait, mobile, tiny } = getViewportMode(width, height, ui);
+  const compact = mobile;
+  const compactLandscape = mobile && !portrait;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 4.2);
+
+  drawMenuBackdrop(ctx, width, height, palette, time, 'normal');
+
+  const cx = width / 2;
+  const isConnected = ui.lanStatus === 'connected' || Boolean(ui.lanGuestConnected);
+  const isJoinTab = ui.lanTab === 'join';
+
+  // =========================================================================
+  // 1. Header Row: Back (left) | Title + Status Pill (center) | Ping + Disconnect (right)
+  // =========================================================================
+  const marginX = compact ? 10 : 18;
+  const topY = compact ? 8 : 14;
+  const headerBtnH = compact ? 28 : 32;
+
+  // Left: 返回 (`lan:back`)
+  const backW = compact ? 64 : 80;
+  const backHov = ui.hoveredId === 'lan:back';
+  pushRect(ui, { id: 'lan:back', x: marginX, y: topY, w: backW, h: headerBtnH });
+  drawPill(
+    ctx,
+    marginX,
+    topY,
+    backW,
+    headerBtnH,
+    backHov ? 'rgba(255, 255, 255, 0.22)' : 'rgba(16, 10, 30, 0.86)',
+    backHov ? '#ffffff' : 'rgba(255, 255, 255, 0.34)',
+    1.5
+  );
+  ctx.font = `800 ${compact ? 11.5 : 12.5}px ${FONT_SANS}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('← 返回', marginX + backW / 2, topY + headerBtnH / 2 + 0.5, backW - 10);
+
+  // Right: When connected -> ping badge + `lan:disconnect`; otherwise -> mute pill
+  let safeRightX = width - marginX;
+  if (isConnected) {
+    const discW = compact ? 52 : 68;
+    const discX = width - marginX - discW;
+    const discHov = ui.hoveredId === 'lan:disconnect';
+    pushRect(ui, { id: 'lan:disconnect', x: discX, y: topY, w: discW, h: headerBtnH });
+    drawPill(
+      ctx,
+      discX,
+      topY,
+      discW,
+      headerBtnH,
+      discHov ? '#ff4757' : 'rgba(255, 71, 87, 0.24)',
+      discHov ? '#ffffff' : '#ff6b81',
+      discHov ? 2 : 1.5
+    );
+    ctx.font = `800 ${compact ? 11 : 12.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('断开', discX + discW / 2, topY + headerBtnH / 2 + 0.5, discW - 8);
+
+    const pingMs = Math.max(0, Math.round(ui.lanPingMs ?? 0));
+    const pingText = `${pingMs}ms`;
+    const pingColor = pingMs <= 60 ? '#38ef7d' : pingMs <= 140 ? '#ffd166' : '#ff6b81';
+    const pingW = compact ? 46 : 58;
+    const pingH = headerBtnH - 4;
+    const pingX = discX - (compact ? 6 : 8) - pingW;
+    const pingY = topY + 2;
+    drawPill(ctx, pingX, pingY, pingW, pingH, 'rgba(14, 10, 28, 0.86)', pingColor, 1.3);
+    ctx.font = `900 ${compact ? 10 : 11.5}px ${FONT_DISPLAY}`;
+    ctx.fillStyle = pingColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pingText, pingX + pingW / 2, pingY + pingH / 2 + 0.5, pingW - 6);
+
+    safeRightX = pingX - 8;
+  } else {
+    const muteRect = drawGlobalMutePill(ctx, width, ui, compact);
+    safeRightX = muteRect.x - 8;
+  }
+
+  // Center Title
+  const safeLeftX = marginX + backW + 8;
+  const titleMidX = portrait ? (safeLeftX + safeRightX) / 2 : cx;
+  const titleMaxW = portrait
+    ? Math.max(100, safeRightX - safeLeftX)
+    : Math.max(160, Math.min(cx - safeLeftX, safeRightX - cx) * 2);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${portrait ? 13.5 : compactLandscape ? 16 : 22}px ${FONT_SANS}`;
+  ctx.fillStyle = 'rgba(14, 8, 28, 0.72)';
+  ctx.fillText('双人合作 · APK 局域网直连', titleMidX + 1.5, topY + headerBtnH / 2 + 2, titleMaxW);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('双人合作 · APK 局域网直连', titleMidX, topY + headerBtnH / 2 + 0.5, titleMaxW);
+  ctx.restore();
+
+  // Subtitle Status Pill
+  const subY = topY + headerBtnH + (compactLandscape ? 4 : 6);
+  const subH = compactLandscape ? 20 : 24;
+  const subText = ui.lanIsApk
+    ? `📡 本机IP: ${ui.lanLocalIp || '获取中...'}`
+    : '🌐 浏览器预览模式（正式直连请用手机 APK，同浏览器双开可测试）';
+  ctx.font = `800 ${compact ? (portrait ? 10 : 10.5) : 12}px ${FONT_SANS}`;
+  const subW = Math.min(width - marginX * 2, Math.max(196, ctx.measureText(subText).width + 26));
+  drawPill(
+    ctx,
+    cx - subW / 2,
+    subY,
+    subW,
+    subH,
+    ui.lanIsApk ? 'rgba(72, 245, 255, 0.16)' : 'rgba(255, 209, 102, 0.16)',
+    ui.lanIsApk ? '#48f5ff' : '#ffd166',
+    1.3
+  );
+  ctx.fillStyle = ui.lanIsApk ? '#b8fbff' : '#ffeaa7';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(subText, cx, subY + subH / 2 + 0.5, subW - 14);
+
+  // =========================================================================
+  // 2. Mode Switcher Tabs (Host P1 / Guest P2) — locked while connected
+  // =========================================================================
+  const tabY = subY + subH + (compactLandscape ? 6 : 10);
+  const tabH = compactLandscape ? 30 : portrait ? 34 : 40;
+  const tabsW = portrait ? width - marginX * 2 : Math.min(width - 40, compactLandscape ? 460 : 560);
+  const tabsX = Math.floor(cx - tabsW / 2);
+
+  if (!isConnected) {
+    const tabGap = compact ? 8 : 12;
+    const eachW = Math.floor((tabsW - tabGap) / 2);
+    const tabs: Array<{ id: string; label: string; active: boolean; accent: string }> = [
+      { id: 'lan:tab:host', label: '创建房间（房主 P1）', active: !isJoinTab, accent: '#ffd166' },
+      { id: 'lan:tab:join', label: '加入房间（客机 P2）', active: isJoinTab, accent: '#48f5ff' },
+    ];
+    for (let i = 0; i < tabs.length; i++) {
+      const t = tabs[i];
+      const tx = tabsX + i * (eachW + tabGap);
+      const tw = i === 1 ? tabsX + tabsW - tx : eachW;
+      const hov = ui.hoveredId === t.id;
+      pushRect(ui, { id: t.id, x: tx, y: tabY, w: tw, h: tabH });
+      drawPanel(
+        ctx,
+        tx,
+        tabY,
+        tw,
+        tabH,
+        tabH / 2,
+        t.active ? t.accent : hov ? `${t.accent}33` : 'rgba(18, 12, 36, 0.86)',
+        t.active ? '#ffffff' : hov ? t.accent : 'rgba(255, 255, 255, 0.24)',
+        t.active ? 2.2 : 1.4,
+        false
+      );
+      ctx.font = `900 ${compact ? 11.5 : 14}px ${FONT_SANS}`;
+      ctx.fillStyle = t.active ? '#140c24' : hov ? '#ffffff' : '#dbe8ff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(t.label, tx + tw / 2, tabY + tabH / 2 + 0.5, tw - 14);
+    }
+  } else {
+    drawPanel(
+      ctx,
+      tabsX,
+      tabY,
+      tabsW,
+      tabH,
+      tabH / 2,
+      'rgba(14, 38, 42, 0.88)',
+      '#38ef7d',
+      1.6,
+      false
+    );
+    ctx.font = `900 ${compact ? 11.5 : 13.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#c8ffe0';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const lockText = isJoinTab
+      ? '✦ 已联机 · 客机 P2（角色已同步，等待房主开局）'
+      : '✦ 已联机 · 房主 P1（队友已入队，可随时开始冒险）';
+    ctx.fillText(lockText, tabsX + tabsW / 2, tabY + tabH / 2 + 0.5, tabsW - 20);
+  }
+
+  // =========================================================================
+  // 3. Bottom Co-op Rules Strip
+  // =========================================================================
+  const rulesH = compactLandscape ? 22 : portrait ? 28 : 30;
+  const botMargin = compactLandscape ? 6 : 12;
+  const rulesY = height - botMargin - rulesH;
+  const rulesText = '自由分兵探星团 · 倒地靠近2秒拉起救援 · 金币全队共享 · 天赋/商店由房主决策';
+  const rulesW = Math.min(width - marginX * 2, compact ? width - marginX * 2 : 880);
+  drawPill(
+    ctx,
+    cx - rulesW / 2,
+    rulesY,
+    rulesW,
+    rulesH,
+    'rgba(14, 8, 28, 0.84)',
+    'rgba(72, 245, 255, 0.3)',
+    1.2
+  );
+  ctx.font = `700 ${portrait ? 9.5 : compactLandscape ? 10.5 : 12}px ${FONT_SANS}`;
+  ctx.fillStyle = '#d6f5ff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(rulesText, cx, rulesY + rulesH / 2 + 0.5, rulesW - 16);
+
+  // =========================================================================
+  // 4. Body Geometry (2-column on landscape/desktop, compact stacked on portrait)
+  // =========================================================================
+  const bodyTop = tabY + tabH + (compactLandscape ? 8 : 14);
+  const bodyBot = rulesY - (compactLandscape ? 8 : 14);
+  const bodyAvailH = Math.max(200, bodyBot - bodyTop);
+
+  let leftRect: { x: number; y: number; w: number; h: number };
+  let rightRect: { x: number; y: number; w: number; h: number };
+
+  if (portrait) {
+    const stackGap = 10;
+    const totalW = width - marginX * 2;
+    const maxTotalH = Math.min(bodyAvailH, 580);
+    const startY = bodyTop + Math.floor((bodyAvailH - maxTotalH) * 0.5);
+    const topH = Math.floor((maxTotalH - stackGap) * 0.49);
+    const botH = maxTotalH - stackGap - topH;
+    leftRect = { x: marginX, y: startY, w: totalW, h: topH };
+    rightRect = { x: marginX, y: startY + topH + stackGap, w: totalW, h: botH };
+  } else {
+    const bodyPadX = compactLandscape ? 12 : 28;
+    const colGap = compactLandscape ? 12 : 22;
+    const totalW = Math.min(width - bodyPadX * 2, 1000);
+    const panelH = compactLandscape ? bodyAvailH : Math.min(bodyAvailH, 456);
+    const startX = Math.floor(cx - totalW / 2);
+    const startY = bodyTop + Math.floor((bodyAvailH - panelH) * 0.5);
+    const leftW = Math.floor((totalW - colGap) * 0.52);
+    const rightW = totalW - colGap - leftW;
+    leftRect = { x: startX, y: startY, w: leftW, h: panelH };
+    rightRect = { x: startX + leftW + colGap, y: startY, w: rightW, h: panelH };
+  }
+
+  // Shared helper: Hero Picker Showcase inside Right Panel
+  const drawHeroPickerShowcase = (
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    heroId: CharacterDef['id'],
+    prevId: string,
+    nextId: string
+  ) => {
+    const charDef = getCharacter(heroId);
+    const stats = getEffectiveCharacterStats(charDef, ui.selectedDifficulty);
+    const tight = sh < 152;
+    const arrowW = compact ? 36 : 46;
+    const arrowH = tight ? 42 : compact ? 48 : 58;
+    const arrowY = sy + Math.floor((sh - arrowH) * 0.44);
+
+    // Left Arrow (`prevId`)
+    const prevX = sx;
+    const prevHov = ui.hoveredId === prevId;
+    pushRect(ui, { id: prevId, x: prevX, y: arrowY, w: arrowW, h: arrowH });
+    drawPanel(
+      ctx,
+      prevX,
+      arrowY,
+      arrowW,
+      arrowH,
+      12,
+      prevHov ? charDef.accentColor : 'rgba(255, 255, 255, 0.08)',
+      prevHov ? '#ffffff' : 'rgba(255, 255, 255, 0.28)',
+      prevHov ? 2 : 1.3,
+      false
+    );
+    ctx.font = `900 ${compact ? 15 : 19}px ${FONT_SANS}`;
+    ctx.fillStyle = prevHov ? '#140c24' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('◀', prevX + arrowW / 2, arrowY + arrowH / 2 + 0.5);
+
+    // Right Arrow (`nextId`)
+    const nextX = sx + sw - arrowW;
+    const nextHov = ui.hoveredId === nextId;
+    pushRect(ui, { id: nextId, x: nextX, y: arrowY, w: arrowW, h: arrowH });
+    drawPanel(
+      ctx,
+      nextX,
+      arrowY,
+      arrowW,
+      arrowH,
+      12,
+      nextHov ? charDef.accentColor : 'rgba(255, 255, 255, 0.08)',
+      nextHov ? '#ffffff' : 'rgba(255, 255, 255, 0.28)',
+      nextHov ? 2 : 1.3,
+      false
+    );
+    ctx.font = `900 ${compact ? 15 : 19}px ${FONT_SANS}`;
+    ctx.fillStyle = nextHov ? '#140c24' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('▶', nextX + arrowW / 2, arrowY + arrowH / 2 + 0.5);
+
+    // Center Portrait + Name + Stats
+    const midX = sx + arrowW + 6;
+    const midW = Math.max(100, sw - arrowW * 2 - 12);
+    const midCx = midX + midW / 2;
+
+    const portraitScale = tight ? clamp(sh / 185, 0.56, 0.76) : clamp(sh / 215, 0.82, 1.2);
+    const portraitY = sy + Math.round(sh * (tight ? 0.31 : 0.28));
+    drawCharacterPortrait(ctx, charDef, midCx, portraitY, portraitScale, time, true);
+
+    const nameY = sy + Math.round(sh * (tight ? 0.65 : 0.59));
+    ctx.font = `900 ${tight ? 13 : compact ? 14.5 : 17.5}px ${FONT_SANS}`;
+    ctx.fillStyle = charDef.accentColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${charDef.name} · ${charDef.title}`, midCx, nameY, midW - 4);
+
+    // Stat Badges Row: HP / Shield / MP
+    const statsY = sy + Math.round(sh * (tight ? 0.85 : 0.74));
+    const pillH = tight ? 19 : 23;
+    const pillGap = tight ? 5 : 8;
+    const pillW = Math.min(tight ? 62 : 76, Math.floor((midW - pillGap * 2) / 3));
+    const rowW = pillW * 3 + pillGap * 2;
+    const rowX = Math.floor(midCx - rowW / 2);
+
+    // HP pill
+    drawPill(ctx, rowX, statsY - pillH / 2, pillW, pillH, 'rgba(255, 71, 87, 0.16)', '#ff6b81', 1.1);
+    drawHeart(ctx, rowX + 12, statsY, tight ? 4.4 : 5.2, '#ff6b81', true);
+    ctx.font = `900 ${tight ? 10 : 11.5}px ${FONT_DISPLAY}`;
+    ctx.fillStyle = '#ffe5e9';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${stats.maxHp}`, rowX + 21, statsY + 0.5, pillW - 24);
+
+    // Shield pill
+    const shX = rowX + pillW + pillGap;
+    drawPill(ctx, shX, statsY - pillH / 2, pillW, pillH, 'rgba(72, 245, 255, 0.14)', '#5cf2ff', 1.1);
+    drawShieldIcon(ctx, shX + 12, statsY, tight ? 5 : 5.8, '#5cf2ff');
+    ctx.fillStyle = '#d4fbff';
+    ctx.fillText(`${stats.maxShield}`, shX + 21, statsY + 0.5, pillW - 24);
+
+    // MP pill
+    const mpX = shX + pillW + pillGap;
+    drawPill(ctx, mpX, statsY - pillH / 2, pillW, pillH, 'rgba(84, 160, 255, 0.16)', '#70a1ff', 1.1);
+    ctx.fillStyle = '#70a1ff';
+    ctx.beginPath();
+    ctx.arc(mpX + 12, statsY, tight ? 4 : 4.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#dceaff';
+    ctx.fillText(`${stats.maxMp}`, mpX + 20, statsY + 0.5, pillW - 23);
+
+    // Extra weapon + tactical skill line on taller panels
+    if (!tight && sh >= 164) {
+      const weapDef = getWeaponDef(charDef.weaponId);
+      const skillY = sy + Math.round(sh * 0.9);
+      ctx.font = `700 ${compact ? 10.5 : 12}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(220, 232, 255, 0.8)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`武器: ${weapDef.name}  ·  技能: ${charDef.tacticalSkillName}`, midCx, skillY, midW);
+    }
+  };
+
+  // =========================================================================
+  // 5A. HOST P1 VIEW (`ui.lanTab !== 'join'`)
+  // =========================================================================
+  if (!isJoinTab) {
+    // --- Left Panel: 房间状态 & 连接信息 ---
+    {
+      const { x, y, w, h } = leftRect;
+      const pad = compact ? 10 : 18;
+      const innerW = w - pad * 2;
+      drawPanel(
+        ctx,
+        x,
+        y,
+        w,
+        h,
+        compact ? 14 : 18,
+        'rgba(16, 10, 34, 0.88)',
+        ui.lanGuestConnected ? 'rgba(56, 239, 125, 0.65)' : 'rgba(255, 209, 102, 0.46)',
+        1.7,
+        true
+      );
+
+      // Header row inside left panel
+      const headH = compact ? 18 : 24;
+      const headY = y + pad;
+      ctx.font = `900 ${compact ? 12.5 : 16}px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('房间状态 & 连接信息', x + pad, headY + headH / 2, innerW - 76);
+
+      const badgeText = ui.lanGuestConnected ? '已连接' : '广播中';
+      const badgeColor = ui.lanGuestConnected ? '#38ef7d' : '#48f5ff';
+      const badgeW = compact ? 54 : 66;
+      drawPill(ctx, x + w - pad - badgeW, headY, badgeW, headH, `${badgeColor}22`, badgeColor, 1.2);
+      ctx.font = `800 ${compact ? 10 : 11.5}px ${FONT_SANS}`;
+      ctx.fillStyle = badgeColor;
+      ctx.textAlign = 'center';
+      ctx.fillText(badgeText, x + w - pad - badgeW / 2, headY + headH / 2 + 0.5);
+
+      // Big IP + Room Code Boxes
+      const infoY = headY + headH + (compact ? 7 : 12);
+      const infoH = compact ? 54 : 84;
+      const subGap = compact ? 8 : 12;
+      const ipW = Math.floor((innerW - subGap) * 0.62);
+      const codeW = innerW - subGap - ipW;
+
+      // IP Box
+      drawPanel(ctx, x + pad, infoY, ipW, infoH, 11, 'rgba(72, 245, 255, 0.1)', 'rgba(72, 245, 255, 0.45)', 1.3, false);
+      ctx.font = `700 ${compact ? 9.5 : 11.5}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(184, 244, 255, 0.8)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('本机局域网 IP', x + pad + ipW / 2, infoY + infoH * 0.28, ipW - 10);
+      ctx.font = `900 ${compact ? 14 : 21}px ${FONT_DISPLAY}`;
+      ctx.fillStyle = '#48f5ff';
+      ctx.fillText(ui.lanLocalIp || '未获取到Wi-Fi IP', x + pad + ipW / 2, infoY + infoH * 0.68, ipW - 12);
+
+      // Room Code Box
+      const codeX = x + pad + ipW + subGap;
+      drawPanel(ctx, codeX, infoY, codeW, infoH, 11, 'rgba(255, 209, 102, 0.1)', 'rgba(255, 209, 102, 0.5)', 1.3, false);
+      ctx.font = `700 ${compact ? 9.5 : 11.5}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(255, 234, 167, 0.84)';
+      ctx.fillText('房间号', codeX + codeW / 2, infoY + infoH * 0.28, codeW - 10);
+      ctx.font = `900 ${compact ? 15 : 23}px ${FONT_DISPLAY}`;
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText(ui.lanRoomCode || '----', codeX + codeW / 2, infoY + infoH * 0.68, codeW - 10);
+
+      // Bottom Fixed: Run Settings Summary
+      const setH = compact ? 22 : 28;
+      const setY = y + h - pad - setH;
+      drawPill(ctx, x + pad, setY, innerW, setH, 'rgba(255, 255, 255, 0.06)', 'rgba(255, 255, 255, 0.18)', 1.1);
+      ctx.font = `800 ${compact ? 10 : 12}px ${FONT_SANS}`;
+      ctx.fillStyle = '#e5eaff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const settingsText = `难度: ${DIFFICULTY_LABEL[ui.selectedDifficulty]}  ·  地图: ${MAP_COMPLEXITY_LABEL[ui.selectedMapComplexity]}`;
+      ctx.fillText(settingsText, x + w / 2, setY + setH / 2 + 0.5, innerW - 14);
+
+      // Optional Error Line
+      const errH = ui.lanErrorText ? (compact ? 16 : 20) : 0;
+      const errY = setY - (errH > 0 ? errH + 4 : 0);
+      if (ui.lanErrorText) {
+        ctx.font = `800 ${compact ? 10 : 12}px ${FONT_SANS}`;
+        ctx.fillStyle = '#ff7675';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ui.lanErrorText, x + w / 2, errY + errH / 2, innerW - 8);
+      }
+
+      // Middle Live Status Area
+      const midTop = infoY + infoH + (compact ? 7 : 12);
+      const midBot = (errH > 0 ? errY : setY) - (compact ? 6 : 10);
+      const midH = Math.max(54, midBot - midTop);
+
+      if (ui.lanGuestConnected) {
+        drawPanel(ctx, x + pad, midTop, innerW, midH, 12, 'rgba(20, 62, 48, 0.52)', '#38ef7d', 1.5, false);
+        const p2Char = getCharacter(ui.lanGuestHero ?? 'zephyr');
+        ctx.font = `900 ${compact ? 12.5 : 16}px ${FONT_SANS}`;
+        ctx.fillStyle = '#38ef7d';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('✦ P2 队友已连接！', x + w / 2, midTop + midH * 0.32, innerW - 16);
+
+        const rowY = midTop + midH * 0.7;
+        const readyLabel = ui.lanGuestReady ? '✓ 已准备' : '选人中';
+        const readyColor = ui.lanGuestReady ? '#38ef7d' : '#ffd166';
+        const rPillW = compact ? 62 : 76;
+        const rPillH = compact ? 20 : 24;
+        const heroLabel = `P2 角色: ${p2Char.name}`;
+        ctx.font = `800 ${compact ? 11.5 : 14}px ${FONT_SANS}`;
+        const heroLabelW = Math.min(innerW - rPillW - 22, ctx.measureText(heroLabel).width);
+        const grpW = heroLabelW + 8 + rPillW;
+        const grpX = x + (w - grpW) / 2;
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.fillText(heroLabel, grpX, rowY, heroLabelW);
+
+        drawPill(ctx, grpX + heroLabelW + 8, rowY - rPillH / 2, rPillW, rPillH, `${readyColor}24`, readyColor, 1.2);
+        ctx.font = `900 ${compact ? 10 : 12}px ${FONT_SANS}`;
+        ctx.fillStyle = readyColor;
+        ctx.textAlign = 'center';
+        ctx.fillText(readyLabel, grpX + heroLabelW + 8 + rPillW / 2, rowY + 0.5, rPillW - 6);
+      } else {
+        const btnH = compact ? 28 : 38;
+        const btnW = Math.min(innerW - 16, compact ? 138 : 186);
+        const btnX = Math.floor(x + (w - btnW) / 2);
+        const btnY = midBot - btnH;
+        const msgH = Math.max(22, btnY - midTop - (compact ? 4 : 8));
+
+        drawPanel(ctx, x + pad, midTop, innerW, msgH, 10, 'rgba(255, 255, 255, 0.04)', 'rgba(72, 245, 255, 0.24)', 1.1, false);
+        ctx.font = `700 ${compact ? 10.5 : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = '#c8ecff';
+        const msgLines = msgH >= 36 ? 2 : 1;
+        const lh = compact ? 14 : 19;
+        const textY = midTop + Math.max(lh * 0.65, (msgH - lh * (msgLines === 2 ? 1.1 : 0)) / 2);
+        drawWrappedText(
+          ctx,
+          '📡 正在同 Wi-Fi / 热点广播房间，等待 P2 手机加入...',
+          x + w / 2,
+          textY,
+          innerW - 18,
+          lh,
+          'center',
+          msgLines
+        );
+
+        const refHov = ui.hoveredId === 'lan:host:start_room';
+        pushRect(ui, { id: 'lan:host:start_room', x: btnX, y: btnY, w: btnW, h: btnH });
+        drawPanel(
+          ctx,
+          btnX,
+          btnY,
+          btnW,
+          btnH,
+          btnH / 2,
+          refHov ? '#48f5ff' : 'rgba(72, 245, 255, 0.16)',
+          refHov ? '#ffffff' : '#48f5ff',
+          refHov ? 2 : 1.4,
+          false
+        );
+        ctx.font = `900 ${compact ? 11 : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = refHov ? '#140c24' : '#d8fcff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('↻ 刷新广播', btnX + btnW / 2, btnY + btnH / 2 + 0.5, btnW - 12);
+      }
+    }
+
+    // --- Right Panel: 房主角色选择 & 开局 ---
+    {
+      const { x, y, w, h } = rightRect;
+      const pad = compact ? 10 : 18;
+      const innerW = w - pad * 2;
+      const hostHeroId = ui.lanHostHero ?? 'flare';
+      const hostIdx = Math.max(0, CHARACTERS.findIndex((c) => c.id === hostHeroId));
+
+      drawPanel(
+        ctx,
+        x,
+        y,
+        w,
+        h,
+        compact ? 14 : 18,
+        'rgba(16, 10, 34, 0.88)',
+        'rgba(72, 245, 255, 0.42)',
+        1.7,
+        true
+      );
+
+      const headH = compact ? 18 : 24;
+      const headY = y + pad;
+      ctx.font = `900 ${compact ? 12.5 : 16}px ${FONT_SANS}`;
+      ctx.fillStyle = '#48f5ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('房主 P1 · 角色选择', x + pad, headY + headH / 2, innerW - 56);
+
+      ctx.font = `800 ${compact ? 10.5 : 12.5}px ${FONT_DISPLAY}`;
+      ctx.fillStyle = 'rgba(215, 224, 255, 0.72)';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${hostIdx + 1}/${CHARACTERS.length}`, x + w - pad, headY + headH / 2);
+
+      // Big CTA Button (`lan:host:launch`)
+      const ctaH = compact ? 36 : 48;
+      const ctaY = y + h - pad - ctaH;
+      const canLaunch = Boolean(ui.lanGuestConnected);
+      const launchHov = ui.hoveredId === 'lan:host:launch';
+      pushRect(ui, { id: 'lan:host:launch', x: x + pad, y: ctaY, w: innerW, h: ctaH });
+
+      ctx.save();
+      if (canLaunch && !launchHov) {
+        ctx.shadowColor = `rgba(72, 245, 255, ${0.32 + pulse * 0.28})`;
+        ctx.shadowBlur = 16;
+      }
+      drawPanel(
+        ctx,
+        x + pad,
+        ctaY,
+        innerW,
+        ctaH,
+        ctaH / 2,
+        canLaunch
+          ? launchHov
+            ? '#ffd166'
+            : '#48f5ff'
+          : 'rgba(255, 255, 255, 0.07)',
+        canLaunch
+          ? '#ffffff'
+          : 'rgba(255, 255, 255, 0.18)',
+        canLaunch ? (launchHov ? 2.8 : 2 + pulse * 0.5) : 1.2,
+        canLaunch
+      );
+      ctx.restore();
+
+      ctx.font = `900 ${compact ? 13.5 : 17}px ${FONT_SANS}`;
+      ctx.fillStyle = canLaunch ? '#140c24' : 'rgba(210, 216, 240, 0.45)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        canLaunch ? '✦ 开始双人冒险' : '等待队友加入...',
+        x + w / 2,
+        ctaY + ctaH / 2 + 0.5,
+        innerW - 18
+      );
+
+      // Hero Picker Showcase
+      const heroTop = headY + headH + (compact ? 4 : 8);
+      const heroBot = ctaY - (compact ? 6 : 10);
+      drawHeroPickerShowcase(
+        x + pad,
+        heroTop,
+        innerW,
+        Math.max(100, heroBot - heroTop),
+        hostHeroId,
+        'lan:host:hero_prev',
+        'lan:host:hero_next'
+      );
+    }
+  } else {
+    // =========================================================================
+    // 5B. GUEST P2 VIEW (`ui.lanTab === 'join'`)
+    // =========================================================================
+
+    // --- Left Panel: 局域网房间列表 & 手动 IP ---
+    {
+      const { x, y, w, h } = leftRect;
+      const pad = compact ? 10 : 18;
+      const innerW = w - pad * 2;
+      drawPanel(
+        ctx,
+        x,
+        y,
+        w,
+        h,
+        compact ? 14 : 18,
+        'rgba(16, 10, 34, 0.88)',
+        'rgba(72, 245, 255, 0.48)',
+        1.7,
+        true
+      );
+
+      // Header Row: Title + 刷新扫描 + 手动输入 IP
+      const headH = compact ? 28 : 34;
+      const headY = y + pad;
+      const btnGap = compact ? 5 : 8;
+      const manualW = compact ? (tiny ? 80 : 86) : 108;
+      const scanW = compact ? (tiny ? 64 : 70) : 88;
+      const manualX = x + w - pad - manualW;
+      const scanX = manualX - btnGap - scanW;
+
+      const titleMaxW = Math.max(60, scanX - (x + pad) - 6);
+      ctx.font = `900 ${compact ? 12 : 15.5}px ${FONT_SANS}`;
+      ctx.fillStyle = '#48f5ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('局域网房间', x + pad, headY + headH / 2 + 0.5, titleMaxW);
+
+      // Button: 刷新扫描 (`lan:join:scan`)
+      const scanHov = ui.hoveredId === 'lan:join:scan';
+      pushRect(ui, { id: 'lan:join:scan', x: scanX, y: headY, w: scanW, h: headH });
+      drawPill(
+        ctx,
+        scanX,
+        headY,
+        scanW,
+        headH,
+        scanHov ? '#48f5ff' : 'rgba(72, 245, 255, 0.16)',
+        scanHov ? '#ffffff' : '#48f5ff',
+        scanHov ? 1.8 : 1.3
+      );
+      ctx.font = `800 ${compact ? 10 : 12}px ${FONT_SANS}`;
+      ctx.fillStyle = scanHov ? '#140c24' : '#d8fcff';
+      ctx.textAlign = 'center';
+      ctx.fillText('刷新扫描', scanX + scanW / 2, headY + headH / 2 + 0.5, scanW - 8);
+
+      // Button: 手动输入 IP (`lan:join:manual_ip`)
+      const manHov = ui.hoveredId === 'lan:join:manual_ip';
+      pushRect(ui, { id: 'lan:join:manual_ip', x: manualX, y: headY, w: manualW, h: headH });
+      drawPill(
+        ctx,
+        manualX,
+        headY,
+        manualW,
+        headH,
+        manHov ? '#ffd166' : 'rgba(255, 209, 102, 0.16)',
+        manHov ? '#ffffff' : '#ffd166',
+        manHov ? 1.8 : 1.3
+      );
+      ctx.font = `800 ${compact ? 10 : 12}px ${FONT_SANS}`;
+      ctx.fillStyle = manHov ? '#140c24' : '#ffeaa7';
+      ctx.textAlign = 'center';
+      ctx.fillText('手动输入 IP', manualX + manualW / 2, headY + headH / 2 + 0.5, manualW - 8);
+
+      // Optional Error Line at Bottom
+      const errH = ui.lanErrorText ? (compact ? 18 : 22) : 0;
+      const errY = y + h - pad - errH;
+      if (ui.lanErrorText) {
+        ctx.font = `800 ${compact ? 10 : 12}px ${FONT_SANS}`;
+        ctx.fillStyle = '#ff7675';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ui.lanErrorText, x + w / 2, errY + errH / 2, innerW - 8);
+      }
+
+      // Room List Area (up to 3 clickable room cards)
+      const listTop = headY + headH + (compact ? 7 : 12);
+      const listBot = (errH > 0 ? errY - 4 : y + h - pad);
+      const listH = Math.max(80, listBot - listTop);
+      const rooms: LanRoomInfo[] = (ui.lanDiscoveredRooms ?? []).slice(0, 3);
+
+      if (rooms.length > 0) {
+        const cardGap = compact ? 6 : 10;
+        const cardH = Math.min(compact ? 50 : 76, Math.floor((listH - cardGap * 2) / 3));
+        for (let i = 0; i < rooms.length; i++) {
+          const room = rooms[i];
+          const cy = listTop + i * (cardH + cardGap);
+          const rid = `lan:join:room:${i}`;
+          const rHov = ui.hoveredId === rid;
+          pushRect(ui, { id: rid, x: x + pad, y: cy, w: innerW, h: cardH });
+
+          drawPanel(
+            ctx,
+            x + pad,
+            cy,
+            innerW,
+            cardH,
+            11,
+            rHov ? 'rgba(72, 245, 255, 0.22)' : 'rgba(255, 255, 255, 0.06)',
+            rHov ? '#48f5ff' : 'rgba(255, 255, 255, 0.2)',
+            rHov ? 2 : 1.2,
+            false
+          );
+
+          const joinW = compact ? 48 : 64;
+          const joinH = Math.min(cardH - 12, compact ? 26 : 32);
+          const joinX = x + w - pad - 8 - joinW;
+          const joinY = cy + Math.floor((cardH - joinH) / 2);
+          drawPill(
+            ctx,
+            joinX,
+            joinY,
+            joinW,
+            joinH,
+            rHov ? '#38ef7d' : 'rgba(72, 245, 255, 0.22)',
+            rHov ? '#ffffff' : '#48f5ff',
+            1.3
+          );
+          ctx.font = `900 ${compact ? 11 : 13}px ${FONT_SANS}`;
+          ctx.fillStyle = rHov ? '#140c24' : '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('加入', joinX + joinW / 2, joinY + joinH / 2 + 0.5);
+
+          const infoMaxW = Math.max(80, joinX - (x + pad + 10) - 8);
+          const diffLabel = DIFFICULTY_LABEL[room.difficulty] ?? '普通';
+          const diffColor = DIFFICULTY_COLOR[room.difficulty] ?? '#5cf2ff';
+          const diffPillW = compact ? 38 : 46;
+          const diffPillH = compact ? 16 : 20;
+          const line1Y = cy + cardH * 0.34;
+          const line2Y = cy + cardH * 0.72;
+
+          ctx.font = `900 ${compact ? 11.5 : 14}px ${FONT_SANS}`;
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          const roomName = room.roomName || `${getCharacter(room.hostHero).name}的房间`;
+          const nameW = Math.min(infoMaxW - diffPillW - 6, ctx.measureText(roomName).width);
+          ctx.fillText(roomName, x + pad + 10, line1Y, infoMaxW - diffPillW - 6);
+
+          const dpX = x + pad + 10 + nameW + 6;
+          drawPill(ctx, dpX, line1Y - diffPillH / 2, diffPillW, diffPillH, `${diffColor}24`, diffColor, 1);
+          ctx.font = `800 ${compact ? 9 : 10.5}px ${FONT_SANS}`;
+          ctx.fillStyle = diffColor;
+          ctx.textAlign = 'center';
+          ctx.fillText(diffLabel, dpX + diffPillW / 2, line1Y + 0.5, diffPillW - 4);
+
+          ctx.font = `700 ${compact ? 10 : 12}px ${FONT_DISPLAY}`;
+          ctx.fillStyle = '#a8d8ff';
+          ctx.textAlign = 'left';
+          ctx.fillText(
+            `IP: ${room.hostIp}  ·  房号 ${room.roomCode}`,
+            x + pad + 10,
+            line2Y,
+            infoMaxW
+          );
+        }
+      } else {
+        // Empty Room List Friendly Tip Card
+        drawPanel(
+          ctx,
+          x + pad,
+          listTop,
+          innerW,
+          listH,
+          12,
+          'rgba(255, 255, 255, 0.04)',
+          'rgba(72, 245, 255, 0.22)',
+          1.2,
+          false
+        );
+        const radarCx = x + w / 2;
+        const radarCy = listTop + listH * (compact ? 0.3 : 0.34);
+        const rBase = compact ? 12 : 18;
+        ctx.save();
+        ctx.strokeStyle = `rgba(72, 245, 255, ${0.35 + pulse * 0.45})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(radarCx, radarCy, rBase + pulse * (compact ? 6 : 10), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#48f5ff';
+        ctx.beginPath();
+        ctx.arc(radarCx, radarCy, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.font = `800 ${compact ? 11 : 13.5}px ${FONT_SANS}`;
+        ctx.fillStyle = '#d8f4ff';
+        drawWrappedText(
+          ctx,
+          ui.lanStatus === 'connecting'
+            ? `正在连接房主 ${ui.lanManualIp || ''}...`
+            : '正在搜索同 Wi-Fi / 热点房主... 如未搜到可点「手动输入 IP」直连',
+          radarCx,
+          listTop + listH * (compact ? 0.62 : 0.63),
+          innerW - 22,
+          compact ? 16 : 21,
+          'center',
+          3
+        );
+      }
+    }
+
+    // --- Right Panel: 客机角色选择 & 准备 ---
+    {
+      const { x, y, w, h } = rightRect;
+      const pad = compact ? 10 : 18;
+      const innerW = w - pad * 2;
+      const guestHeroId = ui.lanGuestHero ?? 'zephyr';
+      const guestIdx = Math.max(0, CHARACTERS.findIndex((c) => c.id === guestHeroId));
+
+      drawPanel(
+        ctx,
+        x,
+        y,
+        w,
+        h,
+        compact ? 14 : 18,
+        'rgba(16, 10, 34, 0.88)',
+        ui.lanStatus === 'connected' ? 'rgba(56, 239, 125, 0.56)' : 'rgba(162, 110, 255, 0.45)',
+        1.7,
+        true
+      );
+
+      const headH = compact ? 18 : 24;
+      const headY = y + pad;
+      ctx.font = `900 ${compact ? 12.5 : 16}px ${FONT_SANS}`;
+      ctx.fillStyle = '#a29bfe';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('客机 P2 · 角色选择', x + pad, headY + headH / 2, innerW - 56);
+
+      ctx.font = `800 ${compact ? 10.5 : 12.5}px ${FONT_DISPLAY}`;
+      ctx.fillStyle = 'rgba(215, 224, 255, 0.72)';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${guestIdx + 1}/${CHARACTERS.length}`, x + w - pad, headY + headH / 2);
+
+      // Bottom Ready CTA (connected) OR Subtle Info Card (not connected)
+      let bottomTopY: number;
+      if (ui.lanStatus === 'connected') {
+        const noteH = compact ? 15 : 18;
+        const noteY = y + h - pad - noteH;
+        const readyH = compact ? 34 : 44;
+        const readyY = noteY - 4 - readyH;
+        bottomTopY = readyY;
+
+        const isReady = Boolean(ui.lanGuestReady);
+        const readyHov = ui.hoveredId === 'lan:join:ready';
+        pushRect(ui, { id: 'lan:join:ready', x: x + pad, y: readyY, w: innerW, h: readyH });
+
+        ctx.save();
+        if (!readyHov) {
+          ctx.shadowColor = isReady
+            ? `rgba(56, 239, 125, ${0.32 + pulse * 0.25})`
+            : `rgba(72, 245, 255, ${0.28 + pulse * 0.25})`;
+          ctx.shadowBlur = 14;
+        }
+        drawPanel(
+          ctx,
+          x + pad,
+          readyY,
+          innerW,
+          readyH,
+          readyH / 2,
+          isReady
+            ? readyHov
+              ? '#55f59c'
+              : '#2ed573'
+            : readyHov
+              ? '#ffd166'
+              : '#48f5ff',
+          '#ffffff',
+          readyHov ? 2.6 : 2,
+          true
+        );
+        ctx.restore();
+
+        ctx.font = `900 ${compact ? 13 : 16}px ${FONT_SANS}`;
+        ctx.fillStyle = '#140c24';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          isReady ? '✓ 已准备（点击取消）' : '点击准备',
+          x + w / 2,
+          readyY + readyH / 2 + 0.5,
+          innerW - 16
+        );
+
+        ctx.font = `700 ${compact ? 10 : 12}px ${FONT_SANS}`;
+        ctx.fillStyle = '#b8ffdb';
+        ctx.fillText(
+          ui.lanWaitingHostText || '连接成功，由房主点击开始冒险',
+          x + w / 2,
+          noteY + noteH / 2,
+          innerW - 8
+        );
+      } else {
+        const infoH = compact ? 36 : 46;
+        const infoY = y + h - pad - infoH;
+        bottomTopY = infoY;
+        drawPanel(
+          ctx,
+          x + pad,
+          infoY,
+          innerW,
+          infoH,
+          12,
+          'rgba(255, 255, 255, 0.05)',
+          'rgba(255, 255, 255, 0.16)',
+          1.2,
+          false
+        );
+        ctx.font = `800 ${compact ? 11 : 13}px ${FONT_SANS}`;
+        ctx.fillStyle = 'rgba(220, 226, 250, 0.78)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          ui.lanStatus === 'connecting' ? '正在连接房主，请稍候...' : '加入房主后即可选择角色并准备',
+          x + w / 2,
+          infoY + infoH / 2 + 0.5,
+          innerW - 14
+        );
+      }
+
+      // Hero Picker Showcase
+      const heroTop = headY + headH + (compact ? 4 : 8);
+      const heroBot = bottomTopY - (compact ? 6 : 10);
+      drawHeroPickerShowcase(
+        x + pad,
+        heroTop,
+        innerW,
+        Math.max(100, heroBot - heroTop),
+        guestHeroId,
+        'lan:join:hero_prev',
+        'lan:join:hero_next'
+      );
+    }
+  }
+}
+
+// ============================================================================
 // Main Menu Screen Router
 // ============================================================================
 
@@ -8603,6 +9653,9 @@ export function renderMenuScreen(
       break;
     case 'CHAR_SELECT':
       renderCharSelectScreen(ctx, width, height, ui, time);
+      break;
+    case 'LAN_LOBBY':
+      renderLanLobbyScreen(ctx, width, height, ui, time);
       break;
     case 'SAVES':
       renderSavesScreen(ctx, width, height, ui, time);

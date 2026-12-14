@@ -23,6 +23,7 @@ import androidx.webkit.WebViewAssetLoader
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var lanBridge: LanBridge
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,6 +78,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        lanBridge = LanBridge(this, webView)
+        webView.addJavascriptInterface(lanBridge, "AndroidLan")
 
         setContentView(webView)
         hideSystemBars()
@@ -143,6 +147,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::lanBridge.isInitialized) {
+            lanBridge.close()
+        }
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()

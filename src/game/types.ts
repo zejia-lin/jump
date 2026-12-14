@@ -6,6 +6,7 @@ export interface Vec2 {
 export type GameScreen =
   | 'TITLE'
   | 'CHAR_SELECT'
+  | 'LAN_LOBBY'
   | 'SAVES'
   | 'HISTORY'
   | 'CODEX'
@@ -19,6 +20,53 @@ export type GameScreen =
   | 'SECTOR3_CHOICE'
   | 'VICTORY'
   | 'GAME_OVER';
+
+export type CoopRole = 'none' | 'host' | 'guest';
+
+export interface LanRoomInfo {
+  hostIp: string;
+  port: number;
+  roomCode: string;
+  roomName: string;
+  hostHero: CharacterId;
+  difficulty: GameDifficulty;
+  mapComplexity: MapComplexity;
+  lastSeenAt: number;
+}
+
+export interface CoopGuestInput {
+  seq: number;
+  moveDir: number; // -1..1
+  aimX: number; // world X or aim direction X
+  aimY: number; // world Y or aim direction Y
+  aimIsDir?: boolean; // true when touch stick supplies unit aim direction
+  aimActive: boolean;
+  firing: boolean;
+  jumpPressed: boolean;
+  jumpHeld: boolean;
+  dashPressed: boolean;
+  skillPressed: boolean;
+  swapPressed: boolean;
+  interactPressed: boolean;
+}
+
+export interface CoopPartnerView {
+  slot: 1 | 2; // 1 = Host, 2 = Guest
+  label: string; // 'P1 房主' | 'P2 队友'
+  characterId: CharacterId;
+  chromaticSkin?: boolean;
+  player: PlayerState;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  mp: number;
+  maxMp: number;
+  downed: boolean;
+  reviveProgress: number; // 0..1
+  weapons: WeaponInstance[];
+  activeWeaponIdx: number;
+}
 
 export type GameDifficulty = 'easy' | 'normal' | 'hard' | 'hell';
 export type MapComplexity = 'simple' | 'normal' | 'huge';
@@ -1011,6 +1059,10 @@ export interface PlayerState {
   styleParryCd?: number;
   styleBlockCd?: number;
   styleSkillCd?: number;
+
+  // 2P LAN Co-op downed & revive state
+  downed?: boolean;
+  reviveProgress?: number; // 0..1
 }
 
 export type StyleRank = 'NONE' | 'A' | 'S';
@@ -1087,6 +1139,11 @@ export interface LevelState {
   shakeIntensity: number;
   hitstopTimer: number;
   mpFlashTimer: number;
+
+  // 2P LAN Co-op runtime view & overlay state
+  coopPartner?: CoopPartnerView | null;
+  coopWaitingBanner?: string | null;
+  coopPingMs?: number;
 }
 
 export interface RunState {

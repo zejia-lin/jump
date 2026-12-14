@@ -25,6 +25,7 @@ import {
   drawRegularPolygon,
   hash2D,
   tracePlanetPath,
+  traceRoundedRect,
   type RenderCamera,
 } from './world';
 
@@ -2743,6 +2744,158 @@ export function renderOffscreenMonsterWaypoint(
   ctx.beginPath();
   ctx.arc(0, 3.8, 4.4, 0, Math.PI);
   ctx.fill();
+
+  ctx.restore();
+}
+
+export function renderOffscreenPartnerWaypoint(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  level: LevelState,
+  camera: { x: number; y: number; zoom: number }
+): void {
+  const partner = level.coopPartner;
+  if (!partner || partner.player.eaten) return;
+
+  const zoom = Math.max(0.1, camera.zoom);
+  const sx = (partner.player.x - camera.x) * zoom + width * 0.5;
+  const sy = (partner.player.y - camera.y) * zoom + height * 0.5;
+
+  // Inside viewport (with 36px margin) -> no offscreen arrow needed
+  const pad = 36;
+  if (sx >= pad && sx <= width - pad && sy >= pad && sy <= height - pad) {
+    return;
+  }
+
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const dx = sx - cx;
+  const dy = sy - cy;
+  const angle = Math.atan2(dy, dx);
+
+  const edgePad = 42;
+  const halfW = Math.max(20, cx - edgePad);
+  const halfH = Math.max(20, cy - edgePad);
+
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const scaleX = Math.abs(cos) > 1e-4 ? halfW / Math.abs(cos) : Infinity;
+  const scaleY = Math.abs(sin) > 1e-4 ? halfH / Math.abs(sin) : Infinity;
+  const t = Math.min(scaleX, scaleY);
+
+  const ax = cx + cos * t;
+  const ay = cy + sin * t;
+
+  const time = level.timeElapsed;
+  const isDowned = Boolean(partner.downed || partner.player.downed);
+  const shortLabel = partner.slot === 1 ? 'P1' : 'P2';
+  const dist = Math.hypot(partner.player.x - camera.x, partner.player.y - camera.y);
+  const distText = `${Math.max(1, Math.round(dist / 10))}m`;
+
+  const flash = 0.5 + 0.5 * Math.sin(time * (isDowned ? 14 : 6.5));
+  const pulse = isDowned ? 1 + 0.14 * flash : 1 + 0.06 * flash;
+  const primaryColor = isDowned
+    ? flash > 0.5
+      ? '#ff4757'
+      : '#ffd166'
+    : '#48f5ff';
+  const hpRatio = clamp(partner.hp / Math.max(1, partner.maxHp), 0, 1);
+  const hpDotColor =
+    hpRatio > 0.5 ? '#2ed573' : hpRatio > 0.25 ? '#ffd166' : '#ff4757';
+
+  ctx.save();
+  ctx.translate(ax, ay);
+
+  // Expanding SOS ring when partner is downed
+  if (isDowned) {
+    const ripple = (time * 1.6) % 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15 + ripple * 18, 0, TWO_PI);
+    ctx.strokeStyle = ripple < 0.5 ? '#ff4757' : '#ffd166';
+    ctx.globalAlpha = (1 - ripple) * 0.8;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.save();
+  ctx.scale(pulse, pulse);
+
+  // Glowing directional arrow pointing toward partner
+  ctx.save();
+  ctx.rotate(angle);
+  ctx.shadowColor = primaryColor;
+  ctx.shadowBlur = isDowned ? 14 : 9;
+  ctx.beginPath();
+  ctx.moveTo(25, 0);
+  ctx.lineTo(13, -8.5);
+  ctx.lineTo(16, 0);
+  ctx.lineTo(13, 8.5);
+  ctx.closePath();
+  ctx.fillStyle = primaryColor;
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.restore();
+
+  // Sleek dark-glass circular medallion
+  ctx.save();
+  ctx.shadowColor = primaryColor;
+  ctx.shadowBlur = isDowned ? 12 : 8;
+  ctx.beginPath();
+  ctx.arc(0, 0, 14, 0, TWO_PI);
+  ctx.fillStyle = isDowned ? 'rgba(38, 10, 22, 0.92)' : 'rgba(12, 16, 36, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = primaryColor;
+  ctx.lineWidth = isDowned ? 2.6 : 2.1;
+  ctx.stroke();
+  ctx.restore();
+
+  // Partner short label (P1 / P2)
+  ctx.font = '900 10.5px "Trebuchet MS", "Arial Black", system-ui, sans-serif';
+  ctx.fillStyle = isDowned ? '#fff6cc' : '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(shortLabel, 0, -1.5);
+
+  // Tiny HP dot tucked cleanly at bottom of medallion
+  ctx.beginPath();
+  ctx.arc(0, 7.2, 2.7, 0, TWO_PI);
+  ctx.fillStyle = isDowned ? (flash > 0.5 ? '#ffd166' : '#ff4757') : hpDotColor;
+  ctx.fill();
+  ctx.strokeStyle = '#120b1d';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Compact distance + SOS rescue badge positioned cleanly inward so it never clips off-screen
+  const badgeText = isDowned ? `🆘 救援! ${distText}` : distText;
+  ctx.font = isDowned
+    ? '900 10px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    : '800 9.5px "Trebuchet MS", system-ui, sans-serif';
+  const tw = ctx.measureText(badgeText).width;
+  const bw = Math.max(isDowned ? 74 : 34, tw + 12);
+  const bh = isDowned ? 17 : 15;
+
+  // Offset slightly below medallion, or above if near bottom edge; clamp X inside viewport
+  const localBy = ay > height - 72 ? -28 : 25;
+  const desiredScreenBx = clamp(ax, bw * 0.5 + 8, width - bw * 0.5 - 8);
+  const localBx = desiredScreenBx - ax;
+
+  traceRoundedRect(ctx, localBx - bw * 0.5, localBy - bh * 0.5, bw, bh, bh * 0.5);
+  ctx.fillStyle = isDowned ? 'rgba(42, 10, 20, 0.92)' : 'rgba(12, 12, 30, 0.84)';
+  ctx.fill();
+  ctx.strokeStyle = primaryColor;
+  ctx.lineWidth = isDowned ? 1.6 : 1.15;
+  ctx.stroke();
+
+  ctx.fillStyle = isDowned ? '#fff5c4' : '#d8f9ff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, localBx, localBy + 0.5);
 
   ctx.restore();
 }

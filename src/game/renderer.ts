@@ -1,6 +1,7 @@
 import { getBiomePalette } from './data/biomes';
 import { clamp } from './math';
 import {
+  renderCoopPartner,
   renderEnemies,
   renderMonsterAndBoss,
   renderPlayer,
@@ -15,6 +16,7 @@ import {
   renderLightnings,
   renderMeleeSwings,
   renderOffscreenMonsterWaypoint,
+  renderOffscreenPartnerWaypoint,
   renderOrbitSatellites,
   renderParticles,
   renderProjectiles,
@@ -95,8 +97,11 @@ export function renderWorld(
   renderEnemies(ctx, level, planetMap, palette);
   renderOrbitSatellites(ctx, level, planetMap);
 
-  // 6. Auto-Lock Reticle & Player (7 Silhouettes, Orbit Flow, Shields)
+  // 6. Auto-Lock Reticle & Player (7 Silhouettes, Orbit Flow, Shields) + 2P Co-op Partner
   renderAutoLockReticle(ctx, player, level.lockTarget, level.timeElapsed);
+  if (level.coopPartner) {
+    renderCoopPartner(ctx, level, level.coopPartner, player, run);
+  }
   renderPlayer(ctx, level, player, run);
 
   // 7. Combat FX: Tethers, Clipped Beams, Prism/Railgun Rays, Melee Swings, Slashes, Projectiles, Lightnings, Particles, Floating Texts
@@ -112,7 +117,10 @@ export function renderWorld(
 
   ctx.restore();
 
-  // 8. Screen-Space Overlays: Chrono Field Vignette + Off-screen Monster Waypoint Arrow
+  // 8. Screen-Space Overlays: Chrono Field Vignette + Off-screen Monster & Co-op Partner Waypoint Arrows
   renderChronoVignette(ctx, width, height, level.chronoTimer, level.timeElapsed);
   renderOffscreenMonsterWaypoint(ctx, width, height, level, camera, palette);
+  if (level.coopPartner) {
+    renderOffscreenPartnerWaypoint(ctx, width, height, level, camera);
+  }
 }
