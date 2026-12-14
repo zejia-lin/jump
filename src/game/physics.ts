@@ -822,6 +822,43 @@ export function updatePlanets(
       spring.spawnAnim = Math.max(0, spring.spawnAnim - dt * 1.85);
     }
   }
+
+  // Pass 5: Keep Checkpoint beacons synced to host planets & auto-activate on visit
+  if (level.checkpoints && level.checkpoints.length > 0) {
+    const partner = level.coopPartner?.player;
+    for (const cp of level.checkpoints) {
+      const host = findPlanetById(level, cp.planetId);
+      if (host) {
+        const pt = pointOnPlanetAtAngle(host, cp.angle, 8);
+        cp.x = pt.x;
+        cp.y = pt.y;
+        cp.nx = pt.nx;
+        cp.ny = pt.ny;
+      }
+      if (cp.activateAnim > 0) {
+        cp.activateAnim = Math.max(0, cp.activateAnim - dt * 1.5);
+      }
+      if (!cp.activated) {
+        const p1Hit =
+          !player.eaten &&
+          ((player.grounded && player.planetId === cp.planetId) ||
+            Math.hypot(player.x - cp.x, player.y - cp.y) < 76);
+        const p2Hit =
+          partner !== undefined &&
+          !partner.eaten &&
+          ((partner.grounded && partner.planetId === cp.planetId) ||
+            Math.hypot(partner.x - cp.x, partner.y - cp.y) < 76);
+        if (p1Hit || p2Hit) {
+          cp.activated = true;
+          cp.activateAnim = 1.0;
+          sfx.uiConfirm();
+          spawnParticles(level, cp.x, cp.y, 18, '#5cf2ff', 55, 220, 3, 6.5, 'diamond');
+          spawnParticles(level, cp.x, cp.y, 10, '#ffd166', 40, 170, 2.5, 5, 'star');
+          addFloatingText(level, cp.x, cp.y - 28, `✦ 传送点已激活 · ${cp.label}`, '#5cf2ff', 1.25);
+        }
+      }
+    }
+  }
 }
 
 export function selectGravityPlanet(

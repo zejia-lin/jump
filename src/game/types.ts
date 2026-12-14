@@ -347,6 +347,19 @@ export interface SpringPad {
   spawnAnim?: number; // 1..0 pop-in rise animation when newly spawned beside player
 }
 
+export interface CheckpointNode {
+  id: number;
+  planetId: number;
+  angle: number; // planet-local surface angle
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+  label: string;
+  activated: boolean;
+  activateAnim: number; // 1..0 glow pulse on activation
+}
+
 export interface SurfaceSample {
   distance: number;
   closest: Vec2;
@@ -1099,6 +1112,7 @@ export interface LevelState {
   portals: WormholePortal[];
   barrels: ExplosiveBarrel[];
   springs: SpringPad[];
+  checkpoints?: CheckpointNode[];
   pois: StagePoi[];
   clusterEvents?: ClusterEventState[];
   weather?: CosmicWeatherState | null;

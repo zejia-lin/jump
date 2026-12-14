@@ -1730,7 +1730,8 @@ function renderPauseButton(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  clickRects?: ClickRect[]
+  clickRects?: ClickRect[],
+  showKeyHint = false
 ): { x: number; y: number; size: number; bottomY: number; margin: number } {
   const isCompact = height < 500 || width < 820;
   const margin = isCompact ? 8 : 14;
@@ -1738,7 +1739,7 @@ function renderPauseButton(
   const btnX = width - margin - btnSize;
   const btnY = isCompact ? 8 : 12;
 
-  // Sleek translucent rounded-square button (NO text!)
+  // Sleek translucent rounded-square button
   drawPanel(
     ctx,
     btnX,
@@ -1752,12 +1753,12 @@ function renderPauseButton(
     false
   );
 
-  // Crisp vector ⏸ icon
+  // Crisp vector ⏸ icon (shifted slightly up on desktop to accommodate Esc keycap)
   const barW = 4.2;
-  const barH = 14;
+  const barH = showKeyHint ? 11.5 : 14;
   const gap = 5.2;
   const cx = btnX + btnSize * 0.5;
-  const cy = btnY + btnSize * 0.5;
+  const cy = btnY + btnSize * (showKeyHint ? 0.38 : 0.5);
 
   ctx.save();
   ctx.fillStyle = '#f5effa';
@@ -1765,6 +1766,14 @@ function renderPauseButton(
   ctx.fill();
   roundRectPath(ctx, cx + gap * 0.5, cy - barH * 0.5, barW, barH, 2);
   ctx.fill();
+
+  if (showKeyHint) {
+    ctx.font = `900 8.5px ${FONT_DISPLAY}`;
+    ctx.fillStyle = 'rgba(215, 228, 255, 0.82)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ESC', cx, btnY + btnSize - 7.5);
+  }
   ctx.restore();
 
   if (clickRects) {
@@ -1850,6 +1859,8 @@ export interface ExpandedMinimapView {
   zoom: number;
   focusX: number | null;
   focusY: number | null;
+  toastText?: string | null;
+  hoveredId?: string | null;
 }
 
 let lastExpandedMinimapScale = 0.08;
@@ -1871,7 +1882,8 @@ function renderStarClusterMinimap(
   nowSec: number,
   clickRects?: ClickRect[],
   expanded = false,
-  expandedView?: ExpandedMinimapView
+  expandedView?: ExpandedMinimapView,
+  showDesktopHint = false
 ): void {
   const { x: mapX, y: mapY, w: mapW, h: mapH } = mapRect;
 
@@ -2439,10 +2451,81 @@ function renderStarClusterMinimap(
     ctx.restore();
   }
 
+  // Checkpoint Beacons (星标传送锚点: bright cyan-gold when activated, muted diamond when dormant)
+  if (level.checkpoints && level.checkpoints.length > 0) {
+    const cpPulse = 0.5 + 0.5 * Math.sin(nowSec * 5.2);
+    for (const cp of level.checkpoints) {
+      const cx = toX(cp.x);
+      const cy = toY(cp.y);
+      if (cx < mapX - 24 || cx > mapX + mapW + 24 || cy < mapY - 24 || cy > mapY + mapH + 24) {
+        continue;
+      }
+      const tpId = `hud:minimap_tp:${cp.id}`;
+      const isHovered = expanded && expandedView?.hoveredId === tpId;
+
+      if (expanded && clickRects && cx >= mapX + 4 && cx <= mapX + mapW - 4 && cy >= mapY + 4 && cy <= mapY + mapH - 4) {
+        const hitR = 20;
+        clickRects.push({
+          id: tpId,
+          x: cx - hitR,
+          y: cy - hitR,
+          w: hitR * 2,
+          h: hitR * 2,
+        });
+      }
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      const r = expanded ? (isHovered ? 8.2 : 6.6) : 3.6;
+
+      if (cp.activated) {
+        // Pulsing teleport halo ring
+        ctx.beginPath();
+        ctx.arc(0, 0, r + (expanded ? 4.5 + cpPulse * 3.5 : 2.0 + cpPulse * 1.4), 0, Math.PI * 2);
+        ctx.strokeStyle = isHovered ? '#ffd166' : '#5cf2ff';
+        ctx.globalAlpha = isHovered ? 0.92 : 0.45 + 0.35 * (1 - cpPulse);
+        ctx.lineWidth = expanded ? (isHovered ? 2.2 : 1.6) : 1.1;
+        ctx.stroke();
+
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r * 0.82, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r * 0.82, 0);
+        ctx.closePath();
+        ctx.fillStyle = isHovered ? '#ffd166' : '#5cf2ff';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = expanded ? 1.6 : 1.0;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+        ctx.fillStyle = isHovered ? '#ffffff' : '#ffd166';
+        ctx.fill();
+      } else {
+        // Dormant / unactivated checkpoint outline
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.85);
+        ctx.lineTo(r * 0.72, 0);
+        ctx.lineTo(0, r * 0.85);
+        ctx.lineTo(-r * 0.72, 0);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(115, 138, 178, 0.55)';
+        ctx.fill();
+        ctx.strokeStyle = isHovered ? '#cbd5e1' : 'rgba(175, 196, 232, 0.75)';
+        ctx.lineWidth = expanded ? 1.35 : 0.9;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
   // Restore outer card clip
   ctx.restore();
 
-  // In expanded fullscreen mode, draw crisp readable labels next to POIs & Start/End markers
+  // In expanded fullscreen mode, draw crisp readable labels next to POIs, Checkpoints & Start/End markers
   if (expanded) {
     ctx.save();
     roundRectPath(ctx, mapX + 2, mapY + 2, mapW - 4, mapH - 4, 12);
@@ -2452,14 +2535,20 @@ function renderStarClusterMinimap(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
-    const drawMapTag = (tx: number, ty: number, text: string, color: string) => {
+    const drawMapTag = (tx: number, ty: number, text: string, color: string, borderColor?: string) => {
       if (tx < mapX - 30 || tx > mapX + mapW + 30 || ty < mapY - 20 || ty > mapY + mapH + 20) {
         return;
       }
-      ctx.fillStyle = 'rgba(10, 6, 22, 0.84)';
-      const tw = ctx.measureText(text).width + 10;
-      roundRectPath(ctx, tx - tw / 2, ty - 1, tw, labelFont + 5, 4);
+      ctx.fillStyle = 'rgba(10, 6, 22, 0.88)';
+      const tw = ctx.measureText(text).width + 12;
+      const th = labelFont + 5;
+      roundRectPath(ctx, tx - tw / 2, ty - 1, tw, th, 4);
       ctx.fill();
+      if (borderColor) {
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
       ctx.fillStyle = color;
       ctx.fillText(text, tx, ty + 1.5);
     };
@@ -2475,6 +2564,25 @@ function renderStarClusterMinimap(
         else if (poi.kind === 'forge') drawMapTag(pxPos, pyPos, poi.label || '锻造炉', '#ff9f43');
         else if (poi.kind === 'vault') drawMapTag(pxPos, pyPos, poi.used ? '宝库(已开)' : '供能宝库', '#5cf2ff');
         else if (poi.kind === 'bounty') drawMapTag(pxPos, pyPos, '悬赏试炼', '#ffd166');
+      }
+    }
+
+    if (level.checkpoints && level.checkpoints.length > 0) {
+      for (const cp of level.checkpoints) {
+        const cx = toX(cp.x);
+        const cy = toY(cp.y) - (labelFont + 13);
+        const isHovered = expandedView?.hoveredId === `hud:minimap_tp:${cp.id}`;
+        if (cp.activated) {
+          drawMapTag(
+            cx,
+            cy,
+            isHovered ? `⚡ 点击传送 · ${cp.label}` : `◈ ${cp.label}`,
+            isHovered ? '#ffd166' : '#8ef6ff',
+            isHovered ? '#ffd166' : 'rgba(92, 242, 255, 0.55)'
+          );
+        } else {
+          drawMapTag(cx, cy, `◇ ${cp.label}(未激活)`, 'rgba(175, 192, 220, 0.72)');
+        }
       }
     }
 
@@ -2497,8 +2605,23 @@ function renderStarClusterMinimap(
     }
     ctx.restore();
   } else {
-    // Subtle corner expand icon hint (⤢) on compact minimap
+    // Subtle corner expand icon hint (⤢) + desktop click/teleport hint on compact minimap
     ctx.save();
+    if (showDesktopHint) {
+      const hasCp = Boolean(level.checkpoints && level.checkpoints.length > 0);
+      const hintTxt = hasCp ? '点击放大 · 传送' : '点击放大';
+      ctx.font = `800 9px ${FONT_SANS}`;
+      const tw = ctx.measureText(hintTxt).width + 10;
+      const hx = mapX + 5;
+      const hy = mapY + mapH - 17;
+      roundRectPath(ctx, hx, hy, tw, 13, 4);
+      ctx.fillStyle = 'rgba(10, 6, 22, 0.76)';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(195, 228, 255, 0.82)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hintTxt, hx + 5, hy + 6.8);
+    }
     const ex = mapX + mapW - 10;
     const ey = mapY + mapH - 10;
     ctx.strokeStyle = 'rgba(225, 236, 255, 0.55)';
@@ -2580,22 +2703,24 @@ function renderExpandedMinimapOverlay(
   const closeH = isCompact ? 26 : 32;
   const closeX = frameX + frameW - (isCompact ? 10 : 18) - closeW;
   const closeY = frameY + (headH - closeH) / 2;
-  if (clickRects) {
-    clickRects.push({ id: 'hud:minimap_close', x: closeX, y: closeY, w: closeW, h: closeH });
-  }
   drawPill(ctx, closeX, closeY, closeW, closeH, 'rgba(255, 71, 87, 0.24)', '#ff6b81', 1.6);
   ctx.font = `900 ${isCompact ? 11.5 : 13.5}px ${FONT_SANS}`;
   ctx.fillStyle = '#ffe5e9';
   ctx.textAlign = 'center';
   ctx.fillText('关闭 ✕', closeX + closeW / 2, closeY + closeH / 2 + 0.5);
 
+  const hasCheckpoints = Boolean(level.checkpoints && level.checkpoints.length > 0);
   ctx.font = `800 ${isCompact ? 10 : 12.5}px ${FONT_SANS}`;
   ctx.fillStyle = '#ffd166';
   ctx.textAlign = 'right';
   ctx.fillText(
     isCompact
-      ? `剩余 ${aliveCount} 敌 · 拖动/双指缩放`
-      : `剩余敌人 ${aliveCount}  ·  拖动平移 · 滚轮缩放`,
+      ? hasCheckpoints
+        ? `剩余 ${aliveCount} 敌 · 点击 ◈ 传送`
+        : `剩余 ${aliveCount} 敌 · 拖动/双指缩放`
+      : hasCheckpoints
+        ? `剩余敌人 ${aliveCount}  ·  拖动平移 · 滚轮缩放 · 点击 ◈ 传送`
+        : `剩余敌人 ${aliveCount}  ·  拖动平移 · 滚轮缩放`,
     closeX - (isCompact ? 10 : 16),
     frameY + headH / 2 + 0.5,
     Math.max(80, closeX - frameX - 180)
@@ -2619,10 +2744,31 @@ function renderExpandedMinimapOverlay(
     player,
     run,
     nowSec,
-    undefined,
+    clickRects,
     true,
     expandedView
   );
+
+  // Push Close button rect AFTER map checkpoint rects so Close always has top hit priority
+  if (clickRects) {
+    clickRects.push({ id: 'hud:minimap_close', x: closeX, y: closeY, w: closeW, h: closeH });
+  }
+
+  // Toast banner inside top of expanded map (e.g. unactivated checkpoint or bounty barrier guard)
+  if (expandedView?.toastText) {
+    ctx.save();
+    ctx.font = `900 ${isCompact ? 11 : 13}px ${FONT_SANS}`;
+    const tw = Math.min(bigMapRect.w - 24, ctx.measureText(expandedView.toastText).width + 26);
+    const th = isCompact ? 26 : 30;
+    const tx = bigMapRect.x + (bigMapRect.w - tw) / 2;
+    const ty = bigMapRect.y + (isCompact ? 8 : 12);
+    drawPill(ctx, tx, ty, tw, th, 'rgba(26, 12, 42, 0.94)', '#ffd166', 1.6);
+    ctx.fillStyle = '#fff3b0';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(expandedView.toastText, tx + tw / 2, ty + th / 2 + 0.5, tw - 16);
+    ctx.restore();
+  }
 
   // Floating Zoom & Re-Center Controls inside bottom-right of map viewport
   const btnH = isCompact ? 28 : 34;
@@ -2653,12 +2799,12 @@ function renderExpandedMinimapOverlay(
   // Crisp color legend at bottom
   const legendItems: Array<{ color: string; label: string }> = [
     { color: '#ffffff', label: '自己' },
+    { color: '#5cf2ff', label: '传送点(可点)' },
     { color: '#c77dff', label: '终点' },
     { color: '#ff4757', label: '敌怪' },
     { color: '#00f5d4', label: '商店' },
     { color: '#ff9f43', label: '锻造炉' },
     { color: '#ffd166', label: '悬赏' },
-    { color: '#5cf2ff', label: '宝库' },
     { color: '#38ef7d', label: '弹簧' },
   ];
   if (level.coopPartner) {
@@ -2836,7 +2982,7 @@ function renderDesktopTacticalDock(
   player: PlayerState,
   run: RunState,
   nowSec: number
-): void {
+): number {
   const isCompact = width < 920 || height < 560;
   const marginX = isCompact ? 10 : 14;
   const marginY = isCompact ? 10 : 14;
@@ -2928,16 +3074,13 @@ function renderDesktopTacticalDock(
     const infoX = wellX + wellSize + (isCompact ? 8 : 10);
     const infoW = primaryX + primaryW - infoX - 8;
 
-    // Top row: active 主武器 pill + MP cost pill
+    // Top row: [1]/[2] slot keycap + 左键射击 hint + MP cost pill
     const topY = baseY + (isCompact ? 7 : 8);
     const tagH = isCompact ? 14 : 15;
-    const activePillW = isCompact ? 38 : 42;
-    drawPill(ctx, infoX, topY, activePillW, tagH, `${rarity.color}2e`, rarity.color, 1.0);
-    ctx.font = `900 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('主武器', infoX + activePillW * 0.5, topY + tagH * 0.5 + 0.5);
+    const slotKeyLabel = `${activeIdx + 1}`;
+    const slotKw = drawKeycap(ctx, slotKeyLabel, infoX, topY, tagH);
+    const fireKw = drawKeycap(ctx, '左键', infoX + slotKw + 3, topY, tagH);
+    void fireKw;
 
     // MP cost pill right-aligned
     const mpLabel = def.mpCost <= 0 ? '0 MP' : `${def.mpCost} MP`;
@@ -3032,11 +3175,13 @@ function renderDesktopTacticalDock(
     const infoW = offhandX + offhandW - infoX - 7;
     const topY = baseY + (isCompact ? 7 : 8);
 
+    const offSlotKey = `${activeIdx === 0 ? 2 : 1}`;
+    const offKw = drawKeycap(ctx, offSlotKey, infoX, topY, isCompact ? 13 : 14);
     ctx.font = `800 ${isCompact ? 9 : 9.5}px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(218, 212, 240, 0.8)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('副武器', infoX, topY + 7);
+    ctx.fillText('副武器', infoX + offKw + 4, topY + 7);
 
     // Off-hand weapon name
     const nameY = baseY + (isCompact ? 32 : 36);
@@ -3044,9 +3189,9 @@ function renderDesktopTacticalDock(
     ctx.fillStyle = '#f2eeff';
     ctx.fillText(def.name, infoX, nameY, infoW);
 
-    // Keycap hint: Shift / L 切换
+    // Keycap hint: Q / Shift 切换
     const hintY = baseY + dockH - (isCompact ? 17 : 19);
-    const kw = drawKeycap(ctx, 'Shift/L', infoX, hintY, isCompact ? 13 : 14);
+    const kw = drawKeycap(ctx, 'Q/Shift', infoX, hintY, isCompact ? 13 : 14);
     ctx.font = `700 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(215, 228, 255, 0.78)';
     ctx.textAlign = 'left';
@@ -3073,7 +3218,7 @@ function renderDesktopTacticalDock(
 
     ctx.font = `700 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(180, 192, 232, 0.48)';
-    ctx.fillText('Shift / L 切换', cx, baseY + dockH * 0.68);
+    ctx.fillText('Q / Shift / 1·2 切换', cx, baseY + dockH * 0.68);
     ctx.restore();
   }
 
@@ -3199,8 +3344,8 @@ function renderDesktopTacticalDock(
   const sInfoW = skillX + skillW - sInfoX - 8;
   const sTopY = baseY + (isCompact ? 7 : 8);
 
-  // Keycap hint: K / 右击
-  const kw = drawKeycap(ctx, 'K / 右击', sInfoX, sTopY, isCompact ? 14 : 15);
+  // Keycap hint: 右键 / K
+  const kw = drawKeycap(ctx, '右键/K', sInfoX, sTopY, isCompact ? 14 : 15);
   ctx.font = `800 ${isCompact ? 8.5 : 9.5}px ${FONT_SANS}`;
   ctx.fillStyle = 'rgba(220, 218, 245, 0.78)';
   ctx.textAlign = 'left';
@@ -3340,6 +3485,101 @@ function renderDesktopTacticalDock(
     ctx.textBaseline = 'middle';
     ctx.fillText(badgeText, bx + bw * 0.5, by + bh * 0.5 + 0.5);
   }
+
+  return skillX + skillW;
+}
+
+function renderDesktopKeybindBar(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  level: LevelState,
+  leftDockRightX: number
+): void {
+  const isCompact = width < 920 || height < 560;
+  const marginX = isCompact ? 10 : 14;
+  const marginY = isCompact ? 10 : 14;
+  const availW = width - marginX - (leftDockRightX + 12);
+  if (availW < 230) return;
+
+  const fullHints: Array<{ key: string; label: string }> = [
+    { key: 'A/D', label: '移动' },
+    { key: '空格/W', label: '跳跃' },
+    { key: '左键', label: '射击' },
+    { key: '右键/K', label: '技能' },
+    { key: 'Q/Shift', label: '换枪' },
+    { key: 'E', label: '交互' },
+    { key: 'M', label: '静音' },
+    { key: 'Esc', label: '暂停' },
+  ];
+  const compactHints: Array<{ key: string; label: string }> = [
+    { key: 'A/D', label: '移动' },
+    { key: '空格', label: '跳' },
+    { key: '左键', label: '射' },
+    { key: '右键', label: '技' },
+    { key: 'E', label: '交互' },
+  ];
+
+  const keyH = isCompact ? 15 : 17;
+  const labelFontSize = isCompact ? 9.5 : 10.5;
+  const itemGap = isCompact ? 8 : 10;
+  const padX = isCompact ? 8 : 10;
+
+  const measureHintList = (hints: Array<{ key: string; label: string }>): number => {
+    let total = padX * 2;
+    for (let i = 0; i < hints.length; i++) {
+      ctx.font = `900 ${Math.max(8, keyH - 6)}px ${FONT_DISPLAY}`;
+      const kw = Math.max(keyH + 4, ctx.measureText(hints[i].key).width + 10);
+      ctx.font = `800 ${labelFontSize}px ${FONT_SANS}`;
+      const lw = ctx.measureText(hints[i].label).width;
+      total += kw + 4 + lw + (i > 0 ? itemGap : 0);
+    }
+    return total;
+  };
+
+  let chosen = fullHints;
+  let barW = measureHintList(fullHints);
+  if (barW > availW) {
+    chosen = compactHints;
+    barW = measureHintList(compactHints);
+    if (barW > availW) return;
+  }
+
+  const barH = isCompact ? 26 : 30;
+  const bx = width - marginX - barW;
+  const by = height - marginY - barH;
+  const isTutorial = Boolean(level.isTutorial);
+
+  ctx.save();
+  drawPanel(
+    ctx,
+    bx,
+    by,
+    barW,
+    barH,
+    10,
+    isTutorial ? 'rgba(14, 14, 38, 0.86)' : 'rgba(14, 9, 28, 0.72)',
+    isTutorial ? 'rgba(92, 242, 255, 0.65)' : 'rgba(215, 224, 255, 0.24)',
+    isTutorial ? 1.5 : 1.15,
+    false
+  );
+
+  let curX = bx + padX;
+  const keyY = by + (barH - keyH) * 0.5;
+  const textY = by + barH * 0.5 + 0.5;
+
+  for (let i = 0; i < chosen.length; i++) {
+    const it = chosen[i];
+    const kw = drawKeycap(ctx, it.key, curX, keyY, keyH);
+    curX += kw + 4;
+    ctx.font = `800 ${labelFontSize}px ${FONT_SANS}`;
+    ctx.fillStyle = isTutorial ? '#e8f6ff' : 'rgba(225, 232, 255, 0.86)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(it.label, curX, textY);
+    curX += ctx.measureText(it.label).width + itemGap;
+  }
+  ctx.restore();
 }
 
 // ============================================================================
@@ -3386,9 +3626,20 @@ export function renderHud(
 
   const leftLayout = renderTopLeftHud(ctx, width, height, level, player, run, nowSec);
   const leftBottomY = renderCoopPartnerCard(ctx, width, height, leftLayout, level, nowSec);
-  const pauseLayout = renderPauseButton(ctx, width, height, clickRects);
+  const pauseLayout = renderPauseButton(ctx, width, height, clickRects, !effectiveTouchUi);
   const mapRect = computeHudMinimapRect(width, height);
-  renderStarClusterMinimap(ctx, mapRect, level, player, run, nowSec, clickRects, false);
+  renderStarClusterMinimap(
+    ctx,
+    mapRect,
+    level,
+    player,
+    run,
+    nowSec,
+    clickRects,
+    false,
+    undefined,
+    !effectiveTouchUi
+  );
 
   const rightEdgeX = Math.min(pauseLayout.x, mapRect.x);
   const styleLayout = renderStyleRankBadge(
@@ -3423,9 +3674,10 @@ export function renderHud(
     nowSec
   );
 
-  // Desktop / Web Tactical Dock: Primary & Off-Hand Weapons + Skill Cooldown
+  // Desktop / Web Tactical Dock: Primary & Off-Hand Weapons + Skill Cooldown + Keybind Reference Strip
   if (!effectiveTouchUi) {
-    renderDesktopTacticalDock(ctx, width, height, level, player, run, nowSec);
+    const dockRightX = renderDesktopTacticalDock(ctx, width, height, level, player, run, nowSec);
+    renderDesktopKeybindBar(ctx, width, height, level, dockRightX);
   }
 
   // 2P Co-op Waiting-for-Host translucent top-middle glass banner (Guest overlay)

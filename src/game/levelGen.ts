@@ -19,6 +19,7 @@ import {
 } from './math';
 import type {
   BossId,
+  CheckpointNode,
   ClusterEventState,
   CosmicWeatherId,
   CosmicWeatherState,
@@ -144,6 +145,7 @@ export function generateLevel(
   const portals: WormholePortal[] = [];
   const barrels: ExplosiveBarrel[] = [];
   const springs: SpringPad[] = [];
+  const checkpoints: CheckpointNode[] = [];
   const pois: StagePoi[] = [];
   const clusterEvents: ClusterEventState[] = [];
   let weather: CosmicWeatherState | null = null;
@@ -659,6 +661,9 @@ export function generateLevel(
     const existingPortals = portals.filter((pt) => pt.planetId === p.id).map((pt) => pt.angle);
     const existingPois = pois.filter((poi) => poi.planetId === p.id).map((poi) => poi.angle);
     const existingSprings = springs.filter((sp) => sp.planetId === p.id).map((sp) => sp.angle);
+    const existingCheckpoints = checkpoints
+      .filter((cp) => cp.planetId === p.id)
+      .map((cp) => cp.angle);
     const existingWeapons = droppedWeapons
       .filter((dw) => dw.planetId === p.id)
       .map((dw) => dw.angle);
@@ -669,6 +674,7 @@ export function generateLevel(
       ...existingPortals,
       ...existingPois,
       ...existingSprings,
+      ...existingCheckpoints,
       ...existingWeapons,
       ...existingSpikes,
       ...existingBarrels,
@@ -5201,6 +5207,126 @@ export function generateLevel(
       }
     }
 
+    // ===== KEY CHECKPOINT BEACONS (传送锚点: Start + Main Trunk Hubs + Key Branch Landmarks) =====
+    const isCheckpointEligible = (p: Planet): boolean =>
+      p.id !== endPlanet.id &&
+      p.orbitParentId === null &&
+      !isTrackPlanet(p) &&
+      !isStandaloneOrbiting(p) &&
+      p.kind !== 'crumble' &&
+      p.kind !== 'phase' &&
+      p.kind !== 'molten' &&
+      p.kind !== 'orbiting' &&
+      !checkpoints.some((cp) => cp.planetId === p.id);
+
+    const isFarFromCheckpoints = (p: Planet, minDist: number): boolean =>
+      !checkpoints.some((cp) => Math.hypot(cp.x - p.baseX, cp.y - p.baseY) < minDist);
+
+    const placeCheckpointOn = (host: Planet, label: string, activated: boolean): boolean => {
+      if (!isCheckpointEligible(host)) return false;
+      const ang = pickSurfaceSpotAngle(host, 16, 12, [], 0.72);
+      const pt = pointOnPlanetAtAngle(host, ang, 8);
+      checkpoints.push({
+        id: nextId++,
+        planetId: host.id,
+        angle: ang,
+        x: pt.x,
+        y: pt.y,
+        nx: pt.nx,
+        ny: pt.ny,
+        label,
+        activated,
+        activateAnim: 0,
+      });
+      markSafe(host.id, ang);
+      return true;
+    };
+
+    // 1) Start Planet Checkpoint (always activated at stage start)
+    placeCheckpointOn(startPlanet, '起点锚点', true);
+
+    // 2) Main-Route Key Hubs (simple: 1, normal: 2, huge: 3)
+    const trunkFractions = isHugeMap ? [0.26, 0.54, 0.8] : isNormalMap ? [0.36, 0.7] : [0.52];
+    const trunkLabels = ['中继锚点', '星道锚点', '前哨锚点'];
+    const mainEligible = mainRoute.filter((p) => p.id !== startPlanet.id && isCheckpointEligible(p));
+    for (let ti = 0; ti < trunkFractions.length; ti++) {
+      if (mainEligible.length === 0) break;
+      const targetIdx = Math.round(trunkFractions[ti] * Math.max(1, mainRoute.length - 1));
+      const ranked = mainEligible
+        .filter((p) => isCheckpointEligible(p) && isFarFromCheckpoints(p, 980))
+        .sort((a, b) => {
+          const ia = mainRoute.findIndex((m) => m.id === a.id);
+          const ib = mainRoute.findIndex((m) => m.id === b.id);
+          // Slight preference for fork roots / POI hubs near the target fraction
+          const bonusA =
+            (wings.some((w) => w.anchor.id === a.id) ? 1.2 : 0) +
+            (pois.some((poi) => poi.planetId === a.id) ? 0.8 : 0);
+          const bonusB =
+            (wings.some((w) => w.anchor.id === b.id) ? 1.2 : 0) +
+            (pois.some((poi) => poi.planetId === b.id) ? 0.8 : 0);
+          return Math.abs(ia - targetIdx) - bonusA - (Math.abs(ib - targetIdx) - bonusB);
+        });
+      if (ranked.length > 0) {
+        const chosen = ranked[0];
+        const poi = pois.find((x) => x.planetId === chosen.id);
+        const label =
+          poi?.kind === 'shop'
+            ? '星港锚点'
+            : poi?.kind === 'forge'
+              ? '锻造锚点'
+              : trunkLabels[ti % trunkLabels.length];
+        placeCheckpointOn(chosen, label, false);
+      }
+    }
+
+    // 3) Key Branch / Deep Landmark Checkpoints (POI hubs & deep branch stations)
+    const branchCpTarget = isHugeMap ? 3 : isNormalMap ? 2 : 1;
+    const branchCpMinDist = isHugeMap ? 1500 : isNormalMap ? 1250 : 1050;
+    const branchLabels = ['分叉锚点', '外环锚点', '深空锚点'];
+    let branchCpPlaced = 0;
+
+    const branchCpPool = planets
+      .filter((p) => p.isBranch && isCheckpointEligible(p) && getMinMainRouteDist(p) >= 750)
+      .sort((a, b) => {
+        const score = (p: Planet): number => {
+          const poi = pois.find((x) => x.planetId === p.id);
+          const poiBoost =
+            poi?.kind === 'shop'
+              ? 1800
+              : poi?.kind === 'forge'
+                ? 1700
+                : poi?.kind === 'vault' || poi?.kind === 'sacrifice'
+                  ? 1500
+                  : poi?.kind === 'bounty'
+                    ? 1200
+                    : 0;
+          const forkBoost = wings.some((w) => w.anchor.id === p.id) ? 900 : 0;
+          const mainD = getMinMainRouteDist(p);
+          // Prefer key landmarks & mid-to-outer branch hubs
+          return poiBoost + forkBoost + Math.min(mainD, 3600) * 0.45;
+        };
+        return score(b) - score(a);
+      });
+
+    for (const cand of branchCpPool) {
+      if (branchCpPlaced >= branchCpTarget) break;
+      if (!isFarFromCheckpoints(cand, branchCpMinDist)) continue;
+      const poi = pois.find((x) => x.planetId === cand.id);
+      const label =
+        poi?.kind === 'shop'
+          ? '星港锚点'
+          : poi?.kind === 'forge'
+            ? '锻造锚点'
+            : poi?.kind === 'vault'
+              ? '宝库锚点'
+              : poi?.kind === 'sacrifice'
+                ? '祭坛锚点'
+                : branchLabels[branchCpPlaced % branchLabels.length];
+      if (placeCheckpointOn(cand, label, false)) {
+        branchCpPlaced += 1;
+      }
+    }
+
     // ===== MAP MUTATOR `all_rotating`: Convert ordinary 'normal' planets into rotating slingshot planets =====
     if (hasAllRotatingMutator) {
       const springProtectedIds = new Set<number>();
@@ -5213,6 +5339,7 @@ export function generateLevel(
         }
       }
       const portalProtectedIds = new Set<number>(portals.map((pt) => pt.planetId));
+      const checkpointProtectedIds = new Set<number>(checkpoints.map((cp) => cp.planetId));
       for (const p of planets) {
         if (
           p.kind === 'normal' &&
@@ -5222,7 +5349,8 @@ export function generateLevel(
           !isTrackPlanet(p) &&
           !isStandaloneOrbiting(p) &&
           !springProtectedIds.has(p.id) &&
-          !portalProtectedIds.has(p.id)
+          !portalProtectedIds.has(p.id) &&
+          !checkpointProtectedIds.has(p.id)
         ) {
           p.kind = 'rotating';
           p.spinSpeed = (rng() < 0.5 ? 1 : -1) * (0.75 + rng() * 0.35);
@@ -5983,6 +6111,7 @@ export function generateLevel(
     portals,
     barrels,
     springs,
+    checkpoints,
     pois,
     clusterEvents,
     weather,
@@ -6899,15 +7028,15 @@ export function generateTutorialLevel(run: RunState): LevelState {
     fed: false,
   };
 
-  // ===== 11 CONCISE, KEYCAP-FREE MOBILE-FIRST TUTORIAL BEACONS =====
+  // ===== 12 PROGRESSIVE TUTORIAL BEACONS (EXPLICIT KEYBOARD + MOUSE ON DESKTOP; CLEAN COPY ON TOUCH) =====
   const tutorialBeacons: TutorialBeacon[] = [
     {
       id: nextId++,
       planetId: s1.id,
       angle: -Math.PI / 2,
-      altitude: 68,
+      altitude: 72,
       title: '绕星与引力',
-      desktopText: 'A/D 绕星移动，感受引力',
+      desktopText: 'A / D 或 ← / → 绕星移动\nW / 空格 / ↑ 跳跃（空中可二段跳）',
       touchText: '绕着星球走一圈，感受引力',
       color: '#74f2ff',
     },
@@ -6915,9 +7044,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s2.id,
       angle: -Math.PI / 2,
-      altitude: 64,
+      altitude: 68,
       title: '旋转星球 · 引力弹弓',
-      desktopText: '顺着旋转方向助跑起跳，借弹弓飞跃！',
+      desktopText: '按住 A / D 顺旋转助跑，按 空格 / W 借弹弓飞跃',
       touchText: '顺着旋转方向助跑起跳，借弹弓飞跃！',
       color: '#c77dff',
     },
@@ -6925,9 +7054,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s3.id,
       angle: -Math.PI / 2,
-      altitude: 62,
+      altitude: 66,
       title: '崩塌星球',
-      desktopText: '落脚后会晃动，趁早起跳',
+      desktopText: '落脚后会晃动崩塌，按 空格 / W 趁早起跳',
       touchText: '落脚后会晃动，趁早起跳',
       color: '#ff9f43',
     },
@@ -6935,9 +7064,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s3b.id,
       angle: -Math.PI / 2,
-      altitude: 62,
-      title: '稳步过渡',
-      desktopText: '落稳歇脚，准备体验弹力星',
+      altitude: 66,
+      title: '稳步过渡 · 角色技能',
+      desktopText: '落稳歇脚，可按 鼠标右键（或 K）释放角色技能',
       touchText: '落稳歇脚，准备体验弹力星',
       color: '#74b9ff',
     },
@@ -6945,9 +7074,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s4.id,
       angle: -Math.PI / 2,
-      altitude: 62,
+      altitude: 66,
       title: '弹力星球',
-      desktopText: '落地高弹，借弹力飞越宽距',
+      desktopText: '落地高弹，配合 A / D 与 空格 / W 飞越宽距',
       touchText: '落地高弹，借弹力飞越宽距',
       color: '#38ef7d',
     },
@@ -6955,9 +7084,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s5.id,
       angle: -Math.PI / 2,
-      altitude: 58,
+      altitude: 62,
       title: '移动星球',
-      desktopText: '乘轨道顺势加速，趁势起跳飞跃',
+      desktopText: '乘轨道顺势加速，趁势按 空格 / W 起跳飞跃',
       touchText: '乘轨道顺势加速，趁势起跳飞跃',
       color: '#48dbfb',
     },
@@ -6965,9 +7094,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s6.id,
       angle: -Math.PI / 2,
-      altitude: 64,
+      altitude: 66,
       title: '弹射弹簧',
-      desktopText: '跳上弹簧，高速飞越深空',
+      desktopText: '按 空格 / W 跳上弹簧，高速飞越深空',
       touchText: '跳上弹簧，高速飞越深空',
       color: '#00f5d4',
     },
@@ -6975,9 +7104,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s7.id,
       angle: -Math.PI / 2,
-      altitude: 68,
+      altitude: 72,
       title: '星际战斗',
-      desktopText: '靠近自动锁敌，开火清怪',
+      desktopText: '鼠标瞄准 + 左键（或 J）开火清怪\n鼠标右键（或 K）释放技能',
       touchText: '靠近自动锁敌，边走边打',
       color: '#ff6b6b',
     },
@@ -6985,9 +7114,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s8.id,
       angle: -Math.PI / 2,
-      altitude: 84,
-      title: '拾取新武器',
-      desktopText: '靠近按 E 拾取新武器，试试手感',
+      altitude: 88,
+      title: '拾取与切换武器',
+      desktopText: '靠近按 E / F 拾取新武器\nQ / Shift / 1·2 / 鼠标中键 切换主副武器',
       touchText: '拾取新武器，试试不同手感',
       color: '#feca57',
     },
@@ -6997,7 +7126,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
       angle: -Math.PI / 2,
       altitude: 68,
       title: '换星强化',
-      desktopText: '跳到新星球，首击伤害大增',
+      desktopText: '跳到新星球后，鼠标左键首击伤害大增',
       touchText: '跳到新星球，首击伤害大增',
       color: '#ffd166',
     },
@@ -7005,9 +7134,9 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s10.id,
       angle: -Math.PI / 2,
-      altitude: 68,
+      altitude: 70,
       title: '滞空特性',
-      desktopText: '边跳边开火，体验空中特效',
+      desktopText: '按 空格 / W 跳起滞空，同时 鼠标左键 开火触发特效',
       touchText: '边跳边开火，体验空中特效',
       color: '#48dbfb',
     },
@@ -7015,11 +7144,41 @@ export function generateTutorialLevel(run: RunState): LevelState {
       id: nextId++,
       planetId: s11.id,
       angle: -Math.PI / 2,
-      altitude: 70,
-      title: '喂饱巨兽',
-      desktopText: '靠近巨兽，按 E 喂食通关',
+      altitude: 74,
+      title: '喂饱巨兽 · 星图传送',
+      desktopText: '靠近巨兽按 E / F 喂食通关\n点击右上角小地图可放大查看，点击 ◈ 锚点传送',
       touchText: '靠近巨兽，确认喂食通关',
       color: '#ff9ff3',
+    },
+  ];
+
+  // Showcase 2 checkpoints in tutorial (Start activated + Weapon star unactivated)
+  const tutCp1Pt = pointOnPlanetAtAngle(s1, -Math.PI * 0.78, 8);
+  const tutCp2Pt = pointOnPlanetAtAngle(s8, -Math.PI * 0.22, 8);
+  const tutorialCheckpoints: CheckpointNode[] = [
+    {
+      id: nextId++,
+      planetId: s1.id,
+      angle: -Math.PI * 0.78,
+      x: tutCp1Pt.x,
+      y: tutCp1Pt.y,
+      nx: tutCp1Pt.nx,
+      ny: tutCp1Pt.ny,
+      label: '起点锚点',
+      activated: true,
+      activateAnim: 0,
+    },
+    {
+      id: nextId++,
+      planetId: s8.id,
+      angle: -Math.PI * 0.22,
+      x: tutCp2Pt.x,
+      y: tutCp2Pt.y,
+      nx: tutCp2Pt.nx,
+      ny: tutCp2Pt.ny,
+      label: '武器锚点',
+      activated: false,
+      activateAnim: 0,
     },
   ];
 
@@ -7038,6 +7197,7 @@ export function generateTutorialLevel(run: RunState): LevelState {
     portals: [],
     barrels: [],
     springs,
+    checkpoints: tutorialCheckpoints,
     pois: [],
     clusterEvents: [],
     weather: null,

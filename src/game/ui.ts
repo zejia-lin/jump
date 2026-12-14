@@ -67,6 +67,8 @@ export interface UiState {
   minimapZoom?: number;
   minimapFocusX?: number | null;
   minimapFocusY?: number | null;
+  minimapToastText?: string | null;
+  minimapToastTimer?: number;
 
   // 2P Android APK Direct-LAN Co-op Lobby State
   lanRole?: CoopRole;

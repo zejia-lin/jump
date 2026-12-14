@@ -217,6 +217,9 @@ export class GameEngine {
   private touchControlsEnabled = false;
   private readonly minimapPointers = new Map<number, { x: number; y: number }>();
   private minimapPinchDist = 0;
+  private minimapDownPos: { x: number; y: number } | null = null;
+  private minimapDragged = false;
+  private minimapHoveredId: string | null = null;
 
   // Developer Cheat Mode State
   private devGodMode = false;
@@ -447,6 +450,7 @@ export class GameEngine {
           const curFocusY = this.ui.minimapFocusY ?? this.player?.y ?? 0;
 
           if (this.minimapPointers.size >= 2) {
+            this.minimapDragged = true;
             const pts = Array.from(this.minimapPointers.values());
             const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
             if (this.minimapPinchDist > 8 && dist > 8) {
@@ -454,16 +458,27 @@ export class GameEngine {
               this.ui.minimapZoom = clamp((this.ui.minimapZoom ?? 2.5) * ratio, 0.8, 5.0);
             }
             this.minimapPinchDist = dist;
+            this.canvas.style.cursor = 'grabbing';
           } else {
-            const dx = pt.x - prev.x;
-            const dy = pt.y - prev.y;
-            this.ui.minimapFocusX = clamp(curFocusX - dx / scale, bounds.minX, bounds.maxX);
-            this.ui.minimapFocusY = clamp(curFocusY - dy / scale, bounds.minY, bounds.maxY);
+            if (
+              !this.minimapDragged &&
+              this.minimapDownPos &&
+              Math.hypot(pt.x - this.minimapDownPos.x, pt.y - this.minimapDownPos.y) > 9
+            ) {
+              this.minimapDragged = true;
+            }
+            if (this.minimapDragged) {
+              const dx = pt.x - prev.x;
+              const dy = pt.y - prev.y;
+              this.ui.minimapFocusX = clamp(curFocusX - dx / scale, bounds.minX, bounds.maxX);
+              this.ui.minimapFocusY = clamp(curFocusY - dy / scale, bounds.minY, bounds.maxY);
+              this.canvas.style.cursor = 'grabbing';
+            }
           }
-          this.canvas.style.cursor = 'grabbing';
           return;
         }
         const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
+        this.minimapHoveredId = hudHit ? hudHit.id : null;
         this.canvas.style.cursor = hudHit ? 'pointer' : 'grab';
         return;
       }
@@ -630,8 +645,13 @@ export class GameEngine {
 
         if (hudHit && hudHit.id === 'hud:minimap_close') {
           this.ui.minimapExpanded = false;
+          this.ui.minimapToastText = null;
+          this.ui.minimapToastTimer = 0;
           this.minimapPointers.clear();
           this.minimapPinchDist = 0;
+          this.minimapDownPos = null;
+          this.minimapDragged = false;
+          this.minimapHoveredId = null;
           sfx.uiMove();
           return;
         }
@@ -653,7 +673,13 @@ export class GameEngine {
           return;
         }
 
-        // Start drag-pan (1 pointer) or pinch-zoom (2 pointers)
+        // Start drag-pan (1 pointer), pinch-zoom (2 pointers), or clean tap-to-teleport on pointerup
+        if (this.minimapPointers.size === 0) {
+          this.minimapDownPos = pt;
+          this.minimapDragged = false;
+        } else {
+          this.minimapDragged = true;
+        }
         this.minimapPointers.set(e.pointerId, pt);
         if (this.minimapPointers.size >= 2) {
           const pts = Array.from(this.minimapPointers.values());
@@ -674,8 +700,13 @@ export class GameEngine {
         this.ui.minimapZoom = 2.5;
         this.ui.minimapFocusX = this.player?.x ?? null;
         this.ui.minimapFocusY = this.player?.y ?? null;
+        this.ui.minimapToastText = null;
+        this.ui.minimapToastTimer = 0;
         this.minimapPointers.clear();
         this.minimapPinchDist = 0;
+        this.minimapDownPos = null;
+        this.minimapDragged = false;
+        this.minimapHoveredId = null;
         sfx.uiConfirm();
         return;
       }
@@ -714,14 +745,134 @@ export class GameEngine {
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {
+    if (
+      this.screen === 'PLAYING' &&
+      this.ui.minimapExpanded &&
+      this.minimapPointers.has(e.pointerId)
+    ) {
+      const wasCleanClick = !this.minimapDragged && this.minimapPointers.size === 1;
+      const pt = this.getCanvasPoint(e);
+      this.minimapPointers.delete(e.pointerId);
+      if (this.minimapPointers.size < 2) {
+        this.minimapPinchDist = 0;
+      }
+      if (this.minimapPointers.size === 0) {
+        this.minimapDownPos = null;
+        this.minimapDragged = false;
+      }
+      if (wasCleanClick) {
+        const hit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
+        if (hit && hit.id.startsWith('hud:minimap_tp:')) {
+          const cpId = Number(hit.id.slice('hud:minimap_tp:'.length));
+          if (Number.isFinite(cpId)) {
+            this.tryTeleportToCheckpoint(cpId);
+          }
+        }
+      }
+      if (e.button === 0) {
+        this.mouseLeftDown = false;
+      }
+      return;
+    }
+
     this.minimapPointers.delete(e.pointerId);
     if (this.minimapPointers.size < 2) {
       this.minimapPinchDist = 0;
+    }
+    if (this.minimapPointers.size === 0) {
+      this.minimapDownPos = null;
+      this.minimapDragged = false;
     }
     if (e.button === 0) {
       this.mouseLeftDown = false;
     }
   };
+
+  private showMinimapToast(text: string): void {
+    this.ui.minimapToastText = text;
+    this.ui.minimapToastTimer = 2.1;
+    sfx.uiMove();
+  }
+
+  private tryTeleportToCheckpoint(cpId: number): void {
+    if (!this.level || !this.player) return;
+
+    if (this.coopRole === 'guest') {
+      this.showMinimapToast('联机客机暂不支持地图传送');
+      return;
+    }
+    if (this.level.nodeKind === 'boss') {
+      this.showMinimapToast('Boss 战中无法传送');
+      return;
+    }
+    const activeBounty = this.level.clusterEvents?.some(
+      (ev) => ev.kind === 'bounty_trial' && ev.active && !ev.completed
+    );
+    if (activeBounty) {
+      this.showMinimapToast('悬赏试炼结界中无法传送！');
+      return;
+    }
+
+    const cp = this.level.checkpoints?.find((c) => c.id === cpId);
+    if (!cp) return;
+    if (!cp.activated) {
+      this.showMinimapToast(`需先抵达「${cp.label}」激活该传送点`);
+      return;
+    }
+
+    const host = findPlanetById(this.level, cp.planetId);
+    if (!host) return;
+
+    // Close expanded star map cleanly
+    this.ui.minimapExpanded = false;
+    this.ui.minimapToastText = null;
+    this.ui.minimapToastTimer = 0;
+    this.minimapPointers.clear();
+    this.minimapPinchDist = 0;
+    this.minimapDownPos = null;
+    this.minimapDragged = false;
+    this.minimapHoveredId = null;
+    this.clearTouchHeldInputs();
+    this.clearTransientInputs();
+
+    if (this.player.grounded && this.player.planetId === host.id) {
+      addFloatingText(this.level, this.player.x, this.player.y - 26, `已在 ${cp.label}`, '#5cf2ff', 1.1);
+      sfx.uiMove();
+      return;
+    }
+
+    // Departure burst
+    spawnParticles(this.level, this.player.x, this.player.y, 16, '#5cf2ff', 45, 190, 2.8, 6, 'diamond');
+
+    const dest = pointOnPlanetAtAngle(host, cp.angle, this.player.radius + 2);
+    this.player.x = dest.x;
+    this.player.y = dest.y;
+    this.player.nx = dest.nx;
+    this.player.ny = dest.ny;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.grounded = true;
+    this.player.planetId = host.id;
+    this.player.gravityPlanetId = host.id;
+    this.player.springFlightTimer = 0;
+    this.player.dashTimer = 0;
+    this.player.dashMode = 'none';
+    this.player.slingshotTimer = 0;
+    this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.9);
+    this.player.scarfTrail.length = 0;
+    this.player.dashGhosts.length = 0;
+
+    // Snap camera right to destination checkpoint so there is no dizzying cross-map whip
+    this.camera.x = this.player.x;
+    this.camera.y = this.player.y;
+
+    cp.activateAnim = 1.0;
+    sfx.orbitFlow();
+    addScreenShake(this.level, 4.5, 0.14);
+    spawnParticles(this.level, dest.x, dest.y, 20, '#5cf2ff', 55, 220, 3, 6.8, 'diamond');
+    spawnParticles(this.level, dest.x, dest.y, 12, '#ffd166', 40, 175, 2.5, 5.5, 'star');
+    addFloatingText(this.level, dest.x, dest.y - 30, `✦ 已传送至 ${cp.label}`, '#5cf2ff', 1.25);
+  }
 
   private readonly handleWheel = (e: WheelEvent): void => {
     if (this.screen === 'PLAYING' && this.ui.minimapExpanded) {
@@ -736,6 +887,9 @@ export class GameEngine {
     this.mouseLeftDown = false;
     this.minimapPointers.clear();
     this.minimapPinchDist = 0;
+    this.minimapDownPos = null;
+    this.minimapDragged = false;
+    this.minimapHoveredId = null;
     this.clearTouchHeldInputs();
     this.clearTransientInputs();
   };
@@ -3545,6 +3699,12 @@ export class GameEngine {
         this.ui.saveToastText = null;
       }
     }
+    if ((this.ui.minimapToastTimer ?? 0) > 0) {
+      this.ui.minimapToastTimer = Math.max(0, (this.ui.minimapToastTimer ?? 0) - dt);
+      if (this.ui.minimapToastTimer === 0) {
+        this.ui.minimapToastText = null;
+      }
+    }
 
     if (this.screen === 'PLAYING') {
       // Pause solo simulation while inspecting the fullscreen star map
@@ -4140,6 +4300,8 @@ export class GameEngine {
             zoom: this.ui.minimapZoom ?? 2.5,
             focusX: this.ui.minimapFocusX ?? null,
             focusY: this.ui.minimapFocusY ?? null,
+            toastText: this.ui.minimapToastText ?? null,
+            hoveredId: this.minimapHoveredId,
           }
         );
       } else {

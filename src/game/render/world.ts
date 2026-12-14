@@ -4244,10 +4244,15 @@ export function renderTutorialBeacons(
     ctx.font = titleFont;
     const titleW = ctx.measureText(beacon.title).width;
     ctx.font = subFont;
-    const subW = subText ? ctx.measureText(subText).width : 0;
+    const subLines = subText ? subText.split('\n') : [];
+    let subW = 0;
+    for (const ln of subLines) {
+      subW = Math.max(subW, ctx.measureText(ln).width);
+    }
 
-    const pillW = Math.max(titleW + 30, subW + 26, 126);
-    const pillH = subText ? 44 : 30;
+    const lineGap = 15.5;
+    const pillW = Math.max(titleW + 30, subW + 28, 126);
+    const pillH = subLines.length > 0 ? 28 + subLines.length * lineGap : 30;
     const left = -pillW * 0.5;
     const top = -pillH * 0.5;
     const radius = 12;
@@ -4325,17 +4330,180 @@ export function renderTutorialBeacons(
     // Line 1: Bold signpost title (13.5px base -> ~19.2px focused)
     ctx.font = titleFont;
     ctx.fillStyle = accent;
-    const titleY = subText ? -8.8 : 0.5;
+    const titleY = subLines.length > 0 ? top + 14.5 : 0.5;
     ctx.fillText(beacon.title, 0, titleY);
 
-    // Line 2: Crisp input-aware subtitle (11.5px base -> ~16.3px focused; never shows keyboard keys on touch UI)
-    if (subText) {
+    // Line 2+: Crisp input-aware subtitle lines (never shows keyboard keys on touch UI)
+    if (subLines.length > 0) {
       ctx.font = subFont;
       ctx.fillStyle = eased > 0.5 ? 'rgba(255, 252, 255, 0.97)' : 'rgba(246, 242, 255, 0.92)';
-      ctx.fillText(subText, 0, 9.2);
+      const firstSubY = top + 31.5;
+      for (let i = 0; i < subLines.length; i++) {
+        ctx.fillText(subLines[i], 0, firstSubY + i * lineGap);
+      }
     }
 
     ctx.restore();
+  }
+}
+
+export function renderCheckpoints(
+  ctx: CanvasRenderingContext2D,
+  level: LevelState,
+  planetMap: Map<number, Planet>,
+  player?: PlayerState
+): void {
+  const checkpoints = level.checkpoints;
+  if (!checkpoints || checkpoints.length === 0) return;
+
+  const time = level.timeElapsed;
+  for (const cp of checkpoints) {
+    const host = planetMap.get(cp.planetId);
+    if (!host || !isPlanetSolid(host)) continue;
+
+    const surf = pointOnPlanetAtAngle(host, cp.angle, 0);
+    const outAngle = Math.atan2(surf.ny, surf.nx);
+    const pulse = 0.5 + 0.5 * Math.sin(time * (cp.activated ? 4.2 : 2.1) + cp.id * 1.3);
+    const bob = Math.sin(time * 3.1 + cp.id) * (cp.activated ? 2.4 : 1.1);
+
+    ctx.save();
+    ctx.translate(surf.x, surf.y);
+    ctx.rotate(outAngle + Math.PI / 2);
+
+    // Activation expanding shockwave ring
+    if (cp.activateAnim > 0.01) {
+      const p = 1 - cp.activateAnim;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, -18, 12 + p * 44, 0, TWO_PI);
+      ctx.strokeStyle = '#5cf2ff';
+      ctx.globalAlpha = cp.activateAnim * 0.85;
+      ctx.lineWidth = 2.6 * cp.activateAnim + 0.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Soft ambient beacon aura when activated
+    if (cp.activated) {
+      ctx.save();
+      const grad = ctx.createRadialGradient(0, -18 + bob, 2, 0, -18 + bob, 28 + pulse * 6);
+      grad.addColorStop(0, 'rgba(92, 242, 255, 0.36)');
+      grad.addColorStop(0.55, 'rgba(255, 209, 102, 0.14)');
+      grad.addColorStop(1, 'rgba(92, 242, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, -18 + bob, 28 + pulse * 6, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Grounded hexagonal pedestal flush with planet rim
+    ctx.beginPath();
+    ctx.moveTo(-11, 2);
+    ctx.lineTo(-8, -6);
+    ctx.lineTo(8, -6);
+    ctx.lineTo(11, 2);
+    ctx.closePath();
+    ctx.fillStyle = '#18112d';
+    ctx.fill();
+    ctx.strokeStyle = cp.activated ? '#5cf2ff' : 'rgba(145, 165, 200, 0.65)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Pedestal trim light strip
+    ctx.beginPath();
+    ctx.moveTo(-5.5, -2.5);
+    ctx.lineTo(5.5, -2.5);
+    ctx.strokeStyle = cp.activated ? '#ffd166' : 'rgba(130, 150, 185, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Subtle holographic emitter beam from pedestal to crystal
+    if (cp.activated) {
+      ctx.beginPath();
+      ctx.moveTo(-4, -6);
+      ctx.lineTo(-7, -19 + bob);
+      ctx.lineTo(7, -19 + bob);
+      ctx.lineTo(4, -6);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(92, 242, 255, ${(0.12 + pulse * 0.1).toFixed(3)})`;
+      ctx.fill();
+    }
+
+    // Floating holographic orbit ring around crystal when activated
+    const cy = -19 + bob;
+    if (cp.activated) {
+      ctx.save();
+      ctx.translate(0, cy);
+      ctx.scale(1, 0.42);
+      ctx.rotate(time * 2.2);
+      ctx.beginPath();
+      ctx.arc(0, 0, 13.5, 0, TWO_PI);
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([7, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Levitating Diamond Crystal Core
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.beginPath();
+    ctx.moveTo(0, -10.5);
+    ctx.lineTo(7.2, 0);
+    ctx.lineTo(0, 9.5);
+    ctx.lineTo(-7.2, 0);
+    ctx.closePath();
+    ctx.fillStyle = cp.activated ? '#5cf2ff' : '#4a5772';
+    ctx.fill();
+    ctx.strokeStyle = '#140c24';
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+    ctx.strokeStyle = cp.activated ? '#ffffff' : 'rgba(170, 192, 224, 0.75)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Inner bright facet
+    ctx.beginPath();
+    ctx.moveTo(0, -5.5);
+    ctx.lineTo(3.4, 0);
+    ctx.lineTo(0, 4.8);
+    ctx.lineTo(-3.4, 0);
+    ctx.closePath();
+    ctx.fillStyle = cp.activated ? '#ffd166' : 'rgba(180, 200, 232, 0.42)';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+
+    // Subtle upright floating status tag when player is on this checkpoint planet
+    const playerHere =
+      player !== undefined &&
+      (player.planetId === cp.planetId ||
+        Math.hypot(player.x - cp.x, player.y - cp.y) < 160);
+    if (playerHere) {
+      const tagPt = pointOnPlanetAtAngle(host, cp.angle, 42);
+      ctx.save();
+      ctx.translate(tagPt.x, tagPt.y);
+      const tagText = cp.activated ? `◈ ${cp.label} · 可传送` : `◈ ${cp.label}`;
+      ctx.font = '800 10.5px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+      const tw = ctx.measureText(tagText).width + 16;
+      const th = 20;
+      traceRoundedRect(ctx, -tw * 0.5, -th * 0.5, tw, th, 8);
+      ctx.fillStyle = 'rgba(14, 9, 28, 0.84)';
+      ctx.fill();
+      ctx.strokeStyle = cp.activated ? '#5cf2ff' : 'rgba(155, 175, 210, 0.5)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = cp.activated ? '#d6fcff' : '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tagText, 0, 0.5);
+      ctx.restore();
+    }
   }
 }
 
@@ -4361,6 +4529,9 @@ export function renderSpikes(
 
   // Directional SpringPad Launchers + Trajectory Preview
   renderSpringPads(ctx, level, planetMap);
+
+  // Key Checkpoint Beacons (星标传送锚点)
+  renderCheckpoints(ctx, level, planetMap, player);
 
   // In-Map Stage POIs mounted onto their host planet surfaces
   renderStagePois(ctx, level, planetMap, isTouchUi);
