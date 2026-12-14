@@ -65,19 +65,62 @@ export function eagleSvg(state: 'secure' | 'fortified' | 'destroyed'): string {
   </svg>`;
 }
 
-export function shieldPipSvg(filled: boolean, invuln = false): string {
-  const fill = filled
-    ? invuln
-      ? '#fde047'
-      : '#38bdf8'
-    : 'rgba(255, 255, 255, 0.14)';
-  const stroke = filled ? STROKE : 'rgba(20, 30, 39, 0.55)';
-  const inner = filled
-    ? `<path d="M12 5 L17 7.2 L16.2 13.5 L12 17.5" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.6" stroke-linecap="round"/>`
-    : '';
-  return `<svg viewBox="0 0 24 24" class="t2004-svg-pip ${filled ? 'is-filled' : 'is-empty'}" aria-hidden="true">
-    <path d="M12 2.5 L20 6 L19 14 C18.5 18 15.5 20.5 12 22 C8.5 20.5 5.5 18 5 14 L4 6 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.9" stroke-linejoin="round"/>
-    ${inner}
+export type ShieldPipState = 'full' | 'half' | 'empty';
+
+const SHIELD_FULL_PATH =
+  'M12 2.5 L20 6 L19 14 C18.5 18 15.5 20.5 12 22 C8.5 20.5 5.5 18 5 14 L4 6 Z';
+const SHIELD_LEFT_PATH = 'M12 2.5 L4 6 L5 14 C5.5 18 8.5 20.5 12 22 Z';
+
+export function shieldPipSvg(state: ShieldPipState, invuln = false): string {
+  const activeFill = invuln ? '#fde047' : '#38bdf8';
+  const emptyFill = 'rgba(255, 255, 255, 0.14)';
+
+  if (state === 'full') {
+    return `<svg viewBox="0 0 24 24" class="t2004-svg-pip is-full is-filled${invuln ? ' is-invuln' : ''}" aria-hidden="true">
+      <path d="${SHIELD_FULL_PATH}" fill="${activeFill}" stroke="${STROKE}" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M12 5 L17 7.2 L16.2 13.5 L12 17.5" fill="none" stroke="rgba(255,255,255,0.68)" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>`;
+  }
+
+  if (state === 'half') {
+    return `<svg viewBox="0 0 24 24" class="t2004-svg-pip is-half${invuln ? ' is-invuln' : ''}" aria-hidden="true">
+      <path d="${SHIELD_FULL_PATH}" fill="${emptyFill}"/>
+      <path d="${SHIELD_LEFT_PATH}" fill="${activeFill}"/>
+      <path d="M10.5 5.3 L6.8 7.1 L7.6 13.5 L10.7 17.3" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M12 3.2 L12 21.2" stroke="${STROKE}" stroke-width="1.2"/>
+      <path d="${SHIELD_FULL_PATH}" fill="none" stroke="${STROKE}" stroke-width="1.9" stroke-linejoin="round"/>
+    </svg>`;
+  }
+
+  return `<svg viewBox="0 0 24 24" class="t2004-svg-pip is-empty" aria-hidden="true">
+    <path d="${SHIELD_FULL_PATH}" fill="${emptyFill}" stroke="rgba(20, 30, 39, 0.55)" stroke-width="1.9" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+export function spiderWebSvg(): string {
+  const webPaths = `
+    <path d="M13 2.5 L13 23.5 M2.5 13 L23.5 13 M5.6 5.6 L20.4 20.4 M20.4 5.6 L5.6 20.4"/>
+    <polygon points="13,7.4 17,9 18.6,13 17,17 13,18.6 9,17 7.4,13 9,9"/>
+    <polygon points="13,3.6 19.6,6.4 22.4,13 19.6,19.6 13,22.4 6.4,19.6 3.6,13 6.4,6.4"/>
+  `;
+  return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-buff t2004-svg-web" aria-hidden="true">
+    <g fill="none" stroke="${STROKE}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${webPaths}</g>
+    <g fill="none" stroke="#f8fafc" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${webPaths}</g>
+    <circle cx="13" cy="13" r="1.6" fill="#ffffff" stroke="${STROKE}" stroke-width="1"/>
+  </svg>`;
+}
+
+export function mineRadarSvg(): string {
+  return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-buff t2004-svg-radar" aria-hidden="true">
+    <circle cx="13" cy="13" r="10.2" fill="rgba(13, 148, 136, 0.34)" stroke="${STROKE}" stroke-width="2.4"/>
+    <circle cx="13" cy="13" r="10.2" fill="none" stroke="#2dd4bf" stroke-width="1.35"/>
+    <path d="M13 3.4 L13 22.6 M3.4 13 L22.6 13" stroke="rgba(94, 234, 212, 0.45)" stroke-width="0.9"/>
+    <circle cx="13" cy="13" r="6.6" fill="none" stroke="#5eead4" stroke-width="1.15" opacity="0.88"/>
+    <circle cx="13" cy="13" r="3.2" fill="none" stroke="#5eead4" stroke-width="1.1" opacity="0.88"/>
+    <path d="M13 13 L13 3.3 A9.7 9.7 0 0 1 21.4 8.2 Z" fill="rgba(52, 211, 153, 0.46)"/>
+    <path d="M13 13 L21.1 8.4" stroke="#a7f3d0" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="17.6" cy="9.1" r="1.9" fill="#ffffff" stroke="#0f766e" stroke-width="1"/>
+    <circle cx="13" cy="13" r="1.6" fill="#5eead4" stroke="${STROKE}" stroke-width="1"/>
   </svg>`;
 }
 
@@ -131,43 +174,14 @@ export function secondaryWeaponSvg(type: SecondaryWeaponType | null): string {
         <path d="M13 10.6 C15.4 13.4 16.8 15.8 16.3 18.4 C15.8 20.4 14.5 21.5 13 21.5 C11.5 21.5 10.2 20.4 9.7 18.4 C9.2 15.8 10.6 13.4 13 10.6 Z" fill="#fde047"/>
         <path d="M13 14.8 C14.1 16.3 14.7 17.6 14.4 19 C14.1 19.9 13.6 20.4 13 20.4 C12.4 20.4 11.9 19.9 11.6 19 C11.3 17.6 11.9 16.3 13 14.8 Z" fill="#fffbeb"/>
       </svg>`;
-    case 'MINE_NORMAL':
+    case 'MINE':
       return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <path d="M6.8 4.4 L19.2 16.8 M19.2 4.4 L6.8 16.8" stroke="${STROKE}" stroke-width="3.2" stroke-linecap="round"/>
-        <path d="M6.8 4.4 L19.2 16.8 M19.2 4.4 L6.8 16.8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/>
-        <circle cx="13" cy="10.6" r="6.8" fill="#64748b" stroke="${STROKE}" stroke-width="1.7"/>
-        <circle cx="13" cy="10.6" r="3.7" fill="#a3e635" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="13" cy="10.6" r="1.3" fill="#ffffff"/>
-        <circle cx="13" cy="22.3" r="2.2" fill="#a3e635" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="12.4" cy="21.7" r="0.7" fill="#f7fee7"/>
-      </svg>`;
-    case 'MINE_HEAVY':
-      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <path d="M4 10.6 L22 10.6 M8.5 2.8 L17.5 18.4 M17.5 2.8 L8.5 18.4" stroke="${STROKE}" stroke-width="3.2" stroke-linecap="round"/>
-        <path d="M4 10.6 L22 10.6 M8.5 2.8 L17.5 18.4 M17.5 2.8 L8.5 18.4" stroke="#cbd5e1" stroke-width="1.4" stroke-linecap="round"/>
-        <circle cx="13" cy="10.6" r="6.8" fill="#475569" stroke="${STROKE}" stroke-width="1.7"/>
-        <circle cx="13" cy="10.6" r="5.1" fill="none" stroke="#fde68a" stroke-width="0.9" stroke-dasharray="2.4 1.8"/>
-        <circle cx="13" cy="10.6" r="3.7" fill="#f59e0b" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="13" cy="10.6" r="1.3" fill="#fffbeb"/>
-        <circle cx="9.4" cy="22.3" r="2.2" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="8.8" cy="21.7" r="0.7" fill="#fffbeb"/>
-        <circle cx="16.6" cy="22.3" r="2.2" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="16" cy="21.7" r="0.7" fill="#fffbeb"/>
-      </svg>`;
-    case 'MINE_SUPER':
-      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <path d="M13 1.7 L13 18.2 M3.8 10.6 L22.2 10.6 M6.5 4.1 L19.5 17.1 M19.5 4.1 L6.5 17.1" stroke="${STROKE}" stroke-width="3.2" stroke-linecap="round"/>
-        <path d="M13 1.7 L13 18.2 M3.8 10.6 L22.2 10.6 M6.5 4.1 L19.5 17.1 M19.5 4.1 L6.5 17.1" stroke="#fca5a5" stroke-width="1.3" stroke-linecap="round"/>
-        <circle cx="13" cy="10.6" r="6.8" fill="#334155" stroke="${STROKE}" stroke-width="1.7"/>
-        <circle cx="13" cy="10.6" r="5.3" fill="none" stroke="#f87171" stroke-width="1.1"/>
-        <circle cx="13" cy="10.6" r="3.8" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="13" cy="10.6" r="1.4" fill="#ffffff"/>
-        <circle cx="6.6" cy="22.3" r="2.2" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="6" cy="21.7" r="0.7" fill="#fee2e2"/>
-        <circle cx="13" cy="22.3" r="2.2" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="12.4" cy="21.7" r="0.7" fill="#fee2e2"/>
-        <circle cx="19.4" cy="22.3" r="2.2" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
-        <circle cx="18.8" cy="21.7" r="0.7" fill="#fee2e2"/>
+        <path d="M13 2.6 L13 23.4 M2.6 13 L23.4 13 M5.6 5.6 L20.4 20.4 M20.4 5.6 L5.6 20.4" stroke="${STROKE}" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M13 2.6 L13 23.4 M2.6 13 L23.4 13 M5.6 5.6 L20.4 20.4 M20.4 5.6 L5.6 20.4" stroke="#cbd5e1" stroke-width="1.35" stroke-linecap="round"/>
+        <circle cx="13" cy="13" r="7.4" fill="#475569" stroke="${STROKE}" stroke-width="1.8"/>
+        <circle cx="13" cy="13" r="5.5" fill="none" stroke="#fbbf24" stroke-width="1.1" stroke-dasharray="2.5 2"/>
+        <circle cx="13" cy="13" r="3.6" fill="#ef4444" stroke="${STROKE}" stroke-width="1.35"/>
+        <circle cx="12.1" cy="12.1" r="1.2" fill="#ffffff"/>
       </svg>`;
   }
 }

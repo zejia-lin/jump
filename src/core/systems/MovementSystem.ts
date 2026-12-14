@@ -219,7 +219,7 @@ export function moveTank(
   map: TileMap,
   allTanks: readonly Tank[],
 ): MoveResult {
-  if (!tank.alive) {
+  if (!tank.alive || tank.webbedTimer > 0) {
     tank.moving = false;
     tank.sliding = false;
     return { movedDistance: 0, blocked: false };

@@ -10,6 +10,7 @@ import {
   drawFireZoneHD,
   drawMineHD,
   drawPickupCrateHD,
+  drawPickupForestBeaconHD,
   drawRiverHD,
   drawSnowHD,
 } from './TileSprites';
@@ -31,11 +32,11 @@ function isElevatedWall(type: TileType): boolean {
  *   1. Ground Earth / Snow / Scorched Forest / Neighbor-aware River / Forest Undergrowth Shadow
  *   2. 2.5D Directional SE Drop Shadows from elevated walls & Eagle HQ
  *   3. Solid Walls (Brick, 3-stage Reinforced Brick, Brushed Steel, Pulsing Energy) & Eagle HQ
- *   3.2 3-Tier Concealed Landmines (under tanks & forest canopy; hidden enemy mines omitted!)
- *   3.5 Secondary Weapon Supply Crates (above ground, before tanks so tanks drive over cleanly)
- *   4. High-Detail Military Tanks & Projectiles
- *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Active Fire Zones & Burning Overlay
- *   6. Multi-stage 2D Military Effects (explosions, smoke, ricochet sparks, muzzle flashes, radar pings)
+ *   3.2 Compact Single-Type Concealed Landmines (under tanks & forest canopy; hidden enemy mines omitted!)
+ *   3.6 All 21 Bright Sunlit Pickup Crates (AFTER walls so crates on brick/river tiles are visible!)
+ *   4. High-Detail Military Tanks (with enemy camo stealth, elite flash, spider web, 5-bar+half shield) & Projectiles
+ *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Hidden-in-Woods Pickup Glints + Active Fire Zones
+ *   6. Non-Shaking 2D Military Effects (explosions, warp streaks, HQ guardian waves, web/sonar/foam pulses)
  */
 export class CanvasRenderer implements IRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -127,8 +128,9 @@ export class CanvasRenderer implements IRenderer {
     if (snapshot.status !== 'PAUSED') {
       this.animTime += visualDt;
       if (events.length > 0) {
-        this.effects.ingestEvents(events);
+        this.effects.ingestEvents(events, snapshot);
       }
+      this.effects.syncFireZones(snapshot);
       this.effects.update(visualDt);
     }
 
@@ -144,7 +146,7 @@ export class CanvasRenderer implements IRenderer {
     ctx.fillStyle = '#e9e2ce';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Fill available full-viewport container maximally with minimal 2px warm bronze trim
+    // Fill available full-viewport container maximally with minimal 2px warm bronze trim (ZERO screen shake)
     const pad = 2;
     const availW = Math.max(32, cssW - pad * 2);
     const availH = Math.max(32, cssH - pad * 2);
@@ -152,9 +154,8 @@ export class CanvasRenderer implements IRenderer {
     const drawW = map.width * scale;
     const drawH = map.height * scale;
 
-    const shake = this.effects.getScreenShakeOffset();
-    const offsetX = (cssW - drawW) * 0.5 + shake.x;
-    const offsetY = (cssH - drawH) * 0.5 + shake.y;
+    const offsetX = (cssW - drawW) * 0.5;
+    const offsetY = (cssH - drawH) * 0.5;
 
     // Clean warm bronze & ivory daylight frame around battlefield
     ctx.fillStyle = '#9c8359';
@@ -391,10 +392,12 @@ export class CanvasRenderer implements IRenderer {
       t,
       this.effects.isBaseUnderAttack(),
       this.assets,
+      base.invulnerableTimer,
+      base.fortifiedTimer,
     );
 
     // =========================================================================
-    // PASS 3.2: 3-Tier Concealed Landmines (under tanks & forest canopy)
+    // PASS 3.2: Compact Single-Type Concealed Landmines (under tanks & canopy)
     // =========================================================================
     if (snapshot.mines && snapshot.mines.length > 0) {
       for (const mine of snapshot.mines) {
@@ -403,7 +406,7 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 3.5: Secondary Weapon Supply Crates (above ground, before tanks)
+    // PASS 3.6: All 21 Bright Sunlit Pickup Crates (AFTER walls, BEFORE tanks)
     // =========================================================================
     if (snapshot.pickups && snapshot.pickups.length > 0) {
       for (const pickup of snapshot.pickups) {
@@ -416,13 +419,13 @@ export class CanvasRenderer implements IRenderer {
     // =========================================================================
     for (const enemy of snapshot.enemies) {
       if (enemy.alive) {
-        drawTank(ctx, enemy, t, this.assets);
+        drawTank(ctx, enemy, t, this.assets, snapshot.players);
       }
     }
 
     for (const player of snapshot.players) {
       if (player.alive) {
-        drawTank(ctx, player, t, this.assets);
+        drawTank(ctx, player, t, this.assets, snapshot.players);
       }
     }
 
@@ -480,7 +483,30 @@ export class CanvasRenderer implements IRenderer {
       }
     }
 
-    // Render all active M2 fire zones (burning forests + open-ground FLAME_SHELL zones) OVER canopy & tanks
+    // Subtle pulsing beacon glints ABOVE dense forest canopy for crates hidden in woods
+    if (snapshot.pickups && snapshot.pickups.length > 0) {
+      for (const pickup of snapshot.pickups) {
+        const minC = Math.max(0, Math.floor(pickup.x / cellSize));
+        const maxC = Math.min(cols - 1, Math.floor((pickup.x + pickup.width - 1) / cellSize));
+        const minR = Math.max(0, Math.floor(pickup.y / cellSize));
+        const maxR = Math.min(rows - 1, Math.floor((pickup.y + pickup.height - 1) / cellSize));
+        let underForest = false;
+        for (let r = minR; r <= maxR && !underForest; r++) {
+          const rOff = r * cols;
+          for (let c = minC; c <= maxC; c++) {
+            if (cells[rOff + c].type === 'FOREST') {
+              underForest = true;
+              break;
+            }
+          }
+        }
+        if (underForest) {
+          drawPickupForestBeaconHD(ctx, pickup, t);
+        }
+      }
+    }
+
+    // Render all active fire zones (burning forests + open-ground FLAME_SHELL zones) OVER canopy & tanks
     if (snapshot.fireZones && snapshot.fireZones.length > 0) {
       for (const fire of snapshot.fireZones) {
         const fx = fire.col * cellSize;

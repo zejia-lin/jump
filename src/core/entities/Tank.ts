@@ -26,6 +26,7 @@ export interface TankInitOptions {
   playerId?: PlayerId | null;
   enemyType?: EnemyType | null;
   colorVariant?: number;
+  isElite?: boolean;
   x: number;
   y: number;
   direction?: Direction;
@@ -39,7 +40,16 @@ export interface TankInitOptions {
   equipment?: EquipmentType | null;
 }
 
-export type TankDamageResult = 'IMMUNE' | 'SHIELD_HIT' | 'DESTROYED';
+export type TankDamageOutcome =
+  | 'IMMUNE'
+  | 'EQUIPMENT_DROPPED'
+  | 'SHIELD_HIT'
+  | 'DESTROYED';
+
+export interface TankDamageResult {
+  outcome: TankDamageOutcome;
+  droppedEquipment: EquipmentType | null;
+}
 
 export class Tank {
   readonly id: string;
@@ -47,6 +57,7 @@ export class Tank {
   readonly playerId: PlayerId | null;
   readonly enemyType: EnemyType | null;
   readonly colorVariant: number;
+  readonly isElite: boolean;
   readonly width: number = TANK_SIZE;
   readonly height: number = TANK_SIZE;
 
@@ -66,6 +77,7 @@ export class Tank {
   shield: number;
   maxShield: number;
   invulnerableTimer: number;
+  webbedTimer = 0;
 
   primaryLevel: number;
   speedLevel: number;
@@ -94,6 +106,7 @@ export class Tank {
     this.playerId = opts.playerId ?? null;
     this.enemyType = opts.enemyType ?? null;
     this.colorVariant = Math.max(0, Math.floor(opts.colorVariant ?? 0));
+    this.isElite = opts.isElite ?? false;
     this.x = opts.x;
     this.y = opts.y;
     this.spawnX = opts.x;
@@ -102,7 +115,8 @@ export class Tank {
     this.lives = opts.lives ?? (opts.team === 'PLAYER' ? PLAYER_INITIAL_LIVES : 1);
     this.maxShield = opts.maxShield ?? PLAYER_MAX_SHIELD;
     const defaultShield = opts.team === 'PLAYER' ? PLAYER_INITIAL_SHIELD : 0;
-    this.shield = Math.min(this.maxShield, Math.max(0, opts.shield ?? defaultShield));
+    const rawShield = opts.shield ?? defaultShield;
+    this.shield = Math.min(this.maxShield, Math.max(0, Math.round(rawShield * 2) / 2));
     this.invulnerableTimer =
       opts.invulnerableTimer ?? (opts.team === 'PLAYER' ? SPAWN_INVULNERABLE_DURATION : 0);
     this.primaryLevel = Math.max(0, Math.min(3, opts.primaryLevel ?? 0));
@@ -111,6 +125,10 @@ export class Tank {
     this.equipment = opts.equipment ?? null;
   }
 
+  /**
+   * GDD v1.3 enemy speed ordering:
+   * RAPID (1.42x) > ASSAULT (1.20x) > STANDARD (1.00x) > MINELAYER (0.95x) > FLAME (0.76x) > DEMOLITION (0.62x) > ARMOR_PIERCING (0.50x)
+   */
   getMoveSpeed(): number {
     let base = this.team === 'PLAYER' ? PLAYER_BASE_SPEED : ENEMY_BASE_SPEED;
     if (this.team === 'ENEMY') {
@@ -121,17 +139,17 @@ export class Tank {
         case 'ASSAULT':
           base *= 1.2;
           break;
-        case 'FLAME':
-          base *= 0.98;
-          break;
         case 'MINELAYER':
           base *= 0.95;
           break;
-        case 'ARMOR_PIERCING':
-          base *= 0.62;
+        case 'FLAME':
+          base *= 0.76;
           break;
         case 'DEMOLITION':
-          base *= 0.58;
+          base *= 0.62;
+          break;
+        case 'ARMOR_PIERCING':
+          base *= 0.5;
           break;
         case 'STANDARD':
         default:
@@ -169,7 +187,7 @@ export class Tank {
   }
 
   /**
-   * GDD 5.3 secondary weapon carry rule:
+   * GDD v1.3 Section 5.3 secondary weapon carry rule:
    * - Single secondary slot; picking up a different type replaces the current weapon with full ammo.
    * - Picking up the same type refills ammo up to maxAmmo (never exceeding cap).
    */
@@ -191,33 +209,92 @@ export class Tank {
     }
   }
 
-  applyDamage(damage: number): TankDamageResult {
-    if (!this.alive) {
-      return 'IMMUNE';
+  /**
+   * AMMO_CRATE refill rule (GDD v1.3 Section 5.3 & 7):
+   * - Refills currently retained secondary weapon by +50% of its maxAmmo (capped at maxAmmo).
+   * - If secondary is null, grants MACHINE_GUN with +50% maxAmmo.
+   */
+  refillSecondaryAmmo(ratio = 0.5): void {
+    if (this.secondary) {
+      const add = Math.ceil(this.secondary.maxAmmo * ratio);
+      this.secondary = {
+        ...this.secondary,
+        ammo: Math.min(this.secondary.maxAmmo, this.secondary.ammo + add),
+      };
+      return;
     }
-    if (this.invulnerableTimer > 0) {
-      return 'IMMUNE';
+    const cfg = SECONDARY_WEAPON_CONFIGS.MACHINE_GUN;
+    const add = Math.ceil(cfg.maxAmmo * ratio);
+    this.secondary = {
+      type: 'MACHINE_GUN',
+      ammo: Math.min(cfg.maxAmmo, add),
+      maxAmmo: cfg.maxAmmo,
+    };
+  }
+
+  /**
+   * GDD v1.3 3-layer protection model (symmetric for BOTH players and enemies):
+   * 1. Invulnerability blocks ALL damage (including AP_SHELL).
+   * 2. AP_SHELL (`instantKill: true`) bypasses BOTH equipment shield AND all 5 armor bars for a 1-hit kill,
+   *    detaching any worn equipment so caller re-spawns it on the map.
+   * 3. Any worn equipment acts as 1 outer shield layer: absorbs the hit, pops off, leaves `shield` untouched!
+   * 4. Armor bars (`shield`, 0.5 step precision up to 5) absorb damage next.
+   * 5. At `shield === 0`, tank hull is destroyed in 1 hit.
+   */
+  applyDamage(
+    damage: number,
+    opts?: { instantKill?: boolean },
+  ): TankDamageResult {
+    if (!this.alive || this.invulnerableTimer > 0) {
+      return { outcome: 'IMMUNE', droppedEquipment: null };
     }
+
+    if (opts?.instantKill) {
+      const dropped = this.equipment;
+      this.equipment = null;
+      this.shield = 0;
+      this.alive = false;
+      this.moving = false;
+      this.sliding = false;
+      this.slideRemainingPx = 0;
+      this.slideDirection = null;
+      this.fireDamageTimer = 0;
+      this.webbedTimer = 0;
+      return { outcome: 'DESTROYED', droppedEquipment: dropped };
+    }
+
+    if (this.equipment !== null) {
+      const dropped = this.equipment;
+      this.equipment = null;
+      return { outcome: 'EQUIPMENT_DROPPED', droppedEquipment: dropped };
+    }
+
     if (this.shield > 0) {
-      this.shield = Math.max(0, this.shield - Math.max(1, damage));
-      return 'SHIELD_HIT';
+      const effectiveDamage = Math.max(0.5, damage);
+      this.shield = Math.max(
+        0,
+        Math.round((this.shield - effectiveDamage) * 2) / 2,
+      );
+      return { outcome: 'SHIELD_HIT', droppedEquipment: null };
     }
-    // GDD 5.2: Body is 1-hit fatal when shield === 0 and not invulnerable.
+
+    // Body is 1-hit fatal when shield === 0 and no equipment/invulnerability.
     this.alive = false;
     this.moving = false;
     this.sliding = false;
     this.slideRemainingPx = 0;
     this.slideDirection = null;
     this.fireDamageTimer = 0;
-    return 'DESTROYED';
+    this.webbedTimer = 0;
+    return { outcome: 'DESTROYED', droppedEquipment: null };
   }
 
   /**
-   * GDD 5.5 death & respawn penalty:
+   * GDD v1.3 Section 5.5 death & respawn penalty:
    * - 3s invulnerability
    * - primaryLevel -1 (min 0), speedLevel -1 (min 0)
-   * - secondary ammo halved (cleared if 0)
-   * - equipment dropped (returned so caller can re-drop on map in M3)
+   * - secondary ammo halved (retains secondary.type even when halved to 0!)
+   * - equipment dropped (returned so caller can re-drop on map)
    */
   respawnAtOrigin(): EquipmentType | null {
     const droppedEquipment = this.equipment;
@@ -226,11 +303,7 @@ export class Tank {
     this.speedLevel = Math.max(0, this.speedLevel - 1);
     if (this.secondary) {
       const halved = Math.floor(this.secondary.ammo / 2);
-      if (halved <= 0) {
-        this.secondary = null;
-      } else {
-        this.secondary = { ...this.secondary, ammo: halved };
-      }
+      this.secondary = { ...this.secondary, ammo: halved };
     }
     this.x = this.spawnX;
     this.y = this.spawnY;
@@ -242,6 +315,7 @@ export class Tank {
     this.slideDirection = null;
     this.shield = 0;
     this.invulnerableTimer = SPAWN_INVULNERABLE_DURATION;
+    this.webbedTimer = 0;
     this.respawnTimer = 0;
     this.fireCooldown = 0;
     this.secondaryCooldown = 0;
@@ -252,6 +326,9 @@ export class Tank {
   tickTimers(dt: number): void {
     if (this.invulnerableTimer > 0) {
       this.invulnerableTimer = Math.max(0, this.invulnerableTimer - dt);
+    }
+    if (this.webbedTimer > 0) {
+      this.webbedTimer = Math.max(0, this.webbedTimer - dt);
     }
     if (this.fireCooldown > 0) {
       this.fireCooldown = Math.max(0, this.fireCooldown - dt);
@@ -271,6 +348,7 @@ export class Tank {
       playerId: this.playerId,
       enemyType: this.enemyType,
       colorVariant: this.colorVariant,
+      isElite: this.isElite,
       x: this.x,
       y: this.y,
       width: this.width,
@@ -285,6 +363,7 @@ export class Tank {
       shield: this.shield,
       maxShield: this.maxShield,
       invulnerableTimer: this.invulnerableTimer,
+      webbedTimer: this.webbedTimer,
       primaryLevel: this.primaryLevel,
       speedLevel: this.speedLevel,
       secondary: this.secondary ? { ...this.secondary } : null,

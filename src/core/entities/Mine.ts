@@ -4,26 +4,30 @@ import {
   MINE_TRIGGER_RADIUS_PX,
 } from '../config/constants.ts';
 import { SECONDARY_WEAPON_CONFIGS } from '../config/weapons.ts';
-import type { MineKind, MineState, PlayerId, TankTeam } from '../types.ts';
+import type { MineState, PlayerId, TankTeam } from '../types.ts';
 
 export interface MineInitOptions {
   id: string;
   ownerId: string;
   ownerTeam: TankTeam;
   ownerPlayerId?: PlayerId | null;
-  kind: MineKind;
   col: number;
   row: number;
   detected?: boolean;
   armTimer?: number;
 }
 
+/**
+ * Unified concealed landmine (GDD v1.3 Section 5.3):
+ * - 2.0 armor damage, blastRadiusHalfTiles = 1
+ * - CANNOT break any wall (brick, reinforced brick, steel, or energy wall)
+ * - Enemy mines remain concealed until player proximity or Mine Sweeper reveal
+ */
 export class Mine implements MineState {
   readonly id: string;
   readonly ownerId: string;
   readonly ownerTeam: TankTeam;
   readonly ownerPlayerId: PlayerId | null;
-  readonly kind: MineKind;
   readonly col: number;
   readonly row: number;
   readonly x: number;
@@ -37,44 +41,36 @@ export class Mine implements MineState {
   alive = true;
 
   constructor(opts: MineInitOptions) {
-    const cfg = SECONDARY_WEAPON_CONFIGS[opts.kind];
+    const cfg = SECONDARY_WEAPON_CONFIGS.MINE;
     this.id = opts.id;
     this.ownerId = opts.ownerId;
     this.ownerTeam = opts.ownerTeam;
     this.ownerPlayerId = opts.ownerPlayerId ?? null;
-    this.kind = opts.kind;
     this.col = opts.col;
     this.row = opts.row;
     this.x = opts.col * HALF_TILE_SIZE + HALF_TILE_SIZE / 2;
     this.y = opts.row * HALF_TILE_SIZE + HALF_TILE_SIZE / 2;
     this.damage = cfg.damage;
     this.blastRadiusHalfTiles = cfg.blastRadiusHalfTiles;
-    // Player mines are always visible to players; enemy mines stay concealed until proximity detection (GDD 5.3).
+    // Player mines are always visible to players; enemy mines stay concealed until proximity detection or Mine Sweeper.
     this.detected = opts.detected ?? opts.ownerTeam === 'PLAYER';
     this.armTimer = opts.armTimer ?? MINE_ARM_DELAY;
   }
 
   canBreakBrick(): boolean {
-    return this.kind === 'MINE_HEAVY' || this.kind === 'MINE_SUPER';
+    return false;
   }
 
   canBreakReinforced(): boolean {
-    return this.kind === 'MINE_SUPER';
+    return false;
   }
 
   canBreakSteel(): boolean {
-    return this.kind === 'MINE_SUPER';
+    return false;
   }
 
   getBlastRadiusPx(): number {
-    switch (this.kind) {
-      case 'MINE_NORMAL':
-        return HALF_TILE_SIZE * 1.2;
-      case 'MINE_HEAVY':
-        return HALF_TILE_SIZE * 2.2;
-      case 'MINE_SUPER':
-        return HALF_TILE_SIZE * 3.2;
-    }
+    return HALF_TILE_SIZE * 1.4;
   }
 
   toState(): MineState {
@@ -82,7 +78,6 @@ export class Mine implements MineState {
       id: this.id,
       ownerId: this.ownerId,
       ownerTeam: this.ownerTeam,
-      kind: this.kind,
       col: this.col,
       row: this.row,
       x: this.x,

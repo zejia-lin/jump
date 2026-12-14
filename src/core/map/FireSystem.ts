@@ -9,7 +9,7 @@ import type { BaseEagle } from '../entities/BaseEagle.ts';
 import type { Tank } from '../entities/Tank.ts';
 import type { EventQueue } from '../events.ts';
 import { rectsOverlap } from '../systems/MovementSystem.ts';
-import type { FireZoneState, PlayerId } from '../types.ts';
+import type { EquipmentType, FireZoneState, PlayerId } from '../types.ts';
 import type { TileMap } from './TileMap.ts';
 
 interface ActiveFireZone {
@@ -26,8 +26,17 @@ interface ActiveFireZone {
   ownerPlayerId: PlayerId | null;
 }
 
+export interface FireEquipmentDrop {
+  equipment: EquipmentType;
+  fromTankId: string;
+  x: number;
+  y: number;
+}
+
 export interface FireStepResult {
   destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }>;
+  equipmentDrops: FireEquipmentDrop[];
+  baseHitOutcome: 'NONE' | 'LIFE_LOST' | 'DESTROYED';
   baseDestroyed: boolean;
 }
 
@@ -45,11 +54,12 @@ function cellKey(col: number, row: number): string {
 }
 
 /**
- * Spreading Forest Fire & Continuous Burn Zone System (GDD v1.1 Section 3.3 & 4.2).
+ * Spreading Forest Fire & Continuous Burn Zone System (GDD v1.3 Section 3.3 & 4.2).
  * - Forest cells ignite for FIRE_BURN_DURATION (3.5s), spread orthogonally after FIRE_SPREAD_DELAY (0.55s),
  *   and permanently turn into SCORCHED_FOREST upon burnout (non-reignitable, breaks camouflage).
  * - Active fire deals 1 damage every FIRE_DAMAGE_TICK (0.4s) to BOTH PLAYER and ENEMY tanks.
  * - Never ignites SCORCHED_FOREST or RIVER.
+ * - FIRE_EXTINGUISHER can extinguish all active fires immediately without scorching unburned forest.
  */
 export class FireSystem {
   private readonly zones = new Map<string, ActiveFireZone>();
@@ -57,6 +67,19 @@ export class FireSystem {
 
   clear(): void {
     this.zones.clear();
+  }
+
+  /**
+   * Extinguishes all active fires cleanly (FIRE_EXTINGUISHER powerup).
+   * Resets `burning = false` on affected cells without scorching them.
+   */
+  extinguishAll(map: TileMap): number {
+    const count = this.zones.size;
+    for (const zone of this.zones.values()) {
+      map.setCellBurning(zone.col, zone.row, false);
+    }
+    this.zones.clear();
+    return count;
   }
 
   getActiveCount(): number {
@@ -199,13 +222,15 @@ export class FireSystem {
     events: EventQueue,
   ): FireStepResult {
     const destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }> = [];
+    const equipmentDrops: FireEquipmentDrop[] = [];
+    let baseHitOutcome: 'NONE' | 'LIFE_LOST' | 'DESTROYED' = 'NONE';
     let baseDestroyed = false;
 
     if (this.zones.size === 0) {
       for (const tank of tanks) {
         tank.fireDamageTimer = 0;
       }
-      return { destroyedTanks, baseDestroyed };
+      return { destroyedTanks, equipmentDrops, baseHitOutcome, baseDestroyed };
     }
 
     const pendingSpreads: Array<{ col: number; row: number; ownerPlayerId: PlayerId | null }> = [];
@@ -270,7 +295,7 @@ export class FireSystem {
       }
     }
 
-    // 4. Base Eagle fire check
+    // 4. Base Eagle fire check (multi-life Golden Eagle aware)
     if (base.alive) {
       for (const zone of this.zones.values()) {
         const cell = map.getCell(zone.col, zone.row);
@@ -281,18 +306,30 @@ export class FireSystem {
             zone.row >= base.gridY &&
             zone.row < base.gridY + 2);
         if (overlapsBase) {
-          const bc = base.getCenter();
-          events.emit({ type: 'BASE_UNDER_ATTACK', x: bc.x, y: bc.y });
-          if (base.destroy()) {
-            baseDestroyed = true;
-            events.emit({ type: 'BASE_DESTROYED', x: bc.x, y: bc.y });
+          const hitOutcome = base.applyHit();
+          if (hitOutcome !== 'IMMUNE') {
+            const bc = base.getCenter();
+            events.emit({ type: 'BASE_UNDER_ATTACK', x: bc.x, y: bc.y });
+            if (hitOutcome === 'LIFE_LOST') {
+              baseHitOutcome = 'LIFE_LOST';
+              events.emit({
+                type: 'BASE_LIFE_LOST',
+                remainingLives: base.lives,
+                x: bc.x,
+                y: bc.y,
+              });
+            } else {
+              baseHitOutcome = 'DESTROYED';
+              baseDestroyed = true;
+              events.emit({ type: 'BASE_DESTROYED', x: bc.x, y: bc.y });
+            }
           }
           break;
         }
       }
     }
 
-    // 5. Dual-team continuous fire damage (GDD 3.3 & 4.2: damages BOTH PLAYER and ENEMY tanks)
+    // 5. Dual-team continuous fire damage (GDD v1.3: damages BOTH PLAYER and ENEMY tanks; equipment acts as 1 shield)
     for (const tank of tanks) {
       if (!tank.alive) {
         tank.fireDamageTimer = 0;
@@ -328,7 +365,21 @@ export class FireSystem {
         tank.fireDamageTimer = Math.max(0, tank.fireDamageTimer - FIRE_DAMAGE_TICK);
         const tc = tank.getCenter();
         const result = tank.applyDamage(1);
-        if (result === 'SHIELD_HIT') {
+        if (result.outcome === 'EQUIPMENT_DROPPED' && result.droppedEquipment) {
+          events.emit({
+            type: 'EQUIPMENT_DROPPED',
+            equipment: result.droppedEquipment,
+            fromTankId: tank.id,
+            x: tc.x,
+            y: tc.y,
+          });
+          equipmentDrops.push({
+            equipment: result.droppedEquipment,
+            fromTankId: tank.id,
+            x: tc.x,
+            y: tc.y,
+          });
+        } else if (result.outcome === 'SHIELD_HIT') {
           events.emit({
             type: 'TANK_SHIELD_HIT',
             tankId: tank.id,
@@ -337,7 +388,22 @@ export class FireSystem {
             y: tc.y,
             remainingShield: tank.shield,
           });
-        } else if (result === 'DESTROYED') {
+        } else if (result.outcome === 'DESTROYED') {
+          if (result.droppedEquipment) {
+            events.emit({
+              type: 'EQUIPMENT_DROPPED',
+              equipment: result.droppedEquipment,
+              fromTankId: tank.id,
+              x: tc.x,
+              y: tc.y,
+            });
+            equipmentDrops.push({
+              equipment: result.droppedEquipment,
+              fromTankId: tank.id,
+              x: tc.x,
+              y: tc.y,
+            });
+          }
           events.emit({
             type: 'TANK_DESTROYED',
             tankId: tank.id,
@@ -354,6 +420,6 @@ export class FireSystem {
       }
     }
 
-    return { destroyedTanks, baseDestroyed };
+    return { destroyedTanks, equipmentDrops, baseHitOutcome, baseDestroyed };
   }
 }

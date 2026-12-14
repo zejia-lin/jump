@@ -1,14 +1,17 @@
 import {
+  CAMO_DETECT_RADIUS_PX,
   ENEMY_MAX_MINES,
   ENEMY_NEAR_BASE_DISTANCE_PX,
   ENEMY_SPAWN_INTERVAL,
+  FLAME_MAX_RANGE_PX,
   HALF_TILE_SIZE,
+  PLAYER_MAX_SHIELD,
 } from '../config/constants.ts';
 import type { EnemyWaveEntry, GridPoint, LevelDefinition } from '../config/levels.ts';
 import { SECONDARY_WEAPON_CONFIGS } from '../config/weapons.ts';
 import type { BaseEagle } from '../entities/BaseEagle.ts';
 import type { Mine } from '../entities/Mine.ts';
-import type { Projectile } from '../entities/Projectile.ts';
+import { directionToVector, type Projectile } from '../entities/Projectile.ts';
 import { Tank } from '../entities/Tank.ts';
 import type { EventQueue } from '../events.ts';
 import type { TileMap } from '../map/TileMap.ts';
@@ -25,7 +28,6 @@ const ALL_DIRECTIONS: readonly Direction[] = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
 
 function getSignatureEnemySecondary(
   enemyType: EnemyType,
-  colorVariant: number,
 ): SecondaryWeaponState | null {
   let weaponType: SecondaryWeaponType | null = null;
   switch (enemyType) {
@@ -42,13 +44,7 @@ function getSignatureEnemySecondary(
       weaponType = 'AP_SHELL';
       break;
     case 'MINELAYER':
-      if (colorVariant % 3 === 2) {
-        weaponType = 'MINE_SUPER';
-      } else if (colorVariant % 3 === 1) {
-        weaponType = 'MINE_HEAVY';
-      } else {
-        weaponType = 'MINE_NORMAL';
-      }
+      weaponType = 'MINE';
       break;
     case 'STANDARD':
     case 'RAPID':
@@ -62,6 +58,28 @@ function getSignatureEnemySecondary(
     ammo: cfg.maxAmmo,
     maxAmmo: cfg.maxAmmo,
   };
+}
+
+/**
+ * Determines whether an enemy tank can detect a player tank (GDD v1.3 Section 5.4):
+ * Players wearing CAMOUFLAGE inside dense FOREST with fireExposeTimer <= 0 are hidden
+ * from enemies unless within CAMO_DETECT_RADIUS_PX (64px / 2 full tiles).
+ */
+export function isPlayerDetectableByEnemy(enemy: Tank, player: Tank): boolean {
+  if (!player.alive) {
+    return false;
+  }
+  if (
+    player.equipment === 'CAMOUFLAGE' &&
+    player.inForest &&
+    player.fireExposeTimer <= 0
+  ) {
+    const ec = enemy.getCenter();
+    const pc = player.getCenter();
+    const dist = Math.hypot(ec.x - pc.x, ec.y - pc.y);
+    return dist <= CAMO_DETECT_RADIUS_PX;
+  }
+  return true;
 }
 
 class SeededRng {
@@ -133,6 +151,7 @@ export class BasicEnemyAI {
 
     // 2. Drive each alive enemy
     const baseCenter = base.getCenter();
+    const players = allTanks.filter((t) => t.team === 'PLAYER' && t.alive);
     let activeEnemyMines = 0;
     for (const m of mines) {
       if (m.alive && m.ownerTeam === 'ENEMY') {
@@ -145,22 +164,60 @@ export class BasicEnemyAI {
         continue;
       }
 
+      // SPIDER_WEB freeze: webbed enemies cannot move, turn, fire, or lay mines!
+      if (enemy.webbedTimer > 0) {
+        enemy.moving = false;
+        enemy.sliding = false;
+        continue;
+      }
+
       enemy.aiTurnTimer -= dt;
       enemy.aiFireTimer -= dt;
       enemy.aiSecondaryTimer -= dt;
 
+      // Check for cardinal line-of-sight to a DETECTABLE player (respects CAMOUFLAGE stealth!)
+      const alignedPlayerDir = this.findCardinalPlayerDirection(enemy, players, map);
+
+      // Specialist tactical overrides
+      const steelAheadDir =
+        enemy.enemyType === 'ARMOR_PIERCING'
+          ? this.findAheadTileDirection(enemy, map, 'STEEL', 3)
+          : null;
+      const forestTargetDir =
+        enemy.enemyType === 'FLAME'
+          ? this.findForestTargetDirection(enemy, map)
+          : null;
+
       if (enemy.aiTurnTimer <= 0) {
-        enemy.direction = this.pickDirection(enemy, baseCenter, false);
+        if (alignedPlayerDir !== null && this.rng.next() < 0.7) {
+          enemy.direction = alignedPlayerDir;
+        } else if (forestTargetDir !== null && this.rng.next() < 0.55) {
+          enemy.direction = forestTargetDir;
+        } else {
+          enemy.direction = this.pickDirection(enemy, baseCenter, map, allTanks, false);
+        }
         enemy.aiTurnTimer = this.rng.range(1.1, 2.8);
       }
 
       const moveRes = moveTank(enemy, enemy.direction, dt, map, allTanks);
       if (moveRes.blocked) {
-        enemy.direction = this.pickDirection(enemy, baseCenter, true);
-        enemy.aiTurnTimer = this.rng.range(0.8, 2.0);
+        // ARMOR_PIERCING facing a STEEL wall keeps facing it to punch a shortcut!
+        if (steelAheadDir !== null && steelAheadDir === enemy.direction) {
+          enemy.aiFireTimer = Math.min(enemy.aiFireTimer, 0.12);
+        } else {
+          enemy.direction = this.pickDirection(enemy, baseCenter, map, allTanks, true);
+          enemy.aiTurnTimer = this.rng.range(0.8, 2.0);
+        }
       }
 
-      // Main combat firing (signature M2 weapons for specialist enemy classes, GDD 6.1)
+      // Accelerate firing slightly when locked on a detectable player or forest target (for FLAME)
+      if (alignedPlayerDir !== null && alignedPlayerDir === enemy.direction) {
+        enemy.aiFireTimer = Math.min(enemy.aiFireTimer, 0.25);
+      } else if (forestTargetDir !== null && forestTargetDir === enemy.direction) {
+        enemy.aiFireTimer = Math.min(enemy.aiFireTimer, 0.45);
+      }
+
+      // Main combat firing (signature weapons for specialist enemy classes, GDD 6.1)
       if (enemy.aiFireTimer <= 0) {
         const usesSecondaryCannon =
           enemy.enemyType === 'ASSAULT' ||
@@ -210,7 +267,7 @@ export class BasicEnemyAI {
         enemy.aiFireTimer = this.rng.range(minCd, maxCd);
       }
 
-      // MINELAYER periodically lays concealed 3-tier mines along paths (respecting global ENEMY_MAX_MINES cap)
+      // MINELAYER periodically lays unified concealed MINE along paths (respecting global ENEMY_MAX_MINES cap)
       if (enemy.enemyType === 'MINELAYER' && enemy.aiSecondaryTimer <= 0) {
         if (activeEnemyMines < ENEMY_MAX_MINES) {
           this.ensureEnemySecondaryAmmo(enemy);
@@ -245,7 +302,7 @@ export class BasicEnemyAI {
   private ensureEnemySecondaryAmmo(enemy: Tank): void {
     if (!enemy.enemyType) return;
     if (!enemy.secondary) {
-      enemy.secondary = getSignatureEnemySecondary(enemy.enemyType, enemy.colorVariant);
+      enemy.secondary = getSignatureEnemySecondary(enemy.enemyType);
       return;
     }
     if (enemy.secondary.ammo <= 1) {
@@ -271,22 +328,25 @@ export class BasicEnemyAI {
 
       const entry = this.spawnQueue[0];
       const colorVariant = entry.colorVariant ?? 0;
-      const signatureSecondary = getSignatureEnemySecondary(entry.enemyType, colorVariant);
+      const signatureSecondary = getSignatureEnemySecondary(entry.enemyType);
 
       const candidate = new Tank({
         id: `enemy_${this.nextEnemySeq}`,
         team: 'ENEMY',
         enemyType: entry.enemyType,
         colorVariant,
+        isElite: entry.isElite ?? false,
         x,
         y,
         direction: 'DOWN',
         lives: 1,
         shield: entry.shield ?? 0,
+        maxShield: PLAYER_MAX_SHIELD,
         invulnerableTimer: 0.6,
         primaryLevel: entry.primaryLevel ?? 0,
         speedLevel: entry.speedLevel ?? 0,
         secondary: signatureSecondary,
+        equipment: entry.equipment ?? null,
       });
 
       if (canTankPlaceAt(candidate, x, y, map, allTanks)) {
@@ -313,12 +373,135 @@ export class BasicEnemyAI {
     return false;
   }
 
+  private findCardinalPlayerDirection(
+    enemy: Tank,
+    players: readonly Tank[],
+    map: TileMap,
+  ): Direction | null {
+    const ec = enemy.getCenter();
+    const canPierceSteel = enemy.enemyType === 'ARMOR_PIERCING';
+
+    for (const player of players) {
+      if (!isPlayerDetectableByEnemy(enemy, player)) {
+        continue;
+      }
+      const pc = player.getCenter();
+      const dx = pc.x - ec.x;
+      const dy = pc.y - ec.y;
+
+      let dir: Direction | null = null;
+      if (Math.abs(dx) <= HALF_TILE_SIZE) {
+        dir = dy < 0 ? 'UP' : 'DOWN';
+      } else if (Math.abs(dy) <= HALF_TILE_SIZE) {
+        dir = dx < 0 ? 'LEFT' : 'RIGHT';
+      }
+      if (!dir) continue;
+
+      // Verify line isn't blocked by an impassable ENERGY_WALL (or STEEL for non-AP enemies)
+      const vec = directionToVector(dir);
+      const distHalfTiles = Math.floor(
+        Math.hypot(dx, dy) / HALF_TILE_SIZE,
+      );
+      const startCol = Math.floor(ec.x / HALF_TILE_SIZE);
+      const startRow = Math.floor(ec.y / HALF_TILE_SIZE);
+      let blocked = false;
+      for (let step = 1; step < distHalfTiles; step++) {
+        const cell = map.getCell(startCol + vec.dx * step, startRow + vec.dy * step);
+        if (!cell) {
+          blocked = true;
+          break;
+        }
+        if (
+          cell.type === 'ENERGY_WALL' ||
+          (cell.type === 'STEEL' && !canPierceSteel)
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        return dir;
+      }
+    }
+    return null;
+  }
+
+  private findAheadTileDirection(
+    enemy: Tank,
+    map: TileMap,
+    tileType: 'STEEL' | 'FOREST',
+    maxSteps: number,
+  ): Direction | null {
+    const ec = enemy.getCenter();
+    const startCol = Math.floor(ec.x / HALF_TILE_SIZE);
+    const startRow = Math.floor(ec.y / HALF_TILE_SIZE);
+    const vec = directionToVector(enemy.direction);
+
+    for (let step = 1; step <= maxSteps; step++) {
+      const cell = map.getCell(startCol + vec.dx * step, startRow + vec.dy * step);
+      if (!cell || cell.type === 'ENERGY_WALL') {
+        return null;
+      }
+      if (cell.type === tileType) {
+        return enemy.direction;
+      }
+    }
+    return null;
+  }
+
+  private findForestTargetDirection(enemy: Tank, map: TileMap): Direction | null {
+    const ec = enemy.getCenter();
+    const startCol = Math.floor(ec.x / HALF_TILE_SIZE);
+    const startRow = Math.floor(ec.y / HALF_TILE_SIZE);
+    const maxSteps = Math.floor(FLAME_MAX_RANGE_PX / HALF_TILE_SIZE);
+
+    for (const dir of ALL_DIRECTIONS) {
+      const vec = directionToVector(dir);
+      for (let step = 2; step <= maxSteps; step++) {
+        const cell = map.getCell(startCol + vec.dx * step, startRow + vec.dy * step);
+        if (!cell) break;
+        if (cell.type === 'ENERGY_WALL' || cell.type === 'STEEL' || cell.type === 'BRICK' || cell.type === 'REINFORCED_BRICK') {
+          break;
+        }
+        if (cell.type === 'FOREST' && !cell.burning) {
+          return dir;
+        }
+      }
+    }
+    return null;
+  }
+
   private pickDirection(
     enemy: Tank,
     baseCenter: { x: number; y: number },
+    map: TileMap,
+    allTanks: readonly Tank[],
     avoidCurrent: boolean,
   ): Direction {
-    // 55% bias toward Base Eagle, 45% random exploration
+    const pool = avoidCurrent
+      ? ALL_DIRECTIONS.filter((d) => d !== enemy.direction)
+      : ALL_DIRECTIONS;
+
+    // CAMOUFLAGE enemies strongly bias pathing toward dense FOREST tiles (GDD 6.2)
+    if (enemy.equipment === 'CAMOUFLAGE' && this.rng.next() < 0.65) {
+      const forestDirs: Direction[] = [];
+      for (const dir of pool) {
+        const { dx, dy } = directionToVector(dir);
+        const nx = enemy.x + dx * HALF_TILE_SIZE;
+        const ny = enemy.y + dy * HALF_TILE_SIZE;
+        if (
+          canTankPlaceAt(enemy, nx, ny, map, allTanks) &&
+          map.isRectTouchingType(nx, ny, enemy.width, enemy.height, 'FOREST')
+        ) {
+          forestDirs.push(dir);
+        }
+      }
+      if (forestDirs.length > 0) {
+        return forestDirs[Math.floor(this.rng.next() * forestDirs.length)];
+      }
+    }
+
+    // 55% bias toward Base Eagle, 45% random exploration (preferring passable directions)
     const roll = this.rng.next();
     if (roll < 0.55) {
       const ec = enemy.getCenter();
@@ -333,14 +516,38 @@ export class BasicEnemyAI {
       const filtered = avoidCurrent
         ? preferred.filter((d) => d !== enemy.direction)
         : preferred;
+      const passablePreferred = filtered.filter((dir) => {
+        const v = directionToVector(dir);
+        return canTankPlaceAt(
+          enemy,
+          enemy.x + v.dx * 4,
+          enemy.y + v.dy * 4,
+          map,
+          allTanks,
+        );
+      });
+      if (passablePreferred.length > 0) {
+        return passablePreferred[Math.floor(this.rng.next() * passablePreferred.length)];
+      }
       if (filtered.length > 0) {
         return filtered[Math.floor(this.rng.next() * filtered.length)];
       }
     }
 
-    const pool = avoidCurrent
-      ? ALL_DIRECTIONS.filter((d) => d !== enemy.direction)
-      : ALL_DIRECTIONS;
+    const passablePool = pool.filter((dir) => {
+      const v = directionToVector(dir);
+      return canTankPlaceAt(
+        enemy,
+        enemy.x + v.dx * 4,
+        enemy.y + v.dy * 4,
+        map,
+        allTanks,
+      );
+    });
+    if (passablePool.length > 0) {
+      return passablePool[Math.floor(this.rng.next() * passablePool.length)];
+    }
+
     return pool[Math.floor(this.rng.next() * pool.length)];
   }
 }

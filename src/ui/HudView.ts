@@ -14,12 +14,15 @@ import {
   enemyTankSvg,
   equipmentSvg,
   keyboardActionSvg,
+  mineRadarSvg,
   pauseActionSvg,
   playerTankSvg,
   secondaryWeaponSvg,
   shieldPipSvg,
   speedBoltSvg,
+  spiderWebSvg,
   stageFlagSvg,
+  type ShieldPipState,
 } from './HudIcons.ts';
 
 export interface HudViewOptions {
@@ -56,7 +59,12 @@ export class HudView {
   private readonly stageNum: HTMLSpanElement;
   private readonly enemyNum: HTMLSpanElement;
   private readonly eagleIconWrap: HTMLSpanElement;
+  private readonly eagleLivesNum: HTMLSpanElement;
   private readonly eagleTimerNum: HTMLSpanElement;
+  private readonly spiderWebItem: HTMLDivElement;
+  private readonly spiderWebNum: HTMLSpanElement;
+  private readonly mineRevealItem: HTMLDivElement;
+  private readonly mineRevealNum: HTMLSpanElement;
   private readonly pauseBtn: HTMLButtonElement;
   private readonly playerHuds: Record<PlayerId, PlayerHudRefs>;
 
@@ -110,19 +118,73 @@ export class HudView {
     enemyItem.append(enemyWrap, this.enemyNum);
 
     const eagleItem = document.createElement('div');
-    eagleItem.className = 't2004-hud-item';
+    eagleItem.className = 't2004-hud-item t2004-eagle-item';
     this.eagleIconWrap = document.createElement('span');
     this.eagleIconWrap.className = 't2004-icon-wrap';
     this.eagleIconWrap.addEventListener('animationend', (event) => {
       if (event.animationName === 't2004-eagle-alert') {
         this.eagleIconWrap.classList.remove('t2004-eagle-alert');
+      } else if (event.animationName === 't2004-eagle-gain') {
+        this.eagleIconWrap.classList.remove('t2004-eagle-gain');
+      }
+    });
+    this.eagleLivesNum = document.createElement('span');
+    this.eagleLivesNum.className = 't2004-hud-num t2004-num-eagle';
+    this.eagleLivesNum.textContent = '1';
+    this.eagleLivesNum.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-eagle-gain') {
+        this.eagleLivesNum.classList.remove('t2004-eagle-gain');
+      } else if (event.animationName === 't2004-eagle-loss') {
+        this.eagleLivesNum.classList.remove('t2004-eagle-loss');
       }
     });
     this.eagleTimerNum = document.createElement('span');
-    this.eagleTimerNum.className = 't2004-hud-num t2004-num-cyan t2004-hidden';
-    eagleItem.append(this.eagleIconWrap, this.eagleTimerNum);
+    this.eagleTimerNum.className =
+      't2004-hud-num t2004-hud-num-sm t2004-num-cyan t2004-eagle-timer t2004-hidden';
+    this.eagleTimerNum.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-hud-pop') {
+        this.eagleTimerNum.classList.remove('t2004-hud-pop');
+      }
+    });
+    eagleItem.append(this.eagleIconWrap, this.eagleLivesNum, this.eagleTimerNum);
 
-    topStatus.append(stageItem, enemyItem, eagleItem);
+    this.spiderWebItem = document.createElement('div');
+    this.spiderWebItem.className = 't2004-hud-item t2004-buff-item t2004-hidden';
+    this.spiderWebItem.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-hud-pop') {
+        this.spiderWebItem.classList.remove('t2004-hud-pop');
+      }
+    });
+    const spiderWebWrap = document.createElement('span');
+    spiderWebWrap.className = 't2004-icon-wrap';
+    spiderWebWrap.innerHTML = spiderWebSvg();
+    this.spiderWebNum = document.createElement('span');
+    this.spiderWebNum.className = 't2004-hud-num t2004-hud-num-sm t2004-num-web';
+    this.spiderWebNum.textContent = '0';
+    this.spiderWebItem.append(spiderWebWrap, this.spiderWebNum);
+
+    this.mineRevealItem = document.createElement('div');
+    this.mineRevealItem.className = 't2004-hud-item t2004-buff-item t2004-hidden';
+    this.mineRevealItem.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-hud-pop') {
+        this.mineRevealItem.classList.remove('t2004-hud-pop');
+      }
+    });
+    const mineRevealWrap = document.createElement('span');
+    mineRevealWrap.className = 't2004-icon-wrap';
+    mineRevealWrap.innerHTML = mineRadarSvg();
+    this.mineRevealNum = document.createElement('span');
+    this.mineRevealNum.className = 't2004-hud-num t2004-hud-num-sm t2004-num-radar';
+    this.mineRevealNum.textContent = '0';
+    this.mineRevealItem.append(mineRevealWrap, this.mineRevealNum);
+
+    topStatus.append(
+      stageItem,
+      enemyItem,
+      eagleItem,
+      this.spiderWebItem,
+      this.mineRevealItem,
+    );
 
     // Top-right pure SVG clickable icon buttons (pointer-events: auto, NO text)
     const topControls = document.createElement('div');
@@ -207,6 +269,16 @@ export class HudView {
       this.enemyNum.textContent = enemyText;
     }
 
+    const eagleLives = Math.max(0, snapshot.base.lives);
+    const eagleLivesText = String(eagleLives);
+    if (this.eagleLivesNum.textContent !== eagleLivesText) {
+      this.eagleLivesNum.textContent = eagleLivesText;
+    }
+    this.eagleLivesNum.classList.toggle(
+      'is-critical',
+      !snapshot.base.alive || eagleLives <= 0,
+    );
+
     const eagleState: 'secure' | 'fortified' | 'destroyed' = !snapshot.base.alive
       ? 'destroyed'
       : snapshot.base.fortifiedTimer > 0
@@ -227,26 +299,80 @@ export class HudView {
       this.eagleTimerNum.classList.add('t2004-hidden');
     }
 
+    if (snapshot.spiderWebTimer > 0) {
+      const webSecs = String(Math.ceil(snapshot.spiderWebTimer));
+      if (this.spiderWebNum.textContent !== webSecs) {
+        this.spiderWebNum.textContent = webSecs;
+      }
+      this.spiderWebItem.classList.remove('t2004-hidden');
+    } else {
+      this.spiderWebItem.classList.add('t2004-hidden');
+    }
+
+    if (snapshot.mineRevealTimer > 0) {
+      const radarSecs = String(Math.ceil(snapshot.mineRevealTimer));
+      if (this.mineRevealNum.textContent !== radarSecs) {
+        this.mineRevealNum.textContent = radarSecs;
+      }
+      this.mineRevealItem.classList.remove('t2004-hidden');
+    } else {
+      this.mineRevealItem.classList.add('t2004-hidden');
+    }
+
     let baseUnderAttack = false;
-    let p1PickedUp = false;
-    let p2PickedUp = false;
+    let baseLifeLost = false;
+    let baseLifeGained = false;
+    let baseFortified = false;
+    let spiderWebCast = false;
+    let mineSweeperActivated = false;
+    const weaponPop: Record<PlayerId, boolean> = { 1: false, 2: false };
+    const equipPop: Record<PlayerId, boolean> = { 1: false, 2: false };
+
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i];
       if (ev.type === 'BASE_UNDER_ATTACK') {
         baseUnderAttack = true;
+      } else if (ev.type === 'BASE_LIFE_LOST') {
+        baseLifeLost = true;
+      } else if (ev.type === 'BASE_LIFE_GAINED') {
+        baseLifeGained = true;
+      } else if (ev.type === 'BASE_FORTIFIED') {
+        baseFortified = true;
+      } else if (ev.type === 'SPIDER_WEB_CAST') {
+        spiderWebCast = true;
+      } else if (ev.type === 'MINE_SWEEPER_ACTIVATED') {
+        mineSweeperActivated = true;
       } else if (ev.type === 'PICKUP_COLLECTED') {
-        if (ev.playerId === 1) {
-          p1PickedUp = true;
-        } else if (ev.playerId === 2) {
-          p2PickedUp = true;
+        if (ev.playerId === 1 || ev.playerId === 2) {
+          if (ev.category === 'WEAPON' || ev.kind === 'AMMO_CRATE') {
+            weaponPop[ev.playerId] = true;
+          } else if (ev.category === 'EQUIPMENT') {
+            equipPop[ev.playerId] = true;
+          }
         }
       }
     }
 
-    if (snapshot.status === 'MENU' || !snapshot.base.alive) {
-      this.eagleIconWrap.classList.remove('t2004-eagle-alert');
-    } else if (baseUnderAttack) {
-      this.triggerAnimation(this.eagleIconWrap, 't2004-eagle-alert');
+    if (snapshot.status === 'MENU') {
+      this.eagleIconWrap.classList.remove('t2004-eagle-alert', 't2004-eagle-gain');
+      this.eagleLivesNum.classList.remove('t2004-eagle-gain', 't2004-eagle-loss');
+    } else {
+      if (baseLifeLost || (baseUnderAttack && snapshot.base.alive)) {
+        this.triggerAnimation(this.eagleIconWrap, 't2004-eagle-alert');
+        this.triggerAnimation(this.eagleLivesNum, 't2004-eagle-loss');
+      } else if (baseLifeGained && snapshot.base.alive) {
+        this.triggerAnimation(this.eagleIconWrap, 't2004-eagle-gain');
+        this.triggerAnimation(this.eagleLivesNum, 't2004-eagle-gain');
+      }
+      if (baseFortified && snapshot.base.alive) {
+        this.triggerAnimation(this.eagleTimerNum, 't2004-hud-pop');
+      }
+      if (spiderWebCast && snapshot.spiderWebTimer > 0) {
+        this.triggerAnimation(this.spiderWebItem, 't2004-hud-pop');
+      }
+      if (mineSweeperActivated && snapshot.mineRevealTimer > 0) {
+        this.triggerAnimation(this.mineRevealItem, 't2004-hud-pop');
+      }
     }
 
     const canPause = snapshot.status === 'PLAYING' || snapshot.status === 'PAUSED';
@@ -264,8 +390,15 @@ export class HudView {
     const p1 = snapshot.players.find((t) => t.playerId === 1) ?? null;
     const p2 = snapshot.players.find((t) => t.playerId === 2) ?? null;
 
-    this.updatePlayerHud(1, p1, true, p1PickedUp, allowPop);
-    this.updatePlayerHud(2, p2, snapshot.mode === '2P', p2PickedUp, allowPop);
+    this.updatePlayerHud(1, p1, true, weaponPop[1], equipPop[1], allowPop);
+    this.updatePlayerHud(
+      2,
+      p2,
+      snapshot.mode === '2P',
+      weaponPop[2],
+      equipPop[2],
+      allowPop,
+    );
   }
 
   destroy(): void {
@@ -350,6 +483,11 @@ export class HudView {
     const equipmentIconWrap = document.createElement('span');
     equipmentIconWrap.className = 't2004-icon-wrap t2004-equip-wrap is-empty';
     equipmentIconWrap.innerHTML = equipmentSvg(null);
+    equipmentIconWrap.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-hud-pop') {
+        equipmentIconWrap.classList.remove('t2004-hud-pop');
+      }
+    });
 
     row3.append(secondaryGroup, equipmentIconWrap);
 
@@ -378,7 +516,8 @@ export class HudView {
     playerId: PlayerId,
     tank: TankState | null,
     activeInMode: boolean,
-    pickupTriggered: boolean,
+    weaponPickupTriggered: boolean,
+    equipPickupTriggered: boolean,
     allowPop: boolean,
   ): void {
     const refs = this.playerHuds[playerId];
@@ -394,7 +533,7 @@ export class HudView {
             tank.invulnerableTimer > 0 ? 1 : 0,
             tank.primaryLevel,
             tank.speedLevel,
-            tank.secondary && tank.secondary.ammo > 0
+            tank.secondary
               ? `${tank.secondary.type}:${tank.secondary.ammo}/${tank.secondary.maxAmmo}`
               : 'NONE',
             tank.equipment ?? 'NONE',
@@ -403,8 +542,13 @@ export class HudView {
       : 'HIDDEN';
 
     if (this.lastSignature[playerId] === sig) {
-      if (pickupTriggered && activeInMode && tank?.secondary && tank.secondary.ammo > 0) {
-        this.triggerAnimation(refs.secondaryGroup, 't2004-hud-pop');
+      if (activeInMode && tank) {
+        if (weaponPickupTriggered && tank.secondary) {
+          this.triggerAnimation(refs.secondaryGroup, 't2004-hud-pop');
+        }
+        if (equipPickupTriggered && tank.equipment) {
+          this.triggerAnimation(refs.equipmentIconWrap, 't2004-hud-pop');
+        }
       }
       return;
     }
@@ -417,13 +561,13 @@ export class HudView {
     if (!tank) {
       refs.root.classList.remove('is-dead', 'is-invuln');
       refs.livesNum.textContent = '×0';
-      this.renderShieldIcons(refs.shieldHost, 0, 3, false);
+      this.renderShieldIcons(refs.shieldHost, 0, 5, false);
       refs.cannonNum.textContent = '0';
       this.renderMiniPips(refs.cannonPips, 0, 3);
       refs.speedNum.textContent = '0';
       this.renderMiniPips(refs.speedPips, 0, 3);
       this.updateWeaponSlot(refs, null, 0, 0, false, false);
-      this.updateEquipmentSlot(refs, null);
+      this.updateEquipmentSlot(refs, null, false, false);
       return;
     }
 
@@ -440,7 +584,7 @@ export class HudView {
       refs.tankIconWrap.classList.remove('is-respawning');
     }
 
-    const maxShield = Math.max(1, tank.maxShield);
+    const maxShield = Math.max(1, Math.round(tank.maxShield));
     this.renderShieldIcons(refs.shieldHost, tank.shield, maxShield, isInvuln);
 
     refs.cannonNum.textContent = String(tank.primaryLevel);
@@ -449,20 +593,20 @@ export class HudView {
     refs.speedNum.textContent = String(tank.speedLevel);
     this.renderMiniPips(refs.speedPips, tank.speedLevel, 3);
 
-    if (tank.secondary && tank.secondary.ammo > 0) {
+    if (tank.secondary) {
       this.updateWeaponSlot(
         refs,
         tank.secondary.type,
         tank.secondary.ammo,
         tank.secondary.maxAmmo,
         allowPop,
-        pickupTriggered,
+        weaponPickupTriggered,
       );
     } else {
       this.updateWeaponSlot(refs, null, 0, 0, false, false);
     }
 
-    this.updateEquipmentSlot(refs, tank.equipment);
+    this.updateEquipmentSlot(refs, tank.equipment, allowPop, equipPickupTriggered);
   }
 
   private renderShieldIcons(
@@ -473,7 +617,20 @@ export class HudView {
   ): void {
     let html = '';
     for (let i = 0; i < total; i += 1) {
-      html += shieldPipSvg(i < filled || invuln, invuln);
+      let state: ShieldPipState;
+      if (invuln) {
+        state = 'full';
+      } else {
+        const rem = filled - i;
+        if (rem >= 0.75) {
+          state = 'full';
+        } else if (rem >= 0.25) {
+          state = 'half';
+        } else {
+          state = 'empty';
+        }
+      }
+      html += shieldPipSvg(state, invuln);
     }
     host.innerHTML = html;
   }
@@ -498,26 +655,30 @@ export class HudView {
     const prevType = refs.lastSecondaryType;
     const prevAmmo = refs.lastSecondaryAmmo;
 
-    const empty = type === null || ammo <= 0;
+    const hasWeapon = type !== null;
+    const clampedAmmo = hasWeapon ? Math.max(0, ammo) : 0;
+    const isDepleted = hasWeapon && clampedAmmo <= 0;
     const typeChanged = prevType !== type;
-    const acquiredOrSwitched = !empty && prevType !== undefined && typeChanged;
-    const refilled = !empty && prevType === type && ammo > prevAmmo;
+    const acquiredOrSwitched = hasWeapon && prevType !== undefined && typeChanged;
+    const refilled = hasWeapon && prevType === type && clampedAmmo > prevAmmo;
 
     if (typeChanged) {
       refs.lastSecondaryType = type;
       refs.secondaryIconWrap.innerHTML = secondaryWeaponSvg(type);
     }
-    refs.lastSecondaryAmmo = empty ? 0 : ammo;
+    refs.lastSecondaryAmmo = clampedAmmo;
 
-    refs.secondaryGroup.classList.toggle('is-empty', empty);
-    refs.secondaryNum.textContent = empty ? '0' : String(ammo);
+    refs.secondaryGroup.classList.toggle('is-empty', !hasWeapon);
+    refs.secondaryGroup.classList.toggle('is-depleted', isDepleted);
+    refs.secondaryNum.textContent = String(clampedAmmo);
 
     const lowAmmoThreshold = Math.max(3, Math.floor(Math.max(1, maxAmmo) * 0.2));
-    const isLowAmmo = !empty && ammo <= lowAmmoThreshold;
+    const isLowAmmo = hasWeapon && clampedAmmo > 0 && clampedAmmo <= lowAmmoThreshold;
     refs.secondaryNum.classList.toggle('is-low-ammo', isLowAmmo);
     refs.secondaryGroup.classList.toggle('is-low-ammo', isLowAmmo);
+    refs.secondaryNum.classList.toggle('is-depleted', isDepleted);
 
-    if (!empty && (forcePop || (allowPop && (acquiredOrSwitched || refilled)))) {
+    if (hasWeapon && (forcePop || (allowPop && (acquiredOrSwitched || refilled)))) {
       this.triggerAnimation(refs.secondaryGroup, 't2004-hud-pop');
     }
   }
@@ -532,11 +693,22 @@ export class HudView {
   private updateEquipmentSlot(
     refs: PlayerHudRefs,
     type: EquipmentType | null,
+    allowPop: boolean,
+    forcePop: boolean,
   ): void {
-    if (refs.lastEquipmentType !== type) {
+    const prevType = refs.lastEquipmentType;
+    const typeChanged = prevType !== type;
+    if (typeChanged) {
       refs.lastEquipmentType = type;
       refs.equipmentIconWrap.innerHTML = equipmentSvg(type);
     }
     refs.equipmentIconWrap.classList.toggle('is-empty', type === null);
+
+    if (
+      type !== null &&
+      (forcePop || (allowPop && prevType !== undefined && typeChanged))
+    ) {
+      this.triggerAnimation(refs.equipmentIconWrap, 't2004-hud-pop');
+    }
   }
 }

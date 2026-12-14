@@ -146,19 +146,22 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
       );
     }
 
-    // Every stage wave enemy must have shield >= 1 so 1 primary bullet only strips 1 shield layer
+    // Verify exact GDD v1.3 7-class armor tiers: STANDARD 0, RAPID 1, ASSAULT 2, MINELAYER 2, FLAME 3, DEMOLITION 4, ARMOR_PIERCING 5
+    const expectedArmor: Record<string, number> = {
+      STANDARD: 0,
+      RAPID: 1,
+      ASSAULT: 2,
+      MINELAYER: 2,
+      FLAME: 3,
+      DEMOLITION: 4,
+      ARMOR_PIERCING: 5,
+    };
     for (const entry of level.enemyWave) {
-      assert.ok(
-        (entry.shield ?? 0) >= 1,
-        `Level ${level.id} enemy ${entry.enemyType} must start with shield >= 1`,
+      assert.equal(
+        entry.shield,
+        expectedArmor[entry.enemyType],
+        `Level ${level.id} enemy ${entry.enemyType} must have exact GDD v1.3 armor ${expectedArmor[entry.enemyType]}`,
       );
-      if (entry.enemyType === 'DEMOLITION' || entry.enemyType === 'ARMOR_PIERCING') {
-        assert.equal(
-          entry.shield,
-          3,
-          `Heavy enemy ${entry.enemyType} must have 3 shield layers`,
-        );
-      }
     }
 
     // Same-class enemies should vary colorVariant across the wave
@@ -170,7 +173,8 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
     assert.ok(standardColors.size >= 3, 'Same enemy class should have multiple color variants');
   }
 
-  // Verify enemy speed tiers: RAPID > ASSAULT > STANDARD > ARMOR_PIERCING > DEMOLITION
+  // Verify strict GDD v1.3 enemy speed ordering:
+  // RAPID (1.42x) > ASSAULT (1.20x) > STANDARD (1.00x) > MINELAYER (0.95x) > FLAME (0.76x) > DEMOLITION (0.62x) > ARMOR_PIERCING (0.50x)
   const speedOf = (
     enemyType:
       | 'STANDARD'
@@ -183,13 +187,13 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
   ) => new Tank({ id: `e_${enemyType}`, team: 'ENEMY', enemyType, x: 0, y: 0 }).getMoveSpeed();
   assert.ok(speedOf('RAPID') > speedOf('ASSAULT'));
   assert.ok(speedOf('ASSAULT') > speedOf('STANDARD'));
-  assert.ok(speedOf('FLAME') <= speedOf('STANDARD'));
-  assert.ok(speedOf('MINELAYER') <= speedOf('STANDARD'));
-  assert.ok(speedOf('ARMOR_PIERCING') < speedOf('STANDARD') * 0.7);
-  assert.ok(speedOf('DEMOLITION') < speedOf('ARMOR_PIERCING'));
+  assert.ok(speedOf('STANDARD') > speedOf('MINELAYER'));
+  assert.ok(speedOf('MINELAYER') > speedOf('FLAME'));
+  assert.ok(speedOf('FLAME') > speedOf('DEMOLITION'));
+  assert.ok(speedOf('DEMOLITION') > speedOf('ARMOR_PIERCING'));
 });
 
-test('GDD v1.1 weapon config invariants: primary never breaks steel & secondary ammo caps', () => {
+test('GDD v1.3 weapon config invariants: primary never breaks steel & 5 secondary weapon caps/rules', () => {
   assert.equal(PRIMARY_WEAPON_LEVELS.length, 4);
   for (const cfg of PRIMARY_WEAPON_LEVELS) {
     assert.equal(cfg.canBreakSteel, false);
@@ -200,12 +204,24 @@ test('GDD v1.1 weapon config invariants: primary never breaks steel & secondary 
   assert.equal(PRIMARY_WEAPON_LEVELS[3].maxActiveBullets, 2);
 
   assert.equal(SECONDARY_WEAPON_CONFIGS.MACHINE_GUN.maxAmmo, 250);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.MACHINE_GUN.damage, 0.5);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.MACHINE_GUN.canBreakSteel, false);
+
   assert.equal(SECONDARY_WEAPON_CONFIGS.AP_SHELL.maxAmmo, 30);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.AP_SHELL.instantKill, true);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.AP_SHELL.canBreakSteel, true);
+
   assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.maxAmmo, 60);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.damage, 3);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.canBreakSteel, false);
+
   assert.equal(SECONDARY_WEAPON_CONFIGS.FLAME_SHELL.maxAmmo, 100);
-  assert.equal(SECONDARY_WEAPON_CONFIGS.MINE_NORMAL.maxAmmo, 90);
-  assert.equal(SECONDARY_WEAPON_CONFIGS.MINE_HEAVY.maxAmmo, 60);
-  assert.equal(SECONDARY_WEAPON_CONFIGS.MINE_SUPER.maxAmmo, 30);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.FLAME_SHELL.damage, 1);
+
+  assert.equal(SECONDARY_WEAPON_CONFIGS.MINE.maxAmmo, 50);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.MINE.damage, 2);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.MINE.canBreakBrick, false);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.MINE.canBreakSteel, false);
 });
 
 test('Half-tile alignment & corner-assist snapping prevents doorway snagging', () => {
@@ -295,7 +311,9 @@ test('Terrain rules: 1HP brick, 3HP reinforced brick, steel immune to Lv3 primar
   const bouncedEvents = events.consume().filter((e) => e.type === 'BULLET_BOUNCED');
   assert.ok(bouncedEvents.length > 0, 'Steel hit should emit BULLET_BOUNCED');
 
-  // Steel IS breakable by AP_SHELL / HE_SHELL (M2 readiness)
+  // Steel is NOT breakable by HE_SHELL, and IS breakable ONLY by AP_SHELL (GDD v1.3)
+  assert.equal(map.applyProjectileHitToCell(6, 1, 'HE_SHELL', 3).outcome, 'BOUNCED');
+  assert.equal(map.getCell(6, 1)?.type, 'STEEL');
   const apSteel = map.applyProjectileHitToCell(6, 1, 'AP_SHELL', 2);
   assert.equal(apSteel.outcome, 'DESTROYED');
   assert.equal(map.getCell(6, 1)?.type, 'EMPTY');
@@ -303,7 +321,7 @@ test('Terrain rules: 1HP brick, 3HP reinforced brick, steel immune to Lv3 primar
   // 4. Energy Wall: absolutely unbreakable even by AP_SHELL & HE_SHELL
   assert.equal(map.applyProjectileHitToCell(8, 1, 'PRIMARY', 1).outcome, 'BOUNCED');
   assert.equal(map.applyProjectileHitToCell(8, 1, 'AP_SHELL', 2).outcome, 'BOUNCED');
-  assert.equal(map.applyProjectileHitToCell(8, 1, 'HE_SHELL', 2).outcome, 'BOUNCED');
+  assert.equal(map.applyProjectileHitToCell(8, 1, 'HE_SHELL', 3).outcome, 'BOUNCED');
   assert.equal(map.getCell(8, 1)?.type, 'ENERGY_WALL');
 });
 
@@ -600,31 +618,41 @@ test('Shield + 1-hit body model, invulnerability, and GDD 5.5 respawn penalty', 
     }
   };
 
-  // 1. Invulnerable -> immune, shield untouched
+  // 1. Invulnerable -> immune, equipment & shield untouched
   fireEnemyBulletAtPlayer();
   assert.equal(player.alive, true);
+  assert.equal(player.equipment, 'AMPHIBIOUS');
   assert.equal(player.shield, 2);
 
-  // 2. Expire invulnerability -> 1st hit reduces shield 2 -> 1
+  // 2. Expire invulnerability -> 1st hit pops equipment shield off, leaving armor bars untouched!
   player.invulnerableTimer = 0;
+  events.clear();
+  fireEnemyBulletAtPlayer();
+  assert.equal(player.alive, true);
+  assert.equal(player.equipment, null);
+  assert.equal(player.shield, 2);
+  assert.ok(events.consume().some((e) => e.type === 'EQUIPMENT_DROPPED' && e.equipment === 'AMPHIBIOUS'));
+
+  // 3. 2nd hit reduces shield 2 -> 1
   events.clear();
   fireEnemyBulletAtPlayer();
   assert.equal(player.alive, true);
   assert.equal(player.shield, 1);
   assert.ok(events.consume().some((e) => e.type === 'TANK_SHIELD_HIT'));
 
-  // 3. 2nd hit reduces shield 1 -> 0
+  // 4. 3rd hit reduces shield 1 -> 0
   fireEnemyBulletAtPlayer();
   assert.equal(player.alive, true);
   assert.equal(player.shield, 0);
 
-  // 4. 3rd hit at shield 0 -> 1-hit fatal body kill
+  // 5. 4th hit at shield 0 -> 1-hit fatal body kill
   events.clear();
   fireEnemyBulletAtPlayer();
   assert.equal(player.alive, false);
   assert.ok(events.consume().some((e) => e.type === 'TANK_DESTROYED'));
 
-  // 5. Respawn applies GDD 5.5 penalty
+  // 6. Respawn applies GDD 5.5 penalty
+  player.equipment = 'AMPHIBIOUS';
   const dropped = player.respawnAtOrigin();
   assert.equal(dropped, 'AMPHIBIOUS');
   assert.equal(player.equipment, null);
@@ -634,7 +662,7 @@ test('Shield + 1-hit body model, invulnerability, and GDD 5.5 respawn penalty', 
   assert.ok(player.invulnerableTimer > 0);
 });
 
-test('Base Eagle destruction immediately triggers GAME_OVER', () => {
+test('Multi-life Base Eagle loses lives with 3s grace invuln and triggers GAME_OVER on final life', () => {
   const level = makeTestLevel({
     playerSpawns: {
       1: { col: 7, row: 11 }, // directly above Base Eagle at (7,14)
@@ -650,10 +678,32 @@ test('Base Eagle destruction immediately triggers GAME_OVER', () => {
   });
 
   const [p1] = engine.getPlayers();
+  const base = engine.getBase();
+  assert.equal(base.lives, 3, 'Base Eagle starts with 3 persistent lives');
   p1.direction = 'DOWN';
   engine.consumeEvents();
 
-  // Fire straight down at Base Eagle
+  // First hit drops base lives 3 -> 2, triggers grace invulnerability, game continues
+  engine.stepFixed({
+    1: { direction: 'DOWN', firePrimary: true, fireSecondary: false },
+  });
+  for (let i = 0; i < 30 && base.lives === 3; i++) {
+    engine.stepFixed({});
+  }
+  assert.equal(base.lives, 2);
+  assert.equal(base.alive, true);
+  assert.ok(base.invulnerableTimer > 0);
+  assert.equal(engine.getStatus(), 'PLAYING');
+  assert.ok(engine.consumeEvents().some((e) => e.type === 'BASE_LIFE_LOST' && e.remainingLives === 2));
+  // LIFE_LOST also repairs the protective brick enclosure around the Eagle!
+  assert.equal(engine.getTileMap().getCell(7, 13)?.type, 'BRICK');
+
+  // Reduce to final life, clear grace invuln & top brick -> fatal hit triggers GAME_OVER
+  base.lives = 1;
+  base.invulnerableTimer = 0;
+  engine.getTileMap().setCell(7, 13, 'EMPTY');
+  engine.getTileMap().setCell(8, 13, 'EMPTY');
+  p1.fireCooldown = 0;
   engine.stepFixed({
     1: { direction: 'DOWN', firePrimary: true, fireSecondary: false },
   });
@@ -665,6 +715,7 @@ test('Base Eagle destruction immediately triggers GAME_OVER', () => {
   const snap = engine.getSnapshot();
   const evs = engine.consumeEvents();
   assert.equal(snap.base.alive, false);
+  assert.equal(snap.base.lives, 0);
   assert.equal(snap.status, 'GAME_OVER');
   assert.equal(snap.gameOverReason, 'BASE_DESTROYED');
   assert.ok(evs.some((e) => e.type === 'BASE_DESTROYED'));

@@ -163,6 +163,7 @@ export function drawTank(
   tank: TankState,
   timeSec: number,
   assets?: HDAssetStore,
+  players?: readonly TankState[],
 ): void {
   if (!tank.alive) return;
 
@@ -185,9 +186,30 @@ export function drawTank(
     tank.inForest &&
     tank.fireExposeTimer <= 0;
 
-  ctx.save();
+  let stealthAlpha = 1.0;
   if (isCamoStealth) {
-    ctx.globalAlpha = tank.team === 'PLAYER' ? 0.44 : 0.22;
+    if (tank.team === 'PLAYER') {
+      stealthAlpha = 0.44;
+    } else {
+      let playerNearby = false;
+      if (players) {
+        for (const p of players) {
+          if (!p.alive) continue;
+          const pcx = p.x + p.width * 0.5;
+          const pcy = p.y + p.height * 0.5;
+          if (Math.hypot(pcx - cx, pcy - cy) <= 80) {
+            playerNearby = true;
+            break;
+          }
+        }
+      }
+      stealthAlpha = playerNearby ? 0.42 : 0.08;
+    }
+  }
+
+  ctx.save();
+  if (stealthAlpha < 1.0) {
+    ctx.globalAlpha = stealthAlpha;
   }
 
   ctx.translate(cx, cy);
@@ -218,6 +240,11 @@ export function drawTank(
     ctx.beginPath();
     ctx.arc(0, 0, 38, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // Red-Flashing Elite Enemy crimson-gold glowing beacon aura (suppressed if deeply stealthed)
+  if (tank.isElite && tank.team === 'ENEMY' && stealthAlpha > 0.15) {
+    drawEliteBeaconUnderGlow(ctx, timeSec, spriteSpan * 0.54);
   }
 
   // 2. Oriented HD pre-rendered vehicle sprite + equipment attachments
@@ -325,7 +352,17 @@ export function drawTank(
 
   ctx.restore();
 
-  // 3. Shield outer energy ring (layers 1..3, sized cleanly to tank chassis)
+  // 2.5 Red-Flashing Elite Enemy crisp pulsing crimson-gold beacon rim
+  if (tank.isElite && tank.team === 'ENEMY' && stealthAlpha > 0.15) {
+    drawEliteBeaconRim(ctx, timeSec, spriteSpan * 0.49);
+  }
+
+  // 2.8 Spider Web Snare translucent radial web draped across webbed tanks
+  if (tank.webbedTimer > 0) {
+    drawSpiderWebOverlay(ctx, tank.webbedTimer, timeSec, spriteSpan * 0.52);
+  }
+
+  // 3. Shield outer energy ring (up to 5 layers + 0.5 half-segments!)
   if (tank.shield > 0) {
     drawShieldRing(ctx, tank.shield, tank.maxShield, timeSec, spriteSpan * 0.5 + 3.5);
   }
@@ -1641,8 +1678,166 @@ function drawCamouflageNetting(ctx: CanvasRenderingContext2D): void {
 }
 
 /* ============================================================================
- * 4. SHIELD RINGS, INVULNERABILITY HALO & CEL-SHADED PROJECTILES
+ * 4. ELITE BEACON, SPIDER WEB, 5-BAR+HALF SHIELD RINGS, INVULN HALO & PROJECTILES
  * ============================================================================ */
+
+function drawEliteBeaconUnderGlow(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  radius: number,
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 11.5);
+  const r = Math.max(32, Math.min(46, radius));
+  const glow = ctx.createRadialGradient(0, 0, r * 0.35, 0, 0, r + 6);
+  glow.addColorStop(0, `rgba(239, 68, 68, ${(0.34 + pulse * 0.24).toFixed(3)})`);
+  glow.addColorStop(0.55, `rgba(250, 204, 21, ${(0.22 + pulse * 0.16).toFixed(3)})`);
+  glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawEliteBeaconRim(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  radius: number,
+): void {
+  const flash = 0.5 + 0.5 * Math.sin(timeSec * 12.5);
+  const isCrimsonPhase = Math.sin(timeSec * 12.5) >= 0;
+  const r = Math.max(29, Math.min(42, radius));
+  const rot = timeSec * 1.4;
+
+  ctx.save();
+  // Subtle flashing crimson-gold glint wash over chassis so classic red-flash reads immediately
+  const wash = ctx.createRadialGradient(0, 0, 4, 0, 0, r * 0.78);
+  wash.addColorStop(0, `rgba(239, 68, 68, ${(0.12 + flash * 0.22).toFixed(3)})`);
+  wash.addColorStop(0.7, `rgba(250, 204, 21, ${(0.05 + flash * 0.1).toFixed(3)})`);
+  wash.addColorStop(1, 'rgba(239, 68, 68, 0)');
+  ctx.fillStyle = wash;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp pulsing crimson-gold glowing beacon rim (4 sweeping arcs + diamond beacon pips)
+  for (let i = 0; i < 4; i++) {
+    const start = rot + (i * Math.PI) / 2 + 0.18;
+    const end = rot + ((i + 1) * Math.PI) / 2 - 0.18;
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r, start, end);
+    ctx.strokeStyle = 'rgba(28, 35, 49, 0.72)';
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r, start, end);
+    ctx.strokeStyle = isCrimsonPhase ? '#ef4444' : '#facc15';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+
+  // 4 gleaming diamond corner pips alternating gold & crimson
+  for (let i = 0; i < 4; i++) {
+    const a = rot + (i * Math.PI) / 2;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    const pr = 2.6 + flash * 0.8;
+    ctx.fillStyle = isCrimsonPhase ? '#fef08a' : '#ff4d4f';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(px, py - pr);
+    ctx.lineTo(px + pr, py);
+    ctx.lineTo(px, py + pr);
+    ctx.lineTo(px - pr, py);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSpiderWebOverlay(
+  ctx: CanvasRenderingContext2D,
+  remainingSec: number,
+  timeSec: number,
+  radius: number,
+): void {
+  // Smoothly fade in the final 1.2s
+  const fade = remainingSec < 1.2 ? Math.max(0, Math.min(1, remainingSec / 1.2)) : 1;
+  if (fade <= 0.01) return;
+
+  const r = Math.max(28, Math.min(41, radius));
+  const shimmer = 0.88 + 0.12 * Math.sin(timeSec * 5.5);
+  const spokes = 8;
+
+  ctx.save();
+  ctx.globalAlpha *= fade;
+
+  // Soft translucent web veil tint over tank
+  const veil = ctx.createRadialGradient(0, 0, 2, 0, 0, r);
+  veil.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+  veil.addColorStop(0.75, 'rgba(226, 232, 240, 0.14)');
+  veil.addColorStop(1, 'rgba(226, 232, 240, 0)');
+  ctx.fillStyle = veil;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  const traceWebPath = () => {
+    ctx.beginPath();
+    // 8 radial spokes
+    for (let i = 0; i < spokes; i++) {
+      const a = (i * Math.PI * 2) / spokes + 0.22;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+
+    // 3 concentric scalloped silk web rings
+    const ringFracs = [0.34, 0.64, 0.94];
+    for (const frac of ringFracs) {
+      const rr = r * frac;
+      const sag = rr * 0.8;
+      for (let i = 0; i < spokes; i++) {
+        const a0 = (i * Math.PI * 2) / spokes + 0.22;
+        const a1 = ((i + 1) * Math.PI * 2) / spokes + 0.22;
+        const aMid = (a0 + a1) * 0.5;
+        const x0 = Math.cos(a0) * rr;
+        const y0 = Math.sin(a0) * rr;
+        const x1 = Math.cos(a1) * rr;
+        const y1 = Math.sin(a1) * rr;
+        const cx = Math.cos(aMid) * sag;
+        const cy = Math.sin(aMid) * sag;
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(cx, cy, x1, y1);
+      }
+    }
+  };
+
+  // Subtle cool-indigo backing stroke so white silk pops vividly on sand & snow
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceWebPath();
+  ctx.strokeStyle = 'rgba(30, 41, 59, 0.42)';
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  // Crisp pure-white translucent silk threads
+  traceWebPath();
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.92 * shimmer).toFixed(3)})`;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  // Center silk knot
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
 
 function drawShieldRing(
   ctx: CanvasRenderingContext2D,
@@ -1651,46 +1846,90 @@ function drawShieldRing(
   timeSec: number,
   radius = 36.5,
 ): void {
-  const layers = Math.max(1, Math.min(3, shield));
-  const cap = Math.max(layers, maxShield, 3);
-  const pulse = 0.84 + 0.16 * Math.sin(timeSec * 4.5);
+  const clampedShield = Math.max(0, Math.min(5, shield));
+  if (clampedShield <= 0) return;
+
+  const cap = Math.max(1, Math.min(5, Math.ceil(Math.max(clampedShield, maxShield, 1))));
+  const pulse = 0.85 + 0.15 * Math.sin(timeSec * 4.5);
   const r = Math.max(30, Math.min(44, radius));
   const spin = timeSec * 1.05;
 
-  // Color-coded shield intensity: 3=Gold-Cyan, 2=Bright Electric Cyan, 1=Warm Sky-Amber warning
+  // Color-coded cleanly per GDD v1.3:
+  // 4-5 = radiant gold, 2.5-3.5 = bright electric cyan, 0.5-2 = crisp sky-amber
   const activeColor =
-    layers >= 3
+    clampedShield >= 4
       ? `rgba(250, 204, 21, ${pulse.toFixed(2)})`
-      : layers === 2
+      : clampedShield >= 2.5
         ? `rgba(56, 189, 248, ${pulse.toFixed(2)})`
-        : `rgba(125, 211, 252, ${(pulse * 0.92).toFixed(2)})`;
+        : clampedShield >= 1.5
+          ? `rgba(125, 211, 252, ${(pulse * 0.96).toFixed(2)})`
+          : `rgba(251, 146, 60, ${(pulse * 0.96).toFixed(2)})`;
+
+  const halfGlowColor =
+    clampedShield >= 4
+      ? '#fef9c3'
+      : clampedShield >= 2.5
+        ? '#e0f2fe'
+        : '#fed7aa';
 
   ctx.save();
   const span = (Math.PI * 2) / cap;
-  const gap = 0.28;
+  const gap = cap >= 4 ? 0.22 : 0.28;
 
   for (let i = 0; i < cap; i++) {
     const start = spin + i * span + gap * 0.5;
     const end = spin + (i + 1) * span - gap * 0.5;
+    const segLen = Math.max(0.08, end - start);
+    const fillFrac = Math.max(0, Math.min(1, clampedShield - i));
 
-    if (i < layers) {
+    if (fillFrac >= 0.99) {
+      // Full bright armor segment
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 6.4;
+      ctx.lineWidth = 6.2;
       ctx.lineCap = 'round';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
       ctx.strokeStyle = activeColor;
-      ctx.lineWidth = 3.8;
+      ctx.lineWidth = 3.6;
       ctx.stroke();
+    } else if (fillFrac > 0.01) {
+      // Fractional (e.g. 0.5) half-bar segment: show subtle empty remainder + crisp half-length bright arc!
+      ctx.beginPath();
+      ctx.arc(0, 0, r, start, end);
+      ctx.strokeStyle = 'rgba(28, 35, 49, 0.20)';
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      const partialEnd = start + segLen * fillFrac;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, start, partialEnd);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r, start, partialEnd);
+      ctx.strokeStyle = activeColor;
+      ctx.lineWidth = 3.6;
+      ctx.stroke();
+
+      // Bright crisp tip pip marking the half-bar cut
+      ctx.fillStyle = halfGlowColor;
+      ctx.beginPath();
+      ctx.arc(Math.cos(partialEnd) * r, Math.sin(partialEnd) * r, 1.8, 0, Math.PI * 2);
+      ctx.fill();
     } else {
+      // Empty segment slot
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
       ctx.strokeStyle = 'rgba(28, 35, 49, 0.18)';
       ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
       ctx.stroke();
     }
   }

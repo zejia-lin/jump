@@ -274,9 +274,10 @@ export class TileMap {
         return { outcome: 'BOUNCED', tileType, remainingHp: 0, col, row };
 
       case 'STEEL':
-        // GDD 3.2 & 5.1: Primary cannon at ANY level NEVER destroys steel.
-        // Only AP_SHELL and HE_SHELL can destroy steel.
-        if (projectileKind === 'AP_SHELL' || projectileKind === 'HE_SHELL') {
+        // GDD v1.3 Section 3.2 & 5.1 & 5.3:
+        // Primary cannon, MACHINE_GUN, HE_SHELL, FLAME_SHELL, and MINE NEVER destroy steel.
+        // ONLY AP_SHELL can destroy steel!
+        if (projectileKind === 'AP_SHELL') {
           this.setCell(col, row, 'EMPTY');
           return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
         }
@@ -286,7 +287,7 @@ export class TileMap {
         if (projectileKind === 'FLAME_SHELL') {
           return { outcome: 'BOUNCED', tileType, remainingHp: cell.hp, col, row };
         }
-        cell.hp = Math.max(0, cell.hp - damage);
+        cell.hp = Math.max(0, Math.round((cell.hp - damage) * 2) / 2);
         if (cell.hp <= 0) {
           this.setCell(col, row, 'EMPTY');
           return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
@@ -302,7 +303,7 @@ export class TileMap {
           this.setCell(col, row, 'EMPTY');
           return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
         }
-        cell.hp = Math.max(0, cell.hp - damage);
+        cell.hp = Math.max(0, Math.round((cell.hp - damage) * 2) / 2);
         if (cell.hp <= 0) {
           this.setCell(col, row, 'EMPTY');
           return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
@@ -363,6 +364,59 @@ export class TileMap {
           return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
         }
         return { outcome: 'BOUNCED', tileType, remainingHp: 0, col, row };
+    }
+  }
+
+  getBaseEnclosureCells(
+    baseCol: number,
+    baseRow: number,
+  ): Array<{ col: number; row: number }> {
+    const coords: Array<{ col: number; row: number }> = [
+      { col: baseCol - 1, row: baseRow - 1 },
+      { col: baseCol, row: baseRow - 1 },
+      { col: baseCol + 1, row: baseRow - 1 },
+      { col: baseCol + 2, row: baseRow - 1 },
+      { col: baseCol - 1, row: baseRow },
+      { col: baseCol - 1, row: baseRow + 1 },
+      { col: baseCol + 2, row: baseRow },
+      { col: baseCol + 2, row: baseRow + 1 },
+    ];
+    return coords.filter((p) => this.inBounds(p.col, p.row));
+  }
+
+  /** Repairs missing/damaged base enclosure cells back to BRICK (preserving STEEL if fortified). */
+  repairBaseEnclosure(baseCol: number, baseRow: number): void {
+    for (const { col, row } of this.getBaseEnclosureCells(baseCol, baseRow)) {
+      const cell = this.getCell(col, row);
+      if (!cell) continue;
+      if (
+        cell.type !== 'STEEL' &&
+        cell.type !== 'ENERGY_WALL' &&
+        cell.type !== 'BASE_EAGLE'
+      ) {
+        this.setCell(col, row, 'BRICK');
+      }
+    }
+  }
+
+  /** Fortifies base enclosure cells to STEEL (SHOVEL powerup). */
+  fortifyBaseEnclosure(baseCol: number, baseRow: number): void {
+    for (const { col, row } of this.getBaseEnclosureCells(baseCol, baseRow)) {
+      const cell = this.getCell(col, row);
+      if (!cell) continue;
+      if (cell.type !== 'ENERGY_WALL' && cell.type !== 'BASE_EAGLE') {
+        this.setCell(col, row, 'STEEL');
+      }
+    }
+  }
+
+  /** Reverts STEEL base enclosure cells back to BRICK when SHOVEL timer expires. */
+  unfortifyBaseEnclosure(baseCol: number, baseRow: number): void {
+    for (const { col, row } of this.getBaseEnclosureCells(baseCol, baseRow)) {
+      const cell = this.getCell(col, row);
+      if (cell && cell.type === 'STEEL') {
+        this.setCell(col, row, 'BRICK');
+      }
     }
   }
 

@@ -48,17 +48,30 @@ export type SecondaryWeaponType =
   | 'AP_SHELL'
   | 'HE_SHELL'
   | 'FLAME_SHELL'
-  | 'MINE_NORMAL'
-  | 'MINE_HEAVY'
-  | 'MINE_SUPER';
+  | 'MINE';
 
-export type MineKind = 'MINE_NORMAL' | 'MINE_HEAVY' | 'MINE_SUPER';
+export type PowerupType =
+  | 'UPGRADE_PRIMARY'
+  | 'UPGRADE_SPEED'
+  | 'ARMOR_UP'
+  | 'AMMO_CRATE'
+  | 'HELMET'
+  | 'SHOVEL'
+  | 'GOLDEN_EAGLE'
+  | 'SPIDER_WEB'
+  | 'GRENADE'
+  | 'EXTRA_LIFE'
+  | 'FIRE_EXTINGUISHER'
+  | 'MINE_SWEEPER';
+
+export type PickupCategory = 'WEAPON' | 'POWERUP' | 'EQUIPMENT';
+
+export type PickupKind = SecondaryWeaponType | PowerupType | EquipmentType;
 
 export interface MineState {
   id: string;
   ownerId: string;
   ownerTeam: TankTeam;
-  kind: MineKind;
   col: number;
   row: number;
   x: number;
@@ -66,7 +79,7 @@ export interface MineState {
   radius: number;
   damage: number;
   blastRadiusHalfTiles: number;
-  /** Enemy mines stay concealed until a player approaches within proximity radius (GDD 5.3). */
+  /** Enemy mines stay concealed until a player approaches within proximity radius or Mine Sweeper is active. */
   detected: boolean;
   armTimer: number;
 }
@@ -84,13 +97,16 @@ export interface FireZoneState {
 
 export interface PickupState {
   id: string;
-  kind: SecondaryWeaponType;
+  kind: PickupKind;
+  category: PickupCategory;
   col: number;
   row: number;
   x: number;
   y: number;
   width: number;
   height: number;
+  /** Remaining lifetime in seconds; null for persistent demo/equipment crates. */
+  ttl: number | null;
 }
 
 export interface SecondaryWeaponState {
@@ -116,6 +132,7 @@ export interface TankState {
   playerId: PlayerId | null;
   enemyType: EnemyType | null;
   colorVariant: number;
+  isElite: boolean;
   x: number;
   y: number;
   width: number;
@@ -127,9 +144,11 @@ export interface TankState {
   treadFrame: number;
   lives: number;
   respawnTimer: number;
+  /** Armor / shield layers (supports 0.5 increments up to maxShield = 5). */
   shield: number;
   maxShield: number;
   invulnerableTimer: number;
+  webbedTimer: number;
   primaryLevel: number;
   speedLevel: number;
   secondary: SecondaryWeaponState | null;
@@ -170,6 +189,10 @@ export interface BaseState {
   width: number;
   height: number;
   alive: boolean;
+  /** Persistent across stages; Golden Eagle pickup grants +1 base life. */
+  lives: number;
+  /** Brief grace invulnerability after losing a base life. */
+  invulnerableTimer: number;
   fortifiedTimer: number;
 }
 
@@ -220,6 +243,8 @@ export interface GameSnapshot {
   mines: readonly MineState[];
   fireZones: readonly FireZoneState[];
   pickups: readonly PickupState[];
+  spiderWebTimer: number;
+  mineRevealTimer: number;
   remainingEnemySpawns: number;
   enemiesAlive: number;
   totalEnemies: number;
@@ -261,6 +286,15 @@ export type GameEvent =
       y: number;
     }
   | {
+      type: 'TANK_TELEPORTED';
+      tankId: string;
+      team: TankTeam;
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+    }
+  | {
       type: 'TILE_DAMAGED';
       col: number;
       row: number;
@@ -294,7 +328,25 @@ export type GameEvent =
       y: number;
     }
   | {
+      type: 'BASE_LIFE_LOST';
+      remainingLives: number;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'BASE_LIFE_GAINED';
+      lives: number;
+      x: number;
+      y: number;
+    }
+  | {
       type: 'BASE_DESTROYED';
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'BASE_FORTIFIED';
+      durationSec: number;
       x: number;
       y: number;
     }
@@ -308,28 +360,25 @@ export type GameEvent =
       type: 'MINE_PLACED';
       mineId: string;
       ownerTeam: TankTeam;
-      kind: MineKind;
       x: number;
       y: number;
     }
   | {
       type: 'MINE_DETECTED';
       mineId: string;
-      kind: MineKind;
       x: number;
       y: number;
     }
   | {
       type: 'MINE_DETONATED';
       mineId: string;
-      kind: MineKind;
       x: number;
       y: number;
       radiusPx: number;
     }
   | {
       type: 'EXPLOSION';
-      kind: 'HE_SHELL' | 'MINE_NORMAL' | 'MINE_HEAVY' | 'MINE_SUPER' | 'FLAME_IMPACT';
+      kind: 'HE_SHELL' | 'MINE' | 'FLAME_IMPACT' | 'GRENADE';
       x: number;
       y: number;
       radiusPx: number;
@@ -355,12 +404,48 @@ export type GameEvent =
       y: number;
     }
   | {
-      type: 'PICKUP_COLLECTED';
-      pickupId: string;
-      kind: SecondaryWeaponType;
-      playerId: PlayerId;
+      type: 'EQUIPMENT_DROPPED';
+      equipment: EquipmentType;
+      fromTankId: string;
       x: number;
       y: number;
+    }
+  | {
+      type: 'PICKUP_SPAWNED';
+      pickupId: string;
+      kind: PickupKind;
+      category: PickupCategory;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'PICKUP_COLLECTED';
+      pickupId: string;
+      kind: PickupKind;
+      category: PickupCategory;
+      collectorTeam: TankTeam;
+      playerId: PlayerId | null;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'SPIDER_WEB_CAST';
+      durationSec: number;
+    }
+  | {
+      type: 'GRENADE_BLAST';
+      destroyedCount: number;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'FIRE_EXTINGUISHED';
+      clearedCount: number;
+    }
+  | {
+      type: 'MINE_SWEEPER_ACTIVATED';
+      durationSec: number;
+      revealedCount: number;
     }
   | {
       type: 'STAGE_CLEAR';

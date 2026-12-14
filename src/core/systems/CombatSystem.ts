@@ -4,6 +4,7 @@ import {
   FLAME_MAX_RANGE_PX,
   HALF_TILE_SIZE,
   MINE_DETECT_RADIUS_PX,
+  MINE_TELEPORT_CHANCE,
 } from '../config/constants.ts';
 import {
   SECONDARY_WEAPON_CONFIGS,
@@ -13,21 +14,42 @@ import {
 import type { BaseEagle } from '../entities/BaseEagle.ts';
 import { Mine } from '../entities/Mine.ts';
 import { Projectile, directionToVector } from '../entities/Projectile.ts';
-import type { Tank } from '../entities/Tank.ts';
+import type { Tank, TankDamageOutcome } from '../entities/Tank.ts';
 import type { EventQueue } from '../events.ts';
 import type { FireSystem } from '../map/FireSystem.ts';
 import type { TileMap } from '../map/TileMap.ts';
-import type { Direction, PlayerId } from '../types.ts';
-import { rectsOverlap } from './MovementSystem.ts';
+import type { Direction, EquipmentType, PlayerId, TileType } from '../types.ts';
+import { canTankPlaceAt, rectsOverlap } from './MovementSystem.ts';
 
 export interface CombatStepOptions {
   friendlyFireBullets: boolean;
   mines?: Mine[];
   fireSystem?: FireSystem;
+  mineRevealActive?: boolean;
+  rng?: () => number;
+}
+
+export interface MineStepOptions {
+  mineRevealActive?: boolean;
+  rng?: () => number;
+}
+
+export interface EquipmentDropInfo {
+  equipment: EquipmentType;
+  fromTankId: string;
+  x: number;
+  y: number;
 }
 
 export interface CombatStepResult {
   destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }>;
+  equipmentDrops: EquipmentDropInfo[];
+  baseHitOutcome: 'NONE' | 'LIFE_LOST' | 'DESTROYED';
+  baseDestroyed: boolean;
+}
+
+interface InternalCombatState {
+  baseHitOutcome: 'NONE' | 'LIFE_LOST' | 'DESTROYED';
   baseDestroyed: boolean;
 }
 
@@ -44,16 +66,34 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+function isSafeTeleportTerrain(type: TileType): boolean {
+  return (
+    type === 'EMPTY' ||
+    type === 'SNOW' ||
+    type === 'FOREST' ||
+    type === 'SCORCHED_FOREST'
+  );
+}
+
 export class CombatSystem {
   private nextProjectileSeq = 1;
   private nextMineSeq = 1;
+  private rngState = 0x517cc1b7;
+
+  private defaultRng(): number {
+    // Deterministic Mulberry32 fallback when caller does not supply options.rng
+    let t = (this.rngState += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
 
   tryFirePrimary(
     tank: Tank,
     projectiles: Projectile[],
     events: EventQueue,
   ): Projectile | null {
-    if (!tank.alive || tank.fireCooldown > 0) {
+    if (!tank.alive || tank.webbedTimer > 0 || tank.fireCooldown > 0) {
       return null;
     }
 
@@ -109,6 +149,7 @@ export class CombatSystem {
   ): Projectile | Mine | null {
     if (
       !tank.alive ||
+      tank.webbedTimer > 0 ||
       !tank.secondary ||
       tank.secondary.ammo <= 0 ||
       tank.secondaryCooldown > 0
@@ -136,23 +177,19 @@ export class CombatSystem {
         ownerId: tank.id,
         ownerTeam: tank.team,
         ownerPlayerId: tank.playerId,
-        kind: weaponType,
         col,
         row,
       });
 
       mines.push(mine);
       tank.secondaryCooldown = cfg.cooldown;
-      tank.secondary.ammo -= 1;
-      if (tank.secondary.ammo <= 0) {
-        tank.secondary = null;
-      }
+      // GDD v1.3: Keep secondary.type at ammo === 0 (never auto-revert or clear to null!)
+      tank.secondary.ammo = Math.max(0, tank.secondary.ammo - 1);
 
       events.emit({
         type: 'MINE_PLACED',
         mineId: mine.id,
         ownerTeam: mine.ownerTeam,
-        kind: mine.kind,
         x: mine.x,
         y: mine.y,
       });
@@ -202,10 +239,8 @@ export class CombatSystem {
     projectiles.push(projectile);
     tank.secondaryCooldown = cfg.cooldown;
     tank.fireExposeTimer = FIRE_EXPOSE_DURATION;
-    tank.secondary.ammo -= 1;
-    if (tank.secondary.ammo <= 0) {
-      tank.secondary = null;
-    }
+    // GDD v1.3: Keep secondary.type at ammo === 0 so AMMO_CRATE refills it!
+    tank.secondary.ammo = Math.max(0, tank.secondary.ammo - 1);
 
     events.emit({
       type: 'TANK_FIRED',
@@ -230,9 +265,14 @@ export class CombatSystem {
     options: CombatStepOptions,
   ): CombatStepResult {
     const destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }> = [];
-    const resultState = { baseDestroyed: false };
+    const equipmentDrops: EquipmentDropInfo[] = [];
+    const resultState: InternalCombatState = {
+      baseHitOutcome: 'NONE',
+      baseDestroyed: false,
+    };
     const mines = options.mines ?? [];
     const fireSystem = options.fireSystem;
+    const rng = options.rng ?? (() => this.defaultRng());
 
     const substeps = 2;
     const subDt = dt / substeps;
@@ -261,7 +301,7 @@ export class CombatSystem {
       }
 
       // 2. Bullet-vs-bullet interception (GDD 5.3)
-      // MACHINE_GUN intercepts ALL opposing projectiles; PRIMARY vs PRIMARY cancels as in M1.
+      // MACHINE_GUN intercepts ALL opposing projectiles; PRIMARY vs PRIMARY cancels.
       for (let i = 0; i < projectiles.length; i++) {
         const a = projectiles[i];
         if (!a.alive) continue;
@@ -316,8 +356,10 @@ export class CombatSystem {
               events,
               options,
               destroyedTanks,
+              equipmentDrops,
               resultState,
               null,
+              rng,
             );
           } else if (p.kind === 'FLAME_SHELL') {
             events.emit({
@@ -386,8 +428,10 @@ export class CombatSystem {
               events,
               options,
               destroyedTanks,
+              equipmentDrops,
               resultState,
               null,
+              rng,
             );
             continue;
           }
@@ -399,7 +443,7 @@ export class CombatSystem {
               ({ col, row }) => map.getCell(col, row)?.type === 'BASE_EAGLE',
             );
             if (hitBase && base.alive) {
-              this.destroyBase(base, events, resultState);
+              this.hitBase(base, events, resultState);
             }
             events.emit({
               type: 'EXPLOSION',
@@ -462,7 +506,7 @@ export class CombatSystem {
           }
 
           if (hitBaseThisBullet && base.alive) {
-            this.destroyBase(base, events, resultState);
+            this.hitBase(base, events, resultState);
           }
 
           // AP_SHELL penetrates thin normal brick walls (GDD 5.3), but stops on steel/reinforced/energy/base
@@ -499,8 +543,9 @@ export class CombatSystem {
           ) {
             p.alive = false;
 
-            // Frontal Armor directional check (GDD 5.3 & 5.4):
-            // Blocks PRIMARY and MACHINE_GUN from front arc; AP_SHELL, HE_SHELL, FLAME_SHELL pierce!
+            // Frontal Armor directional check BEFORE applyDamage (GDD v1.3 Section 5.3 & 5.4):
+            // Blocks PRIMARY and MACHINE_GUN cleanly from front arc WITHOUT dropping FRONTAL_ARMOR!
+            // AP_SHELL, HE_SHELL, FLAME_SHELL pierce!
             if (
               tank.equipment === 'FRONTAL_ARMOR' &&
               (p.kind === 'PRIMARY' || p.kind === 'MACHINE_GUN') &&
@@ -529,20 +574,25 @@ export class CombatSystem {
                 events,
                 options,
                 destroyedTanks,
+                equipmentDrops,
                 resultState,
                 tank,
+                rng,
               );
               break;
             }
 
-            this.applyProjectileDamageToTank(
+            const isInstantKill = p.kind === 'AP_SHELL';
+            this.applyDamageToTank(
               tank,
               p.damage,
+              isInstantKill,
               p.ownerPlayerId,
               p.x,
               p.y,
               events,
               destroyedTanks,
+              equipmentDrops,
             );
 
             if (p.kind === 'FLAME_SHELL') {
@@ -578,7 +628,12 @@ export class CombatSystem {
       }
     }
 
-    return { destroyedTanks, baseDestroyed: resultState.baseDestroyed };
+    return {
+      destroyedTanks,
+      equipmentDrops,
+      baseHitOutcome: resultState.baseHitOutcome,
+      baseDestroyed: resultState.baseDestroyed,
+    };
   }
 
   stepMines(
@@ -588,15 +643,27 @@ export class CombatSystem {
     base: BaseEagle,
     tanks: readonly Tank[],
     events: EventQueue,
+    options: MineStepOptions = {},
   ): CombatStepResult {
     const destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }> = [];
-    const resultState = { baseDestroyed: false };
+    const equipmentDrops: EquipmentDropInfo[] = [];
+    const resultState: InternalCombatState = {
+      baseHitOutcome: 'NONE',
+      baseDestroyed: false,
+    };
 
     if (mines.length === 0) {
-      return { destroyedTanks, baseDestroyed: false };
+      return {
+        destroyedTanks,
+        equipmentDrops,
+        baseHitOutcome: 'NONE',
+        baseDestroyed: false,
+      };
     }
 
-    // 1. Tick arm timers & proximity reveal for concealed enemy mines (GDD 5.3)
+    const rng = options.rng ?? (() => this.defaultRng());
+
+    // 1. Tick arm timers & reveal concealed enemy mines (proximity OR Mine Sweeper)
     for (const mine of mines) {
       if (!mine.alive) continue;
 
@@ -605,6 +672,16 @@ export class CombatSystem {
       }
 
       if (mine.ownerTeam === 'ENEMY' && !mine.detected) {
+        if (options.mineRevealActive) {
+          mine.detected = true;
+          events.emit({
+            type: 'MINE_DETECTED',
+            mineId: mine.id,
+            x: mine.x,
+            y: mine.y,
+          });
+          continue;
+        }
         for (const tank of tanks) {
           if (!tank.alive || tank.team !== 'PLAYER') continue;
           const tc = tank.getCenter();
@@ -614,7 +691,6 @@ export class CombatSystem {
             events.emit({
               type: 'MINE_DETECTED',
               mineId: mine.id,
-              kind: mine.kind,
               x: mine.x,
               y: mine.y,
             });
@@ -647,8 +723,10 @@ export class CombatSystem {
             tanks,
             events,
             destroyedTanks,
+            equipmentDrops,
             resultState,
             null,
+            rng,
           );
           break;
         }
@@ -662,7 +740,12 @@ export class CombatSystem {
       }
     }
 
-    return { destroyedTanks, baseDestroyed: resultState.baseDestroyed };
+    return {
+      destroyedTanks,
+      equipmentDrops,
+      baseHitOutcome: resultState.baseHitOutcome,
+      baseDestroyed: resultState.baseDestroyed,
+    };
   }
 
   private triggerHeExplosion(
@@ -676,8 +759,10 @@ export class CombatSystem {
     events: EventQueue,
     options: CombatStepOptions,
     destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }>,
-    resultState: { baseDestroyed: boolean },
+    equipmentDrops: EquipmentDropInfo[],
+    resultState: InternalCombatState,
     directHitTank: Tank | null,
+    rng: () => number,
   ): void {
     const center = map.cellCenterWorld(impactCol, impactRow);
     const blastRadiusPx = HALF_TILE_SIZE * 1.6;
@@ -690,13 +775,13 @@ export class CombatSystem {
       radiusPx: blastRadiusPx,
     });
 
-    // 1. Damage all cells in 3x3 half-tiles (BRICK, REINFORCED_BRICK, STEEL, BASE_EAGLE; NEVER ENERGY_WALL)
+    // 1. Damage cells in 3x3 half-tiles: breaks BRICK & REINFORCED_BRICK; NEVER STEEL or ENERGY_WALL (GDD v1.3)!
     let hitBase = false;
     for (let dr = -1; dr <= 1; dr++) {
       for (let dc = -1; dc <= 1; dc++) {
         const c = impactCol + dc;
         const r = impactRow + dr;
-        const hit = map.applyExplosionDamageToCell(c, r, true, true, true);
+        const hit = map.applyExplosionDamageToCell(c, r, true, true, false);
         if (hit.outcome === 'DESTROYED') {
           const cc = map.cellCenterWorld(c, r);
           events.emit({
@@ -709,23 +794,26 @@ export class CombatSystem {
           });
         } else if (hit.outcome === 'BASE_HIT') {
           hitBase = true;
-        } else if (hit.outcome === 'BOUNCED' && hit.tileType === 'ENERGY_WALL') {
+        } else if (
+          hit.outcome === 'BOUNCED' &&
+          (hit.tileType === 'ENERGY_WALL' || hit.tileType === 'STEEL')
+        ) {
           const cc = map.cellCenterWorld(c, r);
           events.emit({
             type: 'BULLET_BOUNCED',
             x: cc.x,
             y: cc.y,
-            tileType: 'ENERGY_WALL',
+            tileType: hit.tileType,
           });
         }
       }
     }
 
     if (hitBase && base.alive) {
-      this.destroyBase(base, events, resultState);
+      this.hitBase(base, events, resultState);
     }
 
-    // 2. Damage opposing tanks overlapping the 3x3 blast box (piercing frontal armor!)
+    // 2. Damage opposing tanks overlapping the 3x3 blast box (3.0 damage, piercing frontal armor!)
     const blastLeft = (impactCol - 1) * HALF_TILE_SIZE;
     const blastTop = (impactRow - 1) * HALF_TILE_SIZE;
     const blastSize = 3 * HALF_TILE_SIZE;
@@ -756,14 +844,16 @@ export class CombatSystem {
         );
 
       if (isHit) {
-        this.applyProjectileDamageToTank(
+        this.applyDamageToTank(
           tank,
           p.damage,
+          false,
           p.ownerPlayerId,
           center.x,
           center.y,
           events,
           destroyedTanks,
+          equipmentDrops,
         );
       }
     }
@@ -790,8 +880,10 @@ export class CombatSystem {
           tanks,
           events,
           destroyedTanks,
+          equipmentDrops,
           resultState,
           p.ownerPlayerId,
+          rng,
         );
       }
     }
@@ -799,18 +891,23 @@ export class CombatSystem {
 
   /**
    * Iteratively detonates mines and any chain-triggered mines within blast radius.
-   * Marks each mine `alive = false` before exploring neighbors so recursion/loops always terminate.
+   * GDD v1.3:
+   * - Unified MINE deals 2.0 armor damage, breaks NO walls
+   * - ZERO friendly fire
+   * - 35% chance to randomly launch/teleport a surviving hit tank to a safe even-aligned tile
    */
   private detonateMines(
     initialMines: readonly Mine[],
     allMines: Mine[],
     map: TileMap,
-    base: BaseEagle,
+    _base: BaseEagle,
     tanks: readonly Tank[],
     events: EventQueue,
     destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }>,
-    resultState: { baseDestroyed: boolean },
+    equipmentDrops: EquipmentDropInfo[],
+    _resultState: InternalCombatState,
     fallbackKillerPlayerId: PlayerId | null,
+    rng: () => number,
   ): void {
     const queue: Mine[] = [...initialMines];
 
@@ -825,56 +922,19 @@ export class CombatSystem {
       events.emit({
         type: 'MINE_DETONATED',
         mineId: mine.id,
-        kind: mine.kind,
         x: mine.x,
         y: mine.y,
         radiusPx,
       });
       events.emit({
         type: 'EXPLOSION',
-        kind: mine.kind,
+        kind: 'MINE',
         x: mine.x,
         y: mine.y,
         radiusPx,
       });
 
-      // 1. Tile destruction by mine tier (NEVER breaks ENERGY_WALL)
-      const canBreakBrick = mine.canBreakBrick();
-      const canBreakReinforced = mine.canBreakReinforced();
-      const canBreakSteel = mine.canBreakSteel();
-      if (canBreakBrick || canBreakReinforced || canBreakSteel) {
-        let hitBase = false;
-        const rHalf = mine.blastRadiusHalfTiles;
-        for (let dr = -rHalf; dr <= rHalf; dr++) {
-          for (let dc = -rHalf; dc <= rHalf; dc++) {
-            const c = mine.col + dc;
-            const r = mine.row + dr;
-            const hit = map.applyExplosionDamageToCell(
-              c,
-              r,
-              canBreakBrick,
-              canBreakReinforced,
-              canBreakSteel,
-            );
-            if (hit.outcome === 'DESTROYED') {
-              const cc = map.cellCenterWorld(c, r);
-              events.emit({
-                type: 'TILE_DESTROYED',
-                col: c,
-                row: r,
-                tileType: hit.tileType,
-                x: cc.x,
-                y: cc.y,
-              });
-            } else if (hit.outcome === 'BASE_HIT') {
-              hitBase = true;
-            }
-          }
-        }
-        if (hitBase && base.alive) {
-          this.destroyBase(base, events, resultState);
-        }
-      }
+      // 1. Unified MINE cannot break ANY walls (canBreakBrick/Reinforced/Steel all false)
 
       // 2. Blast damage to OPPOSING team tanks ONLY (GDD 4.2: ZERO friendly fire!)
       const halfExtent = mine.blastRadiusHalfTiles * HALF_TILE_SIZE;
@@ -897,15 +957,27 @@ export class CombatSystem {
             blastSize,
           )
         ) {
-          this.applyProjectileDamageToTank(
+          const outcome = this.applyDamageToTank(
             tank,
             mine.damage,
+            false,
             killerPlayerId,
             mine.x,
             mine.y,
             events,
             destroyedTanks,
+            equipmentDrops,
           );
+
+          // GDD v1.3: 35% chance to randomly launch a surviving tank to a safe tile!
+          if (
+            tank.alive &&
+            (outcome === 'SHIELD_HIT' || outcome === 'EQUIPMENT_DROPPED')
+          ) {
+            if (rng() < MINE_TELEPORT_CHANCE) {
+              this.teleportTankRandomly(tank, map, tanks, events, rng);
+            }
+          }
         }
       }
 
@@ -923,26 +995,129 @@ export class CombatSystem {
     }
   }
 
-  private applyProjectileDamageToTank(
+  private teleportTankRandomly(
+    tank: Tank,
+    map: TileMap,
+    allTanks: readonly Tank[],
+    events: EventQueue,
+    rng: () => number,
+  ): boolean {
+    const candidates: Array<{ x: number; y: number }> = [];
+    for (let row = 0; row <= map.rows - 2; row += 2) {
+      for (let col = 0; col <= map.cols - 2; col += 2) {
+        let safeTerrain = true;
+        for (let dr = 0; dr < 2 && safeTerrain; dr++) {
+          for (let dc = 0; dc < 2; dc++) {
+            const cell = map.getCell(col + dc, row + dr);
+            if (!cell || !isSafeTeleportTerrain(cell.type)) {
+              safeTerrain = false;
+              break;
+            }
+          }
+        }
+        if (!safeTerrain) continue;
+
+        const x = col * HALF_TILE_SIZE;
+        const y = row * HALF_TILE_SIZE;
+        if (x === tank.x && y === tank.y) continue;
+        if (!canTankPlaceAt(tank, x, y, map, allTanks)) continue;
+
+        // Also ensure zero overlap with any other alive tank even if previously overlapping
+        let overlapsOther = false;
+        for (const other of allTanks) {
+          if (other.id === tank.id || !other.alive) continue;
+          if (
+            rectsOverlap(
+              x,
+              y,
+              tank.width,
+              tank.height,
+              other.x,
+              other.y,
+              other.width,
+              other.height,
+            )
+          ) {
+            overlapsOther = true;
+            break;
+          }
+        }
+        if (!overlapsOther) {
+          candidates.push({ x, y });
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      return false;
+    }
+
+    const fromCenter = tank.getCenter();
+    const pickIdx = Math.min(
+      candidates.length - 1,
+      Math.floor(Math.max(0, rng()) * candidates.length),
+    );
+    const dest = candidates[pickIdx];
+
+    tank.x = dest.x;
+    tank.y = dest.y;
+    tank.sliding = false;
+    tank.slideRemainingPx = 0;
+    tank.slideDirection = null;
+    tank.wasOnSnow = false;
+    tank.inForest = map.isTankInForest(tank);
+
+    const toCenter = tank.getCenter();
+    events.emit({
+      type: 'TANK_TELEPORTED',
+      tankId: tank.id,
+      team: tank.team,
+      fromX: fromCenter.x,
+      fromY: fromCenter.y,
+      toX: toCenter.x,
+      toY: toCenter.y,
+    });
+    return true;
+  }
+
+  private applyDamageToTank(
     tank: Tank,
     damage: number,
+    instantKill: boolean,
     killerPlayerId: PlayerId | null,
     hitX: number,
     hitY: number,
     events: EventQueue,
     destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }>,
-  ): void {
+    equipmentDrops: EquipmentDropInfo[],
+  ): TankDamageOutcome {
     const tc = tank.getCenter();
-    const result = tank.applyDamage(damage);
+    const result = tank.applyDamage(damage, { instantKill });
 
-    if (result === 'IMMUNE') {
+    if (result.outcome === 'IMMUNE') {
       events.emit({
         type: 'BULLET_BOUNCED',
         x: hitX,
         y: hitY,
         tileType: 'ENERGY_WALL',
       });
-    } else if (result === 'SHIELD_HIT') {
+    } else if (result.outcome === 'EQUIPMENT_DROPPED') {
+      if (result.droppedEquipment) {
+        events.emit({
+          type: 'EQUIPMENT_DROPPED',
+          equipment: result.droppedEquipment,
+          fromTankId: tank.id,
+          x: tc.x,
+          y: tc.y,
+        });
+        equipmentDrops.push({
+          equipment: result.droppedEquipment,
+          fromTankId: tank.id,
+          x: tc.x,
+          y: tc.y,
+        });
+      }
+    } else if (result.outcome === 'SHIELD_HIT') {
       events.emit({
         type: 'TANK_SHIELD_HIT',
         tankId: tank.id,
@@ -951,7 +1126,22 @@ export class CombatSystem {
         y: tc.y,
         remainingShield: tank.shield,
       });
-    } else if (result === 'DESTROYED') {
+    } else if (result.outcome === 'DESTROYED') {
+      if (result.droppedEquipment) {
+        events.emit({
+          type: 'EQUIPMENT_DROPPED',
+          equipment: result.droppedEquipment,
+          fromTankId: tank.id,
+          x: tc.x,
+          y: tc.y,
+        });
+        equipmentDrops.push({
+          equipment: result.droppedEquipment,
+          fromTankId: tank.id,
+          x: tc.x,
+          y: tc.y,
+        });
+      }
       events.emit({
         type: 'TANK_DESTROYED',
         tankId: tank.id,
@@ -965,16 +1155,33 @@ export class CombatSystem {
         killerPlayerId,
       });
     }
+
+    return result.outcome;
   }
 
-  private destroyBase(
+  private hitBase(
     base: BaseEagle,
     events: EventQueue,
-    resultState: { baseDestroyed: boolean },
+    resultState: InternalCombatState,
   ): void {
+    const outcome = base.applyHit();
+    if (outcome === 'IMMUNE') {
+      return;
+    }
     const bc = base.getCenter();
     events.emit({ type: 'BASE_UNDER_ATTACK', x: bc.x, y: bc.y });
-    if (base.destroy()) {
+    if (outcome === 'LIFE_LOST') {
+      if (resultState.baseHitOutcome !== 'DESTROYED') {
+        resultState.baseHitOutcome = 'LIFE_LOST';
+      }
+      events.emit({
+        type: 'BASE_LIFE_LOST',
+        remainingLives: base.lives,
+        x: bc.x,
+        y: bc.y,
+      });
+    } else {
+      resultState.baseHitOutcome = 'DESTROYED';
       resultState.baseDestroyed = true;
       events.emit({ type: 'BASE_DESTROYED', x: bc.x, y: bc.y });
     }

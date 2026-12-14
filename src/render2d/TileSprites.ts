@@ -1,4 +1,4 @@
-import type { MineState, PickupState, SecondaryWeaponType } from '../core/types';
+import type { MineState, PickupCategory, PickupKind, PickupState } from '../core/types';
 import type { HDAssetStore } from './AssetLoader';
 
 /**
@@ -1356,7 +1356,7 @@ function traceEagleSilhouette(
   ctx.closePath();
 }
 
-/** Draws Royal Eagle HQ + pulsing emerald beacon (alive) or smoldering embers (dead). */
+/** Draws Royal Eagle HQ + pulsing beacon, golden invulnerability dome, & steel fortification warning flash. */
 export function drawBaseEagleHD(
   ctx: CanvasRenderingContext2D,
   atlas: TileTextureAtlas,
@@ -1367,6 +1367,8 @@ export function drawBaseEagleHD(
   timeSec: number,
   underAttack: boolean,
   assets?: HDAssetStore,
+  invulnerableTimer = 0,
+  fortifiedTimer = 0,
 ): void {
   const hdEagle = assets?.get(alive ? 'eagle_alive' : 'eagle_destroyed') ?? null;
   ctx.drawImage(
@@ -1408,6 +1410,76 @@ export function drawBaseEagleHD(
       ctx.strokeStyle = '#ef4444';
       ctx.lineWidth = Math.max(1.8, size * 0.06);
       ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
+    }
+
+    // Classic flashing warning border around HQ in the final 3.0s before steel fortification reverts to brick
+    if (fortifiedTimer > 0 && fortifiedTimer < 3.0) {
+      const freq = fortifiedTimer < 1.2 ? 18 : 11;
+      const flashOn = Math.sin(timeSec * freq) > 0;
+      if (flashOn) {
+        ctx.save();
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = Math.max(2.0, size * 0.07);
+        ctx.strokeRect(x - 1.5, y - 1.5, size + 3, size + 3);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = Math.max(1.1, size * 0.036);
+        ctx.strokeRect(x - 1.5, y - 1.5, size + 3, size + 3);
+        ctx.restore();
+      }
+    }
+
+    // Radiant flashing golden protective hexagonal dome while HQ has multi-life grace invulnerability!
+    if (invulnerableTimer > 0) {
+      const cx = x + size * 0.5;
+      const cy = y + size * 0.5;
+      const freq = invulnerableTimer < 0.85 ? 22 : 11;
+      const blink = Math.sin(timeSec * freq) >= 0;
+      const domePulse = 0.5 + 0.5 * Math.sin(timeSec * 8);
+      const hexR = size * 0.62;
+      const rot = timeSec * 1.4;
+
+      ctx.save();
+      // Radiant golden translucent protective dome sheen
+      const domeGrad = ctx.createRadialGradient(cx, cy, size * 0.1, cx, cy, hexR * 1.05);
+      domeGrad.addColorStop(0, `rgba(254, 249, 195, ${(0.22 + domePulse * 0.14).toFixed(3)})`);
+      domeGrad.addColorStop(0.68, `rgba(250, 204, 21, ${(0.2 + domePulse * 0.14).toFixed(3)})`);
+      domeGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = domeGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, hexR * 1.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating golden protective hexagon
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = rot + (i * Math.PI) / 3;
+        const px = cx + Math.cos(a) * hexR;
+        const py = cy + Math.sin(a) * hexR;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+
+      ctx.fillStyle = `rgba(250, 204, 21, ${(blink ? 0.18 : 0.08).toFixed(3)})`;
+      ctx.fill();
+
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = Math.max(2.6, size * 0.095);
+      ctx.stroke();
+
+      ctx.strokeStyle = blink ? '#facc15' : '#fef9c3';
+      ctx.lineWidth = Math.max(1.6, size * 0.056);
+      ctx.stroke();
+
+      // Gleaming white-gold vertex energy nodes
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 6; i++) {
+        const a = rot + (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * hexR, cy + Math.sin(a) * hexR, Math.max(1.3, size * 0.045), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
   } else {
     const glow = 0.45 + 0.55 * Math.sin(timeSec * 4.2);
@@ -1613,8 +1685,9 @@ export function drawBurningOverlayHD(
 }
 
 /* ============================================================================
- * 12. M2 3-TIER CONCEALED LANDMINES (Normal / Heavy / Super)
- *     Strict GDD §5.3 concealment: enemy mines are invisible until detected!
+ * 12. COMPACT SINGLE-TYPE CONCEALED LANDMINE (GDD v1.3)
+ *     Strict concealment: hidden enemy mines are NEVER drawn until detected!
+ *     Compact dark steel pressure disc (r ~ 5.8px) with lug ring & center cap.
  * ============================================================================ */
 
 export function drawMineHD(
@@ -1622,250 +1695,120 @@ export function drawMineHD(
   mine: MineState,
   timeSec: number,
 ): void {
-  // Strict GDD §5.3 concealment rule: hidden enemy mines must NOT be rendered at all!
+  // Strict concealment rule: hidden enemy mines must NOT be rendered at all!
   if (mine.ownerTeam === 'ENEMY' && !mine.detected) {
     return;
   }
 
   const isEnemy = mine.ownerTeam === 'ENEMY';
-  const baseR = Math.max(5.5, Math.min(9.2, (mine.radius || 10) * 0.66));
-  const tierScale =
-    mine.kind === 'MINE_SUPER' ? 1.2 : mine.kind === 'MINE_HEAVY' ? 1.05 : 0.9;
-  const r = baseR * tierScale;
+  // Compact single-size steel landmine (r = 5.8px in logical world units, ~36% of a half-tile)
+  const r = 5.8;
   const cx = mine.x;
   const cy = mine.y;
-
-  const pulseFreq =
-    mine.kind === 'MINE_SUPER' ? 13 : mine.kind === 'MINE_HEAVY' ? 9.5 : 7.0;
-  const pulse = 0.5 + 0.5 * Math.sin(timeSec * pulseFreq + mine.col * 1.1 + mine.row * 1.7);
+  const pulse =
+    0.5 + 0.5 * Math.sin(timeSec * (isEnemy ? 9.0 : 6.0) + mine.col * 1.1 + mine.row * 1.7);
 
   ctx.save();
-  // Friendly mines render slightly subtler (~0.82 opacity) so player recognizes safe ordnance
-  ctx.globalAlpha = isEnemy ? 1.0 : mine.armTimer > 0 ? 0.66 + 0.16 * pulse : 0.82;
+  ctx.globalAlpha = isEnemy ? 1.0 : mine.armTimer > 0 ? 0.62 + 0.16 * pulse : 0.78;
   ctx.translate(cx, cy);
 
-  // 1. Tactical / Danger Ring around mine
+  // 1. Tight subtle tactical / danger ring (r ~ 8.5px)
   if (isEnemy) {
-    // Detected enemy mine: intense pulsing RED danger warning ring!
-    const warnR = r + 3.2 + pulse * (mine.kind === 'MINE_SUPER' ? 3.4 : 2.2);
-    const dangerGlow = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, warnR + 3);
-    dangerGlow.addColorStop(
-      0,
-      `rgba(239, 68, 68, ${(0.22 + pulse * 0.24).toFixed(3)})`,
-    );
+    const warnR = 8.2 + pulse * 0.65;
+    const dangerGlow = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, warnR + 2.0);
+    dangerGlow.addColorStop(0, `rgba(239, 68, 68, ${(0.18 + pulse * 0.18).toFixed(3)})`);
     dangerGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
     ctx.fillStyle = dangerGlow;
     ctx.beginPath();
-    ctx.arc(0, 0, warnR + 3, 0, Math.PI * 2);
+    ctx.arc(0, 0, warnR + 2.0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = `rgba(220, 38, 38, ${(0.62 + pulse * 0.36).toFixed(3)})`;
-    ctx.lineWidth = mine.kind === 'MINE_SUPER' ? 2.1 : 1.65;
+    ctx.strokeStyle = `rgba(220, 38, 38, ${(0.58 + pulse * 0.34).toFixed(3)})`;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.arc(0, 0, warnR, 0, Math.PI * 2);
     ctx.stroke();
-
-    // Super mine gets a secondary rapid expanding shock-warning ring
-    if (mine.kind === 'MINE_SUPER') {
-      const wave = ((timeSec * 1.8 + mine.col * 0.3) % 1 + 1) % 1;
-      ctx.strokeStyle = `rgba(248, 113, 113, ${((1 - wave) * 0.72).toFixed(3)})`;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.arc(0, 0, r + 2.5 + wave * 7.5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
   } else {
-    // Friendly player mine: translucent cyan-emerald dashed tactical ring
     ctx.save();
-    ctx.rotate(timeSec * 0.75);
-    ctx.strokeStyle = 'rgba(16, 185, 129, 0.78)';
-    ctx.lineWidth = 1.45;
-    ctx.setLineDash([3.2, 2.5]);
+    ctx.rotate(timeSec * 0.7);
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash([2.5, 2.1]);
     ctx.beginPath();
-    ctx.arc(0, 0, r + 3.1, 0, Math.PI * 2);
+    ctx.arc(0, 0, 8.4, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
   }
 
-  // 2. Soft daylight SE contact shadow
+  // 2. Soft tight SE contact shadow
   ctx.fillStyle = 'rgba(28, 35, 49, 0.28)';
   ctx.beginPath();
-  ctx.arc(1.2, 1.5, r * 1.05, 0, Math.PI * 2);
+  ctx.arc(0.9, 1.1, r * 1.03, 0, Math.PI * 2);
   ctx.fill();
 
-  // 3. Tier-specific industrial metal pressure mine body
-  if (mine.kind === 'MINE_NORMAL') {
-    // Tier 1: Compact lime-green-rimmed dark gunmetal disc + 4 pressure lugs + 1 dot
-    ctx.fillStyle = '#334155';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.1;
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2 + Math.PI / 4;
-      const lx = Math.cos(a) * (r * 0.92);
-      const ly = Math.sin(a) * (r * 0.92);
-      ctx.beginPath();
-      ctx.arc(lx, ly, r * 0.25, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
+  // 3. Compact dark steel pressure disc + tiny metallic lug ring
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
 
-    ctx.fillStyle = '#475569';
+  // Subtle sunlit top-left steel bevel
+  ctx.fillStyle = '#64748b';
+  ctx.beginPath();
+  ctx.arc(-r * 0.14, -r * 0.14, r * 0.68, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tiny metallic lug ring (6 neat perimeter studs)
+  ctx.fillStyle = '#cbd5e1';
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 + 0.25;
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.arc(Math.cos(a) * (r * 0.74), Math.sin(a) * (r * 0.74), 0.85, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
+  }
 
-    // Crisp sunlit top-left bevel arc
-    ctx.fillStyle = '#64748b';
+  // Recessed inner pressure plate rim
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 4. Small central detonator cap
+  const blink = pulse > 0.48;
+  ctx.fillStyle = isEnemy
+    ? blink
+      ? '#ef4444'
+      : '#991b1b'
+    : blink
+      ? '#34d399'
+      : '#059669';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.31, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+
+  // Tiny bright pinpoint glint on detonator cap when lit
+  if (blink) {
+    ctx.fillStyle = isEnemy ? '#fecaca' : '#d1fae5';
     ctx.beginPath();
-    ctx.arc(-r * 0.14, -r * 0.14, r * 0.72, 0, Math.PI * 2);
+    ctx.arc(-0.45, -0.45, 0.7, 0, Math.PI * 2);
     ctx.fill();
-
-    // Lime-green Tier 1 accent ring
-    ctx.strokeStyle = '#84cc16';
-    ctx.lineWidth = Math.max(1.3, r * 0.2);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 1 central pressure sensor LED
-    ctx.fillStyle = isEnemy
-      ? pulse > 0.45
-        ? '#ef4444'
-        : '#fca5a5'
-      : pulse > 0.45
-        ? '#a3e635'
-        : '#dcfce7';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-  } else if (mine.kind === 'MINE_HEAVY') {
-    // Tier 2: Larger spoked dark-steel disc with amber-orange hazard band + 2 dots
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.0;
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3;
-      ctx.save();
-      ctx.rotate(a);
-      ctx.fillRect(-r * 0.18, -r * 1.14, r * 0.36, r * 0.32);
-      ctx.strokeRect(-r * 0.18, -r * 1.14, r * 0.36, r * 0.32);
-      ctx.restore();
-    }
-
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Bold amber-orange hazard band
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = Math.max(1.6, r * 0.24);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Radial spokes over center plate
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.0;
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46);
-      ctx.lineTo(Math.cos(a) * r * 0.92, Math.sin(a) * r * 0.92);
-      ctx.stroke();
-    }
-
-    // Center pressure hub
-    ctx.fillStyle = '#475569';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.0;
-    ctx.stroke();
-
-    // 2 glowing Tier-2 indicator dots
-    const dotCol = isEnemy
-      ? pulse > 0.4
-        ? '#ef4444'
-        : '#fde047'
-      : pulse > 0.4
-        ? '#fbbf24'
-        : '#fef3c7';
-    for (const dx of [-r * 0.21, r * 0.21]) {
-      ctx.fillStyle = dotCol;
-      ctx.beginPath();
-      ctx.arc(dx, 0, r * 0.16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
-    }
-  } else {
-    // Tier 3 (MINE_SUPER): Heavy octagonal red-core hazard mine with intense warning pulse + 3 dots
-    ctx.fillStyle = '#1e293b';
-    traceOctagon(ctx, 0, 0, r * 1.08);
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Metallic bevel face
-    ctx.fillStyle = '#334155';
-    traceOctagon(ctx, -0.4, -0.4, r * 0.86);
-    ctx.fill();
-
-    // Intense crimson-red armored hazard ring
-    ctx.strokeStyle = pulse > 0.5 ? '#ef4444' : '#dc2626';
-    ctx.lineWidth = Math.max(1.8, r * 0.23);
-    traceOctagon(ctx, 0, 0, r * 0.72);
-    ctx.stroke();
-
-    // Glowing crimson-orange explosive core disc
-    ctx.fillStyle = isEnemy
-      ? pulse > 0.45
-        ? '#dc2626'
-        : '#991b1b'
-      : '#b91c1c';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    // 3 glowing Tier-3 hazard pips in triangle
-    const pipCol = pulse > 0.45 ? '#fef08a' : '#fca5a5';
-    const tri: Array<[number, number]> = [
-      [0, -r * 0.22],
-      [-r * 0.21, r * 0.16],
-      [r * 0.21, r * 0.16],
-    ];
-    for (const [px, py] of tri) {
-      ctx.fillStyle = pipCol;
-      ctx.beginPath();
-      ctx.arc(px, py, r * 0.13, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
   ctx.restore();
 }
 
 /* ============================================================================
- * 13. M2 SECONDARY WEAPON SUPPLY CRATES (`snapshot.pickups`)
- *     Crisp sunlit military supply crate with SE shadow, golden/cyan pulsing
- *     beacon ring, dark-ink border, and unmistakable emblem for all 7 weapons!
+ * 13. ALL 21 BRIGHT SUNLIT PICKUP CRATES (WEAPONS, POWERUPS, EQUIPMENT)
+ *     Distinct category frames (Ivory-Gold Weapon, Sky-Ivory/Gold Powerup,
+ *     Emerald-Silver Rotating Equipment), TTL blink (< 4s), & Forest Canopy Glint!
  * ============================================================================ */
 
 interface PickupPalette {
@@ -1875,58 +1818,66 @@ interface PickupPalette {
   beaconAlt: string;
 }
 
-function getPickupPalette(kind: SecondaryWeaponType): PickupPalette {
+function getPickupPalette(kind: PickupKind, category: PickupCategory): PickupPalette {
+  if (category === 'EQUIPMENT') {
+    switch (kind) {
+      case 'AMPHIBIOUS':
+        return { corner: '#0284c7', cornerHi: '#7dd3fc', beacon: '#10b981', beaconAlt: '#38bdf8' };
+      case 'SNOW_TREADS':
+        return { corner: '#0ea5e9', cornerHi: '#e0f2fe', beacon: '#10b981', beaconAlt: '#bae6fd' };
+      case 'FRONTAL_ARMOR':
+        return { corner: '#d97706', cornerHi: '#fde047', beacon: '#10b981', beaconAlt: '#facc15' };
+      case 'CAMOUFLAGE':
+      default:
+        return { corner: '#15803d', cornerHi: '#86efac', beacon: '#10b981', beaconAlt: '#4ade80' };
+    }
+  }
+
+  if (category === 'POWERUP') {
+    switch (kind) {
+      case 'GOLDEN_EAGLE':
+        return { corner: '#eab308', cornerHi: '#fef9c3', beacon: '#facc15', beaconAlt: '#ffffff' };
+      case 'UPGRADE_PRIMARY':
+      case 'HELMET':
+      case 'EXTRA_LIFE':
+        return { corner: '#f59e0b', cornerHi: '#fef08a', beacon: '#facc15', beaconAlt: '#38bdf8' };
+      case 'UPGRADE_SPEED':
+      case 'MINE_SWEEPER':
+        return { corner: '#10b981', cornerHi: '#a7f3d0', beacon: '#34d399', beaconAlt: '#38bdf8' };
+      case 'ARMOR_UP':
+        return { corner: '#0284c7', cornerHi: '#bae6fd', beacon: '#38bdf8', beaconAlt: '#facc15' };
+      case 'SPIDER_WEB':
+        return { corner: '#6366f1', cornerHi: '#e0e7ff', beacon: '#818cf8', beaconAlt: '#ffffff' };
+      case 'GRENADE':
+      case 'FIRE_EXTINGUISHER':
+        return { corner: '#dc2626', cornerHi: '#fecaca', beacon: '#f97316', beaconAlt: '#facc15' };
+      case 'SHOVEL':
+      case 'AMMO_CRATE':
+      default:
+        return { corner: '#ca8a04', cornerHi: '#fef08a', beacon: '#38bdf8', beaconAlt: '#facc15' };
+    }
+  }
+
+  // WEAPON
   switch (kind) {
     case 'MACHINE_GUN':
-      return {
-        corner: '#f59e0b',
-        cornerHi: '#fef08a',
-        beacon: '#f59e0b',
-        beaconAlt: '#38bdf8',
-      };
+      return { corner: '#f59e0b', cornerHi: '#fef08a', beacon: '#f59e0b', beaconAlt: '#38bdf8' };
     case 'AP_SHELL':
-      return {
-        corner: '#06b6d4',
-        cornerHi: '#a5f3fc',
-        beacon: '#06b6d4',
-        beaconAlt: '#facc15',
-      };
+      return { corner: '#06b6d4', cornerHi: '#a5f3fc', beacon: '#06b6d4', beaconAlt: '#facc15' };
     case 'HE_SHELL':
-      return {
-        corner: '#ef4444',
-        cornerHi: '#fdba74',
-        beacon: '#f97316',
-        beaconAlt: '#facc15',
-      };
+      return { corner: '#ef4444', cornerHi: '#fdba74', beacon: '#f97316', beaconAlt: '#facc15' };
     case 'FLAME_SHELL':
-      return {
-        corner: '#ea580c',
-        cornerHi: '#fde047',
-        beacon: '#f59e0b',
-        beaconAlt: '#fb923c',
-      };
-    case 'MINE_NORMAL':
-      return {
-        corner: '#65a30d',
-        cornerHi: '#bef264',
-        beacon: '#84cc16',
-        beaconAlt: '#38bdf8',
-      };
-    case 'MINE_HEAVY':
-      return {
-        corner: '#d97706',
-        cornerHi: '#fcd34d',
-        beacon: '#f59e0b',
-        beaconAlt: '#38bdf8',
-      };
-    case 'MINE_SUPER':
-      return {
-        corner: '#dc2626',
-        cornerHi: '#fca5a5',
-        beacon: '#ef4444',
-        beaconAlt: '#facc15',
-      };
+      return { corner: '#ea580c', cornerHi: '#fde047', beacon: '#f59e0b', beaconAlt: '#fb923c' };
+    case 'MINE':
+    default:
+      return { corner: '#65a30d', cornerHi: '#bef264', beacon: '#84cc16', beaconAlt: '#f59e0b' };
   }
+}
+
+function getPickupBlinkAlpha(pickup: PickupState, timeSec: number): number {
+  if (pickup.ttl === null || pickup.ttl >= 4.0) return 1.0;
+  const freq = pickup.ttl < 1.5 ? 24 : 13;
+  return Math.sin(timeSec * freq) < -0.25 ? 0.24 : 1.0;
 }
 
 export function drawPickupCrateHD(
@@ -1940,64 +1891,162 @@ export function drawPickupCrateHD(
   const scale = span / 32;
   const phase = pickup.col * 0.9 + pickup.row * 1.3;
   const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.4 + phase);
-  const bob = Math.sin(timeSec * 3.2 + phase) * 1.1;
-  const pal = getPickupPalette(pickup.kind);
+  const bob = Math.sin(timeSec * 3.2 + phase) * 1.05;
+  const pal = getPickupPalette(pickup.kind, pickup.category);
+  const blinkAlpha = getPickupBlinkAlpha(pickup, timeSec);
+  const isGoldenEagle = pickup.kind === 'GOLDEN_EAGLE';
+  const isEquipment = pickup.category === 'EQUIPMENT';
+  const isPowerup = pickup.category === 'POWERUP';
 
   ctx.save();
+  ctx.globalAlpha = blinkAlpha;
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
 
-  // 1. Gentle golden/cyan pulsing tactical beacon ring underneath crate
-  const beaconR = 17.5 + pulse * 3.2;
-  const halo = ctx.createRadialGradient(0, 0, 8, 0, 0, beaconR + 4);
-  halo.addColorStop(0, 'rgba(250, 204, 21, 0.24)');
-  halo.addColorStop(0.65, 'rgba(56, 189, 248, 0.16)');
-  halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  // 1. Category-specific pulsing tactical halo underneath crate
+  const beaconR = (isGoldenEagle ? 19.5 : 17.5) + pulse * 3.0;
+  const halo = ctx.createRadialGradient(0, 0, 7, 0, 0, beaconR + 4.5);
+  if (isGoldenEagle) {
+    halo.addColorStop(0, 'rgba(254, 240, 138, 0.52)');
+    halo.addColorStop(0.55, 'rgba(250, 204, 21, 0.32)');
+    halo.addColorStop(1, 'rgba(250, 204, 21, 0)');
+  } else if (isEquipment) {
+    halo.addColorStop(0, 'rgba(16, 185, 129, 0.30)');
+    halo.addColorStop(0.65, 'rgba(148, 163, 184, 0.18)');
+    halo.addColorStop(1, 'rgba(16, 185, 129, 0)');
+  } else if (isPowerup) {
+    halo.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+    halo.addColorStop(0.65, 'rgba(250, 204, 21, 0.18)');
+    halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  } else {
+    halo.addColorStop(0, 'rgba(250, 204, 21, 0.24)');
+    halo.addColorStop(0.65, 'rgba(56, 189, 248, 0.14)');
+    halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  }
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(0, 0, beaconR + 4, 0, Math.PI * 2);
+  ctx.arc(0, 0, beaconR + 4.5, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.save();
-  ctx.rotate(timeSec * 0.9 + phase);
-  ctx.strokeStyle = pal.beacon;
-  ctx.globalAlpha = 0.48 + pulse * 0.36;
-  ctx.lineWidth = 1.9;
-  ctx.beginPath();
-  ctx.arc(0, 0, beaconR, 0, Math.PI * 0.72);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, 0, beaconR, Math.PI, Math.PI * 1.72);
-  ctx.stroke();
+  if (isGoldenEagle) {
+    // Legendary GOLDEN_EAGLE double radiant shimmering golden ring + orbiting sparkle glints!
+    ctx.save();
+    ctx.rotate(timeSec * 1.6 + phase);
+    ctx.strokeStyle = '#facc15';
+    ctx.globalAlpha = blinkAlpha * (0.72 + pulse * 0.28);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, beaconR, 0, Math.PI * 2);
+    ctx.stroke();
 
-  ctx.strokeStyle = pal.beaconAlt;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(0, 0, beaconR - 1.2, Math.PI * 0.78, Math.PI * 0.94);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, 0, beaconR - 1.2, Math.PI * 1.78, Math.PI * 1.94);
-  ctx.stroke();
-  ctx.restore();
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4.5, 3.5]);
+    ctx.beginPath();
+    ctx.arc(0, 0, beaconR - 2.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const sx = Math.cos(a) * beaconR;
+      const sy = Math.sin(a) * beaconR;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 2.6);
+      ctx.lineTo(sx + 1.8, sy);
+      ctx.lineTo(sx, sy + 2.6);
+      ctx.lineTo(sx - 1.8, sy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (isEquipment) {
+    // Gleaming emerald-silver rotating corner frame brackets around Equipment crates!
+    ctx.save();
+    ctx.rotate(timeSec * 1.15 + phase);
+    const br = 17.5 + pulse * 1.6;
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 2);
+      ctx.beginPath();
+      ctx.moveTo(br - 4.5, -br);
+      ctx.lineTo(br, -br);
+      ctx.lineTo(br, -br + 4.5);
+      ctx.stroke();
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2.2;
+      ctx.restore();
+    }
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.rotate(timeSec * 0.9 + phase);
+    ctx.strokeStyle = pal.beacon;
+    ctx.globalAlpha = blinkAlpha * (0.48 + pulse * 0.36);
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.arc(0, 0, beaconR, 0, Math.PI * 0.72);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, beaconR, Math.PI, Math.PI * 1.72);
+    ctx.stroke();
+
+    ctx.strokeStyle = pal.beaconAlt;
+    ctx.lineWidth = 1.45;
+    ctx.beginPath();
+    ctx.arc(0, 0, beaconR - 1.2, Math.PI * 0.78, Math.PI * 0.94);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, beaconR - 1.2, Math.PI * 1.78, Math.PI * 1.94);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // 2. Soft daylight SE drop shadow (stays grounded while crate gently bobs)
   ctx.fillStyle = 'rgba(28, 35, 49, 0.28)';
   traceRoundedRect(ctx, -12.5 + 2.4, -12.5 + 3.0, 25, 25, 4.5);
   ctx.fill();
 
-  // 3. Sunlit military supply crate body (gently bobbing)
+  // 3. Sunlit crate body (gently bobbing), distinct by category!
   ctx.translate(0, bob);
 
-  // Warm sunlit ivory-khaki armored crate casing
-  ctx.fillStyle = '#f8f2dc';
+  if (isGoldenEagle) {
+    const goldBody = ctx.createLinearGradient(-13, -13, 13, 13);
+    goldBody.addColorStop(0, '#fef9c3');
+    goldBody.addColorStop(0.5, '#facc15');
+    goldBody.addColorStop(1, '#d97706');
+    ctx.fillStyle = goldBody;
+  } else if (isEquipment) {
+    // Gleaming emerald-silver armored chassis
+    ctx.fillStyle = '#e2f7ef';
+  } else if (isPowerup) {
+    // Bright sunlit sky-ivory frame
+    ctx.fillStyle = '#f0f9ff';
+  } else {
+    // Warm ivory-gold military weapon supply crate
+    ctx.fillStyle = '#f8f2dc';
+  }
   traceRoundedRect(ctx, -13, -13, 26, 26, 4.5);
   ctx.fill();
 
-  // Crisp top-left sunlit bevel & bottom-right warm bronze shade
+  // Crisp top-left sunlit bevel & bottom-right category shade
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(-11, -12, 22, 3);
-  ctx.fillRect(-12, -11, 3, 20);
-  ctx.fillStyle = '#d4c398';
+  ctx.fillRect(-11, -12, 22, 2.8);
+  ctx.fillRect(-12, -11, 2.8, 20);
+  ctx.fillStyle = isGoldenEagle
+    ? '#b45309'
+    : isEquipment
+      ? '#6ee7b7'
+      : isPowerup
+        ? '#bae6fd'
+        : '#d4c398';
   ctx.fillRect(-11, 9.2, 22, 2.8);
   ctx.fillRect(9.2, -10, 2.8, 20);
 
@@ -2009,10 +2058,10 @@ export function drawPickupCrateHD(
     [6.5, 6.5],
   ];
   for (const [bx, by] of corners) {
-    ctx.fillStyle = pal.corner;
+    ctx.fillStyle = isEquipment ? '#10b981' : pal.corner;
     traceRoundedRect(ctx, bx, by, 6, 6, 1.5);
     ctx.fill();
-    ctx.fillStyle = pal.cornerHi;
+    ctx.fillStyle = isEquipment ? '#d1fae5' : pal.cornerHi;
     ctx.fillRect(bx + 1, by + 1, 2.5, 2);
   }
 
@@ -2022,8 +2071,17 @@ export function drawPickupCrateHD(
   traceRoundedRect(ctx, -13, -13, 26, 26, 4.5);
   ctx.stroke();
 
-  // Recessed high-contrast slate emblem badge well (makes bright emblems pop on sand & snow!)
-  ctx.fillStyle = '#1e293b';
+  // Recessed high-contrast emblem badge well
+  ctx.fillStyle =
+    pickup.kind === 'SPIDER_WEB'
+      ? '#312e81'
+      : isGoldenEagle
+        ? '#7f1d1d'
+        : isEquipment
+          ? '#0f2922'
+          : isPowerup
+            ? '#172554'
+            : '#1e293b';
   traceRoundedRect(ctx, -9.2, -9.2, 18.4, 18.4, 3);
   ctx.fill();
   ctx.strokeStyle = INK;
@@ -2031,32 +2089,104 @@ export function drawPickupCrateHD(
   ctx.stroke();
 
   // Subtle top sheen inside emblem well
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.fillRect(-8.4, -8.4, 16.8, 6.5);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.fillRect(-8.4, -8.4, 16.8, 6.2);
 
-  // 4. Unmistakable color-coded weapon emblem inside
-  drawPickupWeaponEmblem(ctx, pickup.kind, pulse);
+  // 4. Unmistakable icon for all 21 pickup kinds!
+  drawPickupEmblem(ctx, pickup.kind, pulse);
 
   ctx.restore();
 }
 
-function drawPickupWeaponEmblem(
+/**
+ * Subtle pulsing beacon glint rendered ABOVE dense forest canopy (Pass 5.5)
+ * whenever a pickup sits on a FOREST tile so players can spot crates concealed in woods!
+ */
+export function drawPickupForestBeaconHD(
   ctx: CanvasRenderingContext2D,
-  kind: SecondaryWeaponType,
+  pickup: PickupState,
+  timeSec: number,
+): void {
+  const blinkAlpha = getPickupBlinkAlpha(pickup, timeSec);
+  const cx = pickup.x + pickup.width * 0.5;
+  const cy = pickup.y + pickup.height * 0.5;
+  const phase = pickup.col * 0.9 + pickup.row * 1.3;
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2 + phase);
+  const pal = getPickupPalette(pickup.kind, pickup.category);
+
+  ctx.save();
+  ctx.globalAlpha = blinkAlpha * (0.52 + pulse * 0.36);
+  ctx.translate(cx, cy);
+
+  const r = 6.5 + pulse * 3.5;
+  const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
+  glow.addColorStop(0, '#ffffff');
+  glow.addColorStop(0.45, pal.beacon);
+  glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp tiny 4-point canopy sparkle star
+  const arm = 3.2 + pulse * 2.4;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(0, -arm);
+  ctx.lineTo(1.2, -1.2);
+  ctx.lineTo(arm, 0);
+  ctx.lineTo(1.2, 1.2);
+  ctx.lineTo(0, arm);
+  ctx.lineTo(-1.2, 1.2);
+  ctx.lineTo(-arm, 0);
+  ctx.lineTo(-1.2, -1.2);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawMiniPlusBadge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  fill: string,
+): void {
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  const arm = r * 0.62;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.45;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - arm, y);
+  ctx.lineTo(x + arm, y);
+  ctx.moveTo(x, y - arm);
+  ctx.lineTo(x, y + arm);
+  ctx.stroke();
+}
+
+function drawPickupEmblem(
+  ctx: CanvasRenderingContext2D,
+  kind: PickupKind,
   pulse: number,
 ): void {
   switch (kind) {
+    /* -------------------- 5 WEAPONS -------------------- */
     case 'MACHINE_GUN': {
-      // Golden triple vertical bullets
       const xs = [-4.8, 0, 4.8];
       for (const bx of xs) {
-        // Brass casing body
         ctx.fillStyle = '#f59e0b';
         ctx.fillRect(bx - 1.7, -1.5, 3.4, 7.2);
-        // Bright gold mid highlight
         ctx.fillStyle = '#fde047';
         ctx.fillRect(bx - 1.1, -1.5, 1.4, 7.2);
-        // Pointed bullet tip
         ctx.fillStyle = '#fef9c3';
         ctx.beginPath();
         ctx.moveTo(bx, -6.5);
@@ -2064,7 +2194,6 @@ function drawPickupWeaponEmblem(
         ctx.lineTo(bx - 1.7, -1.5);
         ctx.closePath();
         ctx.fill();
-        // Dark ink rim
         ctx.strokeStyle = INK;
         ctx.lineWidth = 0.85;
         ctx.beginPath();
@@ -2080,16 +2209,13 @@ function drawPickupWeaponEmblem(
     }
 
     case 'AP_SHELL': {
-      // Glowing electric-cyan armor-piercing arrow bolt
       ctx.save();
       ctx.rotate(-Math.PI / 4);
-      // Cyan energy aura
       ctx.fillStyle = `rgba(56, 189, 248, ${(0.35 + pulse * 0.25).toFixed(2)})`;
       ctx.beginPath();
       ctx.ellipse(0, 0, 4.6, 8.8, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Piercing arrow silhouette
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
       ctx.moveTo(0, -8.2);
@@ -2105,7 +2231,6 @@ function drawPickupWeaponEmblem(
       ctx.closePath();
       ctx.fill();
 
-      // Blazing white inner sabot core
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(0, -6.4);
@@ -2120,8 +2245,6 @@ function drawPickupWeaponEmblem(
     }
 
     case 'HE_SHELL': {
-      // Crimson-orange starblast warhead
-      // 8-point fiery starblast behind warhead
       ctx.fillStyle = '#f97316';
       ctx.beginPath();
       for (let i = 0; i < 16; i++) {
@@ -2135,7 +2258,6 @@ function drawPickupWeaponEmblem(
       ctx.closePath();
       ctx.fill();
 
-      // Inner crimson-red heavy warhead core
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
       ctx.moveTo(0, -6.2);
@@ -2149,7 +2271,6 @@ function drawPickupWeaponEmblem(
       ctx.lineWidth = 0.95;
       ctx.stroke();
 
-      // Bright yellow explosive nose tip
       ctx.fillStyle = '#fef08a';
       ctx.beginPath();
       ctx.moveTo(0, -5.4);
@@ -2161,7 +2282,6 @@ function drawPickupWeaponEmblem(
     }
 
     case 'FLAME_SHELL': {
-      // Bright orange-yellow multi-tongue flame emblem
       ctx.fillStyle = '#ea580c';
       ctx.beginPath();
       ctx.moveTo(0, 7.2);
@@ -2172,7 +2292,6 @@ function drawPickupWeaponEmblem(
       ctx.closePath();
       ctx.fill();
 
-      // Mid vibrant orange flame
       ctx.fillStyle = '#fb923c';
       ctx.beginPath();
       ctx.moveTo(0, 6.2);
@@ -2181,7 +2300,6 @@ function drawPickupWeaponEmblem(
       ctx.closePath();
       ctx.fill();
 
-      // Bright yellow-white core teardrop
       ctx.fillStyle = '#fef08a';
       ctx.beginPath();
       ctx.moveTo(0, 5.2);
@@ -2192,78 +2310,542 @@ function drawPickupWeaponEmblem(
       break;
     }
 
-    case 'MINE_NORMAL': {
-      // Lime-green 1-dot mine
-      ctx.fillStyle = '#64748b';
-      for (let i = 0; i < 4; i++) {
-        const a = (i * Math.PI) / 2 + Math.PI / 4;
-        ctx.beginPath();
-        ctx.arc(Math.cos(a) * 5.8, Math.sin(a) * 5.8, 1.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    case 'MINE': {
+      // Compact single dark-steel landmine emblem with metallic lugs & glowing red detonator cap
       ctx.fillStyle = '#475569';
       ctx.beginPath();
       ctx.arc(0, 0, 6.0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#84cc16';
-      ctx.lineWidth = 1.7;
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      // 1 bright lime-green center dot
-      ctx.fillStyle = '#bef264';
-      ctx.beginPath();
-      ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    }
-
-    case 'MINE_HEAVY': {
-      // Amber-orange 2-dot heavy mine
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = '#cbd5e1';
       for (let i = 0; i < 6; i++) {
         const a = (i * Math.PI) / 3;
         ctx.beginPath();
-        ctx.arc(Math.cos(a) * 6.4, Math.sin(a) * 6.4, 1.4, 0, Math.PI * 2);
+        ctx.arc(Math.cos(a) * 4.3, Math.sin(a) * 4.3, 0.9, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = '#334155';
-      ctx.beginPath();
-      ctx.arc(0, 0, 6.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
 
-      // 2 bright amber-yellow dots side by side
-      ctx.fillStyle = '#fde047';
+      ctx.fillStyle = pulse > 0.5 ? '#ef4444' : '#f97316';
       ctx.beginPath();
-      ctx.arc(-2.2, 0, 1.7, 0, Math.PI * 2);
-      ctx.arc(2.2, 0, 1.7, 0, Math.PI * 2);
+      ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(-0.5, -0.5, 0.85, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
-    case 'MINE_SUPER': {
-      // Crimson-red 3-dot super octagonal mine
-      ctx.fillStyle = '#334155';
-      traceOctagon(ctx, 0, 0, 7.0);
+    /* -------------------- 12 POWERUPS -------------------- */
+    case 'UPGRADE_PRIMARY': {
+      // Radiant 5-point gold star
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const rad = i % 2 === 0 ? 7.6 : 3.3;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#facc15';
       ctx.fill();
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 1.9;
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.0;
       ctx.stroke();
 
-      // 3 glowing crimson-white hazard dots in triangle
-      ctx.fillStyle = '#fca5a5';
-      const pts: Array<[number, number]> = [
-        [0, -2.5],
-        [-2.4, 2.0],
-        [2.4, 2.0],
-      ];
-      for (const [px, py] of pts) {
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(-1.2, -1.6, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'UPGRADE_SPEED': {
+      // Emerald lightning wing
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.moveTo(-7.2, -3.5);
+      ctx.lineTo(-1.0, -5.8);
+      ctx.lineTo(-2.4, -1.2);
+      ctx.lineTo(-6.5, 0.4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.moveTo(2.4, -7.8);
+      ctx.lineTo(-3.4, 0.8);
+      ctx.lineTo(0.8, 0.8);
+      ctx.lineTo(-1.6, 7.8);
+      ctx.lineTo(6.2, -1.4);
+      ctx.lineTo(1.6, -1.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ecfdf5';
+      ctx.beginPath();
+      ctx.moveTo(1.8, -5.4);
+      ctx.lineTo(-1.2, -0.4);
+      ctx.lineTo(1.8, -0.4);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'ARMOR_UP': {
+      // Cyan shield + crisp white '+'
+      ctx.fillStyle = '#0ea5e9';
+      ctx.beginPath();
+      ctx.moveTo(0, -7.4);
+      ctx.lineTo(6.6, -4.6);
+      ctx.lineTo(5.8, 1.8);
+      ctx.quadraticCurveTo(0, 7.8, 0, 7.8);
+      ctx.quadraticCurveTo(0, 7.8, -5.8, 1.8);
+      ctx.lineTo(-6.6, -4.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-3.2, -0.2);
+      ctx.lineTo(3.2, -0.2);
+      ctx.moveTo(0, -3.4);
+      ctx.lineTo(0, 3.0);
+      ctx.stroke();
+      break;
+    }
+
+    case 'AMMO_CRATE': {
+      // Khaki military ammo box with brass shells + '+'
+      ctx.fillStyle = '#a16207';
+      traceRoundedRect(ctx, -7.2, -2.5, 14.4, 8.8, 1.8);
+      ctx.fill();
+      ctx.fillStyle = '#ca8a04';
+      ctx.fillRect(-6.4, -1.8, 12.8, 3.2);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.9;
+      traceRoundedRect(ctx, -7.2, -2.5, 14.4, 8.8, 1.8);
+      ctx.stroke();
+
+      // 3 tiny gleaming brass shell tips peeking out the top
+      for (const bx of [-4.2, 0, 4.2]) {
+        ctx.fillStyle = '#fde047';
         ctx.beginPath();
-        ctx.arc(px, py, 1.55, 0, Math.PI * 2);
+        ctx.moveTo(bx, -7.2);
+        ctx.lineTo(bx + 1.5, -2.5);
+        ctx.lineTo(bx - 1.5, -2.5);
+        ctx.closePath();
         ctx.fill();
       }
+      drawMiniPlusBadge(ctx, 4.2, 3.2, 3.3, '#10b981');
+      break;
+    }
+
+    case 'HELMET': {
+      // Gleaming gold military dome helmet
+      ctx.fillStyle = '#eab308';
+      ctx.beginPath();
+      ctx.arc(0, 1.0, 6.8, Math.PI, 0, false);
+      ctx.lineTo(7.8, 3.2);
+      ctx.lineTo(-7.8, 3.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Bright gold sunlit specular dome arc
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.ellipse(-2.2, -2.6, 2.8, 1.6, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Helmet brim band + chinstrap
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(-7.2, 1.6, 14.4, 1.8);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(0, 2.2, 4.5, 0.25, Math.PI - 0.25);
+      ctx.stroke();
+      break;
+    }
+
+    case 'SHOVEL': {
+      // Silver-wood diagonal tactical shovel
+      ctx.save();
+      ctx.rotate(Math.PI / 4);
+      // Warm wood shaft & D-grip
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(-1.2, -7.5, 2.4, 9.5);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(-2.4, -8.2, 4.8, 2.4);
+
+      // Gleaming silver spade blade
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(-4.0, 1.2);
+      ctx.lineTo(4.0, 1.2);
+      ctx.lineTo(3.6, 5.2);
+      ctx.lineTo(0, 8.2);
+      ctx.lineTo(-3.6, 5.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2.6, 1.8, 1.8, 4.0);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.95;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'GOLDEN_EAGLE': {
+      // Radiant golden spread-wing eagle crest
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.6);
+      ctx.lineTo(2.0, -4.4);
+      ctx.lineTo(8.0, -5.2);
+      ctx.lineTo(6.8, -1.6);
+      ctx.lineTo(7.4, 1.2);
+      ctx.lineTo(3.4, 2.8);
+      ctx.lineTo(2.8, 6.8);
+      ctx.lineTo(0, 5.4);
+      ctx.lineTo(-2.8, 6.8);
+      ctx.lineTo(-3.4, 2.8);
+      ctx.lineTo(-7.4, 1.2);
+      ctx.lineTo(-6.8, -1.6);
+      ctx.lineTo(-8.0, -5.2);
+      ctx.lineTo(-2.0, -4.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // Gleaming white chest diamond
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, -2.4);
+      ctx.lineTo(2.0, 0.2);
+      ctx.lineTo(0, 2.8);
+      ctx.lineTo(-2.0, 0.2);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'SPIDER_WEB': {
+      // Crisp white radial spider web on indigo badge
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.15;
+      ctx.lineCap = 'round';
+      const spokes = 8;
+      const wr = 7.4;
+      ctx.beginPath();
+      for (let i = 0; i < spokes; i++) {
+        const a = (i * Math.PI * 2) / spokes;
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * wr, Math.sin(a) * wr);
+      }
+      for (const frac of [0.42, 0.82]) {
+        const rr = wr * frac;
+        for (let i = 0; i < spokes; i++) {
+          const a0 = (i * Math.PI * 2) / spokes;
+          const a1 = ((i + 1) * Math.PI * 2) / spokes;
+          const am = (a0 + a1) * 0.5;
+          ctx.moveTo(Math.cos(a0) * rr, Math.sin(a0) * rr);
+          ctx.quadraticCurveTo(
+            Math.cos(am) * rr * 0.78,
+            Math.sin(am) * rr * 0.78,
+            Math.cos(a1) * rr,
+            Math.sin(a1) * rr,
+          );
+        }
+      }
+      ctx.stroke();
+      break;
+    }
+
+    case 'GRENADE': {
+      // Classic olive pineapple grenade with yellow pull-ring pin
+      // Yellow safety pin ring
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(3.8, -5.2, 2.2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Fuse cap & lever
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-1.8, -7.2, 3.6, 2.6);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(-3.6, -6.4, 2.0, 4.4);
+
+      // Olive oval grenade body
+      ctx.fillStyle = '#65a30d';
+      ctx.beginPath();
+      ctx.ellipse(0, 1.4, 5.2, 6.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#84cc16';
+      ctx.beginPath();
+      ctx.ellipse(-1.4, 0.4, 2.0, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.ellipse(0, 1.4, 5.2, 6.0, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Waffle grid grooves
+      ctx.strokeStyle = '#365314';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-4.4, 0.2);
+      ctx.lineTo(4.4, 0.2);
+      ctx.moveTo(-4.4, 3.2);
+      ctx.lineTo(4.4, 3.2);
+      ctx.moveTo(0, -4.0);
+      ctx.lineTo(0, 6.8);
+      ctx.stroke();
+      break;
+    }
+
+    case 'EXTRA_LIFE': {
+      // Mini golden 1P tank + bright '+' badge
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-6.8, -3.2, 2.6, 9.0);
+      ctx.fillRect(1.8, -3.2, 2.6, 9.0);
+      ctx.fillStyle = '#facc15';
+      traceRoundedRect(ctx, -4.8, -2.2, 7.2, 7.0, 1.2);
+      ctx.fill();
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(-2.2, -7.2, 2.0, 5.2);
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(-1.2, 1.0, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      drawMiniPlusBadge(ctx, 4.6, -4.2, 3.3, '#10b981');
+      break;
+    }
+
+    case 'FIRE_EXTINGUISHER': {
+      // Bright red cylinder + nozzle + white foam puff
+      ctx.fillStyle = '#ef4444';
+      traceRoundedRect(ctx, -5.6, -3.2, 6.4, 10.2, 2.2);
+      ctx.fill();
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillRect(-4.4, -1.6, 1.6, 7.2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-5.4, 1.2, 6.0, 2.2);
+
+      // Valve & hose nozzle
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-3.6, -5.8, 2.4, 2.6);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-1.4, -5.0);
+      ctx.quadraticCurveTo(2.4, -5.8, 3.2, -2.4);
+      ctx.stroke();
+
+      // White-icy foam puff cloud
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(4.2, -0.6, 2.6, 0, Math.PI * 2);
+      ctx.arc(6.0, 0.8, 2.1, 0, Math.PI * 2);
+      ctx.arc(3.4, 1.4, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(4.6, -0.2, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'MINE_SWEEPER': {
+      // Green-cyan radar sweep dish
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Radar sweep wedge glow
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.36)';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 6.8, -Math.PI * 0.72, -Math.PI * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Glowing scanner needle & detected blip
+      ctx.strokeStyle = '#a7f3d0';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(5.6, -3.2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(-2.6, -2.8, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    /* -------------------- 4 EQUIPMENT -------------------- */
+    case 'AMPHIBIOUS': {
+      // Blue twin pontoons + sparkling water wave crests
+      for (const px of [-6.0, 2.4]) {
+        ctx.fillStyle = '#38bdf8';
+        traceRoundedRect(ctx, px, -6.2, 3.6, 9.2, 1.6);
+        ctx.fill();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(px + 0.7, -4.8, 1.2, 6.2);
+      }
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(-3.0, -3.6, 6.0, 4.4);
+
+      // Sparkling blue wave crests underneath
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-7.2, 4.8);
+      ctx.quadraticCurveTo(-4.8, 2.6, -2.4, 4.8);
+      ctx.quadraticCurveTo(0, 7.0, 2.4, 4.8);
+      ctx.quadraticCurveTo(4.8, 2.6, 7.2, 4.8);
+      ctx.stroke();
+      break;
+    }
+
+    case 'SNOW_TREADS': {
+      // Crisp ice-white 6-branch snowflake + metallic cleats
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.45;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const dx = Math.cos(a);
+        const dy = Math.sin(a);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(dx * 6.8, dy * 6.8);
+        // Tiny frost barb
+        const bx = dx * 4.4;
+        const by = dy * 4.4;
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a + 0.75) * 2.0, by + Math.sin(a + 0.75) * 2.0);
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a - 0.75) * 2.0, by + Math.sin(a - 0.75) * 2.0);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'FRONTAL_ARMOR': {
+      // Heavy gold-steel angled chevron shield plate with rivets
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.8);
+      ctx.lineTo(7.4, -2.0);
+      ctx.lineTo(6.0, 5.4);
+      ctx.lineTo(0, 2.4);
+      ctx.lineTo(-6.0, 5.4);
+      ctx.lineTo(-7.4, -2.0);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, -4.4);
+      ctx.lineTo(5.6, -0.8);
+      ctx.lineTo(4.8, 2.6);
+      ctx.lineTo(0, 0.2);
+      ctx.lineTo(-4.8, 2.6);
+      ctx.lineTo(-5.6, -0.8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // Gleaming rivets
+      ctx.fillStyle = '#ffffff';
+      for (const [rx, ry] of [
+        [-4.2, 0.2],
+        [0, -2.2],
+        [4.2, 0.2],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'CAMOUFLAGE': {
+      // Woodland camo leaf & mottled foliage netting
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.moveTo(0, -7.2);
+      ctx.bezierCurveTo(6.8, -4.6, 6.8, 3.2, 0, 6.6);
+      ctx.bezierCurveTo(-6.8, 3.2, -6.8, -4.6, 0, -7.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mottled camo patches on leaf
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.ellipse(-2.0, -1.8, 2.3, 1.8, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#a16207';
+      ctx.beginPath();
+      ctx.ellipse(2.2, 1.4, 2.1, 1.5, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp leaf vein
+      ctx.strokeStyle = '#dcfce7';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(0, -5.2);
+      ctx.lineTo(0, 6.8);
+      ctx.moveTo(0, -1.2);
+      ctx.lineTo(3.0, -3.0);
+      ctx.moveTo(0, 1.6);
+      ctx.lineTo(-3.0, -0.2);
+      ctx.stroke();
       break;
     }
   }

@@ -18,13 +18,28 @@ export const ENEMY_BASE_SPEED = 72;
 // Snow inertia slide distance when releasing movement keys without SNOW_TREADS (GDD 4.1: 0.5 ~ 1.0 full tile)
 export const SNOW_SLIDE_DISTANCE_PX = 24;
 
-// Combat & durability (GDD 5.2)
+// Combat & durability (GDD v1.3 Section 5.2)
 export const PLAYER_INITIAL_LIVES = 3;
-export const PLAYER_MAX_SHIELD = 3;
-export const PLAYER_INITIAL_SHIELD = 2;
+export const PLAYER_MAX_SHIELD = 5;
+export const PLAYER_INITIAL_SHIELD = 3;
 export const PLAYER_RESPAWN_DELAY = 1.2;
 export const SPAWN_INVULNERABLE_DURATION = 3.0;
 export const FIRE_EXPOSE_DURATION = 0.8;
+
+// Persistent Golden Eagle Base (GDD v1.3 Section 2 & 7)
+export const BASE_INITIAL_LIVES = 3;
+export const BASE_HIT_INVULN_DURATION = 3.0;
+
+// Classic Powerup Durations & Drop Rules (GDD v1.3 Section 7)
+export const HELMET_INVULN_DURATION = 10.0;
+export const SHOVEL_FORTIFY_DURATION = 18.0;
+export const SPIDER_WEB_DURATION = 10.0;
+export const MINE_SWEEPER_DURATION = 15.0;
+export const PICKUP_DEFAULT_TTL = 22.0;
+export const MAX_TEMPORARY_PICKUPS = 10;
+export const WEAPON_DROP_CHANCE = 0.4;
+export const REGULAR_POWERUP_DROP_CHANCE = 0.25;
+export const CAMO_DETECT_RADIUS_PX = TILE_SIZE * 2; // 64px (2 full tiles)
 
 // Projectiles
 export const PROJECTILE_RADIUS = 4;
@@ -50,8 +65,9 @@ export const FIRE_DAMAGE_TICK = 0.4;
 export const FLAME_MAX_RANGE_PX = 256;
 export const GROUND_FIRE_DURATION = 3.5;
 
-// M2: Concealed 3-Tier Mines (GDD 5.3)
+// Concealed Single-Type Mines (GDD v1.3 Section 5.3)
 export const MINE_DETECT_RADIUS_PX = 72;
 export const MINE_TRIGGER_RADIUS_PX = 14;
 export const MINE_ARM_DELAY = 0.35;
+export const MINE_TELEPORT_CHANCE = 0.35;
 export const ENEMY_MAX_MINES = 12;

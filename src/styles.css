@@ -270,6 +270,11 @@ body,
   height: 24px;
 }
 
+.t2004-svg-buff {
+  width: 22px;
+  height: 22px;
+}
+
 .t2004-svg-action {
   width: 26px;
   height: 26px;
@@ -284,10 +289,23 @@ body,
 }
 
 .t2004-svg-pip {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   display: block;
   filter: drop-shadow(0 1px 1.8px rgba(10, 18, 24, 0.65));
+}
+
+.t2004-svg-pip.is-full,
+.t2004-svg-pip.is-half {
+  filter:
+    drop-shadow(0 0 3px rgba(56, 189, 248, 0.52))
+    drop-shadow(0 1px 1.8px rgba(10, 18, 24, 0.68));
+}
+
+.t2004-svg-pip.is-invuln {
+  filter:
+    drop-shadow(0 0 4px rgba(253, 224, 71, 0.76))
+    drop-shadow(0 1px 1.8px rgba(10, 18, 24, 0.68));
 }
 
 .t2004-svg-pip.is-empty {
@@ -328,8 +346,53 @@ body,
   color: #fecaca;
 }
 
+.t2004-num-eagle {
+  color: #fde047;
+  text-shadow:
+    0 0 6px rgba(251, 191, 36, 0.45),
+    0 2px 3px rgba(10, 18, 24, 0.76);
+  transform-origin: center;
+}
+
+.t2004-num-eagle.is-critical {
+  color: #fca5a5;
+  -webkit-text-stroke: 1.4px #450a0a;
+  text-shadow:
+    0 0 8px rgba(239, 68, 68, 0.78),
+    0 2px 3px rgba(10, 18, 24, 0.84);
+}
+
 .t2004-num-cyan {
   color: #bae6fd;
+}
+
+.t2004-eagle-timer {
+  margin-left: 3px;
+  font-size: 15px;
+  color: #7dd3fc;
+  text-shadow:
+    0 0 6px rgba(56, 189, 248, 0.62),
+    0 2px 3px rgba(10, 18, 24, 0.78);
+  transform-origin: center;
+}
+
+.t2004-buff-item {
+  gap: 4px;
+  transform-origin: center;
+}
+
+.t2004-num-web {
+  color: #f8fafc;
+  text-shadow:
+    0 0 7px rgba(248, 250, 252, 0.62),
+    0 2px 3px rgba(10, 18, 24, 0.8);
+}
+
+.t2004-num-radar {
+  color: #5eead4;
+  text-shadow:
+    0 0 7px rgba(45, 212, 191, 0.68),
+    0 2px 3px rgba(10, 18, 24, 0.8);
 }
 
 .t2004-num-ammo {
@@ -345,6 +408,14 @@ body,
     0 0 14px rgba(239, 68, 68, 0.72),
     0 2px 3px rgba(10, 18, 24, 0.82);
   animation: t2004-low-ammo-pulse 0.8s ease-in-out infinite;
+}
+
+.t2004-num-ammo.is-depleted {
+  color: #f97316;
+  -webkit-text-stroke: 1.3px #450a0a;
+  text-shadow:
+    0 0 7px rgba(249, 115, 22, 0.78),
+    0 2px 3px rgba(10, 18, 24, 0.85);
 }
 
 /* Compact Outlined Level Pips */
@@ -380,9 +451,19 @@ body,
   transform-origin: right center;
 }
 
+.t2004-equip-wrap {
+  transform-origin: center;
+}
+
 .t2004-slot-item.is-empty,
 .t2004-equip-wrap.is-empty {
   opacity: 0.36;
+}
+
+.t2004-slot-item.is-depleted .t2004-icon-wrap {
+  opacity: 0.44;
+  filter: saturate(0.62);
+  transition: opacity 120ms ease, filter 120ms ease;
 }
 
 .t2004-hud-pop {
@@ -392,6 +473,17 @@ body,
 .t2004-icon-wrap.t2004-eagle-alert {
   transform-origin: center;
   animation: t2004-eagle-alert 820ms ease-in-out;
+}
+
+.t2004-icon-wrap.t2004-eagle-gain,
+.t2004-num-eagle.t2004-eagle-gain {
+  transform-origin: center;
+  animation: t2004-eagle-gain 760ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.t2004-num-eagle.t2004-eagle-loss {
+  transform-origin: center;
+  animation: t2004-eagle-loss 820ms ease-in-out;
 }
 
 /* ============================================================
@@ -1126,6 +1218,47 @@ body,
   }
 }
 
+@keyframes t2004-eagle-gain {
+  0% {
+    transform: scale(1);
+    filter: none;
+  }
+  32% {
+    transform: scale(1.34);
+    filter: drop-shadow(0 0 10px rgba(253, 224, 71, 0.98))
+      drop-shadow(0 0 18px rgba(245, 158, 11, 0.82));
+  }
+  65% {
+    transform: scale(1.1);
+    filter: drop-shadow(0 0 6px rgba(253, 224, 71, 0.7));
+  }
+  100% {
+    transform: scale(1);
+    filter: none;
+  }
+}
+
+@keyframes t2004-eagle-loss {
+  0%,
+  100% {
+    transform: scale(1);
+    color: #fde047;
+  }
+  25%,
+  70% {
+    transform: scale(1.28);
+    color: #ef4444;
+    text-shadow:
+      0 0 10px rgba(239, 68, 68, 0.96),
+      0 0 18px rgba(220, 38, 38, 0.8),
+      0 2px 3px rgba(10, 18, 24, 0.85);
+  }
+  48% {
+    transform: scale(1.06);
+    color: #fca5a5;
+  }
+}
+
 /* ============================================================
    Responsive Adjustments
    ============================================================ */
@@ -1139,11 +1272,16 @@ body,
   .t2004-top-status {
     left: 14px;
     transform: none;
-    gap: 14px;
+    gap: 10px;
   }
 
   .t2004-hud-num {
     font-size: 17px;
+  }
+
+  .t2004-svg-pip {
+    width: 15px;
+    height: 15px;
   }
 
   .t2004-player-hud {
