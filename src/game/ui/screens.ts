@@ -1058,7 +1058,72 @@ function renderTitleScreen(
   const recentSave = getMostRecentSaveSlot(ui.saveSlots);
   const saveCount = ui.saveSlots.filter((s): s is SaveSlotData => s !== null).length;
   const historyCount = ui.clearHistory.length;
+  const isFirstTimeUser =
+    !ui.tutorialCompleted &&
+    saveCount === 0 &&
+    historyCount === 0 &&
+    ui.bestSector <= 0 &&
+    ui.bestStages <= 0;
   const pulse = 0.5 + 0.5 * Math.sin(time * 4.5);
+
+  const drawFirstTimeTutorialCta = (
+    bx: number,
+    by: number,
+    bw: number,
+    bh: number,
+    titleSize: number,
+    subSize: number
+  ) => {
+    const hov = ui.hoveredId === 'title:tutorial';
+    pushRect(ui, { id: 'title:tutorial', x: bx, y: by, w: bw, h: bh });
+
+    ctx.save();
+    if (!hov) {
+      ctx.shadowColor = `rgba(255, 209, 102, ${0.32 + pulse * 0.34})`;
+      ctx.shadowBlur = 18;
+    }
+    drawPanel(
+      ctx,
+      bx,
+      by,
+      bw,
+      bh,
+      bh / 2,
+      hov ? '#ffd166' : '#140c24',
+      hov ? '#ffffff' : '#ffd166',
+      hov ? 3 : 2.3 + pulse * 0.7,
+      true
+    );
+    ctx.restore();
+
+    const label = '开始新手引导';
+    ctx.font = `900 ${titleSize}px ${FONT_SANS}`;
+    const labelW = ctx.measureText(label).width;
+    const starR = Math.max(5.5, titleSize * 0.38);
+    const starGap = 7;
+    const rowW = Math.min(bw - 24, starR * 2 + starGap + labelW);
+    const rowX = bx + (bw - rowW) / 2;
+    const mainY = by + bh * 0.38;
+
+    drawStarIcon(
+      ctx,
+      rowX + starR,
+      mainY,
+      starR,
+      starR * 0.48,
+      5,
+      hov ? '#140c24' : '#ffd166'
+    );
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = hov ? '#140c24' : '#ffffff';
+    ctx.fillText(label, rowX + starR * 2 + starGap, mainY + 0.5, rowW - starR * 2 - starGap);
+
+    ctx.font = `700 ${subSize}px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = hov ? 'rgba(20, 12, 36, 0.85)' : '#ffeaa7';
+    ctx.fillText('首次启航 · 掌握引力跳跃与星际战斗', bx + bw / 2, by + bh * 0.74, bw - 24);
+  };
 
   // Helper for secondary pill button
   const drawSecBtn = (
@@ -1228,6 +1293,33 @@ function renderTitleScreen(
     ctx.fillText(tagline, leftCx, tagY + tagH / 2 + 0.5, tagW - 10);
     ctx.restore();
 
+    if (isFirstTimeUser) {
+      const dioTop = tagY + tagH + 8;
+      const dioBot = height - botPad - 8;
+      const dioAvailH = Math.max(64, dioBot - dioTop);
+      const dioR = clamp(Math.min(dioAvailH / 3.25, leftW / 3.7), 24, 58);
+      drawMiniTitleDiorama(ctx, leftCx, dioTop + dioAvailH * 0.5, dioR, palette, time);
+
+      const rightAvailH = height - topY - botPad;
+      const ctaH = tiny ? 58 : 66;
+      const hintH = tiny ? 18 : 20;
+      const stackH = ctaH + 10 + hintH;
+      const ctaY = topY + Math.max(0, Math.floor((rightAvailH - stackH) * 0.5));
+      drawFirstTimeTutorialCta(rightX, ctaY, rightW, ctaH, tiny ? 16 : 18.5, tiny ? 9.5 : 11);
+
+      ctx.font = `700 ${tiny ? 9.5 : 11}px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(210, 232, 255, 0.78)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        '完成引导后解锁正式冒险与全部模式',
+        rightX + rightW / 2,
+        ctaY + ctaH + 10 + hintH / 2,
+        rightW - 8
+      );
+      return;
+    }
+
     const selRowH = tiny ? 26 : 28;
     const selRowGap = tiny ? 4 : 5;
     const selTotalH = selRowH * 2 + selRowGap + 10;
@@ -1376,6 +1468,31 @@ function renderTitleScreen(
     ctx.fillText(tagline, cx, tagY + tagH / 2 + 0.5, tagW - 14);
     ctx.restore();
 
+    if (isFirstTimeUser) {
+      const ctaH = 66;
+      const hintH = 22;
+      const ctaY = height - 26 - hintH - 10 - ctaH;
+      const dioTop = tagY + tagH + 16;
+      const dioBot = ctaY - 18;
+      const dioAvailH = Math.max(100, dioBot - dioTop);
+      const dioR = clamp(Math.min(dioAvailH / 3.3, innerW / 3.6), 40, 82);
+      drawMiniTitleDiorama(ctx, cx, dioTop + dioAvailH * 0.5, dioR, palette, time);
+
+      drawFirstTimeTutorialCta(padX, ctaY, innerW, ctaH, 19, 11.5);
+
+      ctx.font = `700 11.5px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(210, 232, 255, 0.8)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        '完成引导后解锁正式冒险与全部模式',
+        cx,
+        ctaY + ctaH + 10 + hintH / 2,
+        innerW - 8
+      );
+      return;
+    }
+
     const gapY = 10;
     const priH = recentSave ? 52 : 54;
     const subPriH = recentSave ? 42 : 0;
@@ -1512,6 +1629,38 @@ function renderTitleScreen(
   ctx.restore();
 
   const bottomReserve = showKeyHints ? 46 : 22;
+
+  if (isFirstTimeUser) {
+    const ctaW = Math.min(width - 48, 356);
+    const ctaH = 66;
+    const hintH = 22;
+    const ctaY = Math.floor(height - bottomReserve - hintH - 14 - ctaH);
+
+    const availTop = tagY + tagH + 14;
+    const availBottom = ctaY - 18;
+    const availH = Math.max(96, availBottom - availTop);
+    const dioramaR = clamp(availH / 3.25, 38, 86);
+    const dioramaY = availTop + availH * 0.5;
+    drawMiniTitleDiorama(ctx, cx, dioramaY, dioramaR, palette, time);
+
+    drawFirstTimeTutorialCta(Math.floor(cx - ctaW / 2), ctaY, ctaW, ctaH, 20, 12);
+
+    ctx.font = `700 12.5px ${FONT_SANS}`;
+    ctx.fillStyle = 'rgba(210, 232, 255, 0.82)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      '完成新手引导后解锁正式冒险、难度选择与存档功能',
+      cx,
+      ctaY + ctaH + 14 + hintH / 2,
+      width - 40
+    );
+
+    if (showKeyHints) {
+      drawFooterHint(ctx, width, height, '按 Enter / Space 开始新手引导 · M 静音');
+    }
+    return;
+  }
 
   const secH = 40;
   const secGap = 14;

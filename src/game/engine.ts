@@ -365,6 +365,15 @@ export class GameEngine {
       );
     if (fromUi.length > 0) return fromUi;
     const hasSave = getMostRecentSaveSlot(this.ui.saveSlots) !== null;
+    const isFirstTimeUser =
+      !this.ui.tutorialCompleted &&
+      !hasSave &&
+      this.ui.clearHistory.length === 0 &&
+      this.ui.bestSector <= 0 &&
+      this.ui.bestStages <= 0;
+    if (isFirstTimeUser) {
+      return ['title:tutorial'];
+    }
     return hasSave
       ? ['title:continue', 'title:start', 'title:saves', 'title:tutorial', 'title:history']
       : ['title:start', 'title:saves', 'title:tutorial', 'title:history'];
