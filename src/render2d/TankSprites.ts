@@ -47,7 +47,7 @@ function getTankSpriteSpan(tank: TankState): number {
     case 'FLAME':
       return 74; // Prominent oversized twin pressurized fuel canisters
     case 'ARMOR_PIERCING':
-      return 78; // Heavy wide twin-railgun super-destroyer
+      return 82; // Massive super-heavy twin-railgun juggernaut (matches Demolition stature!)
     case 'DEMOLITION':
       return 82; // Massive widest heavy siege juggernaut
     default:
@@ -143,7 +143,7 @@ function getChassisMetrics(tank: TankState): ChassisMetrics {
     case 'DEMOLITION':
       return { trackOuter: 35, trackW: 14, trackLen: 64, shadowW: 70, shadowH: 66 };
     case 'ARMOR_PIERCING':
-      return { trackOuter: 31, trackW: 11.5, trackLen: 62, shadowW: 56, shadowH: 66 };
+      return { trackOuter: 35, trackW: 14, trackLen: 64, shadowW: 70, shadowH: 66 };
     case 'MINELAYER':
       return { trackOuter: 28, trackW: 10, trackLen: 52, shadowW: 50, shadowH: 54 };
     case 'STANDARD':
