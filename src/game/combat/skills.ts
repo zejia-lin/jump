@@ -17,6 +17,7 @@ import {
   selectGravityPlanet,
   spawnParticles,
 } from '../physics';
+import { awardStylePoints } from '../styleRank';
 import type { LevelState, Planet, PlayerState, RunState } from '../types';
 import {
   applyDamageToBossBody,
@@ -157,7 +158,24 @@ export function triggerTacticalSkill(level: LevelState, player: PlayerState, run
     case 'phantom_slash': {
       sfx.skill('slash');
       addScreenShake(level, 7, 0.2);
-      triggerRadialBlast(level, player, run, player.x, player.y, 168, 58, '#ff5e7e', 'slash', 0.35, 0, true, true);
+      const blast = triggerRadialBlast(
+        level,
+        player,
+        run,
+        player.x,
+        player.y,
+        168,
+        58,
+        '#ff5e7e',
+        'slash',
+        0.35,
+        0,
+        true,
+        true
+      );
+      if (blast.hitCount > 0) {
+        awardStylePoints(level, player, run, 'skill_hit');
+      }
       addFloatingText(level, player.x, player.y - 26, '幻影环斩!', '#ff5e7e', 1.15);
       break;
     }
@@ -298,7 +316,24 @@ export function triggerTacticalSkill(level: LevelState, player: PlayerState, run
 export function triggerAegisEmp(level: LevelState, player: PlayerState, run: RunState): void {
   sfx.skill('nova');
   addScreenShake(level, 7.5, 0.22);
-  triggerRadialBlast(level, player, run, player.x, player.y, 185, 38, '#a29bfe', 'emp', 1.6, 0, true, true);
+  const blast = triggerRadialBlast(
+    level,
+    player,
+    run,
+    player.x,
+    player.y,
+    185,
+    38,
+    '#a29bfe',
+    'emp',
+    1.6,
+    0,
+    true,
+    true
+  );
+  if (blast.hitCount > 0) {
+    awardStylePoints(level, player, run, 'skill_hit');
+  }
   addFloatingText(level, player.x, player.y - 28, 'EMP 震荡!', '#a29bfe', 1.15);
 }
 
@@ -332,17 +367,33 @@ export function triggerShieldBurst(level: LevelState, player: PlayerState, run: 
     1.2
   );
 
-  destroyEnemyProjectilesInRadius(level, player, run, player.x, player.y, radius, '#74b9ff', false, false);
+  destroyEnemyProjectilesInRadius(
+    level,
+    player,
+    run,
+    player.x,
+    player.y,
+    radius,
+    '#74b9ff',
+    false,
+    false,
+    'defensive_block'
+  );
 
+  let skillHit = false;
   for (const e of level.enemies) {
     if (e.dead || e.aiState === 'phased') continue;
     if (Math.hypot(e.x - player.x, e.y - player.y) <= radius + e.radius) {
-      applyDamageToEnemy(level, player, run, e.id, baseDmg, {
-        ignoreShield: true,
-        sourceX: player.x,
-        sourceY: player.y,
-        knockback: 230,
-      });
+      if (
+        applyDamageToEnemy(level, player, run, e.id, baseDmg, {
+          ignoreShield: true,
+          sourceX: player.x,
+          sourceY: player.y,
+          knockback: 230,
+        })
+      ) {
+        skillHit = true;
+      }
     }
   }
   if (level.monster.isBoss && !level.monster.vulnerable) {
@@ -350,6 +401,7 @@ export function triggerShieldBurst(level: LevelState, player: PlayerState, run: 
       if (c.dead) continue;
       if (Math.hypot(c.x - player.x, c.y - player.y) <= radius + c.radius) {
         applyDamageToCore(level, player, run, c.id, baseDmg, { ignoreShield: true });
+        skillHit = true;
       }
     }
     if (
@@ -358,7 +410,11 @@ export function triggerShieldBurst(level: LevelState, player: PlayerState, run: 
         radius + level.monster.radius + 10
     ) {
       applyDamageToBossBody(level, player, run, baseDmg, { ignoreShield: true });
+      skillHit = true;
     }
+  }
+  if (skillHit) {
+    awardStylePoints(level, player, run, 'skill_hit');
   }
   for (const b of level.barrels) {
     if (b.dead) continue;
@@ -632,6 +688,7 @@ export function updatePlayerSummons(
               p.dead = true;
               spawnParticles(level, p.x, p.y, 6, s.color, 35, 120, 2, 5, 'diamond');
             }
+            awardStylePoints(level, player, run, 'defensive_block');
           } else {
             // Pull & damp tangential velocity so bullets spiral straight into the beacon core instead of orbiting forever!
             p.pattern = undefined;
@@ -679,6 +736,7 @@ export function updatePlayerSummons(
         if (hits.length > 1) {
           level.lightnings.push({ points: hits, timer: 0.2, duration: 0.2, color: s.color });
           sfx.shoot('arc');
+          awardStylePoints(level, player, run, 'skill_hit');
         }
       }
 
@@ -785,7 +843,7 @@ export function updatePlayerSummons(
         addScreenShake(level, 10, 0.28);
         spawnParticles(level, s.x, s.y, 26, '#c77dff', 80, 290, 3, 8, 'diamond');
         addFloatingText(level, s.x, s.y - 32, '超新星引爆! 易伤', '#c77dff', 1.25);
-        triggerRadialBlast(
+        const blast = triggerRadialBlast(
           level,
           player,
           run,
@@ -800,6 +858,9 @@ export function updatePlayerSummons(
           true,
           true
         );
+        if (blast.hitCount > 0) {
+          awardStylePoints(level, player, run, 'skill_hit');
+        }
       }
     }
   }

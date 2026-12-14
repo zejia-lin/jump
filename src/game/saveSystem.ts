@@ -13,6 +13,7 @@ import type {
   PlayerModifiers,
   RunState,
   SaveSlotData,
+  StyleRank,
   WeaponId,
   WeaponInstance,
   WeaponRarity,
@@ -57,6 +58,18 @@ function normalizeDifficulty(val: unknown): GameDifficulty {
 function normalizeMapComplexity(val: unknown): MapComplexity {
   if (val === 'simple' || val === 'normal' || val === 'huge') return val;
   return DEFAULT_RUN_PREFS.mapComplexity;
+}
+
+function normalizeStyleRank(val: unknown): StyleRank {
+  if (val === 'A' || val === 'S' || val === 'NONE') return val;
+  return 'NONE';
+}
+
+function normalizeStyleSTimeSec(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return val;
+  }
+  return 0;
 }
 
 function normalizeMutatorIds(val: unknown): MutatorId[] {
@@ -219,6 +232,8 @@ function normalizeRunState(rawRun: RunState, slotIndex: number): RunState {
   if (typeof cloned.runElapsedSec !== 'number' || !Number.isFinite(cloned.runElapsedSec) || cloned.runElapsedSec < 0) {
     cloned.runElapsedSec = 0;
   }
+  cloned.maxStyleRank = normalizeStyleRank(cloned.maxStyleRank);
+  cloned.styleSTimeSec = normalizeStyleSTimeSec(cloned.styleSTimeSec);
   return cloned;
 }
 
@@ -347,6 +362,15 @@ function normalizeClearRecord(raw: unknown): ClearRecord | null {
     ? r.talents.filter((t): t is string => typeof t === 'string')
     : [];
 
+  const maxStyleRank: StyleRank | undefined =
+    r.maxStyleRank === 'NONE' || r.maxStyleRank === 'A' || r.maxStyleRank === 'S'
+      ? r.maxStyleRank
+      : undefined;
+  const styleSTimeSec: number | undefined =
+    typeof r.styleSTimeSec === 'number' && Number.isFinite(r.styleSTimeSec) && r.styleSTimeSec >= 0
+      ? Math.round(r.styleSTimeSec)
+      : undefined;
+
   return {
     id: r.id,
     clearedAt: typeof r.clearedAt === 'number' && Number.isFinite(r.clearedAt) ? r.clearedAt : 0,
@@ -372,6 +396,8 @@ function normalizeClearRecord(raw: unknown): ClearRecord | null {
     talents,
     difficulty: normalizeDifficulty(r.difficulty),
     mapComplexity: normalizeMapComplexity(r.mapComplexity),
+    ...(maxStyleRank !== undefined ? { maxStyleRank } : {}),
+    ...(styleSTimeSec !== undefined ? { styleSTimeSec } : {}),
   };
 }
 
@@ -413,6 +439,8 @@ export function recordClearRun(run: RunState, ending: 'main' | 'abyss'): ClearRe
     talents,
     difficulty: normalizeDifficulty(run.difficulty),
     mapComplexity: normalizeMapComplexity(run.mapComplexity),
+    maxStyleRank: normalizeStyleRank(run.maxStyleRank),
+    styleSTimeSec: Math.round(normalizeStyleSTimeSec(run.styleSTimeSec)),
   };
 
   const history = [record, ...loadClearHistory()].slice(0, MAX_CLEAR_HISTORY);

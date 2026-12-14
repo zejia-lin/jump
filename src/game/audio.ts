@@ -317,6 +317,22 @@ class SoundEngine {
   public enemySpread(): void {
     this.playTone(480, 290, 0.11, 'sine', 0.08);
   }
+
+  public styleRankUp(rank: 'A' | 'S'): void {
+    if (rank === 'A') {
+      // Crisp ascending cyan-gold triad chime
+      this.playTone(523.25, 587.33, 0.1, 'triangle', 0.12, 0);
+      this.playTone(659.25, 783.99, 0.13, 'sine', 0.13, 0.055);
+      this.playTone(1046.5, 1174.66, 0.16, 'sine', 0.09, 0.11);
+    } else {
+      // Radiant S-rank Supernova chord + shockwave punch
+      this.playTone(220, 72, 0.24, 'sine', 0.17, 0);
+      this.playNoise(0.18, 0.13, 1800);
+      this.playTone(587.33, 880, 0.15, 'triangle', 0.13, 0.02);
+      this.playTone(880, 1174.66, 0.2, 'sine', 0.13, 0.07);
+      this.playTone(1174.66, 1567.98, 0.28, 'sine', 0.11, 0.13);
+    }
+  }
 }
 
 export const sfx = new SoundEngine();

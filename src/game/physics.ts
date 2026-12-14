@@ -12,6 +12,13 @@ import {
   pointOnPlanetAtAngle,
   samplePlanetSurface,
 } from './math';
+import {
+  applyStyleHitPenalty,
+  awardStylePoints,
+  getStyleBuffs,
+  initPlayerStyleFields,
+  notifyStyleLandNewPlanet,
+} from './styleRank';
 import type {
   DroppedWeapon,
   LevelState,
@@ -100,7 +107,8 @@ export function addFloatingText(
   y: number,
   text: string,
   color: string,
-  scale = 1
+  scale = 1,
+  critPulse = false
 ): void {
   level.floatingTexts.push({
     x,
@@ -111,6 +119,7 @@ export function addFloatingText(
     life: 0.75,
     maxLife: 0.75,
     scale,
+    ...(critPulse ? { critPulse: true } : {}),
   });
 }
 
@@ -125,7 +134,7 @@ export function createInitialPlayer(level: LevelState, run: RunState): PlayerSta
   const spawnAngle = -Math.PI / 2;
   const pt = pointOnPlanetAtAngle(startPlanet, spawnAngle, 14);
 
-  return {
+  const player: PlayerState = {
     x: pt.x,
     y: pt.y,
     vx: 0,
@@ -201,6 +210,8 @@ export function createInitialPlayer(level: LevelState, run: RunState): PlayerSta
     scarfTrail: [],
     eaten: false,
   };
+  initPlayerStyleFields(player);
+  return player;
 }
 
 export function findPlanetById(level: LevelState, id: number | null): Planet | undefined {
@@ -915,6 +926,8 @@ export function damagePlayer(
     }
   }
 
+  const shieldBefore = run.shield;
+  const hpBefore = run.hp;
   let remaining = amount;
 
   // 0. Singularity defensive orb: consumes 1 orb to weaken this single attack's damage, then vanishes!
@@ -925,6 +938,7 @@ export function damagePlayer(
     remaining = Math.max(0, remaining - mitigation);
     sfx.shieldBlock();
     spawnParticles(level, defenseOrb.x, defenseOrb.y, 12, '#ff9f43', 55, 185, 2.5, 5.5, 'diamond');
+    awardStylePoints(level, player, run, 'defensive_block', '🛡 护盾格挡');
     if (remaining <= 0) {
       player.invulnTimer = 0.25;
       addScreenShake(level, 4, 0.12);
@@ -943,6 +957,7 @@ export function damagePlayer(
     const absorbed = Math.min(player.aegisShieldHp, remaining);
     player.aegisShieldHp -= absorbed;
     remaining -= absorbed;
+    awardStylePoints(level, player, run, 'defensive_block', '🛡 护盾格挡');
     if (player.aegisShieldHp <= 0) {
       player.aegisShieldHp = 0;
       player.aegisTimer = 0;
@@ -986,6 +1001,9 @@ export function damagePlayer(
     }
 
     if (remaining <= 0) {
+      const shieldLost = Math.max(0, shieldBefore - run.shield);
+      const hpLost = Math.max(0, hpBefore - run.hp);
+      applyStyleHitPenalty(player, shieldLost, hpLost);
       player.invulnTimer = 0.25;
       const away = normalize(player.x - sourceX, player.y - sourceY);
       player.grounded = false;
@@ -998,6 +1016,9 @@ export function damagePlayer(
 
   // 3. Remaining damage deducts from HP
   run.hp = Math.max(0, run.hp - remaining);
+  const shieldLost = Math.max(0, shieldBefore - run.shield);
+  const hpLost = Math.max(0, hpBefore - run.hp);
+  applyStyleHitPenalty(player, shieldLost, hpLost);
   player.invulnTimer = 0.25;
   sfx.hurt();
   addScreenShake(level, 9, 0.25);
@@ -1137,7 +1158,10 @@ export function updatePlayerPhysics(
       player.dashGhosts.splice(i, 1);
     }
   }
-  if (player.tacticalCooldown > 0) player.tacticalCooldown = Math.max(0, player.tacticalCooldown - dt);
+  const styleBuffs = getStyleBuffs(player.styleEnergy);
+  if (player.tacticalCooldown > 0) {
+    player.tacticalCooldown = Math.max(0, player.tacticalCooldown - dt * styleBuffs.skillCdMult);
+  }
   if (player.fireCooldown > 0) player.fireCooldown = Math.max(0, player.fireCooldown - dt);
   if (player.landedNewPlanetTimer > 0) {
     player.landedNewPlanetTimer = Math.max(0, player.landedNewPlanetTimer - dt);
@@ -1228,9 +1252,10 @@ export function updatePlayerPhysics(
     }
   }
 
-  // Movement & jump stats with Passive / Status modifiers
+  // Movement & jump stats with Passive / Status / Style Rank modifiers
   const speedMult =
     run.mods.moveSpeedMult *
+    styleBuffs.moveSpeedMult *
     (player.pulseBoostTimer > 0 ? 1.15 : 1) *
     (player.chillTimer > 0 ? 0.75 : 1);
   // Chill never weakens or locks jump!
@@ -1482,6 +1507,7 @@ export function updatePlayerPhysics(
                 player.lastLandedPlanetId = p.id;
                 player.landedNewPlanetTimer = 1.6;
                 player.landedFirstHitReady = true;
+                notifyStyleLandNewPlanet(player);
                 sfx.orbitFlow();
                 hooks?.onLandNewPlanet?.(p, peakAlt);
               }
@@ -2162,6 +2188,7 @@ export function updatePlayerPhysics(
             player.lastLandedPlanetId = p.id;
             player.landedNewPlanetTimer = 1.6;
             player.landedFirstHitReady = true;
+            notifyStyleLandNewPlanet(player);
             sfx.orbitFlow();
             hooks?.onLandNewPlanet?.(p, peakAlt);
           }

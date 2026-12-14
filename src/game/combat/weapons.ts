@@ -31,6 +31,7 @@ import {
   selectGravityPlanet,
   spawnParticles,
 } from '../physics';
+import { awardStylePoints, getStyleBuffs } from '../styleRank';
 import type {
   BlackHole,
   EnemyKind,
@@ -124,8 +125,11 @@ export function rollDamage(
 ): { amount: number; crit: boolean } {
   const weaponCrit = getWeaponCritChance(inst ?? getActiveWeapon(run), run);
   const airCritBonus = run.mods.airOverdrive && player && !player.grounded ? 0.2 : 0;
-  const crit = forceCrit || Math.random() < clamp(weaponCrit + bonusCritChance + airCritBonus, 0, 0.95);
-  const amount = Math.round(base * run.mods.damageMult * (crit ? 1.75 : 1));
+  const styleBuffs = getStyleBuffs(player?.styleEnergy);
+  const crit =
+    forceCrit ||
+    Math.random() < clamp(weaponCrit + bonusCritChance + airCritBonus + styleBuffs.critBonus, 0, 0.95);
+  const amount = Math.round(base * run.mods.damageMult * styleBuffs.damageMult * (crit ? 1.75 : 1));
   return { amount: Math.max(1, amount), crit };
 }
 
@@ -331,7 +335,7 @@ function awardRareStarCoreMod(
 
 export function checkBossVulnerable(
   level: LevelState,
-  _player?: PlayerState,
+  player?: PlayerState,
   run?: RunState
 ): void {
   const m = level.monster;
@@ -346,6 +350,9 @@ export function checkBossVulnerable(
     sfx.enemyDie();
     spawnParticles(level, m.x, m.y, 28, '#ffd166', 80, 290, 4, 9, 'diamond');
     addFloatingText(level, m.x, m.y - 54, '破防! 跳进嘴里喂食!', '#ffd166', 1.45);
+    if (player && run) {
+      awardStylePoints(level, player, run, 'boss_phase', '★ 破盾压制');
+    }
     // Clear ALL enemy projectiles, beams, enemy surface waves & enemy black holes cleanly!
     for (const p of level.projectiles) {
       if (!p.fromPlayer) p.dead = true;
@@ -451,6 +458,12 @@ export function registerKill(
     totalDiamonds = 1;
   } else if (Math.random() < 0.12) {
     totalDiamonds = 1;
+  }
+
+  // Star Orbit Style Rank gold drop bonus (A: +15%, S: +25% chance for +1 extra gold coin!)
+  const styleGoldBonus = Math.max(0, getStyleBuffs(player.styleEnergy).goldDropMult - 1);
+  if (styleGoldBonus > 0 && Math.random() < styleGoldBonus) {
+    totalDiamonds += 1;
   }
 
   // Drop collectible diamonds
@@ -776,13 +789,15 @@ export function applyDamageToEnemy(
   }
 
   sfx.hit(crit);
+  const styleRankForCrit = getStyleBuffs(player.styleEnergy).rank;
   addFloatingText(
     level,
     e.x,
     e.y - 16,
     crit ? `${amount}!` : `${amount}`,
     crit ? '#ffd166' : e.vulnTimer > 0 ? '#ff9ff3' : '#ffffff',
-    crit ? 1.25 : 0.95
+    crit ? 1.25 : 0.95,
+    crit && styleRankForCrit !== 'NONE'
   );
   spawnParticles(level, e.x, e.y, crit ? 9 : 5, crit ? '#ffd166' : '#ffffff', 50, 170, 2, 5);
 
@@ -969,6 +984,19 @@ export function applyDamageToEnemy(
       'diamond'
     );
 
+    // Star Orbit Style Rank kill action scoring (highest priority wins)
+    if (e.tier === 'elite') {
+      awardStylePoints(level, player, run, 'elite_kill');
+    } else if (!player.grounded || player.slingshotTimer > 0) {
+      awardStylePoints(level, player, run, 'air_kill');
+    } else if ((player.stylePlanetLandTimer ?? 0) > 0 || player.landedNewPlanetTimer > 0) {
+      awardStylePoints(level, player, run, 'cross_planet_kill');
+    } else if (player.quickSwapTimer > 0) {
+      awardStylePoints(level, player, run, 'swap_kill');
+    } else {
+      awardStylePoints(level, player, run, 'normal_kill');
+    }
+
     // Spark bug killed mid-charge/dash explodes and damages nearby enemies!
     if (e.kind === 'spark_bug' && (e.aiState === 'charge' || e.aiState === 'dash')) {
       level.slashes.push({
@@ -1071,17 +1099,19 @@ export function applyDamageToCore(
   // Spillover damage gently chips Boss HP without skipping Phase 2!
   if (level.monster.isBoss && level.monster.bossHp > 0) {
     level.monster.bossHp = Math.max(0, level.monster.bossHp - Math.round(amount * 0.2));
-    checkBossPhaseTransition(level);
+    checkBossPhaseTransition(level, player, run);
   }
 
   sfx.hit(crit);
+  const styleRankForCrit = getStyleBuffs(player.styleEnergy).rank;
   addFloatingText(
     level,
     core.x,
     core.y - 18,
     crit ? `${amount}!` : `${amount}`,
     crit ? '#ffd166' : '#ff9ff3',
-    crit ? 1.25 : 1
+    crit ? 1.25 : 1,
+    crit && styleRankForCrit !== 'NONE'
   );
   spawnParticles(level, core.x, core.y, 7, '#ff9ff3', 60, 180, 3, 6, 'diamond');
 
@@ -1101,14 +1131,18 @@ export function applyDamageToCore(
       const chunk = Math.round(level.monster.bossMaxHp * 0.06);
       level.monster.bossHp = Math.max(0, level.monster.bossHp - chunk);
       addFloatingText(level, level.monster.x, level.monster.y - 36, `炉心击碎 -${chunk}`, '#ffd166', 1.2);
-      checkBossPhaseTransition(level);
+      checkBossPhaseTransition(level, player, run);
     }
 
     checkBossVulnerable(level, player, run);
   }
 }
 
-function checkBossPhaseTransition(level: LevelState): void {
+function checkBossPhaseTransition(
+  level: LevelState,
+  player?: PlayerState,
+  run?: RunState
+): void {
   const m = level.monster;
   if (!m.isBoss || m.bossPhase !== 1) return;
   if (m.bossHp <= m.bossMaxHp * 0.55) {
@@ -1117,6 +1151,9 @@ function checkBossPhaseTransition(level: LevelState): void {
     addScreenShake(level, 12, 0.36);
     sfx.skill('supernova');
     spawnParticles(level, m.x, m.y, 30, '#ff4d6d', 90, 290, 4, 9, 'diamond');
+    if (player && run) {
+      awardStylePoints(level, player, run, 'boss_phase', '★ 破盾压制');
+    }
 
     if (m.bossId === 'glutton_prime') {
       m.bossTideSign = 1;
@@ -1177,13 +1214,15 @@ export function applyDamageToBossBody(
 
   m.bossHp = Math.max(0, m.bossHp - amount);
   sfx.hit(crit);
+  const styleRankForCrit = getStyleBuffs(player.styleEnergy).rank;
   addFloatingText(
     level,
     m.x + (Math.random() - 0.5) * 28,
     m.y - 26,
     crit ? `${amount}!` : `${amount}`,
     crit ? '#ffd166' : '#ff6b81',
-    crit ? 1.25 : 1.0
+    crit ? 1.25 : 1.0,
+    crit && styleRankForCrit !== 'NONE'
   );
   spawnParticles(level, m.x, m.y, crit ? 8 : 4, crit ? '#ffd166' : '#ff6b81', 50, 160, 2, 5);
 
@@ -1191,7 +1230,7 @@ export function applyDamageToBossBody(
     spawnSplitStardust(level, m.x, m.y, baseDmg, '#81ecec');
   }
 
-  checkBossPhaseTransition(level);
+  checkBossPhaseTransition(level, player, run);
   checkBossVulnerable(level, player, run);
 }
 
@@ -1216,6 +1255,7 @@ export function applyDamageToTarget(
       sfx.parry();
       spawnParticles(level, m.x, m.y, 10, '#ffbe76', 50, 170, 3, 6, 'diamond');
       grantParryManaIfEquipped(level, player, run, 1);
+      awardStylePoints(level, player, run, 'parry');
     }
   }
 }
@@ -1318,7 +1358,8 @@ export function destroyEnemyProjectilesInRadius(
   radius: number,
   color: string,
   grantParryMana = false,
-  allowReflect = false
+  allowReflect = false,
+  styleAward: 'parry' | 'defensive_block' | 'none' = 'parry'
 ): number {
   let cleared = 0;
   let reflected = 0;
@@ -1349,6 +1390,9 @@ export function destroyEnemyProjectilesInRadius(
   }
   if (grantParryMana && cleared > 0) {
     grantParryManaIfEquipped(level, player, run, cleared);
+  }
+  if (cleared > 0 && styleAward !== 'none') {
+    awardStylePoints(level, player, run, styleAward);
   }
   return cleared;
 }
@@ -1449,7 +1493,7 @@ export function triggerRadialBlast(
   vulnDur = 0,
   ignoreShield = true,
   allowReflect = false
-): void {
+): { hitCount: number; clearedBullets: number } {
   level.slashes.push({
     x,
     y,
@@ -1461,18 +1505,23 @@ export function triggerRadialBlast(
     kind,
   });
 
+  let hitCount = 0;
   if (damage > 0) {
     for (const e of level.enemies) {
       if (e.dead) continue;
       if (Math.hypot(e.x - x, e.y - y) <= radius + e.radius) {
-        applyDamageToEnemy(level, player, run, e.id, damage, {
-          stunDur,
-          vulnDur,
-          ignoreShield,
-          sourceX: x,
-          sourceY: y,
-          knockback: 110,
-        });
+        if (
+          applyDamageToEnemy(level, player, run, e.id, damage, {
+            stunDur,
+            vulnDur,
+            ignoreShield,
+            sourceX: x,
+            sourceY: y,
+            knockback: 110,
+          })
+        ) {
+          hitCount += 1;
+        }
       }
     }
 
@@ -1481,6 +1530,7 @@ export function triggerRadialBlast(
         if (c.dead) continue;
         if (Math.hypot(c.x - x, c.y - y) <= radius + c.radius) {
           applyDamageToCore(level, player, run, c.id, damage, { ignoreShield });
+          hitCount += 1;
         }
       }
       if (
@@ -1488,6 +1538,7 @@ export function triggerRadialBlast(
         Math.hypot(level.monster.x - x, level.monster.y - y) <= radius + level.monster.radius + 10
       ) {
         applyDamageToBossBody(level, player, run, damage, { ignoreShield });
+        hitCount += 1;
       }
     }
 
@@ -1499,7 +1550,7 @@ export function triggerRadialBlast(
     }
   }
 
-  destroyEnemyProjectilesInRadius(
+  const clearedBullets = destroyEnemyProjectilesInRadius(
     level,
     player,
     run,
@@ -1508,8 +1559,10 @@ export function triggerRadialBlast(
     radius,
     color,
     kind === 'slash' || kind === 'jump_pulse',
-    allowReflect
+    allowReflect,
+    kind === 'emp' ? 'defensive_block' : 'parry'
   );
+  return { hitCount, clearedBullets };
 }
 
 export function detonateBlackHole(
@@ -1933,6 +1986,7 @@ function performMeleeArc(
   if (parried > 0) {
     sfx.parry();
     grantParryManaIfEquipped(level, player, run, parried);
+    awardStylePoints(level, player, run, 'parry');
     if (run.mods.parryReflect) {
       const mpGain = parried * 4;
       run.mp = Math.min(run.maxMp, run.mp + mpGain);

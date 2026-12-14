@@ -29,6 +29,12 @@ import {
   selectGravityPlanet,
   spawnParticles,
 } from './physics';
+import {
+  awardStylePoints,
+  getStyleBuffs,
+  registerStyleBurstCombatHandler,
+  updateStyleRank,
+} from './styleRank';
 import type {
   Enemy,
   GameDifficulty,
@@ -84,6 +90,48 @@ export {
 const ENEMY_DANGER_RED = '#ff2442';
 const ENEMY_HAZARD_ORANGE = '#ff5722';
 const satFireCooldowns = new WeakMap<OrbitSatellite, number>();
+
+// Register S-Rank Supernova Clear-Bullet Shockwave handler ONCE at module load
+registerStyleBurstCombatHandler((level, player, run, radius) => {
+  // 1. Destroy ALL enemy projectiles inside radius (including non-parryable bullets!)
+  for (const p of level.projectiles) {
+    if (p.dead || p.fromPlayer) continue;
+    if (Math.hypot(p.x - player.x, p.y - player.y) <= radius + p.radius) {
+      p.dead = true;
+      spawnParticles(level, p.x, p.y, 6, '#ffd166', 45, 165, 2.5, 5.5, 'diamond');
+    }
+  }
+
+  // 2. Shockwave damage + radial knockback + brief stun on all living enemies inside radius
+  const baseDmg = 24 + run.sectorIndex * 10;
+  for (const e of level.enemies) {
+    if (e.dead || e.aiState === 'phased') continue;
+    if (Math.hypot(e.x - player.x, e.y - player.y) <= radius + e.radius) {
+      applyDamageToEnemy(level, player, run, e.id, baseDmg, {
+        ignoreShield: true,
+        breakFrontShield: true,
+        stunDur: 0.35,
+        sourceX: player.x,
+        sourceY: player.y,
+        knockback: 240,
+      });
+    }
+  }
+
+  // 3. Damage active Boss cores & Boss body inside radius
+  const m = level.monster;
+  if (m && m.isBoss && !m.vulnerable && !m.fed) {
+    for (const c of m.cores) {
+      if (c.dead) continue;
+      if (Math.hypot(c.x - player.x, c.y - player.y) <= radius + c.radius) {
+        applyDamageToCore(level, player, run, c.id, baseDmg, { ignoreShield: true });
+      }
+    }
+    if (m.bossHp > 0 && Math.hypot(m.x - player.x, m.y - player.y) <= radius + m.radius + 10) {
+      applyDamageToBossBody(level, player, run, baseDmg, { ignoreShield: true });
+    }
+  }
+});
 
 function scaleBulletCount(
   baseCount: number,
@@ -4426,6 +4474,9 @@ export function updateCombatAndWorld(
     player.swapStrikeCooldown = Math.max(0, (player.swapStrikeCooldown ?? 0) - dt);
   }
 
+  // Star Orbit Style Rank tick (decay / cruise floor lock / cooldowns / S-rank time tracking)
+  updateStyleRank(level, player, run, dt);
+
   // Talent: allTerrain (全地形抓地: immune to frost chill slow!)
   if (run.mods.allTerrain && player.chillTimer > 0) {
     player.chillTimer = 0;
@@ -4457,8 +4508,8 @@ export function updateCombatAndWorld(
     run.shieldRegenAccum = 0;
   }
 
-  // MP natural regen (gentle baseline 1.2 MP/s for all heroes + relic mpRegenBonus)
-  const mpRegenRate = 1.2 + run.mods.mpRegenBonus;
+  // MP natural regen (gentle baseline 1.2 MP/s for all heroes + relic mpRegenBonus, boosted by Style Rank)
+  const mpRegenRate = (1.2 + run.mods.mpRegenBonus) * getStyleBuffs(player.styleEnergy).mpRegenMult;
   if (mpRegenRate > 0 && run.mp < run.maxMp && !player.eaten) {
     run.mp = Math.min(run.maxMp, run.mp + mpRegenRate * dt);
   }
@@ -5131,6 +5182,7 @@ export function updateCombatAndWorld(
         popped = true;
         sfx.shieldBlock();
         spawnParticles(level, sat.x, sat.y, 10, sat.color, 45, 150, 2, 5, 'diamond');
+        awardStylePoints(level, player, run, 'defensive_block');
         break;
       }
     }
@@ -5325,6 +5377,7 @@ export function updateCombatAndWorld(
           if (d <= bh.radius + p.radius + 6) {
             p.dead = true;
             spawnParticles(level, p.x, p.y, 5, '#48f5ff', 30, 100, 2, 4, 'diamond');
+            awardStylePoints(level, player, run, 'defensive_block');
           } else {
             p.pattern = undefined;
             const pull = normalize(bh.x - p.x, bh.y - p.y);
@@ -6150,30 +6203,41 @@ export function updateCombatAndWorld(
           spawnParticles(level, p.x, p.y, 5, '#74f2ff', 30, 105, 2, 4.2, 'diamond');
         }
         continue;
-      } else if (
-        run.mods.grazeCharge &&
-        player.grazeCooldown <= 0 &&
-        !p.hitIds.has(-999) &&
-        distToPlayer < player.radius + p.radius + 28 &&
-        distToPlayer > player.radius + p.radius
-      ) {
-        p.hitIds.add(-999);
-        player.grazeCooldown = 0.28;
-        run.mp = Math.min(run.maxMp, run.mp + 4);
-        player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 0.45);
-        spawnParticles(
-          level,
-          (player.x + p.x) * 0.5,
-          (player.y + p.y) * 0.5,
-          8,
-          '#ffeaa7',
-          45,
-          155,
-          2,
-          5,
-          'diamond'
-        );
-        addFloatingText(level, player.x, player.y - 24, '擦弹 +4蓝', '#ffeaa7', 0.9);
+      } else {
+        if (
+          run.mods.grazeCharge &&
+          player.grazeCooldown <= 0 &&
+          !p.hitIds.has(-999) &&
+          distToPlayer < player.radius + p.radius + 28 &&
+          distToPlayer > player.radius + p.radius
+        ) {
+          p.hitIds.add(-999);
+          player.grazeCooldown = 0.28;
+          run.mp = Math.min(run.maxMp, run.mp + 4);
+          player.tacticalCooldown = Math.max(0, player.tacticalCooldown - 0.45);
+          spawnParticles(
+            level,
+            (player.x + p.x) * 0.5,
+            (player.y + p.y) * 0.5,
+            8,
+            '#ffeaa7',
+            45,
+            155,
+            2,
+            5,
+            'diamond'
+          );
+          addFloatingText(level, player.x, player.y - 24, '擦弹 +4蓝', '#ffeaa7', 0.9);
+        }
+        // Unconditional Star Orbit Style Rank graze detection (works with or without grazeCharge relic)
+        if (
+          (player.styleGrazeCd ?? 0) <= 0 &&
+          !p.hitIds.has(-998) &&
+          distToPlayer <= player.radius + p.radius + 26
+        ) {
+          p.hitIds.add(-998);
+          awardStylePoints(level, player, run, 'graze');
+        }
       }
     }
   }

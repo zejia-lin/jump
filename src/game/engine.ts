@@ -77,6 +77,11 @@ import {
   saveRunToSlot,
   saveUserRunPrefs,
 } from './saveSystem';
+import {
+  initPlayerStyleFields,
+  STYLE_A_THRESHOLD,
+  STYLE_S_THRESHOLD,
+} from './styleRank';
 import type {
   BossId,
   CharacterId,
@@ -140,6 +145,7 @@ export class GameEngine {
   private player: PlayerState | null = null;
   private activePoi: StagePoi | null = null;
   private pendingAfterReward: 'NEXT_STAGE' | 'RESUME_PLAYING' | 'RETURN_TO_SHOP' = 'NEXT_STAGE';
+  private pendingStageCarryStyleEnergy = 0;
   private lastStageAttempt: {
     sectorIndex: number;
     stageIndex: number;
@@ -1285,6 +1291,7 @@ export class GameEngine {
     this.player = null;
     this.activePoi = null;
     this.pendingAfterReward = 'NEXT_STAGE';
+    this.pendingStageCarryStyleEnergy = 0;
     this.lastStageAttempt = null;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
@@ -1479,11 +1486,14 @@ export class GameEngine {
         sfx.uiConfirm();
         if (this.ui.selectedIndex === 0) {
           // Main Story Victory
+          this.pendingStageCarryStyleEnergy = 0;
           this.ui.trueVictory = false;
           this.saveBestRecord(this.run);
           if (!this.run.isTutorial) {
             this.run.difficulty = this.run.difficulty ?? 'normal';
             this.run.mapComplexity = this.run.mapComplexity ?? 'normal';
+            this.run.maxStyleRank = this.run.maxStyleRank ?? 'NONE';
+            this.run.styleSTimeSec = Math.round(this.run.styleSTimeSec ?? 0);
             recordClearRun(this.run, 'main');
             this.ui.clearHistory = loadClearHistory();
             this.recordVictoryCodexAndToast(this.run, false);
@@ -1670,6 +1680,8 @@ export class GameEngine {
       mods: createDefaultModifiers(),
       shopRerollCost: 4,
       shopTalentRerollCost: 8,
+      maxStyleRank: 'NONE',
+      styleSTimeSec: 0,
       difficulty: 'normal',
       mapComplexity: 'simple',
       isTutorial: true,
@@ -1680,6 +1692,7 @@ export class GameEngine {
     this.run = run;
     this.activePoi = null;
     this.pendingAfterReward = 'NEXT_STAGE';
+    this.pendingStageCarryStyleEnergy = 0;
     this.lastStageAttempt = null;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
@@ -1695,6 +1708,7 @@ export class GameEngine {
 
     const level = generateTutorialLevel(run);
     const player = createInitialPlayer(level, run);
+    initPlayerStyleFields(player, 0);
     level.lockTarget = findLockTarget(level, player, run);
 
     this.level = level;
@@ -1761,11 +1775,22 @@ export class GameEngine {
     clonedRun.bossDamagedThisStage = false;
     clonedRun.usedNonMeleeThisRun = Boolean(clonedRun.usedNonMeleeThisRun);
     clonedRun.fusedWeaponThisRun = Boolean(clonedRun.fusedWeaponThisRun);
+    clonedRun.maxStyleRank =
+      clonedRun.maxStyleRank === 'A' || clonedRun.maxStyleRank === 'S'
+        ? clonedRun.maxStyleRank
+        : 'NONE';
+    clonedRun.styleSTimeSec =
+      typeof clonedRun.styleSTimeSec === 'number' &&
+      Number.isFinite(clonedRun.styleSTimeSec) &&
+      clonedRun.styleSTimeSec >= 0
+        ? clonedRun.styleSTimeSec
+        : 0;
     this.run = clonedRun;
     this.runSeed = slot.runSeed;
     this.ui.activeSaveSlot = safeIdx;
     this.activePoi = null;
     this.pendingAfterReward = 'NEXT_STAGE';
+    this.pendingStageCarryStyleEnergy = 0;
     this.lastStageAttempt = null;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
@@ -1777,7 +1802,7 @@ export class GameEngine {
     this.ui.sacrificeChoices = [];
     this.ui.forgeFeedback = null;
     this.ui.trueVictory = false;
-    this.startStage(this.run.sectorIndex, this.run.stageIndex);
+    this.startStage(this.run.sectorIndex, this.run.stageIndex, undefined, undefined, false);
   }
 
   private startNewRun(characterId: RunState['characterId'], slotIndex?: number): void {
@@ -1839,6 +1864,8 @@ export class GameEngine {
       bossDamagedThisStage: false,
       usedNonMeleeThisRun: false,
       fusedWeaponThisRun: false,
+      maxStyleRank: 'NONE',
+      styleSTimeSec: 0,
       difficulty,
       mapComplexity: this.ui.selectedMapComplexity,
       isTutorial: false,
@@ -1850,6 +1877,7 @@ export class GameEngine {
     this.player = null;
     this.activePoi = null;
     this.pendingAfterReward = 'NEXT_STAGE';
+    this.pendingStageCarryStyleEnergy = 0;
     this.ui.lastStageSummary = null;
     this.ui.rewardChoices = [];
     this.ui.rewardTitle = undefined;
@@ -1860,7 +1888,7 @@ export class GameEngine {
     this.ui.sacrificeChoices = [];
     this.ui.forgeFeedback = null;
     this.ui.trueVictory = false;
-    this.startStage(0, 0);
+    this.startStage(0, 0, undefined, undefined, false);
     this.autoSaveCurrentRun();
   }
 
@@ -1868,10 +1896,24 @@ export class GameEngine {
     sectorIndex: number,
     stageIndex: number,
     customSeed?: number,
-    forcedBossId?: BossId
+    forcedBossId?: BossId,
+    preserveStyle = true
   ): void {
     if (!this.run) return;
     const run = this.run;
+    const prevEnergy = preserveStyle
+      ? this.player
+        ? (this.player.styleEnergy ?? 0)
+        : this.pendingStageCarryStyleEnergy
+      : 0;
+    this.pendingStageCarryStyleEnergy = 0;
+    const carryEnergy =
+      prevEnergy >= STYLE_S_THRESHOLD
+        ? 86
+        : prevEnergy >= STYLE_A_THRESHOLD
+          ? 47
+          : 0;
+
     const s = clamp(Math.round(sectorIndex), 0, 3);
     const st = clamp(Math.round(stageIndex), 0, STAGES_PER_SECTOR - 1);
     run.sectorIndex = s;
@@ -1901,6 +1943,7 @@ export class GameEngine {
 
     const level = generateLevel(s, st, seed, run, forcedBossId);
     const player = createInitialPlayer(level, run);
+    initPlayerStyleFields(player, carryEnergy);
     level.lockTarget = findLockTarget(level, player, run);
 
     this.level = level;
@@ -1938,7 +1981,14 @@ export class GameEngine {
     this.keys.clear();
     this.mouseLeftDown = false;
     this.clearTransientInputs();
-    this.startStage(attempt.sectorIndex, attempt.stageIndex, attempt.seed, attempt.forcedBossId);
+    this.pendingStageCarryStyleEnergy = 0;
+    this.startStage(
+      attempt.sectorIndex,
+      attempt.stageIndex,
+      attempt.seed,
+      attempt.forcedBossId,
+      false
+    );
   }
 
   // ==========================================================================
@@ -3478,6 +3528,7 @@ export class GameEngine {
       this.player = null;
       this.run = null;
       this.activePoi = null;
+      this.pendingStageCarryStyleEnergy = 0;
       this.lastStageAttempt = null;
       this.ui.lastStageSummary = null;
       this.setScreen('TUTORIAL_DONE');
@@ -3526,6 +3577,9 @@ export class GameEngine {
     const clearedStage = level.stageIndex;
     const clearedCode = formatStageCode(clearedSector, clearedStage);
 
+    const prevEnergy = this.player?.styleEnergy ?? 0;
+    this.pendingStageCarryStyleEnergy = prevEnergy;
+
     this.saveBestRecord(run);
     this.level = null;
     this.player = null;
@@ -3540,9 +3594,12 @@ export class GameEngine {
       }
       // Sector 3 Boss (4-5: 「噬星古神」) -> True Ending Victory!
       if (run.sectorIndex >= 3) {
+        this.pendingStageCarryStyleEnergy = 0;
         this.ui.trueVictory = true;
         run.difficulty = run.difficulty ?? 'normal';
         run.mapComplexity = run.mapComplexity ?? 'normal';
+        run.maxStyleRank = run.maxStyleRank ?? 'NONE';
+        run.styleSTimeSec = Math.round(run.styleSTimeSec ?? 0);
         recordClearRun(run, 'abyss');
         this.ui.clearHistory = loadClearHistory();
         this.recordVictoryCodexAndToast(run, true, bossNoHitNotice);
@@ -3914,7 +3971,8 @@ export class GameEngine {
     run.hp = Math.max(1, run.hp);
 
     const seed = (Date.now() ^ (clampedSector * 997 + clampedStage * 313)) >>> 0;
-    this.startStage(clampedSector, clampedStage, seed, forcedBossId);
+    this.pendingStageCarryStyleEnergy = 0;
+    this.startStage(clampedSector, clampedStage, seed, forcedBossId, false);
     sfx.uiConfirm();
   }
 

@@ -2563,6 +2563,7 @@ export function renderFloatingTexts(ctx: CanvasRenderingContext2D, texts: Floati
 
   for (const ft of texts) {
     const frac = clamp(ft.life / Math.max(0.001, ft.maxLife), 0, 1);
+    const progress = 1 - frac;
     const alpha = frac < 0.3 ? frac / 0.3 : 1;
     const pop = frac > 0.82 ? 1 + ((frac - 0.82) / 0.18) * 0.25 : 1;
     const fontSize = Math.round(14 * ft.scale * pop);
@@ -2570,13 +2571,51 @@ export function renderFloatingTexts(ctx: CanvasRenderingContext2D, texts: Floati
     ctx.save();
     ctx.translate(ft.x, ft.y);
     ctx.globalAlpha = alpha;
+
+    if (ft.critPulse) {
+      const pulseScale = 1 + Math.sin(progress * Math.PI * 3) * 0.14;
+      ctx.scale(pulseScale, pulseScale);
+    }
+
     ctx.font = `900 ${fontSize}px "Inter", "PingFang SC", system-ui, sans-serif`;
-    ctx.lineWidth = 3.5;
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(15, 10, 26, 0.84)';
-    ctx.strokeText(ft.text, 0, 0);
-    ctx.fillStyle = ft.color;
-    ctx.fillText(ft.text, 0, 0);
+
+    if (ft.critPulse) {
+      // Crisp dark ink outline first (unblurred) for high contrast
+      ctx.lineWidth = 4.2;
+      ctx.strokeStyle = 'rgba(15, 10, 26, 0.9)';
+      ctx.strokeText(ft.text, 0, 0);
+
+      // Radiant golden/cyan outer glow + bright inner rim highlight
+      ctx.shadowColor = ft.color;
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#fff9db';
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, 0, 0);
+
+      // Tiny flanking ✦ sparks on left and right of crit text
+      const halfW = ctx.measureText(ft.text).width * 0.5;
+      const sparkOffset = halfW + 7.5;
+      const sparkR = clamp(fontSize * 0.24, 3.2, 5.4);
+      const sparkSpin = progress * Math.PI * 0.9;
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(side * sparkOffset, -1);
+        ctx.rotate(side * sparkSpin);
+        ctx.fillStyle = '#fff9db';
+        drawFourPointStar(ctx, 0, 0, sparkR, sparkR * 0.35);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(15, 10, 26, 0.84)';
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, 0, 0);
+    }
     ctx.restore();
   }
 

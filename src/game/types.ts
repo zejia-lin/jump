@@ -692,6 +692,7 @@ export interface FloatingText {
   life: number;
   maxLife: number;
   scale: number;
+  critPulse?: boolean;
 }
 
 export interface LockTarget {
@@ -990,7 +991,29 @@ export interface PlayerState {
   squashY: number;
   scarfTrail: Vec2[];
   eaten: boolean;
+
+  // Star Orbit Style Rank (星轨连段: Hidden 0..44 | A 45..84 | S 85..100)
+  styleEnergy?: number;
+  styleRank?: StyleRank;
+  styleHoldTimer?: number;
+  styleTagText?: string;
+  styleTagTimer?: number;
+  stylePopTimer?: number;
+  styleBurstCooldown?: number;
+  styleBurstVisualTimer?: number;
+  styleBurstX?: number;
+  styleBurstY?: number;
+  styleInCruise?: boolean;
+  stylePlanetLandTimer?: number;
+  styleSamePlanetKills?: number;
+  styleLastKillPlanetId?: number | null;
+  styleGrazeCd?: number;
+  styleParryCd?: number;
+  styleBlockCd?: number;
+  styleSkillCd?: number;
 }
+
+export type StyleRank = 'NONE' | 'A' | 'S';
 
 export interface TutorialBeacon {
   id: number;
@@ -1099,6 +1122,8 @@ export interface RunState {
   bossDamagedThisStage?: boolean; // tracks boss no-hit achievement
   usedNonMeleeThisRun?: boolean; // tracks pure-melee achievement
   fusedWeaponThisRun?: boolean; // tracks fusion achievement
+  maxStyleRank?: StyleRank; // highest Star Orbit Style Rank reached in this run
+  styleSTimeSec?: number; // cumulative seconds maintained at S rank in this run
   difficulty?: GameDifficulty;
   mapComplexity?: MapComplexity;
   isTutorial?: boolean;
@@ -1132,6 +1157,8 @@ export interface ClearRecord {
   talents: string[]; // relic IDs
   difficulty?: GameDifficulty;
   mapComplexity?: MapComplexity;
+  maxStyleRank?: StyleRank;
+  styleSTimeSec?: number;
 }
 
 export interface ClearHistoryStats {

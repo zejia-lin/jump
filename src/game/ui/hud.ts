@@ -4,6 +4,7 @@ import { getActiveWeaponSynergy, getWeaponDef, RARITY_META } from '../data/weapo
 import { formatStageCode } from '../mapGen';
 import { clamp } from '../math';
 import { getTouchUiForCtx } from '../render/world';
+import { getStyleRank, getStyleTierProgress } from '../styleRank';
 import type {
   ClusterEventState,
   CosmicWeatherId,
@@ -416,7 +417,14 @@ function renderTopLeftHud(
   player: PlayerState,
   run: RunState,
   nowSec: number
-): { rightX: number; bottomY: number } {
+): {
+  panelX: number;
+  panelY: number;
+  panelW: number;
+  panelH: number;
+  rightX: number;
+  bottomY: number;
+} {
   const isCompact = height < 500 || width < 820;
   const palette = getBiomePalette(run.sectorIndex);
   const x = isCompact ? 8 : 14;
@@ -721,7 +729,278 @@ function renderTopLeftHud(
     bottomY = wy + wh;
   }
 
-  return { rightX: x + panelW, bottomY };
+  return { panelX: x, panelY: y, panelW, panelH, rightX: x + panelW, bottomY };
+}
+
+function renderStyleRankBadge(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  statusRect: { panelX: number; panelY: number; panelW: number; panelH: number },
+  rightLimitX: number,
+  player: PlayerState,
+  nowSec: number
+): { rightX: number; bottomY: number } | null {
+  const rank = getStyleRank(player.styleEnergy);
+  if (rank === 'NONE') return null;
+
+  const isCompact = height < 500 || width < 820;
+  const isS = rank === 'S';
+  const radius = isCompact ? 20 : 25;
+  const gap = isCompact ? 8 : 12;
+  const panelRight = statusRect.panelX + statusRect.panelW;
+  const cx = panelRight + gap + radius;
+  if (cx + radius > rightLimitX + 6) return null;
+
+  const cy = statusRect.panelY + radius + (isCompact ? 6 : 8);
+  const progress = getStyleTierProgress(player.styleEnergy);
+  const inCruise = Boolean(player.styleInCruise);
+
+  // Elastic pop-in scale animation driven by player.stylePopTimer
+  const popTimer = Math.max(0, player.stylePopTimer ?? 0);
+  const popDur = isS ? 0.52 : 0.42;
+  const popT = clamp(popTimer / popDur, 0, 1);
+  const popScale = popT > 0 ? 1 + Math.sin(popT * Math.PI) * 0.28 : 1;
+
+  const pulse = 0.5 + 0.5 * Math.sin(nowSec * (isS ? 7.2 : 4.6));
+  const cruisePulse = 0.5 + 0.5 * Math.sin(nowSec * 3.4);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(popScale, popScale);
+
+  // Outer aura / S-Rank rotating 4-point starburst glow behind circle
+  if (isS) {
+    ctx.save();
+    const haloR = radius * (1.42 + 0.08 * pulse);
+    const haloGrad = ctx.createRadialGradient(0, 0, radius * 0.5, 0, 0, haloR);
+    haloGrad.addColorStop(0, `rgba(255, 209, 102, ${0.34 + 0.14 * pulse})`);
+    haloGrad.addColorStop(0.6, `rgba(255, 159, 67, ${0.14 + 0.08 * pulse})`);
+    haloGrad.addColorStop(1, 'rgba(255, 159, 67, 0)');
+    ctx.fillStyle = haloGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, haloR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Primary rotating 4-point starburst
+    ctx.rotate(nowSec * 0.85);
+    const starOuter = radius * (1.36 + 0.07 * pulse);
+    const starInner = radius * 0.54;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 === 0 ? starOuter : starInner;
+      const a = (i * Math.PI) / 4;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255, 214, 112, ${0.24 + 0.12 * pulse})`;
+    ctx.fill();
+
+    // Secondary counter-rotating subtle 4-point cross
+    ctx.rotate(-nowSec * 1.4 + Math.PI / 4);
+    const star2Outer = radius * (1.2 + 0.05 * pulse);
+    const star2Inner = radius * 0.48;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 === 0 ? star2Outer : star2Inner;
+      const a = (i * Math.PI) / 4;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255, 175, 80, ${0.16 + 0.08 * pulse})`;
+    ctx.fill();
+    ctx.restore();
+  } else {
+    const auraR = radius * 1.24;
+    const auraGrad = ctx.createRadialGradient(0, 0, radius * 0.65, 0, 0, auraR);
+    auraGrad.addColorStop(0, `rgba(72, 245, 255, ${0.2 + 0.07 * pulse})`);
+    auraGrad.addColorStop(1, 'rgba(72, 245, 255, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Dark translucent core circle
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(14, 10, 28, 0.84)';
+  ctx.fill();
+
+  const coreGrad = ctx.createRadialGradient(0, -radius * 0.2, 2, 0, 0, radius);
+  if (isS) {
+    coreGrad.addColorStop(0, 'rgba(255, 209, 102, 0.22)');
+    coreGrad.addColorStop(1, 'rgba(255, 159, 67, 0.04)');
+  } else {
+    coreGrad.addColorStop(0, 'rgba(72, 245, 255, 0.16)');
+    coreGrad.addColorStop(1, 'rgba(72, 245, 255, 0.03)');
+  }
+  ctx.fillStyle = coreGrad;
+  ctx.fill();
+
+  // Base ring track
+  const ringWidth = isCompact ? 2.8 : 3.4;
+  const ringR = radius - 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+  ctx.strokeStyle = isS
+    ? 'rgba(255, 209, 102, 0.2)'
+    : 'rgba(72, 245, 255, 0.2)';
+  ctx.lineWidth = ringWidth;
+  ctx.stroke();
+
+  // Outer circular energy progress ring
+  const startAngle = -Math.PI / 2;
+  const sweep = Math.max(0.08, progress) * Math.PI * 2;
+  const endAngle = startAngle + sweep;
+
+  ctx.save();
+  const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+  if (isS) {
+    ringGrad.addColorStop(0, '#fff3b0');
+    ringGrad.addColorStop(0.45, '#ffd166');
+    ringGrad.addColorStop(1, '#ff9f43');
+    ctx.shadowColor = '#ffd166';
+    ctx.shadowBlur = 7 + pulse * 6;
+  } else {
+    ringGrad.addColorStop(0, '#48f5ff');
+    ringGrad.addColorStop(0.7, '#7cf7ff');
+    ringGrad.addColorStop(1, '#ffd166');
+    ctx.shadowColor = '#48f5ff';
+    ctx.shadowBlur = 6 + pulse * 3;
+  }
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, startAngle, endAngle);
+  ctx.strokeStyle = ringGrad;
+  ctx.lineWidth = isS ? ringWidth + 0.4 * pulse : ringWidth;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Glowing golden tip spark at the progress arc head
+  const tipX = Math.cos(endAngle) * ringR;
+  const tipY = Math.sin(endAngle) * ringR;
+  ctx.beginPath();
+  ctx.arc(tipX, tipY, isCompact ? 2.1 : 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = isS ? '#fff9d6' : '#ffd166';
+  ctx.shadowColor = '#ffd166';
+  ctx.shadowBlur = 8;
+  ctx.fill();
+  ctx.restore();
+
+  // Cruise state: gentle steady cyan/gold shimmer gliding around the ring
+  if (inCruise) {
+    ctx.save();
+    const shimmerAngle = nowSec * 1.9;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, shimmerAngle, shimmerAngle + 0.72);
+    ctx.strokeStyle = isS
+      ? `rgba(255, 249, 214, ${0.55 + 0.35 * cruisePulse})`
+      : `rgba(200, 253, 255, ${0.5 + 0.35 * cruisePulse})`;
+    ctx.lineWidth = isCompact ? 2.2 : 2.6;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = isS ? '#ffd166' : '#48f5ff';
+    ctx.shadowBlur = 6;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, shimmerAngle + Math.PI, shimmerAngle + Math.PI + 0.38);
+    ctx.strokeStyle = `rgba(255, 209, 102, ${0.35 + 0.25 * cruisePulse})`;
+    ctx.lineWidth = isCompact ? 1.6 : 2.0;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Center glowing italic bold rank letter ('A' / 'S') + desktop sub-label
+  const showSubLabel = !isCompact;
+  const letterY = showSubLabel ? -3.5 : 0.5;
+  const letterScale = isS ? 1 + 0.04 * pulse : 1;
+
+  ctx.save();
+  ctx.translate(0, letterY);
+  ctx.scale(letterScale, letterScale);
+  ctx.font = `italic 900 ${isCompact ? 18 : 21}px ${FONT_DISPLAY}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const textGrad = ctx.createLinearGradient(0, -11, 0, 11);
+  if (isS) {
+    textGrad.addColorStop(0, '#fffdf0');
+    textGrad.addColorStop(0.5, '#ffd166');
+    textGrad.addColorStop(1, '#ff9f43');
+    ctx.shadowColor = '#ff9f43';
+    ctx.shadowBlur = 9 + pulse * 5;
+  } else {
+    textGrad.addColorStop(0, '#ffffff');
+    textGrad.addColorStop(0.55, '#8af8ff');
+    textGrad.addColorStop(1, '#48f5ff');
+    ctx.shadowColor = '#48f5ff';
+    ctx.shadowBlur = 8;
+  }
+  ctx.fillStyle = textGrad;
+  ctx.fillText(rank, -0.5, 0);
+  ctx.restore();
+
+  if (showSubLabel) {
+    ctx.font = `800 8.5px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isS ? '#ffe69c' : '#a8f8ff';
+    ctx.fillText(isS ? '超新星' : '星流', 0, 12.5, radius * 1.55);
+  }
+
+  ctx.restore();
+
+  let bottomY = cy + radius;
+
+  // 0.85s fading source tag directly underneath the badge
+  const tagTimer = player.styleTagTimer ?? 0;
+  const tagText = player.styleTagText?.trim() ?? '';
+  if (tagTimer > 0 && tagText.length > 0) {
+    const tagAlpha = clamp(tagTimer / 0.28, 0, 1);
+    const enterFrac = clamp((0.85 - tagTimer) / 0.12, 0, 1);
+    const slideY = (1 - enterFrac) * 3;
+    const tagFontSize = isCompact ? 9.5 : 10.5;
+    const tagH = isCompact ? 15 : 17;
+
+    ctx.save();
+    ctx.globalAlpha = tagAlpha;
+    ctx.font = `800 ${tagFontSize}px ${FONT_SANS}`;
+    const rawW = Math.ceil(ctx.measureText(tagText).width + (isCompact ? 10 : 12));
+    const maxAvailW = Math.max(36, rightLimitX - (panelRight + 4));
+    const tagW = clamp(rawW, 36, Math.min(isCompact ? 86 : 104, maxAvailW));
+    let tagX = cx - tagW * 0.5;
+    tagX = Math.max(panelRight + 4, tagX);
+    if (tagX + tagW > rightLimitX) {
+      tagX = Math.max(panelRight + 4, rightLimitX - tagW);
+    }
+    const tagY = cy + radius + (isCompact ? 4 : 5) + slideY;
+
+    drawPill(
+      ctx,
+      tagX,
+      tagY,
+      tagW,
+      tagH,
+      'rgba(14, 10, 28, 0.84)',
+      isS ? 'rgba(255, 209, 102, 0.72)' : 'rgba(72, 245, 255, 0.68)',
+      1.1
+    );
+    ctx.fillStyle = isS ? '#fff3c4' : '#d8fcff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagText, tagX + tagW * 0.5, tagY + tagH * 0.5 + 0.5, tagW - 8);
+    ctx.restore();
+
+    bottomY = Math.max(bottomY, tagY + tagH);
+  }
+
+  return { rightX: cx + radius + 5, bottomY };
 }
 
 const eventBannerAnimCache = new WeakMap<LevelState, { key: string; startSec: number }>();
@@ -2460,13 +2739,31 @@ export function renderHud(
   const mapRect = computeHudMinimapRect(width, height);
   renderStarClusterMinimap(ctx, mapRect, level, player, run, nowSec);
 
-  const rightOccupied = width - Math.min(pauseLayout.x, mapRect.x);
-  const safeDropY = Math.max(leftLayout.bottomY, mapRect.y + mapRect.h) + 8;
+  const rightEdgeX = Math.min(pauseLayout.x, mapRect.x);
+  const styleLayout = renderStyleRankBadge(
+    ctx,
+    width,
+    height,
+    leftLayout,
+    rightEdgeX - 8,
+    player,
+    nowSec
+  );
+  const leftOccupied = styleLayout
+    ? Math.max(leftLayout.rightX, styleLayout.rightX)
+    : leftLayout.rightX;
+  const rightOccupied = width - rightEdgeX;
+  const safeDropY =
+    Math.max(
+      leftLayout.bottomY,
+      styleLayout ? styleLayout.bottomY : 0,
+      mapRect.y + mapRect.h
+    ) + 8;
   renderTopCenterHud(
     ctx,
     width,
     height,
-    leftLayout.rightX,
+    leftOccupied,
     rightOccupied,
     safeDropY,
     level,

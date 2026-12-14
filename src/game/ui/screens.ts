@@ -6522,6 +6522,54 @@ function renderPausedOverlay(
 // Screen 8: VICTORY & GAME_OVER
 // ============================================================================
 
+function formatStyleDuration(sec: number | undefined): string {
+  const s = Math.max(0, Math.round(sec ?? 0));
+  if (s >= 60) {
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${mins}m${rem < 10 ? `0${rem}` : rem}s`;
+  }
+  return `${s}s`;
+}
+
+function getRunStyleSummary(run: RunState): {
+  rankLabel: string;
+  rankColor: string;
+  sTimeLabel: string;
+  sTimeColor: string;
+  hasRank: boolean;
+} {
+  const maxRank = run.maxStyleRank ?? 'NONE';
+  const sTimeSec = Math.max(0, Math.round(run.styleSTimeSec ?? 0));
+  const sTimeLabel = formatStyleDuration(sTimeSec);
+  const sTimeColor = sTimeSec > 0 ? '#ffd166' : '#9aa4b8';
+  if (maxRank === 'S') {
+    return {
+      rankLabel: 'S · 超新星',
+      rankColor: '#ffd166',
+      sTimeLabel,
+      sTimeColor,
+      hasRank: true,
+    };
+  }
+  if (maxRank === 'A') {
+    return {
+      rankLabel: 'A · 星流',
+      rankColor: '#48f5ff',
+      sTimeLabel,
+      sTimeColor,
+      hasRank: true,
+    };
+  }
+  return {
+    rankLabel: '—',
+    rankColor: '#9aa4b8',
+    sTimeLabel,
+    sTimeColor,
+    hasRank: false,
+  };
+}
+
 function renderEndScreen(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -6645,17 +6693,20 @@ function renderEndScreen(
       );
 
       const relicTotal = Object.values(run.relicCounts).reduce((a, b) => a + b, 0);
+      const styleSum = getRunStyleSummary(run);
       const statItems = [
-        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false },
-        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false },
-        { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true },
-        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false },
+        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false, isText: false },
+        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false, isText: false },
+        { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true, isText: false },
+        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false, isText: false },
+        { label: '最高星轨评价', value: styleSum.rankLabel, color: styleSum.rankColor, isCoin: false, isText: styleSum.hasRank },
+        { label: 'S级保持时长', value: styleSum.sTimeLabel, color: styleSum.sTimeColor, isCoin: false, isText: false },
       ];
-      const statsTop = cardY + cp + portR * 2 + (tiny ? 8 : 12);
-      const statsAvailH = Math.max(72, cardY + cardH - cp - statsTop);
-      const sGap = 6;
+      const statsTop = cardY + cp + portR * 2 + (tiny ? 6 : 10);
+      const statsAvailH = Math.max(96, cardY + cardH - cp - statsTop);
+      const sGap = tiny ? 5 : 6;
       const sCellW = Math.floor((leftW - sGap) / 2);
-      const sCellH = Math.min(54, Math.floor((statsAvailH - sGap) / 2));
+      const sCellH = Math.min(tiny ? 46 : 52, Math.floor((statsAvailH - sGap * 2) / 3));
 
       for (let i = 0; i < statItems.length; i++) {
         const st = statItems[i];
@@ -6666,8 +6717,10 @@ function renderEndScreen(
         ctx.textBaseline = 'middle';
         ctx.font = `700 ${tiny ? 9.5 : 10.5}px ${FONT_SANS}`;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-        ctx.fillText(st.label, sx + sCellW / 2, sy + sCellH * 0.3);
-        ctx.font = `900 ${tiny ? 14 : 16.5}px ${FONT_DISPLAY}`;
+        ctx.fillText(st.label, sx + sCellW / 2, sy + sCellH * 0.3, sCellW - 8);
+        ctx.font = st.isText
+          ? `900 ${tiny ? 12 : 14}px ${FONT_SANS}`
+          : `900 ${tiny ? 13.5 : 16}px ${FONT_DISPLAY}`;
         if (st.isCoin) {
           drawCoinText(ctx, st.value, sx + sCellW / 2, sy + sCellH * 0.7, tiny ? 5.2 : 6, st.color, 'center', { maxWidth: sCellW - 8 });
         } else {
@@ -6816,41 +6869,49 @@ function renderEndScreen(
       );
 
       const relicTotal = Object.values(run.relicCounts).reduce((a, b) => a + b, 0);
+      const styleSum = getRunStyleSummary(run);
       const statItems = [
-        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false },
-        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false },
-        { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true },
-        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false },
+        { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false, isText: false },
+        { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false, isText: false },
+        { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true, isText: false },
+        { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false, isText: false },
+        { label: '最高星轨评价', value: styleSum.rankLabel, color: styleSum.rankColor, isCoin: false, isText: styleSum.hasRank },
+        { label: 'S级保持时长', value: styleSum.sTimeLabel, color: styleSum.sTimeColor, isCoin: false, isText: false },
       ];
-      const sGap = 8;
+      const statsTopY = cardY + (cardH < 410 ? 80 : 86);
+      const sGap = cardH < 360 ? 6 : 7;
       const sW = Math.floor((innerW - 28 - sGap) / 2);
-      const sH = 54;
+      const sH = clamp(Math.floor((cardH - 234) / 3), 38, 52);
+      const tightTiles = sH <= 44;
       for (let i = 0; i < statItems.length; i++) {
         const st = statItems[i];
         const sx = padX + 14 + (i % 2) * (sW + sGap);
-        const sy = cardY + 86 + Math.floor(i / 2) * (sH + sGap);
+        const sy = statsTopY + Math.floor(i / 2) * (sH + sGap);
         drawPanel(ctx, sx, sy, sW, sH, 10, 'rgba(255, 255, 255, 0.06)', st.color, 1.3, false);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = `700 11px ${FONT_SANS}`;
+        ctx.font = `700 ${tightTiles ? 10 : 11}px ${FONT_SANS}`;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-        ctx.fillText(st.label, sx + sW / 2, sy + 16);
-        ctx.font = `900 18px ${FONT_DISPLAY}`;
+        ctx.fillText(st.label, sx + sW / 2, sy + sH * 0.3, sW - 10);
+        ctx.font = st.isText
+          ? `900 ${tightTiles ? 13.5 : 15}px ${FONT_SANS}`
+          : `900 ${tightTiles ? 15.5 : 17.5}px ${FONT_DISPLAY}`;
         if (st.isCoin) {
-          drawCoinText(ctx, st.value, sx + sW / 2, sy + 38, 6.5, st.color, 'center', { maxWidth: sW - 10 });
+          drawCoinText(ctx, st.value, sx + sW / 2, sy + sH * 0.7, tightTiles ? 5.6 : 6.4, st.color, 'center', { maxWidth: sW - 10 });
         } else {
           ctx.fillStyle = st.color;
-          ctx.fillText(st.value, sx + sW / 2, sy + 38);
+          ctx.fillText(st.value, sx + sW / 2, sy + sH * 0.7, sW - 10);
         }
       }
 
-      let wy = cardY + 216;
+      let wy = statsTopY + 3 * sH + 2 * sGap + (tightTiles ? 10 : 12);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.font = `800 12px ${FONT_SANS}`;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
       ctx.fillText('携带武器', padX + 14, wy);
-      wy += 20;
+      wy += tightTiles ? 18 : 19;
+      const wPillH = tightTiles ? 24 : 25;
       for (const w of run.weapons.slice(0, 2)) {
         const wd = getWeaponDef(w.weaponId);
         const rar = RARITY_META[w.rarity];
@@ -6862,12 +6923,12 @@ function renderEndScreen(
           padX + 14,
           wy,
           innerW - 28,
-          26,
+          wPillH,
           12,
           time,
           `${rar.color}18`
         );
-        wy += 32;
+        wy += wPillH + 5;
       }
 
       ctx.font = `700 11.5px ${FONT_SANS}`;
@@ -6937,34 +6998,40 @@ function renderEndScreen(
     );
 
     const relicTotal = Object.values(run.relicCounts).reduce((a, b) => a + b, 0);
+    const styleSum = getRunStyleSummary(run);
     const statItems = [
-      { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false },
-      { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false },
-      { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true },
-      { label: '天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false },
+      { label: '通过关卡', value: `${run.stagesCleared}`, color: '#5cf2ff', isCoin: false, isText: false },
+      { label: '击退敌人', value: `${run.totalKills}`, color: '#ff6b81', isCoin: false, isText: false },
+      { label: '结余金币', value: `${run.diamonds}`, color: '#ffd166', isCoin: true, isText: false },
+      { label: '觉醒天赋', value: `${relicTotal}`, color: '#a29bfe', isCoin: false, isText: false },
+      { label: '最高星轨评价', value: styleSum.rankLabel, color: styleSum.rankColor, isCoin: false, isText: styleSum.hasRank },
+      { label: 'S级保持时长', value: styleSum.sTimeLabel, color: styleSum.sTimeColor, isCoin: false, isText: false },
     ];
 
-    const statW = (cardW - 48 - 30) / 4;
+    const statGap = 8;
+    const statW = (cardW - 48 - statGap * (statItems.length - 1)) / statItems.length;
     for (let i = 0; i < statItems.length; i++) {
       const st = statItems[i];
-      const sx = cardX + 24 + i * (statW + 10);
+      const sx = cardX + 24 + i * (statW + statGap);
       const sy = cardY + 120;
       drawPanel(ctx, sx, sy, statW, 66, 12, 'rgba(255, 255, 255, 0.06)', st.color, 1.4, false);
-      ctx.font = `700 11px ${FONT_SANS}`;
+      ctx.font = `700 10.5px ${FONT_SANS}`;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(st.label, sx + statW / 2, sy + 12);
-      ctx.font = `900 20px ${FONT_DISPLAY}`;
+      ctx.fillText(st.label, sx + statW / 2, sy + 12, statW - 8);
+      ctx.font = st.isText ? `900 14.5px ${FONT_SANS}` : `900 19px ${FONT_DISPLAY}`;
+      ctx.textBaseline = 'middle';
       if (st.isCoin) {
-        drawCoinText(ctx, st.value, sx + statW / 2, sy + 44, 7.2, st.color, 'center', { maxWidth: statW - 10 });
+        drawCoinText(ctx, st.value, sx + statW / 2, sy + 44, 6.8, st.color, 'center', { maxWidth: statW - 10 });
       } else {
         ctx.fillStyle = st.color;
-        ctx.fillText(st.value, sx + statW / 2, sy + 32);
+        ctx.fillText(st.value, sx + statW / 2, sy + 44, statW - 10);
       }
     }
 
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
     ctx.font = `800 12px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
     ctx.fillText('携带武器', cardX + 24, cardY + 204);

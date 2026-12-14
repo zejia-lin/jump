@@ -1,6 +1,7 @@
 import { getCharacter } from '../data/characters';
 import { RARITY_META, getWeaponDef } from '../data/weapons';
 import { clamp, isPlanetSolid } from '../math';
+import { STYLE_BURST_RADIUS, getStyleRank } from '../styleRank';
 import type {
   BiomePalette,
   CharacterId,
@@ -12,6 +13,7 @@ import type {
   PlayerState,
   Projectile,
   RunState,
+  StyleRank,
   WeaponId,
   WeaponRarity,
 } from '../types';
@@ -2567,16 +2569,423 @@ function renderChromaticStarMotes(
   ctx.restore();
 }
 
+function renderStyleSupernovaBurst(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  time: number
+): void {
+  const timer = player.styleBurstVisualTimer ?? 0;
+  if (timer <= 0) return;
+
+  const progress = clamp(1 - timer / 0.55, 0, 1);
+  const eased = 1 - Math.pow(1 - progress, 2.5);
+  const radius = 24 + (STYLE_BURST_RADIUS - 24) * eased;
+  const fade = clamp(1 - Math.pow(progress, 1.45), 0, 1);
+  if (fade <= 0.01) return;
+
+  const bx = player.styleBurstX ?? player.x;
+  const by = player.styleBurstY ?? player.y;
+
+  ctx.save();
+  ctx.translate(bx, by);
+
+  // 1. Soft radiant shockwave rim wash
+  const innerGradR = Math.max(4, radius * 0.58);
+  const washGrad = ctx.createRadialGradient(0, 0, innerGradR, 0, 0, radius + 8);
+  washGrad.addColorStop(0, 'rgba(255, 246, 194, 0)');
+  washGrad.addColorStop(0.72, `rgba(255, 209, 102, ${(0.22 * fade).toFixed(3)})`);
+  washGrad.addColorStop(0.92, `rgba(72, 245, 255, ${(0.16 * fade).toFixed(3)})`);
+  washGrad.addColorStop(1, 'rgba(72, 245, 255, 0)');
+  ctx.fillStyle = washGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius + 8, 0, TWO_PI);
+  ctx.fill();
+
+  // 2. 8 radial starburst rays expanding & fading smoothly
+  ctx.save();
+  ctx.rotate(time * 0.65);
+  ctx.lineCap = 'round';
+  const rayInner = Math.max(10, radius * 0.42);
+  const rayOuter = radius + 11 * (1 - progress * 0.4);
+  for (let i = 0; i < 8; i++) {
+    const a = (i * TWO_PI) / 8;
+    const isMajor = i % 2 === 0;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const r0 = isMajor ? rayInner * 0.78 : rayInner * 1.08;
+    const r1 = isMajor ? rayOuter : radius + 4;
+
+    ctx.beginPath();
+    ctx.moveTo(cos * r0, sin * r0);
+    ctx.lineTo(cos * r1, sin * r1);
+    ctx.strokeStyle = isMajor ? '#fff6c2' : '#ffd166';
+    ctx.globalAlpha = fade * (isMajor ? 0.85 : 0.62);
+    ctx.lineWidth = (isMajor ? 3.0 : 1.9) * (1 - progress * 0.35);
+    ctx.stroke();
+
+    if (isMajor) {
+      ctx.fillStyle = '#fff6c2';
+      ctx.globalAlpha = fade * 0.9;
+      drawFourPointStar(
+        ctx,
+        cos * radius,
+        sin * radius,
+        7.5 * (1 - progress * 0.35),
+        2.5 * (1 - progress * 0.35)
+      );
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // 3. Outer cyan-gold shockwave crest
+  ctx.beginPath();
+  ctx.arc(0, 0, radius + 4.5, 0, TWO_PI);
+  ctx.strokeStyle = '#48f5ff';
+  ctx.globalAlpha = fade * 0.68;
+  ctx.lineWidth = 3.2 * (1 - progress * 0.42);
+  ctx.stroke();
+
+  // 4. Primary blazing golden shockwave ring
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, TWO_PI);
+  ctx.strokeStyle = '#ffd166';
+  ctx.globalAlpha = fade * 0.94;
+  ctx.lineWidth = 5.4 * (1 - progress * 0.45);
+  ctx.stroke();
+
+  // 5. Crisp incandescent solar-white core ring
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(6, radius - 2.6), 0, TWO_PI);
+  ctx.strokeStyle = '#fff6c2';
+  ctx.globalAlpha = fade;
+  ctx.lineWidth = 2.2 * (1 - progress * 0.4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function renderStyleStardustTrail(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  styleRank: StyleRank,
+  time: number,
+  isChromatic: boolean
+): void {
+  if (styleRank === 'NONE' || player.scarfTrail.length < 2) return;
+
+  const isS = styleRank === 'S';
+  const airborneOrDashing = !player.grounded || player.dashTimer > 0;
+  const boost = airborneOrDashing ? 1.38 : 1.0;
+  const alphaScale = (isChromatic ? 0.72 : 1.0) * (airborneOrDashing ? 1.15 : 1.0);
+
+  // Build extended trail points (elongate smoothly past tail tip when airborne/dashing)
+  const pts: Array<{ x: number; y: number }> = player.scarfTrail.slice();
+  const n = pts.length;
+  if (n >= 2) {
+    const tail = pts[n - 1];
+    const prev = pts[n - 2];
+    const dx = tail.x - prev.x;
+    const dy = tail.y - prev.y;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen > 0.5 && segLen < 64) {
+      const extSteps = airborneOrDashing ? (isS ? 4 : 3) : isS ? 2 : 1;
+      for (let s = 1; s <= extSteps; s++) {
+        pts.push({
+          x: tail.x + dx * s * 0.88,
+          y: tail.y + dy * s * 0.88,
+        });
+      }
+    }
+  }
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const lastIdx = pts.length - 1;
+  for (let i = 0; i < lastIdx; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const segDist = Math.hypot(b.x - a.x, b.y - a.y);
+    if (segDist > 120) continue; // Guard against portal teleports
+    const frac = 1 - i / lastIdx;
+
+    if (isS) {
+      // S-Rank (超新星): Radiant solar-gold stardust ribbon (#fff6c2 -> #ffd166 -> #ff9f43)
+      const outerW = Math.max(2.0, frac * 12.5 * boost);
+      const midW = Math.max(1.4, frac * 7.6 * boost);
+
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = '#ff9f43';
+      ctx.globalAlpha = clamp(frac * 0.34 * alphaScale, 0, 0.9);
+      ctx.lineWidth = outerW;
+      ctx.stroke();
+
+      ctx.strokeStyle = frac > 0.45 ? '#ffd166' : '#ff9f43';
+      ctx.globalAlpha = clamp(frac * 0.72 * alphaScale, 0, 0.95);
+      ctx.lineWidth = midW;
+      ctx.stroke();
+
+      if (frac > 0.28) {
+        ctx.strokeStyle = '#fff6c2';
+        ctx.globalAlpha = clamp(frac * 0.85 * alphaScale, 0, 1);
+        ctx.lineWidth = Math.max(1.1, midW * 0.38);
+        ctx.stroke();
+      }
+    } else {
+      // A-Rank (星流): Elongated cyan-gold stardust trail (#48f5ff -> #ffd166)
+      const outerW = Math.max(1.6, frac * 9.8 * boost);
+      const coreW = Math.max(1.0, frac * 4.8 * boost);
+
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = frac > 0.5 ? '#48f5ff' : '#ffd166';
+      ctx.globalAlpha = clamp(frac * 0.3 * alphaScale, 0, 0.85);
+      ctx.lineWidth = outerW;
+      ctx.stroke();
+
+      ctx.strokeStyle = frac > 0.35 ? '#48f5ff' : '#ffd166';
+      ctx.globalAlpha = clamp(frac * 0.64 * alphaScale, 0, 0.9);
+      ctx.lineWidth = coreW;
+      ctx.stroke();
+
+      if (frac > 0.45) {
+        ctx.strokeStyle = '#fff8d6';
+        ctx.globalAlpha = clamp(frac * 0.58 * alphaScale, 0, 0.9);
+        ctx.lineWidth = Math.max(0.9, coreW * 0.36);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Stardust diamond glints (A) / bright solar star motes (S) scattered cleanly along the ribbon
+  const step = isS ? 2 : 3;
+  for (let i = 1; i < pts.length; i += step) {
+    const pt = pts[i];
+    const prev = pts[i - 1];
+    const dx = pt.x - prev.x;
+    const dy = pt.y - prev.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.5 || dist > 120) continue;
+
+    const frac = 1 - i / pts.length;
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    const side = i % 2 === 0 ? 1 : -1;
+    const drift = side * (3.2 + (1 - frac) * 4.8) * Math.sin(time * 7 + i * 1.7);
+    const gx = pt.x + nx * drift;
+    const gy = pt.y + ny * drift;
+    const twinkle = 0.45 + 0.55 * Math.sin(time * (isS ? 11 : 9) + i * 2.1);
+
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(time * (isS ? 3.2 : 2.2) + i);
+    ctx.globalAlpha = clamp(frac * twinkle * alphaScale, 0, 0.95);
+
+    if (isS) {
+      const starR = (3.1 + frac * 2.1) * (airborneOrDashing ? 1.15 : 1);
+      ctx.fillStyle = i % 4 === 1 ? '#fff6c2' : '#ffd166';
+      drawFourPointStar(ctx, 0, 0, starR, starR * 0.34);
+      ctx.fill();
+    } else {
+      const sz = (2.3 + frac * 1.5) * (airborneOrDashing ? 1.15 : 1);
+      ctx.fillStyle = i % 2 === 0 ? '#48f5ff' : '#ffd166';
+      ctx.beginPath();
+      ctx.moveTo(0, -sz);
+      ctx.lineTo(sz * 0.65, 0);
+      ctx.lineTo(0, sz);
+      ctx.lineTo(-sz * 0.65, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function renderStyleOrbitHalo(
+  ctx: CanvasRenderingContext2D,
+  player: PlayerState,
+  styleRank: StyleRank,
+  time: number,
+  isChromatic: boolean
+): void {
+  if (styleRank === 'NONE') return;
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+
+  if (styleRank === 'A') {
+    // A-Rank (星流): Sleek rotating cyan-gold orbital ring + 2 orbiting star nodes
+    const r = player.radius + 9;
+    const baseAlpha = isChromatic ? 0.46 : 0.55;
+    const spin = time * 2.35;
+
+    ctx.lineCap = 'round';
+
+    // Subtle dashed cyan orbital ring
+    ctx.save();
+    ctx.rotate(spin);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TWO_PI);
+    ctx.strokeStyle = '#48f5ff';
+    ctx.globalAlpha = baseAlpha;
+    ctx.lineWidth = 1.75;
+    ctx.setLineDash([8, 7]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Twin sleek golden accent arcs riding opposite flanks
+    ctx.strokeStyle = '#ffd166';
+    ctx.globalAlpha = baseAlpha * 0.95;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, -0.42, 0.42);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r, Math.PI - 0.42, Math.PI + 0.42);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2 small orbiting cyan-gold star nodes
+    for (let i = 0; i < 2; i++) {
+      const a = spin + i * Math.PI;
+      const nx = Math.cos(a) * r;
+      const ny = Math.sin(a) * r;
+      const isCyan = i === 0;
+
+      ctx.save();
+      ctx.translate(nx, ny);
+      ctx.rotate(-spin * 1.4);
+      ctx.globalAlpha = isChromatic ? 0.72 : 0.86;
+      ctx.fillStyle = isCyan ? '#48f5ff' : '#ffd166';
+      drawFourPointStar(ctx, 0, 0, 3.8, 1.35);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.05, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else {
+    // S-Rank (超新星): Radiant dual-ring pulsing golden starburst halo + 4 glowing star motes
+    const pulse = 0.5 + 0.5 * Math.sin(time * 8.2);
+    const rInner = player.radius + 11 + pulse * 1.0;
+    const rOuter = player.radius + 16 + pulse * 1.4;
+    const ringAlphaScale = isChromatic ? 0.78 : 1.0;
+
+    // 1. Subtle warm solar radial glow behind hero
+    const glowR = rOuter + 8;
+    const glow = ctx.createRadialGradient(0, 0, player.radius * 0.4, 0, 0, glowR);
+    glow.addColorStop(0, `rgba(255, 246, 194, ${(0.24 * ringAlphaScale).toFixed(3)})`);
+    glow.addColorStop(0.55, `rgba(255, 209, 102, ${(0.15 * ringAlphaScale).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(255, 159, 67, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, TWO_PI);
+    ctx.fill();
+
+    ctx.lineCap = 'round';
+
+    // 2. Inner rotating solar-gold ring (CW)
+    ctx.save();
+    ctx.rotate(time * 2.5);
+    for (let i = 0; i < 4; i++) {
+      const startA = (i * TWO_PI) / 4 + 0.14;
+      const endA = startA + TWO_PI / 4 - 0.34;
+      ctx.beginPath();
+      ctx.arc(0, 0, rInner, startA, endA);
+      ctx.strokeStyle = i % 2 === 0 ? '#ffd166' : '#fff6c2';
+      ctx.globalAlpha = (0.62 + pulse * 0.22) * ringAlphaScale;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 3. Outer counter-rotating radiant gold-amber starburst ring (CCW)
+    ctx.save();
+    ctx.rotate(-time * 1.85);
+    ctx.beginPath();
+    ctx.arc(0, 0, rOuter, 0, TWO_PI);
+    ctx.strokeStyle = '#ff9f43';
+    ctx.globalAlpha = (0.48 + pulse * 0.2) * ringAlphaScale;
+    ctx.lineWidth = 1.55;
+    ctx.setLineDash([10, 8]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Delicate inner-outer solar highlight ticks
+    ctx.strokeStyle = '#fff6c2';
+    ctx.globalAlpha = (0.42 + pulse * 0.24) * ringAlphaScale;
+    ctx.lineWidth = 1.3;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * TWO_PI) / 4;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      ctx.beginPath();
+      ctx.moveTo(cos * (rOuter - 2.6), sin * (rOuter - 2.6));
+      ctx.lineTo(cos * (rOuter + 2.8), sin * (rOuter + 2.8));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 4. 4 glowing star motes counter-orbiting across the dual golden rings
+    for (let i = 0; i < 4; i++) {
+      const onOuter = i % 2 === 1;
+      const orbitR = onOuter ? rOuter : rInner;
+      const angle = (onOuter ? -time * 1.85 : time * 2.5) + (i * TWO_PI) / 4;
+      const mx = Math.cos(angle) * orbitR;
+      const my = Math.sin(angle) * orbitR;
+      const twinkle = 0.72 + 0.28 * Math.sin(time * 10 + i * 1.7);
+      const starR = (onOuter ? 4.4 : 3.8) * twinkle;
+
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(time * 2.8 + i);
+
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.34)';
+      ctx.globalAlpha = ringAlphaScale;
+      ctx.beginPath();
+      ctx.arc(0, 0, starR * 1.25, 0, TWO_PI);
+      ctx.fill();
+
+      ctx.fillStyle = onOuter ? '#fff6c2' : '#ffd166';
+      ctx.globalAlpha = (0.84 + pulse * 0.16) * ringAlphaScale;
+      drawFourPointStar(ctx, 0, 0, starR, starR * 0.34);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.15, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
 export function renderPlayer(
   ctx: CanvasRenderingContext2D,
   level: LevelState,
   player: PlayerState,
   run: RunState
 ): void {
+  const time = level.timeElapsed;
+
+  // World-space S-Rank Supernova Shockwave Ring (expands around burst origin)
+  renderStyleSupernovaBurst(ctx, player, time);
+
   if (player.eaten) return;
 
   const char = getCharacter(run.characterId);
-  const time = level.timeElapsed;
+  const styleRank = getStyleRank(player.styleEnergy);
   const isChromatic = Boolean(run.chromaticSkin);
   const chromaHue = (time * 130) % 360;
   const chromaColor = `hsl(${chromaHue.toFixed(1)}, 95%, 68%)`;
@@ -2585,6 +2994,11 @@ export function renderPlayer(
 
   // 0. Dash Afterimage Ghosts (rendered cleanly behind the player)
   renderDashGhosts(ctx, player, run.characterId, heroAccent);
+
+  // 0.5 Star Orbit Style Rank (星轨连段) A/S Stardust Wake Trail
+  if (styleRank !== 'NONE') {
+    renderStyleStardustTrail(ctx, player, styleRank, time, isChromatic);
+  }
 
   // 1. Scarf / Energy Ribbon Trail
   if (player.scarfTrail.length >= 2) {
@@ -2789,6 +3203,11 @@ export function renderPlayer(
   // 4.8 Chromatic Prismatic Skin (星耀炫彩) Shimmering Halo Aura behind hero
   if (isChromatic) {
     renderChromaticHaloAura(ctx, player, time);
+  }
+
+  // 4.9 Star Orbit Style Rank (星轨连段) A/S Orbital Ring & Golden Starburst Halo
+  if (styleRank !== 'NONE') {
+    renderStyleOrbitHalo(ctx, player, styleRank, time, isChromatic);
   }
 
   // 5. Player Silhouette Body
