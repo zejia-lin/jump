@@ -2742,54 +2742,36 @@ function renderTutorialDoneScreen(
     2
   );
 
-  // 2 Crisp Side-by-Side Buttons
-  const btns: { id: string; label: string; accent: string; primary?: boolean }[] = [
-    { id: 'tutorial:start_run', label: '开启正式冒险', accent: '#ffd166', primary: true },
-    { id: 'tutorial:title', label: '返回主菜单', accent: '#5cf2ff' },
-  ];
-  const btnGap = mobile ? 12 : 20;
-  const padX = mobile ? 20 : 56;
-  const btnW = Math.floor((cardW - padX * 2 - btnGap) / 2);
-  const btnH = mobile ? (tiny ? 38 : 42) : 52;
-  const btnY = cardY + cardH - (mobile ? 16 : 34) - btnH;
-  const selIdx = clamp(ui.selectedIndex, 0, btns.length - 1);
+  // Single prominent centered CTA button: 「开始冒险」 -> returns to unlocked Main Title Screen
+  const btnW = Math.min(cardW - (mobile ? 44 : 140), mobile ? 248 : 300);
+  const btnH = mobile ? (tiny ? 42 : 46) : 54;
+  const bx = Math.floor(cx - btnW / 2);
+  const btnY = cardY + cardH - (mobile ? 18 : 34) - btnH;
+  const btnId = 'tutorial:title';
+  pushRect(ui, { id: btnId, x: bx, y: btnY, w: btnW, h: btnH });
+  const hov = ui.hoveredId === btnId;
+  const active = hov || showKeyHints;
 
-  for (let i = 0; i < btns.length; i++) {
-    const b = btns[i];
-    const bx = cardX + padX + i * (btnW + btnGap);
-    pushRect(ui, { id: b.id, x: bx, y: btnY, w: btnW, h: btnH });
-    const hov = ui.hoveredId === b.id;
-    const active = hov || (showKeyHints && selIdx === i);
-
-    drawPanel(
-      ctx,
-      bx,
-      btnY,
-      btnW,
-      btnH,
-      btnH / 2,
-      b.primary
-        ? hov
-          ? '#2ed573'
-          : active
-            ? '#ffd166'
-            : '#5cf2ff'
-        : active
-          ? '#5cf2ff'
-          : 'rgba(20, 12, 36, 0.9)',
-      active ? '#ffffff' : b.accent,
-      active ? 2.6 : 1.8,
-      true
-    );
-    ctx.font = `900 ${mobile ? 13.5 : 17}px ${FONT_SANS}`;
-    ctx.fillStyle = b.primary || active ? '#140c24' : '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(b.label, bx + btnW / 2, btnY + btnH / 2 + 0.5, btnW - 14);
-  }
+  drawPanel(
+    ctx,
+    bx,
+    btnY,
+    btnW,
+    btnH,
+    btnH / 2,
+    hov ? '#2ed573' : '#ffd166',
+    '#ffffff',
+    active ? 2.6 : 2.0,
+    true
+  );
+  ctx.font = `900 ${mobile ? 15.5 : 18.5}px ${FONT_SANS}`;
+  ctx.fillStyle = '#140c24';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('开始冒险', cx, btnY + btnH / 2 + 0.5, btnW - 20);
 
   if (showKeyHints) {
-    drawFooterHint(ctx, width, height, '← / → 选择 · Enter 确认 · Esc 返回标题');
+    drawFooterHint(ctx, width, height, '按 Enter / Space 返回主菜单开启冒险');
   }
 }
 

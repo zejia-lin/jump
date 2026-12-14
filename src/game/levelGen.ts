@@ -2120,7 +2120,7 @@ export function generateLevel(
         : clampedSector === 0 && clampedStage <= 1
           ? 1
           : 2;
-    const wingStaticCap = isHugeMap ? 68 : isNormalMap ? 42 : 21;
+    const wingStaticCap = isHugeMap ? 52 : isNormalMap ? 36 : 22;
     const countBouncePlanets = (): number => planets.filter((p) => p.kind === 'bounce').length;
 
     const countStaticPlanets = (): number =>
@@ -2204,12 +2204,13 @@ export function generateLevel(
       parentHasMoons: boolean,
       candHasMoons: boolean
     ): [number, number] => {
-      if (parentHasMoons || candHasMoons) return [128, 162];
-      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [180, 218];
-      return [136, 178];
+      if (parentHasMoons || candHasMoons) return [132, 166];
+      if (parent.kind === 'bounce' || parent.kind === 'rotating') return [184, 220];
+      return [146, 184];
     };
 
-    // Places a new planet jump-reachable from `parent` with airy gaps & wide >=218px non-adjacent clearance
+    // Places a new planet jump-reachable from `parent` while enforcing wide >=365px inter-branch void
+    // and strictly outward-facing angular sweep (<=52°) so tree arms NEVER fold back into dense clusters!
     const placeLinkedPlanet = (
       parent: Planet,
       desiredAngle: number,
@@ -2224,6 +2225,7 @@ export function generateLevel(
         minOtherClearance?: number;
         customGapRange?: [number, number];
         lowGravity?: boolean;
+        maxSweepSteps?: number;
       }
     ): Planet | null => {
       const safeKind: PlanetKind =
@@ -2231,10 +2233,11 @@ export function generateLevel(
       const sizeTier = opts.sizeTier ?? 'medium';
       const attachMoons = !!opts.attachMoons;
       const forceCircle = !!opts.forceCircle || attachMoons;
-      const jitter = opts.angleJitter ?? 0.42;
+      const jitter = opts.angleJitter ?? 0.22;
       const minOtherClearance = attachMoons
-        ? Math.max(165, Math.min(198, opts.minOtherClearance ?? 182))
-        : Math.max(218, opts.minOtherClearance ?? 232);
+        ? Math.max(210, opts.minOtherClearance ?? 228)
+        : Math.max(350, opts.minOtherClearance ?? 370);
+      const maxSweepSteps = opts.maxSweepSteps ?? 10; // ±50° max sweep (prevents curling back inward!)
 
       const parentHasMoons = orbitingMoons.some((m) => m.orbitParentId === parent.id);
       const parentSweptR = sweptRadiusForPlanet(parent);
@@ -2297,20 +2300,20 @@ export function generateLevel(
         return false;
       };
 
-      // Phase 1: Randomized tries near desiredAngle
-      for (let attempt = 0; attempt < 36; attempt++) {
-        const spread = attempt < 18 ? jitter : Math.min(1.25, jitter + 0.55);
+      // Phase 1: Randomized tries tightly around desiredAngle (never curling backwards)
+      for (let attempt = 0; attempt < 28; attempt++) {
+        const spread = attempt < 16 ? jitter : Math.min(0.68, jitter + 0.28);
         const ang = desiredAngle + (rng() - 0.5) * 2 * spread;
         const gap = minGap + rng() * (maxGap - minGap);
         const cand = makePlanet(0, 0, safeKind, forceCircle, sizeTier);
         if (tryCandidate(cand, ang, gap, minOtherClearance)) return cand;
       }
 
-      // Phase 2: Deterministic angular fan sweep around desiredAngle
+      // Phase 2: Bounded outward angular fan sweep (strictly <= maxSweepSteps * 10° so branches stay tree-like!)
       const fallbackCand = makePlanet(0, 0, safeKind, true, sizeTier);
       const midGap = (minGap + maxGap) * 0.5;
-      const phase2Clearance = attachMoons ? 132 : Math.max(204, minOtherClearance - 18);
-      for (let step = 0; step < 36; step++) {
+      const phase2Clearance = attachMoons ? 185 : Math.max(325, minOtherClearance - 24);
+      for (let step = 0; step < maxSweepSteps; step++) {
         const offset = (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 18);
         const ang = desiredAngle + offset;
         if (tryCandidate(fallbackCand, ang, midGap, phase2Clearance)) {
@@ -2997,8 +3000,8 @@ export function generateLevel(
       const created: Planet[] = [];
       let cur = anchor;
       let dir = wingDir;
-      // Gentle default curve opens clean direct flight lines for rare deep-frontier return springs
-      const defaultCurve = config.curvePerStep ?? (rng() < 0.5 ? 1 : -1) * (0.14 + rng() * 0.08);
+      // Gentle outward tree curvature so every branch radiates cleanly away from other arms
+      const defaultCurve = config.curvePerStep ?? (rng() < 0.5 ? 1 : -1) * (0.04 + rng() * 0.05);
       for (let i = 0; i < length; i++) {
         if (countStaticPlanets() >= wingStaticCap) break;
         const isTip = i === length - 1;
@@ -3010,13 +3013,14 @@ export function generateLevel(
           sizeTier: makeMacro ? 'macro' : 'medium',
           forceCircle: makeMacro,
           isBranch: true,
-          angleJitter: 0.32,
+          angleJitter: 0.16,
           attachMoons: config.attachMoonsAt === i,
+          minOtherClearance: 365,
         });
         if (!placed) break;
         created.push(placed);
         cur = placed;
-        dir += defaultCurve + (rng() - 0.5) * 0.16;
+        dir += defaultCurve + (rng() - 0.5) * 0.1;
       }
       const record: WingRecord = {
         direction: wingDir,
@@ -3093,8 +3097,8 @@ export function generateLevel(
           isBranch: !!config.isBranch,
           angleJitter: 0.18,
           customGapRange:
-            cur.kind === 'bounce' || cur.kind === 'rotating' ? [184, 218] : [144, 180],
-          minOtherClearance: 228,
+            cur.kind === 'bounce' || cur.kind === 'rotating' ? [186, 222] : [148, 184],
+          minOtherClearance: 365,
           lowGravity: lowGrav,
         });
         if (!placed) break;
@@ -3169,10 +3173,12 @@ export function generateLevel(
       return tailStart;
     };
 
-    // ===== BUILD SELECTED LAYOUT TEMPLATE (SPACIOUS OPEN COSMOS + COMPLEXITY-SCALED SPINE!) =====
+    // ===== BUILD RADIAL BOX-GARDEN TREE-BRANCHING MAP (箱庭树形分叉星图) =====
+    // 1) Main Trunk Arm along compassHeading (Start -> Hub/Intro -> Main Rail-Track Zone -> Tail -> Monster)
     let mainRailExitAnchor: Planet | null = null;
-    const extraIntroSteps = isHugeMap ? 2 : isNormalMap ? 1 : 0;
-    const tailStepsAfterRail = isHugeMap ? 5 : isNormalMap ? 4 : 3;
+    let treeHub: Planet = startPlanet;
+    const extraIntroSteps = isHugeMap ? 1 : 0;
+    const tailStepsAfterRail = isHugeMap ? 4 : isNormalMap ? 3 : 2;
 
     const appendExtraSpineSteps = (startNode: Planet, heading: number, count: number): Planet => {
       let cur = startNode;
@@ -3182,213 +3188,99 @@ export function generateLevel(
           kind: pickBiomePlanetKind(ex === count - 1 && isHugeMap, ex === 0 && rng() < 0.35, true),
           sizeTier: ex === count - 1 && isHugeMap && rng() < 0.45 ? 'macro' : 'medium',
           forceCircle: ex === count - 1 && isHugeMap,
-          angleJitter: 0.2,
+          angleJitter: 0.16,
+          minOtherClearance: 365,
         });
         if (!p) break;
         mainRoute.push(p);
         cur = p;
-        dir += (rng() - 0.5) * 0.14;
+        dir += (rng() - 0.5) * 0.12;
       }
       return cur;
     };
 
     if (layoutId === 'zero_g_corridor') {
-      // 1. 失重深空长廊: low-G intro steps -> Flagship Main Rail-Track Zone -> low-G tail -> Monster + spacious wings!
       const curveSign = rng() < 0.5 ? 1 : -1;
-      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2 + extraIntroSteps, {
+      const intro = buildZeroGCorridor(startPlanet, compassHeading, 1 + extraIntroSteps, {
         isBranch: false,
-        curvePerStep: curveSign * 0.06,
+        curvePerStep: curveSign * 0.04,
       });
       for (const cp of intro) mainRoute.push(cp);
-
       const railEntry = mainRoute[mainRoute.length - 1];
       mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
         exitIsMacro: true,
         lowGravTail: true,
       });
-
-      const a1 = mainRoute[Math.min(1, mainRoute.length - 2)];
-      buildWing(a1, compassHeading + curveSign * 1.42, 4, { endMacro: true, attachMoonsAt: 3 });
-      buildWing(a1, compassHeading - curveSign * 1.45, 3, { preferCalmEnd: true });
-      if (mainRailExitAnchor && mainRailExitAnchor.id !== startPlanet.id) {
-        buildWing(mainRailExitAnchor, compassHeading + curveSign * 1.35, 4, {
-          preferCalmEnd: true,
-        });
-      }
-      if (mapComplexity !== 'simple') {
-        buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.55, 3, {
-          preferCalmEnd: true,
-        });
-      }
     } else if (layoutId === 'cross_nebula') {
-      // 2. 巨星十字星团: Start -> Central Orbital Macro Hub -> Spine Steps -> Main Rail-Track Zone -> Exit Macro -> Tail -> Monster!
       const centralHub = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
         forceCircle: true,
         attachMoons: true,
-        angleJitter: 0.14,
+        angleJitter: 0.12,
+        minOtherClearance: 240,
       });
-      if (centralHub) mainRoute.push(centralHub);
-      const hub = centralHub ?? startPlanet;
-
-      const step2 = placeLinkedPlanet(hub, compassHeading, {
-        kind: pickBiomePlanetKind(false, false, true),
-        sizeTier: 'medium',
-        angleJitter: 0.18,
-      });
-      if (step2) mainRoute.push(step2);
-      const railEntry = appendExtraSpineSteps(step2 ?? hub, compassHeading, extraIntroSteps);
-
+      if (centralHub) {
+        mainRoute.push(centralHub);
+        treeHub = centralHub;
+      }
+      const railEntry = appendExtraSpineSteps(treeHub, compassHeading, 1 + extraIntroSteps);
       mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
         exitIsMacro: true,
       });
-
-      const zSide = rng() < 0.5 ? 1 : -1;
-      buildZeroGCorridor(hub, compassHeading + zSide * (Math.PI / 2), 4, {
-        endMacro: true,
-        isBranch: true,
-        curvePerStep: zSide * 0.08,
-      });
-      buildWing(hub, compassHeading - zSide * (Math.PI / 2), 4, { preferCalmEnd: true });
-      if (mainRailExitAnchor && mainRailExitAnchor.id !== hub.id) {
-        buildWing(mainRailExitAnchor, compassHeading - zSide * 1.32, 3, { preferCalmEnd: true });
-      }
-      if (mapComplexity !== 'simple') {
-        buildWing(startPlanet, compassHeading + Math.PI - zSide * 0.55, 3, { preferCalmEnd: true });
-      }
     } else if (layoutId === 'slingshot_corridor') {
-      // 3. 引力弹弓长廊: Sweeping slingshot intro -> Main Rail-Track Zone -> Slingshot tail -> Monster + lateral wings!
       const curveSign = rng() < 0.5 ? 1 : -1;
-      const intro = buildZeroGCorridor(startPlanet, compassHeading, 2 + extraIntroSteps, {
+      const intro = buildZeroGCorridor(startPlanet, compassHeading, 1 + extraIntroSteps, {
         isBranch: false,
-        curvePerStep: curveSign * 0.11,
+        curvePerStep: curveSign * 0.06,
       });
       for (const ap of intro) mainRoute.push(ap);
-
       const railEntry = mainRoute[mainRoute.length - 1];
       mainRailExitAnchor = appendMainRailAndTail(
         railEntry,
-        compassHeading + curveSign * 0.2,
+        compassHeading + curveSign * 0.12,
         tailStepsAfterRail,
         {
           exitIsMacro: true,
           lowGravTail: true,
         }
       );
-
-      const anchorA = mainRoute[Math.min(1, mainRoute.length - 2)];
-      buildWing(anchorA, compassHeading + curveSign * Math.PI * 0.58, 4, {
-        endMacro: true,
-        attachMoonsAt: 3,
-      });
-      buildWing(anchorA, compassHeading - curveSign * Math.PI * 0.56, 4, { preferCalmEnd: true });
-      if (mainRailExitAnchor && mainRailExitAnchor.id !== startPlanet.id) {
-        buildWing(mainRailExitAnchor, compassHeading + curveSign * 1.4, 3, {
-          preferSlingshot: true,
-          preferCalmEnd: true,
-        });
-      }
-      if (mapComplexity !== 'simple') {
-        buildWing(startPlanet, compassHeading + Math.PI - curveSign * 0.5, 3, {
-          preferCalmEnd: true,
-        });
-      }
     } else if (layoutId === 'orbital_hub_ring') {
-      // 4. 星环公转枢纽: Start -> Orbital Macro Hub 1 -> Bridge -> Main Rail-Track Zone -> Macro Hub 2 -> Tail -> Monster!
       const hub1 = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
         forceCircle: true,
         attachMoons: true,
-        angleJitter: 0.14,
+        angleJitter: 0.12,
+        minOtherClearance: 240,
       });
-      if (hub1) mainRoute.push(hub1);
-      const primaryHub = hub1 ?? startPlanet;
-
-      const midBridge = placeLinkedPlanet(primaryHub, compassHeading, {
-        kind: pickBiomePlanetKind(false, false, true),
-        sizeTier: 'medium',
-        angleJitter: 0.2,
-      });
-      if (midBridge) mainRoute.push(midBridge);
-      const railEntry = appendExtraSpineSteps(midBridge ?? primaryHub, compassHeading, extraIntroSteps);
-
+      if (hub1) {
+        mainRoute.push(hub1);
+        treeHub = hub1;
+      }
+      const railEntry = appendExtraSpineSteps(treeHub, compassHeading, 1 + extraIntroSteps);
       mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
         exitIsMacro: true,
       });
-
-      const zSide = rng() < 0.5 ? 1 : -1;
-      buildZeroGCorridor(primaryHub, compassHeading + zSide * 1.72, 4, {
-        endMacro: true,
-        isBranch: true,
-        curvePerStep: zSide * 0.07,
-      });
-      buildWing(primaryHub, compassHeading - zSide * 1.72, 4, {
-        endMacro: true,
-        attachMoonsAt: 3,
-        preferCalmEnd: true,
-      });
-      if (mainRailExitAnchor && mainRailExitAnchor.id !== primaryHub.id) {
-        buildWing(mainRailExitAnchor, compassHeading - zSide * 1.38, 3, { preferCalmEnd: true });
-      }
-      if (mapComplexity !== 'simple') {
-        buildWing(startPlanet, compassHeading + Math.PI + zSide * 0.55, 3, { preferCalmEnd: true });
-      }
     } else {
-      // 5. 立体星井: Start -> Tier 1 -> Tier 2 Orbital Macro -> Main Rail-Track Zone -> Tail -> Monster!
-      const vertDir = compassHeading; // ~ -PI/2 (up) or +PI/2 (down)
-      let cur = startPlanet;
-      for (let s = 1; s <= 2; s++) {
-        const isMacroTier = s === 2;
-        const zig = (s % 2 === 0 ? 1 : -1) * 0.1;
-        const nextP = placeLinkedPlanet(cur, vertDir + zig, {
-          kind: isMacroTier
-            ? pickBiomePlanetKind(true, false, false)
-            : pickBiomePlanetKind(false, false, true),
-          sizeTier: isMacroTier ? 'macro' : 'medium',
-          forceCircle: isMacroTier,
-          attachMoons: isMacroTier,
-          angleJitter: 0.14,
-        });
-        if (!nextP) break;
-        mainRoute.push(nextP);
-        cur = nextP;
+      // vertical_star_well
+      const vertDir = compassHeading;
+      const step1 = placeLinkedPlanet(startPlanet, vertDir, {
+        kind: pickBiomePlanetKind(true, false, false),
+        sizeTier: 'macro',
+        forceCircle: true,
+        attachMoons: rng() < 0.65,
+        angleJitter: 0.12,
+        minOtherClearance: 240,
+      });
+      if (step1) {
+        mainRoute.push(step1);
+        treeHub = step1;
       }
-
-      const railEntryBase = orbitalHubIds.has(cur.id)
-        ? (placeLinkedPlanet(cur, vertDir, {
-            kind: pickBiomePlanetKind(false, false, true),
-            sizeTier: 'medium',
-            angleJitter: 0.18,
-          }) ?? cur)
-        : cur;
-      if (railEntryBase.id !== cur.id) {
-        mainRoute.push(railEntryBase);
-      }
-      const railEntryAnchor = appendExtraSpineSteps(railEntryBase, vertDir, extraIntroSteps);
-
+      const railEntryAnchor = appendExtraSpineSteps(treeHub, vertDir, 1 + extraIntroSteps);
       mainRailExitAnchor = appendMainRailAndTail(railEntryAnchor, vertDir, tailStepsAfterRail, {
         exitIsMacro: true,
       });
-
-      const firstSide = rng() < 0.5 ? 0 : Math.PI;
-      const otherSide = firstSide === 0 ? Math.PI : 0;
-      const tier1 = mainRoute[Math.min(1, mainRoute.length - 2)];
-      buildZeroGCorridor(tier1, otherSide, 4, {
-        endMacro: true,
-        isBranch: true,
-        curvePerStep: (vertDir > 0 ? 1 : -1) * (otherSide === 0 ? 0.05 : -0.05),
-      });
-      buildWing(tier1, firstSide, 4, { preferCalmEnd: true });
-      if (mainRailExitAnchor && mainRailExitAnchor.id !== tier1.id) {
-        buildWing(mainRailExitAnchor, firstSide, 3, { preferCalmEnd: true });
-      }
-      if (mapComplexity !== 'simple') {
-        buildWing(startPlanet, vertDir + Math.PI + (firstSide === 0 ? 0.5 : -0.5), 3, {
-          preferCalmEnd: true,
-        });
-      }
     }
 
     // Ensure mainRoute ends with a dedicated 'monster' planet
@@ -3398,7 +3290,8 @@ export function generateLevel(
         kind: 'monster',
         sizeTier: 'medium',
         forceCircle: true,
-        angleJitter: 0.6,
+        angleJitter: 0.45,
+        maxSweepSteps: 18,
       });
       if (appended) {
         mainRoute.push(appended);
@@ -3413,373 +3306,226 @@ export function generateLevel(
       mainRoute.filter((p) => p.orbitParentId === null && !isTrackPlanet(p)).map((p) => p.id)
     );
 
-    // Helper: try placing a single branch Mario Rail-Track Zone into wide open cosmos
+    // 2) Distinct Radial Primary Tree Arms radiating in widely separated compass sectors (箱庭多向树枝!)
+    //    - simple: 2 major side arms (+118°, -118° -> crisp 3-way Y-tree with Main Trunk!)
+    //    - normal: 3 major side arms (+90°, -90°, +180° -> classic 4-way 东南西北 tree rotated freely in 360°!)
+    //              + 1 far perpendicular side arm off mainRailExitAnchor
+    //    - huge:   4 major side arms (±72°, ±144° -> grand 5-way star-tree!)
+    //              + 2 far perpendicular side arms off mainRailExitAnchor
+    const baseSideOffsetsDeg = isHugeMap
+      ? [72, -72, 144, -144]
+      : isNormalMap
+        ? [92, -92, 180]
+        : [118, -118];
+
+    const hubOrigin = treeHub;
+    const armAngles = baseSideOffsetsDeg.map(
+      (deg) => compassHeading + (deg * Math.PI) / 180 + (rng() - 0.5) * 0.24
+    );
+
+    // If treeHub !== startPlanet, back-pointing arms (~180° from compassHeading) sprout cleanly from startPlanet
+    // so they never have to cross back over startPlanet!
+    const primaryArmLenBase = isHugeMap ? 4 : isNormalMap ? 3 : 3;
+    for (let i = 0; i < armAngles.length; i++) {
+      const armDir = armAngles[i];
+      const angleFromMain = Math.abs(angleDiff(compassHeading, armDir));
+      const anchor =
+        hubOrigin.id !== startPlanet.id && angleFromMain > Math.PI * 0.72
+          ? startPlanet
+          : hubOrigin;
+      const armLen =
+        primaryArmLenBase + (isHugeMap ? (i % 2 === 0 ? 1 : 0) : isNormalMap && i < 2 ? 1 : 0);
+
+      if (i === 0 && (layoutId === 'zero_g_corridor' || layoutId === 'slingshot_corridor' || layoutId === 'cross_nebula')) {
+        buildZeroGCorridor(anchor, armDir, armLen, {
+          endMacro: true,
+          isBranch: true,
+          curvePerStep: (i % 2 === 0 ? 1 : -1) * 0.11,
+        });
+      } else {
+        buildWing(anchor, armDir, armLen, {
+          endMacro: i % 2 === 0,
+          preferCalmEnd: true,
+          preferSlingshot: i % 2 === 1 && rng() < 0.45,
+          attachMoonsAt: i === 1 && !isHugeMap ? armLen - 1 : undefined,
+          curvePerStep: (i % 2 === 0 ? 1 : -1) * (0.1 + rng() * 0.05),
+          tier: 'primary',
+        });
+      }
+    }
+
+    // Far-trunk perpendicular arms off mainRailExitAnchor (well separated from hub arms!)
+    if (
+      mapComplexity !== 'simple' &&
+      mainRailExitAnchor &&
+      mainRailExitAnchor.id !== startPlanet.id &&
+      mainRailExitAnchor.id !== treeHub.id &&
+      mainRailExitAnchor.id !== endPlanet.id
+    ) {
+      const exitSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
+      const farArmSides: Array<1 | -1> = isHugeMap ? [exitSide, (exitSide * -1) as 1 | -1] : [exitSide];
+      for (const s of farArmSides) {
+        const farDir = compassHeading + s * (Math.PI * 0.46 + (rng() - 0.5) * 0.16);
+        buildWing(mainRailExitAnchor, farDir, isHugeMap ? 4 : 3, {
+          endMacro: true,
+          preferCalmEnd: true,
+          curvePerStep: s * 0.04,
+          tier: 'primary',
+        });
+      }
+    }
+
+    // 3) Helper: extend an outer primary arm tip with a Mario Rail-Track Zone strictly outward into open space
     const tryPlaceBranchRailZone = (extendAfterExit: number): boolean => {
-      const branchRailAnchors = planets.filter(
-        (p) =>
-          p.orbitParentId === null &&
-          !isTrackPlanet(p) &&
-          p.id !== endPlanet.id &&
-          !railAnchorIds.has(p.id) &&
-          !orbitingMoons.some((m) => m.orbitParentId === p.id)
-      );
-      shuffleInPlace(branchRailAnchors);
-      // Prefer outer wing tips or spacious main hubs so branch rails leap into wide open cosmos
-      branchRailAnchors.sort(
+      // Strictly prefer isolated outer wing tips so rail zones extend a tree branch outward instead of crossing interior space
+      const tipCandidates: Array<{ anchor: Planet; dir: number }> = [];
+      for (const w of wings) {
+        if (w.planets.length < 2) continue;
+        const tip = w.planets[w.planets.length - 1];
+        if (
+          tip.orbitParentId !== null ||
+          isTrackPlanet(tip) ||
+          tip.id === endPlanet.id ||
+          railAnchorIds.has(tip.id) ||
+          orbitingMoons.some((m) => m.orbitParentId === tip.id)
+        ) {
+          continue;
+        }
+        const prev = w.planets[w.planets.length - 2];
+        const outDir = Math.atan2(tip.baseY - prev.baseY, tip.baseX - prev.baseX);
+        tipCandidates.push({ anchor: tip, dir: outDir });
+      }
+      shuffleInPlace(tipCandidates);
+      tipCandidates.sort(
         (a, b) =>
-          Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
-          Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
+          Math.hypot(b.anchor.baseX - startPlanet.baseX, b.anchor.baseY - startPlanet.baseY) -
+          Math.hypot(a.anchor.baseX - startPlanet.baseX, a.anchor.baseY - startPlanet.baseY)
       );
 
       const nextKind = pickNextRailKind(false);
-      // Pass 1: try requested nextKind across candidate anchors first for balanced 4-kind representation!
       for (const strictPass of [true, false]) {
-        for (const anchor of branchRailAnchors.slice(0, isHugeMap ? 32 : 18)) {
-          const outwardDir =
-            anchor.id === startPlanet.id
-              ? compassHeading + Math.PI
-              : Math.atan2(anchor.baseY - startPlanet.baseY, anchor.baseX - startPlanet.baseX);
-          const dirCandidates = isHugeMap
-            ? [outwardDir, outwardDir + Math.PI * 0.5, outwardDir - Math.PI * 0.5]
-            : [outwardDir];
-          for (const prefDir of dirCandidates) {
-            const railBranch = buildRailTrackZone(anchor, prefDir, nextKind, {
-              exitIsMacro: rng() < 0.55,
-              isBranch: true,
-              strictKind: strictPass,
-            });
-            if (railBranch) {
-              const wingPlanets: Planet[] = [...railBranch.trackPlanets, railBranch.exitAnchor];
-              if (extendAfterExit > 0) {
-                let cur = railBranch.exitAnchor;
-                let curDir = railBranch.exitDir;
-                for (let ex = 0; ex < extendAfterExit; ex++) {
-                  if (countStaticPlanets() >= wingStaticCap) break;
-                  const isTip = ex === extendAfterExit - 1;
-                  const nextP = placeLinkedPlanet(cur, curDir, {
-                    kind: pickBiomePlanetKind(isTip, !isTip && rng() < 0.35, !isTip),
-                    sizeTier: isTip && rng() < 0.35 ? 'macro' : 'medium',
-                    forceCircle: isTip,
-                    isBranch: true,
-                    angleJitter: 0.42,
-                  });
-                  if (!nextP) break;
-                  wingPlanets.push(nextP);
-                  cur = nextP;
-                  curDir += (rng() - 0.5) * 0.35;
-                }
+        for (const cand of tipCandidates) {
+          const railBranch = buildRailTrackZone(cand.anchor, cand.dir, nextKind, {
+            exitIsMacro: rng() < 0.6,
+            isBranch: true,
+            strictKind: strictPass,
+          });
+          if (railBranch) {
+            const wingPlanets: Planet[] = [...railBranch.trackPlanets, railBranch.exitAnchor];
+            if (extendAfterExit > 0) {
+              let cur = railBranch.exitAnchor;
+              let curDir = railBranch.exitDir;
+              for (let ex = 0; ex < extendAfterExit; ex++) {
+                if (countStaticPlanets() >= wingStaticCap) break;
+                const isTip = ex === extendAfterExit - 1;
+                const nextP = placeLinkedPlanet(cur, curDir, {
+                  kind: pickBiomePlanetKind(isTip, !isTip && rng() < 0.35, !isTip),
+                  sizeTier: isTip && rng() < 0.4 ? 'macro' : 'medium',
+                  forceCircle: isTip,
+                  isBranch: true,
+                  angleJitter: 0.2,
+                  minOtherClearance: 365,
+                });
+                if (!nextP) break;
+                wingPlanets.push(nextP);
+                cur = nextP;
+                curDir += (rng() - 0.5) * 0.16;
               }
-              wings.push({
-                direction: prefDir,
-                anchor,
-                planets: wingPlanets,
-                tier: mainRouteStaticIds.has(anchor.id) ? 'primary' : 'secondary',
-              });
-              return true;
             }
+            wings.push({
+              direction: cand.dir,
+              anchor: cand.anchor,
+              planets: wingPlanets,
+              tier: 'secondary',
+            });
+            return true;
           }
         }
       }
       return false;
     };
 
-    if (mapComplexity === 'simple') {
-      // Safety guarantee: 100% of non-boss stages MUST have >= 1 Rail-Track Zone!
-      // Plus optional 2nd Mario Rail-Track Zone leading to a high-value branch (Shop / Sacrifice / Elite)!
-      const wantSecondRailZone =
-        usedRailKinds.length === 0
-          ? true
+    // Place outward branch rail zones (simple: 0-1 optional; normal: 1-2; huge: 2-3)
+    const targetTotalRailZones = isHugeMap
+      ? 3 + (rng() < 0.5 ? 1 : 0)
+      : isNormalMap
+        ? 2 + (rng() < 0.5 ? 1 : 0)
+        : usedRailKinds.length === 0
+          ? 1
           : clampedSector === 0 && clampedStage === 0
-            ? rng() < 0.28
-            : clampedSector === 0 && clampedStage === 1
-              ? rng() < 0.48
-              : rng() < 0.68;
+            ? 1
+            : rng() < 0.45
+              ? 2
+              : 1;
+    let railAttempts = 0;
+    while (usedRailKinds.length < targetTotalRailZones && railAttempts < 5) {
+      railAttempts++;
+      if (!tryPlaceBranchRailZone(isHugeMap ? 1 : 0)) break;
+    }
 
-      if (wantSecondRailZone) {
-        tryPlaceBranchRailZone(0);
-      }
-    } else {
-      // ===== NORMAL & HUGE MAP COMPLEXITY: GENUINE MULTI-TIER BRANCHING TREE + 2-5 MARIO RAIL-TRACK ZONES =====
-      // 1) Sprout MANY distinct primary branches radiating from spread-out spine nodes (alternating sides!)
-      const spineStaticNodes = mainRoute.filter(
-        (p) => p.orbitParentId === null && !isTrackPlanet(p) && p.id !== endPlanet.id
+    // 4) Clean Outward Secondary Y-Forks (树形二级分叉: split cleanly at ±52°..64° outward from mid/outer primary arms!)
+    const primaryWingSnapshot = wings.filter(
+      (w) => (w.tier ?? 'primary') === 'primary' && w.planets.length >= 2
+    );
+    shuffleInPlace(primaryWingSnapshot);
+    const targetSecondaryForks = isHugeMap ? 4 : isNormalMap ? 3 : 1;
+    const secondaryWings: WingRecord[] = [];
+    let secSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
+
+    for (const pw of primaryWingSnapshot) {
+      if (secondaryWings.length >= targetSecondaryForks) break;
+      if (countStaticPlanets() >= wingStaticCap - 2) break;
+      const staticWingNodes = pw.planets.filter(
+        (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
       );
-      const countPrimaryWings = (): number =>
-        wings.filter((w) => (w.tier ?? 'primary') === 'primary' && w.planets.length >= 2).length;
+      if (staticWingNodes.length < 2) continue;
+      // Fork from the mid/outer node (index 1 or 2) so the Y-split is clearly visible in open space!
+      const forkIdx = Math.min(staticWingNodes.length - 1, staticWingNodes.length >= 4 ? 2 : 1);
+      const forkAnchor = staticWingNodes[forkIdx];
+      const subLen = isHugeMap ? (rng() < 0.6 ? 3 : 2) : isNormalMap ? (rng() < 0.5 ? 3 : 2) : 2;
 
-      const targetPrimaryBranches = isHugeMap
-        ? 8 + Math.floor(rng() * 3) // 8..10 distinct primary branches!
-        : 5 + (rng() < 0.55 ? 1 : 0); // 5..6 distinct primary branches!
-
-      const getLocalSpineHeading = (node: Planet): number => {
-        const idx = spineStaticNodes.findIndex((p) => p.id === node.id);
-        if (idx >= 0 && idx + 1 < spineStaticNodes.length) {
-          const nxt = spineStaticNodes[idx + 1];
-          return Math.atan2(nxt.baseY - node.baseY, nxt.baseX - node.baseX);
-        }
-        if (idx > 0) {
-          const prv = spineStaticNodes[idx - 1];
-          return Math.atan2(node.baseY - prv.baseY, node.baseX - prv.baseX);
-        }
-        return compassHeading;
-      };
-
-      let primarySide: 1 | -1 = rng() < 0.5 ? 1 : -1;
-      let primaryAttempts = 0;
-      const maxPrimaryAttempts = isHugeMap ? 26 : 16;
-      const primaryBudgetReserve = isHugeMap ? 18 : 10; // leave room for secondary/tertiary forks & rail exits!
-
-      while (
-        countPrimaryWings() < targetPrimaryBranches &&
-        primaryAttempts < maxPrimaryAttempts &&
-        countStaticPlanets() < wingStaticCap - primaryBudgetReserve
-      ) {
-        primaryAttempts++;
-        // Pick spine node with FEWEST existing wings so primary branches spread across DIFFERENT spine nodes!
-        const rankedSpine = [...spineStaticNodes].sort((a, b) => {
-          const aCount = wings.filter((w) => w.anchor.id === a.id).length;
-          const bCount = wings.filter((w) => w.anchor.id === b.id).length;
-          if (aCount !== bCount) return aCount - bCount;
-          return rng() - 0.5;
+      const sideOrder: Array<1 | -1> = [secSide, (secSide * -1) as 1 | -1];
+      for (const side of sideOrder) {
+        // Outward Y-fork angle: 50°..64° off the parent arm direction (never bends back inward!)
+        const forkDir = pw.direction + side * (0.88 + rng() * 0.24);
+        const subWing = buildWing(forkAnchor, forkDir, subLen, {
+          endMacro: secondaryWings.length === 0 && rng() < 0.5,
+          preferCalmEnd: true,
+          curvePerStep: side * 0.03,
+          tier: 'secondary',
         });
-
-        let sprouted = false;
-        for (const anchor of rankedSpine) {
-          const existingWings = wings.filter((w) => w.anchor.id === anchor.id);
-          if (existingWings.length >= 2 && primaryAttempts < maxPrimaryAttempts - 4) continue;
-          const localHeading = getLocalSpineHeading(anchor);
-          const existingDirs = existingWings.map((w) => w.direction);
-
-          // Try alternating perpendicular side first, then opposite side, then best angular gap
-          const candidateDirs: number[] = [
-            localHeading + primarySide * (1.28 + rng() * 0.34),
-            localHeading - primarySide * (1.28 + rng() * 0.34),
-          ];
-          if (existingDirs.length > 0) {
-            // Sort candidates by angular separation from existing wings on this anchor
-            candidateDirs.sort((dA, dB) => {
-              const sepA = Math.min(...existingDirs.map((ed) => Math.abs(angleDiff(dA, ed))));
-              const sepB = Math.min(...existingDirs.map((ed) => Math.abs(angleDiff(dB, ed))));
-              return sepB - sepA;
-            });
-          }
-
-          const wingLen = 3 + Math.floor(rng() * 3); // 3..5 stars each!
-          for (const dir of candidateDirs) {
-            if (existingDirs.some((ed) => Math.abs(angleDiff(dir, ed)) < 0.72)) continue;
-            const w = buildWing(anchor, dir, wingLen, {
-              endMacro: countPrimaryWings() % 3 === 0 && rng() < 0.55,
-              preferCalmEnd: true,
-              preferSlingshot: primaryAttempts % 2 === 1 && rng() < 0.4,
-              tier: 'primary',
-            });
-            if (w.planets.length >= 2) {
-              primarySide = (primarySide * -1) as 1 | -1;
-              sprouted = true;
-              break;
-            }
-          }
-          if (sprouted) break;
-        }
-        if (!sprouted) break;
-      }
-
-      // 2) Branch Mario Rail-Track Zones: 2-3 total on 'normal', 4-5 total on 'huge' (mixing all 4 trackKinds!)
-      const targetRailZones = isHugeMap ? (rng() < 0.5 ? 5 : 4) : rng() < 0.55 ? 3 : 2;
-      let railAttempts = 0;
-      while (usedRailKinds.length < targetRailZones && railAttempts < targetRailZones + 4) {
-        railAttempts++;
-        const extendLen = isHugeMap ? (rng() < 0.55 ? 2 : 1) : rng() < 0.5 ? 2 : 1;
-        if (!tryPlaceBranchRailZone(extendLen)) break;
-      }
-
-      // 3) Secondary sub-forks splitting mid-branch off primary wings (normal: 3-4 of len 2-3; huge: 4-5 of len 2-4!)
-      const primaryWingSnapshot = wings.filter(
-        (w) => (w.tier ?? 'primary') === 'primary' && w.planets.length >= 2
-      );
-      shuffleInPlace(primaryWingSnapshot);
-      const targetSecondaryForks = isHugeMap
-        ? rng() < 0.55
-          ? 5
-          : 4
-        : rng() < 0.55
-          ? 4
-          : 3;
-      const secondaryWings: WingRecord[] = [];
-      let secSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
-
-      // Two passes: Pass 0 = 1 fork per primary wing at hop 1/2; Pass 1 (huge / fallback) = 2nd opposite-side fork on longer wings!
-      for (let pass = 0; pass < 2 && secondaryWings.length < targetSecondaryForks; pass++) {
-        for (const pw of primaryWingSnapshot) {
-          if (secondaryWings.length >= targetSecondaryForks) break;
-          if (countStaticPlanets() >= wingStaticCap - (isHugeMap ? 6 : 1)) break;
-          const staticWingNodes = pw.planets.filter(
-            (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
-          );
-          if (staticWingNodes.length < (pass === 0 ? 2 : 3)) continue;
-          const nodeIdx =
-            pass === 0
-              ? Math.min(1, staticWingNodes.length - 1)
-              : Math.min(2, staticWingNodes.length - 1);
-          const forkAnchor = staticWingNodes[nodeIdx];
-          const subLen = isHugeMap
-            ? 2 + Math.floor(rng() * 3) // 2..4 stars
-            : rng() < 0.55
-              ? 3
-              : 2; // 2..3 stars
-
-          // Try preferred side, then opposite side if blocked!
-          const sideOrder: Array<1 | -1> = [secSide, (secSide * -1) as 1 | -1];
-          for (const side of sideOrder) {
-            const forkDir = pw.direction + side * (1.12 + rng() * 0.36);
-            const subWing = buildWing(forkAnchor, forkDir, subLen, {
-              endMacro: secondaryWings.length === 0 && rng() < 0.45,
-              preferCalmEnd: true,
-              tier: 'secondary',
-            });
-            if (subWing.planets.length > 0) {
-              secondaryWings.push(subWing);
-              secSide = (side * -1) as 1 | -1;
-              break;
-            }
-          }
-        }
-      }
-
-      // 4) Tertiary sub-forks on 'huge' maps (2-4 forks -> 6-8 total secondary+tertiary sub-forks!)
-      if (isHugeMap && countStaticPlanets() < wingStaticCap - 2) {
-        const tertiarySources = [
-          ...secondaryWings,
-          ...wings.filter((w) => w.planets.some((p) => isTrackPlanet(p))),
-          ...primaryWingSnapshot.filter((w) => w.planets.length >= 4),
-        ];
-        shuffleInPlace(tertiarySources);
-        const targetTertiaryForks = Math.max(2, 7 - secondaryWings.length + (rng() < 0.55 ? 1 : 0)); // keeps secondary+tertiary in 6..8!
-        let tertiaryBuilt = 0;
-        let tertSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
-
-        for (const sw of tertiarySources) {
-          if (tertiaryBuilt >= targetTertiaryForks) break;
-          if (countStaticPlanets() >= wingStaticCap - 1) break;
-          const staticNodes = sw.planets.filter(
-            (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
-          );
-          if (staticNodes.length === 0) continue;
-          const anchor = staticNodes[Math.min(staticNodes.length - 1, 1)];
-          const tertLen = rng() < 0.55 ? 3 : 2;
-          const sideOrder: Array<1 | -1> = [tertSide, (tertSide * -1) as 1 | -1];
-          for (const side of sideOrder) {
-            const forkDir = sw.direction + side * (1.08 + rng() * 0.42);
-            const tw = buildWing(anchor, forkDir, tertLen, {
-              preferCalmEnd: true,
-              tier: 'tertiary',
-            });
-            if (tw.planets.length > 0) {
-              tertiaryBuilt++;
-              tertSide = (side * -1) as 1 | -1;
-              break;
-            }
-          }
+        if (subWing.planets.length >= 2) {
+          secondaryWings.push(subWing);
+          secSide = (side * -1) as 1 | -1;
+          break;
         }
       }
     }
 
-    // Smart branch-aware top-up to hit complexity-calibrated static planet target
-    // simple: 21..24 (-> 22..25 after orbital hubs) | normal: 39..44 (-> 40..46) | huge: 61..70 (-> 62..74)
-    const targetStaticCount = isHugeMap
-      ? 61 + Math.floor(rng() * 10)
-      : isNormalMap
-        ? 39 + Math.floor(rng() * 6)
-        : 21 + Math.floor(rng() * 4);
-    const maxTopUpTries = isHugeMap ? 160 : isNormalMap ? 105 : 72;
-    let topUpGuard = 0;
-    while (countStaticPlanets() < targetStaticCount && topUpGuard < maxTopUpTries) {
-      topUpGuard++;
-      const hosts = planets.filter(
-        (p) =>
-          p.orbitParentId === null &&
-          !isTrackPlanet(p) &&
-          p.id !== endPlanet.id &&
-          !railAnchorIds.has(p.id)
-      );
-      if (hosts.length === 0) break;
-
-      if (mapComplexity !== 'simple' && countStaticPlanets() <= targetStaticCount - 2 && rng() < 0.72) {
-        // Sprout a NEW 2-star side fork off an internal branch or spine node (more routes, not one giant snake!)
-        const forkHosts = hosts.filter((h) => {
-          const childWings = wings.filter((w) => w.anchor.id === h.id).length;
-          return childWings < 2;
-        });
-        const pool = forkHosts.length > 0 ? forkHosts : hosts;
-        const host = pool[Math.floor(rng() * pool.length)];
-        const outward =
-          host.id === startPlanet.id
-            ? rng() * Math.PI * 2
-            : Math.atan2(host.baseY - startPlanet.baseY, host.baseX - startPlanet.baseX);
-        const side = rng() < 0.5 ? 1 : -1;
-        const forkDir = outward + side * (0.85 + rng() * 0.75);
-        const first = placeLinkedPlanet(host, forkDir, {
-          kind: pickBiomePlanetKind(false, rng() < 0.3, true),
-          sizeTier: 'medium',
-          isBranch: true,
-          angleJitter: 0.55,
-          minOtherClearance: 220,
-        });
-        if (first) {
-          const newForkPlanets: Planet[] = [first];
-          if (countStaticPlanets() < targetStaticCount) {
-            const second = placeLinkedPlanet(first, forkDir + side * 0.18, {
-              kind: pickBiomePlanetKind(true, false, true),
-              sizeTier: 'medium',
-              isBranch: true,
-              angleJitter: 0.45,
-              minOtherClearance: 220,
-            });
-            if (second) newForkPlanets.push(second);
-          }
-          const tier = mainRouteStaticIds.has(host.id)
-            ? 'primary'
-            : wings.some((w) => (w.tier ?? 'primary') === 'primary' && w.planets.some((wp) => wp.id === host.id))
-              ? 'secondary'
-              : 'tertiary';
-          wings.push({ direction: forkDir, anchor: host, planets: newForkPlanets, tier });
-          continue;
-        }
-      }
-
-      // Fallback: extend a short outer branch tip (avoid making any single branch excessively long!)
-      hosts.sort(
-        (a, b) =>
-          Math.hypot(b.baseX - startPlanet.baseX, b.baseY - startPlanet.baseY) -
-          Math.hypot(a.baseX - startPlanet.baseX, a.baseY - startPlanet.baseY)
-      );
-      const poolSize = Math.min(hosts.length, isHugeMap ? 22 : isNormalMap ? 14 : 8);
-      const host = hosts[Math.floor(rng() * poolSize)];
-      if (!host) break;
-      const outward = Math.atan2(host.baseY - startPlanet.baseY, host.baseX - startPlanet.baseX);
-      const dir =
-        host.id === startPlanet.id
-          ? rng() * Math.PI * 2
-          : outward + (rng() - 0.5) * 1.45;
-      const placed = placeLinkedPlanet(host, dir, {
-        kind: pickBiomePlanetKind(false, rng() < 0.3, true),
-        sizeTier: 'medium',
-        isBranch: true,
-        angleJitter: 0.6,
-        minOtherClearance: 220,
-      });
-      if (placed) {
-        const parentWing = wings.find(
-          (w) =>
-            w.planets.length > 0 &&
-            w.planets.length < 5 &&
-            w.planets[w.planets.length - 1].id === host.id
+    // 5) Optional crisp outward tertiary Y-forks on 'huge' maps only (keeps a sprawling multi-tier tree canopy!)
+    if (isHugeMap && secondaryWings.length > 0 && countStaticPlanets() < wingStaticCap - 2) {
+      let tertBuilt = 0;
+      let tertSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
+      for (const sw of secondaryWings) {
+        if (tertBuilt >= 2 || countStaticPlanets() >= wingStaticCap - 2) break;
+        const staticNodes = sw.planets.filter(
+          (p) => p.orbitParentId === null && !isTrackPlanet(p) && !railAnchorIds.has(p.id)
         );
-        if (parentWing) {
-          parentWing.planets.push(placed);
-        } else {
-          const tier = mainRouteStaticIds.has(host.id) ? 'primary' : 'secondary';
-          wings.push({ direction: dir, anchor: host, planets: [placed], tier });
+        if (staticNodes.length < 2) continue;
+        const anchor = staticNodes[staticNodes.length - 1];
+        const sideOrder: Array<1 | -1> = [tertSide, (tertSide * -1) as 1 | -1];
+        for (const side of sideOrder) {
+          const forkDir = sw.direction + side * (0.86 + rng() * 0.22);
+          const tw = buildWing(anchor, forkDir, 2, {
+            preferCalmEnd: true,
+            curvePerStep: side * 0.03,
+            tier: 'tertiary',
+          });
+          if (tw.planets.length >= 2) {
+            tertBuilt++;
+            tertSide = (side * -1) as 1 | -1;
+            break;
+          }
         }
       }
     }
@@ -3888,8 +3634,8 @@ export function generateLevel(
           isBranch: true,
           attachMoons: true,
           moonCount: rng() < 0.7 ? 2 : 1,
-          angleJitter: 0.85,
-          minOtherClearance: 175,
+          angleJitter: 0.45,
+          minOtherClearance: 240,
         });
         if (hubPlaced) {
           wings.push({ direction: outward, anchor, planets: [hubPlaced] });

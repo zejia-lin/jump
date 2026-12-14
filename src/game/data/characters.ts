@@ -8,8 +8,8 @@ export const CHARACTERS: CharacterDef[] = [
     accentColor: '#c77dff',
     eyeColor: '#ffeaa7',
     maxHp: 5,
-    maxShield: 5,
-    maxMp: 130,
+    maxShield: 6,
+    maxMp: 150,
     moveSpeed: 250,
     jumpForce: 570,
     weaponId: 'stardust_staff',
@@ -26,9 +26,9 @@ export const CHARACTERS: CharacterDef[] = [
     title: '星风游侠',
     accentColor: '#48f5ff',
     eyeColor: '#fff8d6',
-    maxHp: 6,
-    maxShield: 6,
-    maxMp: 120,
+    maxHp: 5,
+    maxShield: 5,
+    maxMp: 150,
     moveSpeed: 266,
     jumpForce: 572,
     weaponId: 'recoil_crossbow',
@@ -45,9 +45,9 @@ export const CHARACTERS: CharacterDef[] = [
     title: '疾刃刺客',
     accentColor: '#ff5e7e',
     eyeColor: '#ffeaa7',
-    maxHp: 7,
-    maxShield: 6,
-    maxMp: 115,
+    maxHp: 6,
+    maxShield: 5,
+    maxMp: 150,
     moveSpeed: 282,
     jumpForce: 582,
     weaponId: 'orbit_glaive',
@@ -64,9 +64,9 @@ export const CHARACTERS: CharacterDef[] = [
     title: '时停学者',
     accentColor: '#ffd166',
     eyeColor: '#ffffff',
-    maxHp: 7,
-    maxShield: 7,
-    maxMp: 125,
+    maxHp: 5,
+    maxShield: 6,
+    maxMp: 150,
     moveSpeed: 248,
     jumpForce: 566,
     weaponId: 'starburst_scatter',
@@ -83,9 +83,9 @@ export const CHARACTERS: CharacterDef[] = [
     title: '护盾先锋',
     accentColor: '#a29bfe',
     eyeColor: '#74f2ff',
-    maxHp: 9,
-    maxShield: 10,
-    maxMp: 110,
+    maxHp: 5,
+    maxShield: 7,
+    maxMp: 150,
     moveSpeed: 236,
     jumpForce: 556,
     weaponId: 'arc_zapper',
@@ -102,9 +102,9 @@ export const CHARACTERS: CharacterDef[] = [
     title: '奇点工匠',
     accentColor: '#ff9f43',
     eyeColor: '#fff5e6',
-    maxHp: 7,
-    maxShield: 8,
-    maxMp: 120,
+    maxHp: 6,
+    maxShield: 6,
+    maxMp: 150,
     moveSpeed: 244,
     jumpForce: 564,
     weaponId: 'orbit_rivet',
@@ -123,7 +123,7 @@ export const CHARACTERS: CharacterDef[] = [
     eyeColor: '#ffffff',
     maxHp: 5,
     maxShield: 5,
-    maxMp: 125,
+    maxMp: 150,
     moveSpeed: 262,
     jumpForce: 574,
     weaponId: 'twin_pulse_rifle',
@@ -173,9 +173,9 @@ export function getEffectiveCharacterStats(
     };
   }
 
-  const maxHp = Math.max(3, char.maxHp - (char.maxHp >= 8 ? 2 : 1));
-  const maxShield = Math.max(3, Math.floor(char.maxShield * 0.75));
-  const maxMp = Math.max(70, char.maxMp - 30);
+  const maxHp = Math.max(3, char.maxHp - 1);
+  const maxShield = Math.max(3, char.maxShield - 2);
+  const maxMp = Math.max(90, char.maxMp - 35);
   const cooldownMult = 1.15;
 
   return {

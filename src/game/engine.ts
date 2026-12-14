@@ -835,13 +835,10 @@ export class GameEngine {
       }
 
       case 'TUTORIAL_DONE': {
-        if (id === 'tutorial:start_run') {
+        if (id === 'tutorial:title' || id === 'tutorial:start_run') {
           sfx.uiConfirm();
           this.ui.saveSlots = loadAllSaveSlots();
           this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
-          this.setScreen('CHAR_SELECT');
-        } else if (id === 'tutorial:title') {
-          sfx.uiMove();
           this.setScreen('TITLE');
         }
         break;
@@ -1079,7 +1076,7 @@ export class GameEngine {
       case 'HISTORY':
         return this.getHistoryActionIds().length;
       case 'TUTORIAL_DONE':
-        return 2;
+        return 1;
       case 'CHAR_SELECT':
         return CHARACTERS.length;
       case 'REWARD':
@@ -1303,11 +1300,7 @@ export class GameEngine {
       }
 
       case 'TUTORIAL_DONE': {
-        if (this.ui.selectedIndex === 0) {
-          this.handleClickRect('tutorial:start_run');
-        } else {
-          this.handleClickRect('tutorial:title');
-        }
+        this.handleClickRect('tutorial:title');
         break;
       }
 
