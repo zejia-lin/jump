@@ -134,6 +134,7 @@ import type {
 } from './types';
 import {
   type ClickRect,
+  getExpandedMinimapMetrics,
   renderHud,
   renderMenuScreen,
   type UiState,
@@ -213,6 +214,8 @@ export class GameEngine {
   private touchFireWeaponSlot: 0 | 1 | null = null;
   private pendingSelectWeaponSlot: 0 | 1 | null = null;
   private touchControlsEnabled = false;
+  private readonly minimapPointers = new Map<number, { x: number; y: number }>();
+  private minimapPinchDist = 0;
 
   // Developer Cheat Mode State
   private devGodMode = false;
@@ -319,11 +322,13 @@ export class GameEngine {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     window.addEventListener('pagehide', this.handlePageHide);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
+    this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
     this.canvas.addEventListener('auxclick', this.handleAuxClick);
   }
@@ -364,11 +369,13 @@ export class GameEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('pagehide', this.handlePageHide);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
+    this.canvas.removeEventListener('wheel', this.handleWheel);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     this.canvas.removeEventListener('auxclick', this.handleAuxClick);
   }
@@ -430,6 +437,36 @@ export class GameEngine {
 
     if (this.screen === 'PLAYING') {
       const pt = this.getCanvasPoint(e);
+      if (this.ui.minimapExpanded) {
+        if (this.minimapPointers.has(e.pointerId)) {
+          const prev = this.minimapPointers.get(e.pointerId)!;
+          this.minimapPointers.set(e.pointerId, pt);
+          const { scale, bounds } = getExpandedMinimapMetrics();
+          const curFocusX = this.ui.minimapFocusX ?? this.player?.x ?? 0;
+          const curFocusY = this.ui.minimapFocusY ?? this.player?.y ?? 0;
+
+          if (this.minimapPointers.size >= 2) {
+            const pts = Array.from(this.minimapPointers.values());
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            if (this.minimapPinchDist > 8 && dist > 8) {
+              const ratio = dist / this.minimapPinchDist;
+              this.ui.minimapZoom = clamp((this.ui.minimapZoom ?? 2.5) * ratio, 0.8, 5.0);
+            }
+            this.minimapPinchDist = dist;
+          } else {
+            const dx = pt.x - prev.x;
+            const dy = pt.y - prev.y;
+            this.ui.minimapFocusX = clamp(curFocusX - dx / scale, bounds.minX, bounds.maxX);
+            this.ui.minimapFocusY = clamp(curFocusY - dy / scale, bounds.minY, bounds.maxY);
+          }
+          this.canvas.style.cursor = 'grabbing';
+          return;
+        }
+        const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
+        this.canvas.style.cursor = hudHit ? 'pointer' : 'grab';
+        return;
+      }
+
       const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
       this.canvas.style.cursor = hudHit ? 'pointer' : 'default';
       if (this.ui.hoveredId !== null) {
@@ -580,26 +617,64 @@ export class GameEngine {
     }
 
     if (this.screen === 'PLAYING') {
-      // If fullscreen star map is open, clicking/tapping anywhere closes it immediately
+      const pt = this.getCanvasPoint(e);
+      const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
+
+      // Fullscreen Star Map mode: ONLY Close button closes; dragging/pinching pans & zooms!
       if (this.ui.minimapExpanded) {
         e.preventDefault();
-        this.ui.minimapExpanded = false;
         this.mouseLeftDown = false;
         this.clearTouchHeldInputs();
         this.clearTransientInputs();
-        sfx.uiMove();
+
+        if (hudHit && hudHit.id === 'hud:minimap_close') {
+          this.ui.minimapExpanded = false;
+          this.minimapPointers.clear();
+          this.minimapPinchDist = 0;
+          sfx.uiMove();
+          return;
+        }
+        if (hudHit && hudHit.id === 'hud:minimap_zoom_in') {
+          this.ui.minimapZoom = clamp((this.ui.minimapZoom ?? 2.5) * 1.28, 0.8, 5.0);
+          sfx.uiMove();
+          return;
+        }
+        if (hudHit && hudHit.id === 'hud:minimap_zoom_out') {
+          this.ui.minimapZoom = clamp((this.ui.minimapZoom ?? 2.5) / 1.28, 0.8, 5.0);
+          sfx.uiMove();
+          return;
+        }
+        if (hudHit && hudHit.id === 'hud:minimap_center') {
+          this.ui.minimapFocusX = this.player?.x ?? null;
+          this.ui.minimapFocusY = this.player?.y ?? null;
+          this.ui.minimapZoom = 2.5;
+          sfx.uiMove();
+          return;
+        }
+
+        // Start drag-pan (1 pointer) or pinch-zoom (2 pointers)
+        this.minimapPointers.set(e.pointerId, pt);
+        if (this.minimapPointers.size >= 2) {
+          const pts = Array.from(this.minimapPointers.values());
+          this.minimapPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        } else {
+          this.minimapPinchDist = 0;
+        }
         return;
       }
 
       // Check clickable HUD buttons (top-right ⏸ pause & minimap expand) on BOTH touch and mouse!
-      const pt = this.getCanvasPoint(e);
-      const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
       if (hudHit && hudHit.id === 'hud:minimap_open') {
         e.preventDefault();
         this.mouseLeftDown = false;
         this.clearTouchHeldInputs();
         this.clearTransientInputs();
         this.ui.minimapExpanded = true;
+        this.ui.minimapZoom = 2.5;
+        this.ui.minimapFocusX = this.player?.x ?? null;
+        this.ui.minimapFocusY = this.player?.y ?? null;
+        this.minimapPointers.clear();
+        this.minimapPinchDist = 0;
         sfx.uiConfirm();
         return;
       }
@@ -638,14 +713,28 @@ export class GameEngine {
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {
+    this.minimapPointers.delete(e.pointerId);
+    if (this.minimapPointers.size < 2) {
+      this.minimapPinchDist = 0;
+    }
     if (e.button === 0) {
       this.mouseLeftDown = false;
+    }
+  };
+
+  private readonly handleWheel = (e: WheelEvent): void => {
+    if (this.screen === 'PLAYING' && this.ui.minimapExpanded) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      this.ui.minimapZoom = clamp((this.ui.minimapZoom ?? 2.5) * factor, 0.8, 5.0);
     }
   };
 
   private readonly handleBlur = (): void => {
     this.keys.clear();
     this.mouseLeftDown = false;
+    this.minimapPointers.clear();
+    this.minimapPinchDist = 0;
     this.clearTouchHeldInputs();
     this.clearTransientInputs();
   };
@@ -4044,7 +4133,12 @@ export class GameEngine {
           this.ui.muted,
           this.hudClickRects,
           this.ui.isTouchUi,
-          this.screen === 'PLAYING' && Boolean(this.ui.minimapExpanded)
+          this.screen === 'PLAYING' && Boolean(this.ui.minimapExpanded),
+          {
+            zoom: this.ui.minimapZoom ?? 2.5,
+            focusX: this.ui.minimapFocusX ?? null,
+            focusY: this.ui.minimapFocusY ?? null,
+          }
         );
       } else {
         this.hudClickRects.length = 0;

@@ -64,6 +64,9 @@ export interface UiState {
   forgeFeedback?: string | null;
   activeForgeMode?: ForgeMode;
   minimapExpanded?: boolean;
+  minimapZoom?: number;
+  minimapFocusX?: number | null;
+  minimapFocusY?: number | null;
 
   // 2P Android APK Direct-LAN Co-op Lobby State
   lanRole?: CoopRole;
@@ -83,5 +86,5 @@ export interface UiState {
   lanWaitingHostText?: string | null;
 }
 
-export { renderHud } from './ui/hud';
+export { getExpandedMinimapMetrics, renderHud } from './ui/hud';
 export { renderMenuScreen } from './ui/screens';

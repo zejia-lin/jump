@@ -1846,6 +1846,22 @@ export function computeHudMinimapRect(
   return { x: mapX, y: mapY, w: mapW, h: mapH };
 }
 
+export interface ExpandedMinimapView {
+  zoom: number;
+  focusX: number | null;
+  focusY: number | null;
+}
+
+let lastExpandedMinimapScale = 0.08;
+let lastExpandedMinimapBounds = { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000 };
+
+export function getExpandedMinimapMetrics(): {
+  scale: number;
+  bounds: { minX: number; maxX: number; minY: number; maxY: number };
+} {
+  return { scale: lastExpandedMinimapScale, bounds: lastExpandedMinimapBounds };
+}
+
 function renderStarClusterMinimap(
   ctx: CanvasRenderingContext2D,
   mapRect: { x: number; y: number; w: number; h: number },
@@ -1854,7 +1870,8 @@ function renderStarClusterMinimap(
   run: RunState,
   nowSec: number,
   clickRects?: ClickRect[],
-  expanded = false
+  expanded = false,
+  expandedView?: ExpandedMinimapView
 ): void {
   const { x: mapX, y: mapY, w: mapW, h: mapH } = mapRect;
 
@@ -1960,18 +1977,36 @@ function renderStarClusterMinimap(
   minY -= worldPad;
   maxY += worldPad;
 
-  const pad = 9;
+  const pad = expanded ? 18 : 9;
   const availW = mapW - pad * 2;
   const availH = mapH - pad * 2;
-  const scale = Math.min(availW / (maxX - minX), availH / (maxY - minY));
+  const fitScale = Math.min(availW / (maxX - minX), availH / (maxY - minY));
+  const zoom = expanded ? clamp(expandedView?.zoom ?? 2.5, 0.8, 5.0) : 1;
+  const scale = fitScale * zoom;
 
-  const worldCx = (minX + maxX) * 0.5;
-  const worldCy = (minY + maxY) * 0.5;
+  if (expanded) {
+    lastExpandedMinimapScale = Math.max(0.005, scale);
+    lastExpandedMinimapBounds = { minX, maxX, minY, maxY };
+  }
+
+  const worldCx =
+    expanded && expandedView && expandedView.focusX !== null
+      ? expandedView.focusX
+      : expanded
+        ? player.x
+        : (minX + maxX) * 0.5;
+  const worldCy =
+    expanded && expandedView && expandedView.focusY !== null
+      ? expandedView.focusY
+      : expanded
+        ? player.y
+        : (minY + maxY) * 0.5;
   const plotCx = mapX + mapW * 0.5;
   const plotCy = mapY + mapH * 0.5;
 
   const toX = (wx: number): number => plotCx + (wx - worldCx) * scale;
   const toY = (wy: number): number => plotCy + (wy - worldCy) * scale;
+  const iconScale = expanded ? clamp(1.35 + (zoom - 1) * 0.2, 1.35, 2.2) : 1;
 
   // 1. Faint planet silhouettes (circles / boxes) + red danger halo on enemy-occupied planets
   for (const p of level.planets) {
@@ -2085,41 +2120,41 @@ function renderStarClusterMinimap(
     const minPlotY = mapY + 4;
     const maxPlotY = mapY + mapH - 4;
 
-    // Regular enemies: crisp bright red dots (#ff4757, r = 1.8px)
+    // Regular enemies: crisp bright red dots (#ff4757)
     ctx.save();
     for (const e of livingEnemies) {
       if (e.tier === 'elite') continue;
-      const ex = clamp(toX(e.x), minPlotX, maxPlotX);
-      const ey = clamp(toY(e.y), minPlotY, maxPlotY);
+      const ex = expanded ? toX(e.x) : clamp(toX(e.x), minPlotX, maxPlotX);
+      const ey = expanded ? toY(e.y) : clamp(toY(e.y), minPlotY, maxPlotY);
 
       ctx.beginPath();
-      ctx.arc(ex, ey, 1.8, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 1.8 * iconScale, 0, Math.PI * 2);
       ctx.fillStyle = '#ff4757';
       ctx.fill();
     }
 
-    // Elite enemies: glowing crimson (#ff2e4c, r = 2.8px) with crisp white-pink core
+    // Elite enemies: glowing crimson (#ff2e4c) with crisp white-pink core
     const elitePulse = 0.5 + 0.5 * Math.sin(nowSec * 7.5);
     for (const e of livingEnemies) {
       if (e.tier !== 'elite') continue;
-      const ex = clamp(toX(e.x), minPlotX, maxPlotX);
-      const ey = clamp(toY(e.y), minPlotY, maxPlotY);
+      const ex = expanded ? toX(e.x) : clamp(toX(e.x), minPlotX, maxPlotX);
+      const ey = expanded ? toY(e.y) : clamp(toY(e.y), minPlotY, maxPlotY);
 
       ctx.beginPath();
-      ctx.arc(ex, ey, 4.1 + elitePulse * 1.4, 0, Math.PI * 2);
+      ctx.arc(ex, ey, (4.1 + elitePulse * 1.4) * iconScale, 0, Math.PI * 2);
       ctx.strokeStyle = '#ff2e4c';
       ctx.globalAlpha = 0.35 + 0.45 * (1 - elitePulse);
-      ctx.lineWidth = 1.05;
+      ctx.lineWidth = 1.05 * iconScale;
       ctx.stroke();
 
       ctx.globalAlpha = 1;
       ctx.beginPath();
-      ctx.arc(ex, ey, 2.8, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 2.8 * iconScale, 0, Math.PI * 2);
       ctx.fillStyle = '#ff2e4c';
       ctx.fill();
 
       ctx.beginPath();
-      ctx.arc(ex, ey, 1.15, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 1.15 * iconScale, 0, Math.PI * 2);
       ctx.fillStyle = '#ffd6e0';
       ctx.fill();
     }
@@ -2135,10 +2170,10 @@ function renderStarClusterMinimap(
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(mx, my, 5.4 + mPulse * 2.4, 0, Math.PI * 2);
+    ctx.arc(mx, my, (5.4 + mPulse * 2.4) * iconScale, 0, Math.PI * 2);
     ctx.strokeStyle = starColor;
     ctx.globalAlpha = 0.35 + 0.55 * (1 - mPulse);
-    ctx.lineWidth = 1.25;
+    ctx.lineWidth = 1.25 * iconScale;
     ctx.stroke();
     ctx.restore();
 
@@ -2146,8 +2181,8 @@ function renderStarClusterMinimap(
       ctx,
       mx,
       my,
-      4.3 + mPulse * 0.75,
-      1.95 + mPulse * 0.25,
+      (4.3 + mPulse * 0.75) * iconScale,
+      (1.95 + mPulse * 0.25) * iconScale,
       5,
       starColor
     );
@@ -2155,8 +2190,8 @@ function renderStarClusterMinimap(
 
   if (level.monster.bossFreeFloat || level.monster.planetId === -1) {
     drawMonsterMinimapStar(
-      clamp(toX(level.monster.x), mapX + 6, mapX + mapW - 6),
-      clamp(toY(level.monster.y), mapY + 6, mapY + mapH - 6)
+      expanded ? toX(level.monster.x) : clamp(toX(level.monster.x), mapX + 6, mapX + mapW - 6),
+      expanded ? toY(level.monster.y) : clamp(toY(level.monster.y), mapY + 6, mapY + mapH - 6)
     );
   } else {
     let drewMonsterPlanet = false;
@@ -2170,12 +2205,17 @@ function renderStarClusterMinimap(
     }
   }
 
-  // 2B. Shop & Sacrifice Altar POIs ONLY (NO elite POIs, NO springs, NO dropped weapons!)
+  // 2B. Interactive POIs (scaled cleanly with iconScale when expanded!)
   if (level.pois && level.pois.length > 0) {
     for (const poi of level.pois) {
       const mx = toX(poi.x);
       const my = toY(poi.y);
       const pulse = 0.5 + 0.5 * Math.sin(nowSec * 6.5 + poi.id * 1.7);
+
+      ctx.save();
+      ctx.translate(mx, my);
+      if (iconScale !== 1) ctx.scale(iconScale, iconScale);
+      ctx.translate(-mx, -my);
 
       if (poi.kind === 'shop') {
         // Gleaming gold circular coin-dot with cyan ring (#ffd166 + #00f5d4)
@@ -2305,17 +2345,19 @@ function renderStarClusterMinimap(
 
         drawStarIcon(ctx, mx, my, 4.7 + pulse * 0.7, 1.85, 4, '#ffd166');
       }
+      ctx.restore();
     }
   }
 
   // 3. Player dot: crisp white dot with accent ring
-  const px = clamp(toX(player.x), mapX + 6, mapX + mapW - 6);
-  const py = clamp(toY(player.y), mapY + 6, mapY + mapH - 6);
+  const px = expanded ? toX(player.x) : clamp(toX(player.x), mapX + 6, mapX + mapW - 6);
+  const py = expanded ? toY(player.y) : clamp(toY(player.y), mapY + 6, mapY + mapH - 6);
   const char = getCharacter(run.characterId);
   const pPulse = 0.5 + 0.5 * Math.sin(nowSec * 8);
 
   ctx.save();
   ctx.translate(px, py);
+  if (iconScale !== 1) ctx.scale(iconScale, iconScale);
 
   ctx.beginPath();
   ctx.arc(0, 0, 4.2 + pPulse * 1.9, 0, Math.PI * 2);
@@ -2343,13 +2385,14 @@ function renderStarClusterMinimap(
   // 4. Co-op Teammate dot: glowing #48f5ff cyan diamond with white border (or flashing SOS ring when downed)
   if (level.coopPartner && !level.coopPartner.player.eaten) {
     const partner = level.coopPartner;
-    const tx = clamp(toX(partner.player.x), mapX + 6, mapX + mapW - 6);
-    const ty = clamp(toY(partner.player.y), mapY + 6, mapY + mapH - 6);
+    const tx = expanded ? toX(partner.player.x) : clamp(toX(partner.player.x), mapX + 6, mapX + mapW - 6);
+    const ty = expanded ? toY(partner.player.y) : clamp(toY(partner.player.y), mapY + 6, mapY + mapH - 6);
     const isPartnerDowned = Boolean(partner.downed || partner.player.downed);
     const tPulse = 0.5 + 0.5 * Math.sin(nowSec * (isPartnerDowned ? 12 : 7));
 
     ctx.save();
     ctx.translate(tx, ty);
+    if (iconScale !== 1) ctx.scale(iconScale, iconScale);
     if (isPartnerDowned) {
       // Flashing crimson/gold SOS pulsing halo ring
       ctx.beginPath();
@@ -2410,14 +2453,15 @@ function renderStarClusterMinimap(
     ctx.textBaseline = 'top';
 
     const drawMapTag = (tx: number, ty: number, text: string, color: string) => {
-      const clampedX = clamp(tx, mapX + 28, mapX + mapW - 28);
-      const clampedY = clamp(ty, mapY + 6, mapY + mapH - 18);
-      ctx.fillStyle = 'rgba(10, 6, 22, 0.82)';
-      const tw = ctx.measureText(text).width + 8;
-      roundRectPath(ctx, clampedX - tw / 2, clampedY - 1, tw, labelFont + 4, 4);
+      if (tx < mapX - 30 || tx > mapX + mapW + 30 || ty < mapY - 20 || ty > mapY + mapH + 20) {
+        return;
+      }
+      ctx.fillStyle = 'rgba(10, 6, 22, 0.84)';
+      const tw = ctx.measureText(text).width + 10;
+      roundRectPath(ctx, tx - tw / 2, ty - 1, tw, labelFont + 5, 4);
       ctx.fill();
       ctx.fillStyle = color;
-      ctx.fillText(text, clampedX, clampedY + 1);
+      ctx.fillText(text, tx, ty + 1.5);
     };
 
     if (level.pois) {
@@ -2425,7 +2469,7 @@ function renderStarClusterMinimap(
         if (poi.kind === 'sacrifice' && poi.used) continue;
         if (poi.kind === 'bounty' && poi.used) continue;
         const pxPos = toX(poi.x);
-        const pyPos = toY(poi.y) + 9;
+        const pyPos = toY(poi.y) + 12;
         if (poi.kind === 'shop') drawMapTag(pxPos, pyPos, '商店', '#00f5d4');
         else if (poi.kind === 'sacrifice') drawMapTag(pxPos, pyPos, '祭坛', '#ff79c6');
         else if (poi.kind === 'forge') drawMapTag(pxPos, pyPos, poi.label || '锻造炉', '#ff9f43');
@@ -2436,17 +2480,17 @@ function renderStarClusterMinimap(
 
     drawMapTag(
       toX(level.monster.x),
-      toY(level.monster.y) + 11,
+      toY(level.monster.y) + 14,
       level.monster.isBoss ? 'Boss' : '终点',
       '#e0aaff'
     );
-    drawMapTag(px, py + 9, '当前位置', '#ffffff');
+    drawMapTag(px, py + 12, '当前位置', '#ffffff');
     if (level.coopPartner && !level.coopPartner.player.eaten) {
-      const ptx = clamp(toX(level.coopPartner.player.x), mapX + 12, mapX + mapW - 12);
-      const pty = clamp(toY(level.coopPartner.player.y), mapY + 12, mapY + mapH - 12);
+      const ptx = toX(level.coopPartner.player.x);
+      const pty = toY(level.coopPartner.player.y);
       drawMapTag(
         ptx,
-        pty + 9,
+        pty + 12,
         level.coopPartner.downed ? '队友(倒地)' : level.coopPartner.label,
         level.coopPartner.downed ? '#ff6b81' : '#48f5ff'
       );
@@ -2481,23 +2525,22 @@ function renderExpandedMinimapOverlay(
   player: PlayerState,
   run: RunState,
   nowSec: number,
-  clickRects?: ClickRect[]
+  clickRects?: ClickRect[],
+  expandedView?: ExpandedMinimapView
 ): void {
   const isCompact = width < 820 || height < 500;
   ctx.save();
 
   // Dark cosmic scrim across viewport
-  ctx.fillStyle = 'rgba(6, 4, 18, 0.84)';
+  ctx.fillStyle = 'rgba(6, 4, 18, 0.86)';
   ctx.fillRect(0, 0, width, height);
 
-  // Fullscreen click-anywhere-to-close hit area
   if (clickRects) {
     clickRects.length = 0;
-    clickRects.push({ id: 'hud:minimap_close', x: 0, y: 0, w: width, h: height });
   }
 
-  const padX = isCompact ? 12 : Math.max(28, Math.floor(width * 0.05));
-  const padY = isCompact ? 10 : Math.max(22, Math.floor(height * 0.05));
+  const padX = isCompact ? 10 : Math.max(24, Math.floor(width * 0.04));
+  const padY = isCompact ? 8 : Math.max(18, Math.floor(height * 0.04));
   const frameX = padX;
   const frameY = padY;
   const frameW = Math.max(260, width - padX * 2);
@@ -2517,9 +2560,10 @@ function renderExpandedMinimapOverlay(
   );
 
   // Header strip
-  const headH = isCompact ? 34 : 46;
+  const headH = isCompact ? 36 : 48;
   const stageCode = `${level.sectorIndex + 1}-${level.stageIndex + 1}`;
   const aliveCount = level.enemies ? level.enemies.filter((e) => !e.dead).length : 0;
+  const curZoom = clamp(expandedView?.zoom ?? 2.5, 0.8, 5.0);
 
   ctx.font = `900 ${isCompact ? 14 : 20}px ${FONT_SANS}`;
   ctx.fillStyle = '#ffffff';
@@ -2531,21 +2575,27 @@ function renderExpandedMinimapOverlay(
     frameY + headH / 2 + 0.5
   );
 
-  const closeW = isCompact ? 68 : 88;
-  const closeH = isCompact ? 24 : 30;
+  // Dedicated Close button — ONLY clicking this button (or Esc) closes the fullscreen map!
+  const closeW = isCompact ? 74 : 96;
+  const closeH = isCompact ? 26 : 32;
   const closeX = frameX + frameW - (isCompact ? 10 : 18) - closeW;
   const closeY = frameY + (headH - closeH) / 2;
-  drawPill(ctx, closeX, closeY, closeW, closeH, 'rgba(255, 255, 255, 0.12)', '#5cf2ff', 1.3);
-  ctx.font = `800 ${isCompact ? 11 : 13}px ${FONT_SANS}`;
-  ctx.fillStyle = '#ffffff';
+  if (clickRects) {
+    clickRects.push({ id: 'hud:minimap_close', x: closeX, y: closeY, w: closeW, h: closeH });
+  }
+  drawPill(ctx, closeX, closeY, closeW, closeH, 'rgba(255, 71, 87, 0.24)', '#ff6b81', 1.6);
+  ctx.font = `900 ${isCompact ? 11.5 : 13.5}px ${FONT_SANS}`;
+  ctx.fillStyle = '#ffe5e9';
   ctx.textAlign = 'center';
   ctx.fillText('关闭 ✕', closeX + closeW / 2, closeY + closeH / 2 + 0.5);
 
-  ctx.font = `800 ${isCompact ? 10.5 : 13}px ${FONT_SANS}`;
+  ctx.font = `800 ${isCompact ? 10 : 12.5}px ${FONT_SANS}`;
   ctx.fillStyle = '#ffd166';
   ctx.textAlign = 'right';
   ctx.fillText(
-    `剩余敌人 ${aliveCount}  ·  点击任意处关闭`,
+    isCompact
+      ? `剩余 ${aliveCount} 敌 · 拖动/双指缩放`
+      : `剩余敌人 ${aliveCount}  ·  拖动平移 · 滚轮缩放`,
     closeX - (isCompact ? 10 : 16),
     frameY + headH / 2 + 0.5,
     Math.max(80, closeX - frameX - 180)
@@ -2562,7 +2612,43 @@ function renderExpandedMinimapOverlay(
     h: Math.max(100, legendY - (frameY + headH + 6)),
   };
 
-  renderStarClusterMinimap(ctx, bigMapRect, level, player, run, nowSec, undefined, true);
+  renderStarClusterMinimap(
+    ctx,
+    bigMapRect,
+    level,
+    player,
+    run,
+    nowSec,
+    undefined,
+    true,
+    expandedView
+  );
+
+  // Floating Zoom & Re-Center Controls inside bottom-right of map viewport
+  const btnH = isCompact ? 28 : 34;
+  const zoomBtnW = isCompact ? 32 : 38;
+  const centerBtnW = isCompact ? 62 : 76;
+  const btnGap = isCompact ? 6 : 8;
+  const ctrlY = bigMapRect.y + bigMapRect.h - btnH - (isCompact ? 8 : 12);
+  const zoomInX = bigMapRect.x + bigMapRect.w - (isCompact ? 8 : 12) - zoomBtnW;
+  const zoomOutX = zoomInX - btnGap - zoomBtnW;
+  const centerX = zoomOutX - btnGap - centerBtnW;
+
+  const drawCtrlBtn = (id: string, bx: number, bw: number, label: string, accent: string) => {
+    if (clickRects) {
+      clickRects.push({ id, x: bx, y: ctrlY, w: bw, h: btnH });
+    }
+    drawPill(ctx, bx, ctrlY, bw, btnH, 'rgba(14, 9, 30, 0.9)', accent, 1.5);
+    ctx.font = `900 ${isCompact ? 11.5 : 13.5}px ${FONT_SANS}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + bw / 2, ctrlY + btnH / 2 + 0.5, bw - 6);
+  };
+
+  drawCtrlBtn('hud:minimap_center', centerX, centerBtnW, `⌖ ${curZoom.toFixed(1)}×`, '#ffd166');
+  drawCtrlBtn('hud:minimap_zoom_out', zoomOutX, zoomBtnW, '－', '#5cf2ff');
+  drawCtrlBtn('hud:minimap_zoom_in', zoomInX, zoomBtnW, '＋', '#5cf2ff');
 
   // Crisp color legend at bottom
   const legendItems: Array<{ color: string; label: string }> = [
@@ -3270,7 +3356,8 @@ export function renderHud(
   muted: boolean,
   clickRects?: ClickRect[],
   isTouchUi?: boolean,
-  minimapExpanded = false
+  minimapExpanded = false,
+  expandedMinimapView?: ExpandedMinimapView
 ): void {
   void muted;
   ctx.save();
@@ -3282,7 +3369,17 @@ export function renderHud(
       document.body?.classList?.contains('has-touch-controls') === true);
 
   if (minimapExpanded) {
-    renderExpandedMinimapOverlay(ctx, width, height, level, player, run, nowSec, clickRects);
+    renderExpandedMinimapOverlay(
+      ctx,
+      width,
+      height,
+      level,
+      player,
+      run,
+      nowSec,
+      clickRects,
+      expandedMinimapView
+    );
     ctx.restore();
     return;
   }
