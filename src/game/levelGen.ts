@@ -3199,67 +3199,122 @@ export function generateLevel(
       return created;
     };
 
-    // Helper: append main-path Rail-Track Zone + continuation steps ending in Monster Planet
+    // Helper: pick a winding macro shape for the Main Route (Start -> Monster is NEVER a straight ruler line!)
+    type MainRouteShape = 'elbow_turn' | 's_curve' | 'dogleg_zigzag' | 'crescent_arc';
+    const routeShapes: MainRouteShape[] = ['elbow_turn', 's_curve', 'dogleg_zigzag', 'crescent_arc'];
+    const mainRouteShape = routeShapes[Math.floor(rng() * routeShapes.length)];
+    const routeTurnSign: 1 | -1 = rng() < 0.5 ? 1 : -1;
+
+    // Angles & curvature per segment so Start -> Monster always bends dramatically (65°..140° total turn!)
+    const introCurvePerStep =
+      mainRouteShape === 'crescent_arc'
+        ? routeTurnSign * 0.28
+        : mainRouteShape === 's_curve'
+          ? routeTurnSign * 0.26
+          : mainRouteShape === 'dogleg_zigzag'
+            ? routeTurnSign * 0.22
+            : routeTurnSign * 0.14;
+
+    const railEntryTurnOffset =
+      mainRouteShape === 'elbow_turn'
+        ? routeTurnSign * (1.12 + rng() * 0.34) // bold 64°..84° L-turn!
+        : mainRouteShape === 's_curve'
+          ? routeTurnSign * (0.72 + rng() * 0.26) // sweep 41°..56°
+          : mainRouteShape === 'dogleg_zigzag'
+            ? -routeTurnSign * (0.95 + rng() * 0.32) // sharp zig-zag -54°..-73°!
+            : routeTurnSign * (0.58 + rng() * 0.24); // crescent sweep
+
+    const tailTurnAfterRail =
+      mainRouteShape === 'elbow_turn'
+        ? (rng() < 0.5 ? 1 : -1) * (0.56 + rng() * 0.32) // second bend 32°..50°
+        : mainRouteShape === 's_curve'
+          ? -routeTurnSign * (1.15 + rng() * 0.32) // counter-sweep -66°..-84° for true S-curve!
+          : mainRouteShape === 'dogleg_zigzag'
+            ? routeTurnSign * (1.02 + rng() * 0.32) // zig back +58°..+77°!
+            : routeTurnSign * (0.52 + rng() * 0.24); // continue crescent arc
+
+    const tailCurvePerStep =
+      mainRouteShape === 's_curve'
+        ? -routeTurnSign * 0.22
+        : mainRouteShape === 'crescent_arc'
+          ? routeTurnSign * 0.24
+          : mainRouteShape === 'dogleg_zigzag'
+            ? routeTurnSign * 0.18
+            : routeTurnSign * 0.16;
+
+    // Helper: append main-path Rail-Track Zone + winding continuation steps ending in Monster Planet
     const appendMainRailAndTail = (
       entryAnchor: Planet,
       heading: number,
       tailStepsAfterExit: number,
       opts: { exitIsMacro?: boolean; lowGravTail?: boolean } = {}
-    ): Planet => {
+    ): { exitAnchor: Planet; exitDir: number; railHeading: number } => {
+      const railHeading = heading + railEntryTurnOffset;
       const requestedKind = pickNextRailKind(true);
-      const railZone = buildRailTrackZone(entryAnchor, heading, requestedKind, {
+      const railZone = buildRailTrackZone(entryAnchor, railHeading, requestedKind, {
         exitIsMacro: !!opts.exitIsMacro,
         isBranch: false,
       });
 
       let tailStart = entryAnchor;
-      let tailDir = heading;
+      let baseExitDir = railHeading;
       if (railZone) {
         for (const tp of railZone.trackPlanets) mainRoute.push(tp);
         mainRoute.push(railZone.exitAnchor);
         tailStart = railZone.exitAnchor;
-        tailDir = railZone.exitDir;
+        baseExitDir = railZone.exitDir;
       }
+
+      // Bend the tail decisively off the rail exit so the route to the Monster curves/zig-zags!
+      const tailDir = baseExitDir + tailTurnAfterRail;
 
       if (opts.lowGravTail) {
         const tail = buildZeroGCorridor(tailStart, tailDir, tailStepsAfterExit, {
           endIsMonster: true,
           isBranch: false,
-          curvePerStep: (rng() < 0.5 ? 1 : -1) * 0.06,
+          curvePerStep: tailCurvePerStep,
         });
         for (const tp of tail) mainRoute.push(tp);
       } else {
         let cur = tailStart;
         let curDir = tailDir;
+        const midBendIdx = tailStepsAfterExit >= 4 ? Math.floor(tailStepsAfterExit * 0.5) : -1;
         for (let s = 0; s < tailStepsAfterExit; s++) {
           const isLast = s === tailStepsAfterExit - 1;
+          if (s === midBendIdx) {
+            // Extra dramatic mid-tail dog-leg bend on longer routes!
+            curDir += (mainRouteShape === 'dogleg_zigzag' ? -routeTurnSign : routeTurnSign) * (0.52 + rng() * 0.25);
+          }
           const kind: PlanetKind = isLast
             ? 'monster'
             : pickBiomePlanetKind(false, s === 0 && rng() < 0.4, true);
           const nextP = placeLinkedPlanet(cur, curDir, {
             kind,
-            sizeTier: 'medium',
-            forceCircle: isLast,
+            sizeTier: s === midBendIdx && !isLast ? 'macro' : 'medium',
+            forceCircle: isLast || s === midBendIdx,
             angleJitter: 0.22,
           });
           if (!nextP) break;
           mainRoute.push(nextP);
           cur = nextP;
-          curDir += (rng() - 0.5) * 0.16;
+          curDir += tailCurvePerStep + (rng() - 0.5) * 0.14;
         }
       }
 
-      return tailStart;
+      return { exitAnchor: tailStart, exitDir: tailDir, railHeading };
     };
 
-    // ===== BUILD RADIAL BOX-GARDEN TREE-BRANCHING MAP (箱庭树形分叉星图) =====
-    // 1) Main Trunk Arm along compassHeading (Start -> Hub/Intro -> Main Rail-Track Zone -> Tail -> Monster)
+    // ===== BUILD WINDING BOX-GARDEN TREE-BRANCHING MAP (箱庭蜿蜒树形分叉星图) =====
+    // 1) Winding Main Route (Start -> Hub/Intro -> Turned Rail-Track Zone -> Bent Tail -> Monster)
     let mainRailExitAnchor: Planet | null = null;
+    let mainRailExitDir = compassHeading;
+    let mainRailEntryAnchor: Planet | null = null;
+    let mainRailEntryOldHeading = compassHeading;
     let treeHub: Planet = startPlanet;
     const extraIntroSteps = isHugeMap ? 2 : isNormalMap ? 1 : 0;
     const tailStepsAfterRail = isHugeMap ? 6 : isNormalMap ? 4 : 3;
 
-    const appendExtraSpineSteps = (startNode: Planet, heading: number, count: number): Planet => {
+    const appendExtraSpineSteps = (startNode: Planet, heading: number, count: number): { end: Planet; dir: number } => {
       let cur = startNode;
       let dir = heading;
       for (let ex = 0; ex < count; ex++) {
@@ -3267,80 +3322,91 @@ export function generateLevel(
           kind: pickBiomePlanetKind(ex === count - 1 && isHugeMap, ex === 0 && rng() < 0.35, true),
           sizeTier: ex === count - 1 && isHugeMap && rng() < 0.45 ? 'macro' : 'medium',
           forceCircle: ex === count - 1 && isHugeMap,
-          angleJitter: 0.16,
-          minOtherClearance: 365,
+          angleJitter: 0.18,
+          minOtherClearance: 340,
         });
         if (!p) break;
         mainRoute.push(p);
         cur = p;
-        dir += (rng() - 0.5) * 0.12;
+        dir += introCurvePerStep + (rng() - 0.5) * 0.12;
       }
-      return cur;
+      return { end: cur, dir };
     };
 
     if (layoutId === 'zero_g_corridor') {
-      const curveSign = rng() < 0.5 ? 1 : -1;
       const intro = buildZeroGCorridor(startPlanet, compassHeading, 1 + extraIntroSteps, {
         isBranch: false,
-        curvePerStep: curveSign * 0.04,
+        curvePerStep: introCurvePerStep,
       });
       for (const cp of intro) mainRoute.push(cp);
       const railEntry = mainRoute[mainRoute.length - 1];
-      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
+      const entryDir = compassHeading + introCurvePerStep * Math.max(1, intro.length);
+      mainRailEntryAnchor = railEntry;
+      mainRailEntryOldHeading = entryDir;
+      const railRes = appendMainRailAndTail(railEntry, entryDir, tailStepsAfterRail, {
         exitIsMacro: true,
         lowGravTail: true,
       });
+      mainRailExitAnchor = railRes.exitAnchor;
+      mainRailExitDir = railRes.exitDir;
     } else if (layoutId === 'cross_nebula') {
       const centralHub = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
         forceCircle: true,
         attachMoons: true,
-        angleJitter: 0.12,
+        angleJitter: 0.14,
         minOtherClearance: 240,
       });
       if (centralHub) {
         mainRoute.push(centralHub);
         treeHub = centralHub;
       }
-      const railEntry = appendExtraSpineSteps(treeHub, compassHeading, 1 + extraIntroSteps);
-      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
+      const introRes = appendExtraSpineSteps(treeHub, compassHeading + introCurvePerStep * 0.8, 1 + extraIntroSteps);
+      mainRailEntryAnchor = introRes.end;
+      mainRailEntryOldHeading = introRes.dir;
+      const railRes = appendMainRailAndTail(introRes.end, introRes.dir, tailStepsAfterRail, {
         exitIsMacro: true,
       });
+      mainRailExitAnchor = railRes.exitAnchor;
+      mainRailExitDir = railRes.exitDir;
     } else if (layoutId === 'slingshot_corridor') {
-      const curveSign = rng() < 0.5 ? 1 : -1;
       const intro = buildZeroGCorridor(startPlanet, compassHeading, 1 + extraIntroSteps, {
         isBranch: false,
-        curvePerStep: curveSign * 0.06,
+        curvePerStep: introCurvePerStep,
       });
       for (const ap of intro) mainRoute.push(ap);
       const railEntry = mainRoute[mainRoute.length - 1];
-      mainRailExitAnchor = appendMainRailAndTail(
-        railEntry,
-        compassHeading + curveSign * 0.12,
-        tailStepsAfterRail,
-        {
-          exitIsMacro: true,
-          lowGravTail: true,
-        }
-      );
+      const entryDir = compassHeading + introCurvePerStep * Math.max(1, intro.length);
+      mainRailEntryAnchor = railEntry;
+      mainRailEntryOldHeading = entryDir;
+      const railRes = appendMainRailAndTail(railEntry, entryDir, tailStepsAfterRail, {
+        exitIsMacro: true,
+        lowGravTail: true,
+      });
+      mainRailExitAnchor = railRes.exitAnchor;
+      mainRailExitDir = railRes.exitDir;
     } else if (layoutId === 'orbital_hub_ring') {
       const hub1 = placeLinkedPlanet(startPlanet, compassHeading, {
         kind: pickBiomePlanetKind(true, false, false),
         sizeTier: 'macro',
         forceCircle: true,
         attachMoons: true,
-        angleJitter: 0.12,
+        angleJitter: 0.14,
         minOtherClearance: 240,
       });
       if (hub1) {
         mainRoute.push(hub1);
         treeHub = hub1;
       }
-      const railEntry = appendExtraSpineSteps(treeHub, compassHeading, 1 + extraIntroSteps);
-      mainRailExitAnchor = appendMainRailAndTail(railEntry, compassHeading, tailStepsAfterRail, {
+      const introRes = appendExtraSpineSteps(treeHub, compassHeading + introCurvePerStep * 0.8, 1 + extraIntroSteps);
+      mainRailEntryAnchor = introRes.end;
+      mainRailEntryOldHeading = introRes.dir;
+      const railRes = appendMainRailAndTail(introRes.end, introRes.dir, tailStepsAfterRail, {
         exitIsMacro: true,
       });
+      mainRailExitAnchor = railRes.exitAnchor;
+      mainRailExitDir = railRes.exitDir;
     } else {
       // vertical_star_well
       const vertDir = compassHeading;
@@ -3349,23 +3415,32 @@ export function generateLevel(
         sizeTier: 'macro',
         forceCircle: true,
         attachMoons: rng() < 0.65,
-        angleJitter: 0.12,
+        angleJitter: 0.14,
         minOtherClearance: 240,
       });
       if (step1) {
         mainRoute.push(step1);
         treeHub = step1;
       }
-      const railEntryAnchor = appendExtraSpineSteps(treeHub, vertDir, 1 + extraIntroSteps);
-      mainRailExitAnchor = appendMainRailAndTail(railEntryAnchor, vertDir, tailStepsAfterRail, {
+      const introRes = appendExtraSpineSteps(treeHub, vertDir + introCurvePerStep * 0.8, 1 + extraIntroSteps);
+      mainRailEntryAnchor = introRes.end;
+      mainRailEntryOldHeading = introRes.dir;
+      const railRes = appendMainRailAndTail(introRes.end, introRes.dir, tailStepsAfterRail, {
         exitIsMacro: true,
       });
+      mainRailExitAnchor = railRes.exitAnchor;
+      mainRailExitDir = railRes.exitDir;
     }
 
-    // Ensure mainRoute ends with a dedicated 'monster' planet
+    // Ensure mainRoute ends with a dedicated 'monster' planet (following the curved final heading!)
     if (mainRoute.length < 2 || mainRoute[mainRoute.length - 1].kind !== 'monster') {
       const last = mainRoute[mainRoute.length - 1];
-      const appended = placeLinkedPlanet(last, compassHeading, {
+      const prev = mainRoute.length >= 2 ? mainRoute[mainRoute.length - 2] : startPlanet;
+      const finalDir =
+        Math.hypot(last.baseX - prev.baseX, last.baseY - prev.baseY) > 1
+          ? Math.atan2(last.baseY - prev.baseY, last.baseX - prev.baseX) + tailCurvePerStep
+          : mainRailExitDir;
+      const appended = placeLinkedPlanet(last, finalDir, {
         kind: 'monster',
         sizeTier: 'medium',
         forceCircle: true,
@@ -3433,7 +3508,22 @@ export function generateLevel(
       }
     }
 
-    // Far-trunk perpendicular arms off mainRailExitAnchor (well separated from hub arms!)
+    // Decoy straight-ahead branch at the first major bend (main route turns while a tempting branch continues straight!)
+    if (
+      mainRailEntryAnchor &&
+      mainRailEntryAnchor.id !== startPlanet.id &&
+      mainRailEntryAnchor.id !== endPlanet.id &&
+      !isTrackPlanet(mainRailEntryAnchor)
+    ) {
+      buildWing(mainRailEntryAnchor, mainRailEntryOldHeading, isHugeMap ? 4 : 3, {
+        endMacro: true,
+        preferCalmEnd: true,
+        curvePerStep: -routeTurnSign * 0.08,
+        tier: 'primary',
+      });
+    }
+
+    // Far-trunk lateral arms off mainRailExitAnchor (oriented relative to local exit heading!)
     if (
       mapComplexity !== 'simple' &&
       mainRailExitAnchor &&
@@ -3444,19 +3534,19 @@ export function generateLevel(
       const exitSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
       const farArmSides: Array<1 | -1> = isHugeMap ? [exitSide, (exitSide * -1) as 1 | -1] : [exitSide];
       for (const s of farArmSides) {
-        const farDir = compassHeading + s * (Math.PI * 0.46 + (rng() - 0.5) * 0.16);
+        const farDir = mainRailExitDir + s * (Math.PI * 0.52 + (rng() - 0.5) * 0.16);
         buildWing(mainRailExitAnchor, farDir, isHugeMap ? 5 : 4, {
           endMacro: true,
           preferCalmEnd: true,
-          curvePerStep: s * 0.04,
+          curvePerStep: s * 0.06,
           tier: 'primary',
         });
       }
     }
 
-    // Extra mid-trunk lateral arm on 'huge' maps so the long main trunk branches multiple times
+    // Extra mid-trunk lateral arm on 'huge' maps oriented off local trunk tangent
     if (isHugeMap && mainRoute.length >= 6) {
-      const midTrunkCand = mainRoute.find(
+      const midIdx = mainRoute.findIndex(
         (p, idx) =>
           idx >= 2 &&
           idx <= mainRoute.length - 3 &&
@@ -3468,12 +3558,18 @@ export function generateLevel(
           p.id !== mainRailExitAnchor?.id &&
           p.id !== endPlanet.id
       );
-      if (midTrunkCand) {
+      if (midIdx >= 0) {
+        const midTrunkCand = mainRoute[midIdx];
+        const nextNode = mainRoute[Math.min(mainRoute.length - 1, midIdx + 1)];
+        const localTangent = Math.atan2(
+          nextNode.baseY - midTrunkCand.baseY,
+          nextNode.baseX - midTrunkCand.baseX
+        );
         const midSide: 1 | -1 = rng() < 0.5 ? 1 : -1;
-        buildWing(midTrunkCand, compassHeading + midSide * (Math.PI * 0.52), 4, {
+        buildWing(midTrunkCand, localTangent + midSide * (Math.PI * 0.52), 4, {
           endMacro: true,
           preferCalmEnd: true,
-          curvePerStep: midSide * 0.05,
+          curvePerStep: midSide * 0.06,
           tier: 'primary',
         });
       }
@@ -3896,8 +3992,15 @@ export function generateLevel(
         adjIds.push(mainRoute[coreMainIdx + 1].id);
       }
       const sideSign = (mainClustersBuilt % 2 === 0 ? 1 : -1) * (rng() < 0.5 ? 1 : -1);
+      const localTrunkHeading =
+        coreMainIdx >= 0 && coreMainIdx + 1 < mainRoute.length
+          ? Math.atan2(
+              mainRoute[coreMainIdx + 1].baseY - core.baseY,
+              mainRoute[coreMainIdx + 1].baseX - core.baseX
+            )
+          : compassHeading;
       for (const sSign of [sideSign, -sideSign]) {
-        const mainClusterDir = compassHeading + sSign * (Math.PI * 0.5);
+        const mainClusterDir = localTrunkHeading + sSign * (Math.PI * 0.5);
         const mainCompCount = isHugeMap ? 4 : isNormalMap ? 3 : 2;
         const added = buildStarClusterPocket(core, mainClusterDir, mainCompCount, {
           isBranchCluster: false,
