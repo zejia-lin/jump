@@ -580,9 +580,29 @@ export class GameEngine {
     }
 
     if (this.screen === 'PLAYING') {
-      // Check clickable HUD buttons (e.g. top-right ⏸ pause) on BOTH touch and mouse!
+      // If fullscreen star map is open, clicking/tapping anywhere closes it immediately
+      if (this.ui.minimapExpanded) {
+        e.preventDefault();
+        this.ui.minimapExpanded = false;
+        this.mouseLeftDown = false;
+        this.clearTouchHeldInputs();
+        this.clearTransientInputs();
+        sfx.uiMove();
+        return;
+      }
+
+      // Check clickable HUD buttons (top-right ⏸ pause & minimap expand) on BOTH touch and mouse!
       const pt = this.getCanvasPoint(e);
       const hudHit = this.hitTestRectList(this.hudClickRects, pt.x, pt.y);
+      if (hudHit && hudHit.id === 'hud:minimap_open') {
+        e.preventDefault();
+        this.mouseLeftDown = false;
+        this.clearTouchHeldInputs();
+        this.clearTransientInputs();
+        this.ui.minimapExpanded = true;
+        sfx.uiConfirm();
+        return;
+      }
       if (hudHit && hudHit.id === 'hud:pause') {
         e.preventDefault();
         this.mouseLeftDown = false;
@@ -731,7 +751,14 @@ export class GameEngine {
           this.mouseLeftDown = false;
           this.clearTransientInputs();
           sfx.uiMove();
-          this.setScreen('PAUSED');
+          if (this.ui.minimapExpanded) {
+            this.ui.minimapExpanded = false;
+          } else {
+            this.setScreen('PAUSED');
+          }
+          return;
+        }
+        if (this.ui.minimapExpanded) {
           return;
         }
         if (this.isJumpKey(e.code)) {
@@ -1719,6 +1746,7 @@ export class GameEngine {
     this.ui.hoveredId = null;
     this.ui.pauseConfirmAction = null;
     this.ui.deleteSlotConfirm = null;
+    this.ui.minimapExpanded = false;
     if (screen === 'CHAR_SELECT' || screen === 'CODEX') {
       this.ui.codexData = loadCodexData();
     }
@@ -3428,7 +3456,10 @@ export class GameEngine {
     }
 
     if (this.screen === 'PLAYING') {
-      this.updatePlaying(dt);
+      // Pause solo simulation while inspecting the fullscreen star map
+      if (!this.ui.minimapExpanded || this.coopRole !== 'none') {
+        this.updatePlaying(dt);
+      }
     } else if (this.coopRole === 'host' && this.lanSession.status === 'connected') {
       this.lanSnapAccum += dt;
       if (this.lanSnapAccum >= 0.2) {
@@ -4011,7 +4042,9 @@ export class GameEngine {
           this.player,
           this.run,
           this.ui.muted,
-          this.hudClickRects
+          this.hudClickRects,
+          this.ui.isTouchUi,
+          this.screen === 'PLAYING' && Boolean(this.ui.minimapExpanded)
         );
       } else {
         this.hudClickRects.length = 0;
@@ -5537,7 +5570,8 @@ export class GameEngine {
           : hasPortal
             ? 'portal'
             : 'pickup';
-    const activePlay = this.screen === 'PLAYING' && !this.isLayoutEditorOpen;
+    const activePlay =
+      this.screen === 'PLAYING' && !this.isLayoutEditorOpen && !this.ui.minimapExpanded;
     return {
       screen: this.screen,
       visible: activePlay,

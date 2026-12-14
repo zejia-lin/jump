@@ -1852,21 +1852,32 @@ function renderStarClusterMinimap(
   level: LevelState,
   player: PlayerState,
   run: RunState,
-  nowSec: number
+  nowSec: number,
+  clickRects?: ClickRect[],
+  expanded = false
 ): void {
   const { x: mapX, y: mapY, w: mapW, h: mapH } = mapRect;
 
-  // Compact textless dark glass card (NO header text, NO legend text!)
+  if (!expanded && clickRects) {
+    clickRects.push({
+      id: 'hud:minimap_open',
+      x: mapX,
+      y: mapY,
+      w: mapW,
+      h: mapH,
+    });
+  }
+
   drawPanel(
     ctx,
     mapX,
     mapY,
     mapW,
     mapH,
-    10,
-    'rgba(14, 8, 28, 0.78)',
-    'rgba(245, 239, 250, 0.28)',
-    1.5,
+    expanded ? 14 : 10,
+    expanded ? 'rgba(11, 7, 24, 0.94)' : 'rgba(14, 8, 28, 0.78)',
+    expanded ? 'rgba(92, 242, 255, 0.48)' : 'rgba(245, 239, 250, 0.28)',
+    expanded ? 1.8 : 1.5,
     false
   );
 
@@ -2386,6 +2397,211 @@ function renderStarClusterMinimap(
   }
 
   // Restore outer card clip
+  ctx.restore();
+
+  // In expanded fullscreen mode, draw crisp readable labels next to POIs & Start/End markers
+  if (expanded) {
+    ctx.save();
+    roundRectPath(ctx, mapX + 2, mapY + 2, mapW - 4, mapH - 4, 12);
+    ctx.clip();
+    const labelFont = mapW < 520 ? 10 : 12;
+    ctx.font = `800 ${labelFont}px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    const drawMapTag = (tx: number, ty: number, text: string, color: string) => {
+      const clampedX = clamp(tx, mapX + 28, mapX + mapW - 28);
+      const clampedY = clamp(ty, mapY + 6, mapY + mapH - 18);
+      ctx.fillStyle = 'rgba(10, 6, 22, 0.82)';
+      const tw = ctx.measureText(text).width + 8;
+      roundRectPath(ctx, clampedX - tw / 2, clampedY - 1, tw, labelFont + 4, 4);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.fillText(text, clampedX, clampedY + 1);
+    };
+
+    if (level.pois) {
+      for (const poi of level.pois) {
+        if (poi.kind === 'sacrifice' && poi.used) continue;
+        if (poi.kind === 'bounty' && poi.used) continue;
+        const pxPos = toX(poi.x);
+        const pyPos = toY(poi.y) + 9;
+        if (poi.kind === 'shop') drawMapTag(pxPos, pyPos, '商店', '#00f5d4');
+        else if (poi.kind === 'sacrifice') drawMapTag(pxPos, pyPos, '祭坛', '#ff79c6');
+        else if (poi.kind === 'forge') drawMapTag(pxPos, pyPos, poi.label || '锻造炉', '#ff9f43');
+        else if (poi.kind === 'vault') drawMapTag(pxPos, pyPos, poi.used ? '宝库(已开)' : '供能宝库', '#5cf2ff');
+        else if (poi.kind === 'bounty') drawMapTag(pxPos, pyPos, '悬赏试炼', '#ffd166');
+      }
+    }
+
+    drawMapTag(
+      toX(level.monster.x),
+      toY(level.monster.y) + 11,
+      level.monster.isBoss ? 'Boss' : '终点',
+      '#e0aaff'
+    );
+    drawMapTag(px, py + 9, '当前位置', '#ffffff');
+    if (level.coopPartner && !level.coopPartner.player.eaten) {
+      const ptx = clamp(toX(level.coopPartner.player.x), mapX + 12, mapX + mapW - 12);
+      const pty = clamp(toY(level.coopPartner.player.y), mapY + 12, mapY + mapH - 12);
+      drawMapTag(
+        ptx,
+        pty + 9,
+        level.coopPartner.downed ? '队友(倒地)' : level.coopPartner.label,
+        level.coopPartner.downed ? '#ff6b81' : '#48f5ff'
+      );
+    }
+    ctx.restore();
+  } else {
+    // Subtle corner expand icon hint (⤢) on compact minimap
+    ctx.save();
+    const ex = mapX + mapW - 10;
+    const ey = mapY + mapH - 10;
+    ctx.strokeStyle = 'rgba(225, 236, 255, 0.55)';
+    ctx.lineWidth = 1.35;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ex - 2, ey + 4);
+    ctx.lineTo(ex + 4, ey + 4);
+    ctx.lineTo(ex + 4, ey - 2);
+    ctx.moveTo(ex + 1, ey - 2);
+    ctx.lineTo(ex + 4, ey - 2);
+    ctx.moveTo(ex - 2, ey + 1);
+    ctx.lineTo(ex - 2, ey + 4);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function renderExpandedMinimapOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  level: LevelState,
+  player: PlayerState,
+  run: RunState,
+  nowSec: number,
+  clickRects?: ClickRect[]
+): void {
+  const isCompact = width < 820 || height < 500;
+  ctx.save();
+
+  // Dark cosmic scrim across viewport
+  ctx.fillStyle = 'rgba(6, 4, 18, 0.84)';
+  ctx.fillRect(0, 0, width, height);
+
+  // Fullscreen click-anywhere-to-close hit area
+  if (clickRects) {
+    clickRects.length = 0;
+    clickRects.push({ id: 'hud:minimap_close', x: 0, y: 0, w: width, h: height });
+  }
+
+  const padX = isCompact ? 12 : Math.max(28, Math.floor(width * 0.05));
+  const padY = isCompact ? 10 : Math.max(22, Math.floor(height * 0.05));
+  const frameX = padX;
+  const frameY = padY;
+  const frameW = Math.max(260, width - padX * 2);
+  const frameH = Math.max(200, height - padY * 2);
+
+  drawPanel(
+    ctx,
+    frameX,
+    frameY,
+    frameW,
+    frameH,
+    isCompact ? 14 : 20,
+    'rgba(15, 9, 32, 0.96)',
+    '#5cf2ff',
+    2,
+    true
+  );
+
+  // Header strip
+  const headH = isCompact ? 34 : 46;
+  const stageCode = `${level.sectorIndex + 1}-${level.stageIndex + 1}`;
+  const aliveCount = level.enemies ? level.enemies.filter((e) => !e.dead).length : 0;
+
+  ctx.font = `900 ${isCompact ? 14 : 20}px ${FONT_SANS}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    `✦ 星系全图 · 第 ${stageCode} 关`,
+    frameX + (isCompact ? 12 : 20),
+    frameY + headH / 2 + 0.5
+  );
+
+  const closeW = isCompact ? 68 : 88;
+  const closeH = isCompact ? 24 : 30;
+  const closeX = frameX + frameW - (isCompact ? 10 : 18) - closeW;
+  const closeY = frameY + (headH - closeH) / 2;
+  drawPill(ctx, closeX, closeY, closeW, closeH, 'rgba(255, 255, 255, 0.12)', '#5cf2ff', 1.3);
+  ctx.font = `800 ${isCompact ? 11 : 13}px ${FONT_SANS}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.fillText('关闭 ✕', closeX + closeW / 2, closeY + closeH / 2 + 0.5);
+
+  ctx.font = `800 ${isCompact ? 10.5 : 13}px ${FONT_SANS}`;
+  ctx.fillStyle = '#ffd166';
+  ctx.textAlign = 'right';
+  ctx.fillText(
+    `剩余敌人 ${aliveCount}  ·  点击任意处关闭`,
+    closeX - (isCompact ? 10 : 16),
+    frameY + headH / 2 + 0.5,
+    Math.max(80, closeX - frameX - 180)
+  );
+
+  // Bottom legend strip
+  const legendH = isCompact ? 24 : 32;
+  const legendY = frameY + frameH - legendH - (isCompact ? 4 : 8);
+  const innerPad = isCompact ? 8 : 14;
+  const bigMapRect = {
+    x: frameX + innerPad,
+    y: frameY + headH + 2,
+    w: frameW - innerPad * 2,
+    h: Math.max(100, legendY - (frameY + headH + 6)),
+  };
+
+  renderStarClusterMinimap(ctx, bigMapRect, level, player, run, nowSec, undefined, true);
+
+  // Crisp color legend at bottom
+  const legendItems: Array<{ color: string; label: string }> = [
+    { color: '#ffffff', label: '自己' },
+    { color: '#c77dff', label: '终点' },
+    { color: '#ff4757', label: '敌怪' },
+    { color: '#00f5d4', label: '商店' },
+    { color: '#ff9f43', label: '锻造炉' },
+    { color: '#ffd166', label: '悬赏' },
+    { color: '#5cf2ff', label: '宝库' },
+    { color: '#38ef7d', label: '弹簧' },
+  ];
+  if (level.coopPartner) {
+    legendItems.push({ color: '#48f5ff', label: '队友' });
+  }
+
+  ctx.font = `800 ${isCompact ? 9.5 : 12}px ${FONT_SANS}`;
+  const itemGap = isCompact ? 10 : 18;
+  let totalLegendW = 0;
+  const itemWidths = legendItems.map((it) => ctx.measureText(it.label).width + (isCompact ? 12 : 16));
+  for (let i = 0; i < itemWidths.length; i++) {
+    totalLegendW += itemWidths[i] + (i > 0 ? itemGap : 0);
+  }
+  let lx = Math.max(frameX + 12, frameX + (frameW - totalLegendW) / 2);
+  const ly = legendY + legendH / 2;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < legendItems.length; i++) {
+    const it = legendItems[i];
+    if (lx + itemWidths[i] > frameX + frameW - 10) break;
+    ctx.beginPath();
+    ctx.arc(lx + 4, ly, isCompact ? 3.2 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = it.color;
+    ctx.fill();
+    ctx.fillStyle = '#dfe8ff';
+    ctx.fillText(it.label, lx + (isCompact ? 10 : 12), ly + 0.5);
+    lx += itemWidths[i] + itemGap;
+  }
+
   ctx.restore();
 }
 
@@ -3053,7 +3269,8 @@ export function renderHud(
   run: RunState,
   muted: boolean,
   clickRects?: ClickRect[],
-  isTouchUi?: boolean
+  isTouchUi?: boolean,
+  minimapExpanded = false
 ): void {
   void muted;
   ctx.save();
@@ -3064,11 +3281,17 @@ export function renderHud(
     (typeof document !== 'undefined' &&
       document.body?.classList?.contains('has-touch-controls') === true);
 
+  if (minimapExpanded) {
+    renderExpandedMinimapOverlay(ctx, width, height, level, player, run, nowSec, clickRects);
+    ctx.restore();
+    return;
+  }
+
   const leftLayout = renderTopLeftHud(ctx, width, height, level, player, run, nowSec);
   const leftBottomY = renderCoopPartnerCard(ctx, width, height, leftLayout, level, nowSec);
   const pauseLayout = renderPauseButton(ctx, width, height, clickRects);
   const mapRect = computeHudMinimapRect(width, height);
-  renderStarClusterMinimap(ctx, mapRect, level, player, run, nowSec);
+  renderStarClusterMinimap(ctx, mapRect, level, player, run, nowSec, clickRects, false);
 
   const rightEdgeX = Math.min(pauseLayout.x, mapRect.x);
   const styleLayout = renderStyleRankBadge(

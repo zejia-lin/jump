@@ -63,6 +63,7 @@ export interface UiState {
   codexData?: CodexData;
   forgeFeedback?: string | null;
   activeForgeMode?: ForgeMode;
+  minimapExpanded?: boolean;
 
   // 2P Android APK Direct-LAN Co-op Lobby State
   lanRole?: CoopRole;
