@@ -1452,16 +1452,20 @@ function getAimDir(player: PlayerState, target: LockTarget | null): Vec2 {
 }
 
 /**
- * Computes a smart launch direction for Gravity weapons so projectiles sweep
+ * Computes a smart launch direction so ranged & gravity projectiles sweep
  * smoothly around a blocking planet's horizon (shorter CW vs CCW arc) instead
- * of slamming head-first into the rock!
+ * of slamming head-first into the rock under the player's feet!
+ * - 'skim': low orbital tangent wrap (Rapid / Bow / Scatter / Flame / Gravity)
+ * - 'lob':  elevated orbital lob arc over the horizon (Firework / Rocket)
  */
 export function computeGravityLaunchDir(
   level: LevelState,
   ox: number,
   oy: number,
   target: LockTarget | null,
-  fallbackDir: Vec2
+  fallbackDir: Vec2,
+  mode: 'skim' | 'lob' = 'skim',
+  preferSign = 1
 ): Vec2 {
   if (!target) return fallbackDir;
   const dx = target.x - ox;
@@ -1481,17 +1485,28 @@ export function computeGravityLaunchDir(
 
   const aOrigin = Math.atan2(oy - blockingPlanet.y, ox - blockingPlanet.x);
   const aTarget = Math.atan2(target.y - blockingPlanet.y, target.x - blockingPlanet.x);
-  const sign = angleDiff(aOrigin, aTarget) >= 0 ? 1 : -1;
+  const delta = angleDiff(aOrigin, aTarget);
+  // Break near-180° antipodal ties cleanly with player facing direction
+  const sign =
+    Math.abs(Math.abs(delta) - Math.PI) < 0.08
+      ? preferSign >= 0
+        ? 1
+        : -1
+      : delta >= 0
+        ? 1
+        : -1;
 
   const s = samplePlanetSurface(blockingPlanet, ox, oy);
   const distToCenter = Math.hypot(ox - blockingPlanet.x, oy - blockingPlanet.y);
-  const clearanceR = planetOuterRadius(blockingPlanet) + 26;
+  const clearanceR = planetOuterRadius(blockingPlanet) + (mode === 'lob' ? 42 : 28);
 
-  // On or near the blocking planet: launch along its surface tangent tilted slightly outward
-  if (distToCenter <= clearanceR + 28) {
+  // On or near the blocking planet: launch along its surface tangent tilted outward
+  if (distToCenter <= clearanceR + 32) {
+    const outBias = mode === 'lob' ? 0.56 : 0.36;
+    const tanBias = mode === 'lob' ? 0.83 : 0.93;
     return normalize(
-      s.normal.x * 0.35 + s.tangentCW.x * sign * 0.94,
-      s.normal.y * 0.35 + s.tangentCW.y * sign * 0.94
+      s.normal.x * outBias + s.tangentCW.x * sign * tanBias,
+      s.normal.y * outBias + s.tangentCW.y * sign * tanBias
     );
   }
 
@@ -1503,6 +1518,57 @@ export function computeGravityLaunchDir(
     toPlanet.x * cosTheta + s.tangentCW.x * sign * sinTheta,
     toPlanet.y * cosTheta + s.tangentCW.y * sign * sinTheta
   );
+}
+
+/**
+ * Computes a quadratic Bezier control point so Plasma Beam bends cleanly
+ * around a blocking planet via gravitational lensing instead of fizzling on rock!
+ */
+function computeGravitationalLensArc(
+  level: LevelState,
+  ox: number,
+  oy: number,
+  tx: number,
+  ty: number,
+  preferSign = 1
+): { blocked: boolean; cx?: number; cy?: number } {
+  const dx = tx - ox;
+  const dy = ty - oy;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= 10) return { blocked: false };
+
+  const hit = raycastPlanets(level.planets, ox, oy, dx, dy, dist - 8, null);
+  if (!hit) return { blocked: false };
+
+  const pl = findPlanetById(level, hit.planetId);
+  if (!pl) return { blocked: false };
+
+  const aOrigin = Math.atan2(oy - pl.y, ox - pl.x);
+  const aTarget = Math.atan2(ty - pl.y, tx - pl.x);
+  const delta = angleDiff(aOrigin, aTarget);
+  const sign =
+    Math.abs(Math.abs(delta) - Math.PI) < 0.08
+      ? preferSign >= 0
+        ? 1
+        : -1
+      : delta >= 0
+        ? 1
+        : -1;
+  const aMid =
+    Math.abs(Math.abs(delta) - Math.PI) < 0.08
+      ? aOrigin + sign * (Math.PI * 0.5)
+      : aOrigin + delta * 0.5;
+  const outerR = planetOuterRadius(pl);
+  // Place Bezier control point far enough outside so the curve apex clears the planet rim cleanly
+  const desiredApexR = outerR + 30;
+  const midChordX = (ox + tx) * 0.5;
+  const midChordY = (oy + ty) * 0.5;
+  const apexX = pl.x + Math.cos(aMid) * desiredApexR;
+  const apexY = pl.y + Math.sin(aMid) * desiredApexR;
+  // For quadratic Bezier Q(0.5) = 0.5*midChord + 0.5*C  =>  C = 2*apex - midChord
+  const cx = apexX * 2 - midChordX;
+  const cy = apexY * 2 - midChordY;
+  return { blocked: true, cx, cy };
 }
 
 function applyAirRecoil(player: PlayerState, dir: Vec2, impulse: number, level: LevelState, color: string): void {
@@ -1895,7 +1961,8 @@ function firePrismLaser(
   baseDmg: number,
   forceCrit: boolean,
   color: string,
-  maxHits = 2
+  maxHits = 2,
+  target: LockTarget | null = null
 ): void {
   const points: Vec2[] = [{ x: originX, y: originY }];
   let ox = originX;
@@ -1903,7 +1970,7 @@ function firePrismLaser(
   let dx = dir.x;
   let dy = dir.y;
   let ignoreId: number | null = null;
-  let remDist = 480 + maxBounces * 170;
+  let remDist = 520 + maxBounces * 190;
 
   const hitEnemyIds = new Set<number>();
   const hitCoreIds = new Set<number>();
@@ -1911,38 +1978,44 @@ function firePrismLaser(
   let hitBoss = false;
   let hitsUsed = 0;
 
-  for (let b = 0; b <= maxBounces && remDist > 20 && hitsUsed < maxHits; b++) {
-    const segMax = Math.min(remDist, 420);
-    const hit = raycastPlanets(level.planets, ox, oy, dx, dy, segMax, ignoreId);
-    let ex = hit ? hit.point.x : ox + dx * segMax;
-    let ey = hit ? hit.point.y : oy + dy * segMax;
-    const segLen = hit ? hit.distance : segMax;
-    const segDmg = Math.max(1, Math.round(baseDmg * Math.pow(0.8, b)));
+  // Helper to apply damage along a laser segment [sx,sy] -> [ex,ey]
+  const sweepSegment = (
+    sx: number,
+    sy: number,
+    ex: number,
+    ey: number,
+    segDirX: number,
+    segDirY: number,
+    segLen: number,
+    bounceIdx: number
+  ): { endX: number; endY: number; stoppedByCap: boolean } => {
+    let fx = ex;
+    let fy = ey;
+    const segDmg = Math.max(1, Math.round(baseDmg * Math.pow(0.86, bounceIdx)));
 
-    // Collect intersecting targets along this segment sorted closest-first
     const segTargets: { kind: 'enemy' | 'boss_core' | 'boss_body'; id: number; along: number }[] = [];
     for (const e of level.enemies) {
-      if (e.dead || hitEnemyIds.has(e.id)) continue;
-      if (pointToSegmentDist(e.x, e.y, ox, oy, ex, ey) <= e.radius + 9) {
-        segTargets.push({ kind: 'enemy', id: e.id, along: (e.x - ox) * dx + (e.y - oy) * dy });
+      if (e.dead || e.aiState === 'phased' || hitEnemyIds.has(e.id)) continue;
+      if (pointToSegmentDist(e.x, e.y, sx, sy, fx, fy) <= e.radius + 10) {
+        segTargets.push({ kind: 'enemy', id: e.id, along: (e.x - sx) * segDirX + (e.y - sy) * segDirY });
       }
     }
     if (level.monster.isBoss && !level.monster.vulnerable) {
       for (const c of level.monster.cores) {
         if (c.dead || hitCoreIds.has(c.id)) continue;
-        if (pointToSegmentDist(c.x, c.y, ox, oy, ex, ey) <= c.radius + 9) {
-          segTargets.push({ kind: 'boss_core', id: c.id, along: (c.x - ox) * dx + (c.y - oy) * dy });
+        if (pointToSegmentDist(c.x, c.y, sx, sy, fx, fy) <= c.radius + 10) {
+          segTargets.push({ kind: 'boss_core', id: c.id, along: (c.x - sx) * segDirX + (c.y - sy) * segDirY });
         }
       }
       if (
         !hitBoss &&
         level.monster.bossHp > 0 &&
-        pointToSegmentDist(level.monster.x, level.monster.y, ox, oy, ex, ey) <= level.monster.radius + 12
+        pointToSegmentDist(level.monster.x, level.monster.y, sx, sy, fx, fy) <= level.monster.radius + 12
       ) {
         segTargets.push({
           kind: 'boss_body',
           id: -1,
-          along: (level.monster.x - ox) * dx + (level.monster.y - oy) * dy,
+          along: (level.monster.x - sx) * segDirX + (level.monster.y - sy) * segDirY,
         });
       }
     }
@@ -1955,9 +2028,9 @@ function firePrismLaser(
         hitEnemyIds.add(t.id);
         applyDamageToEnemy(level, player, run, t.id, segDmg, {
           forceCrit,
-          ignoreShield: b > 0, // Bounced ray bypasses frontal shields!
-          sourceX: ox,
-          sourceY: oy,
+          ignoreShield: bounceIdx > 0, // Refracted prism ray bypasses frontal shields!
+          sourceX: sx,
+          sourceY: sy,
           allowSplitStardust: true,
         });
       } else if (t.kind === 'boss_core') {
@@ -1970,32 +2043,147 @@ function firePrismLaser(
       hitsUsed += 1;
       if (hitsUsed >= maxHits) {
         const stopT = clamp(t.along, 0, segLen);
-        ex = ox + dx * stopT;
-        ey = oy + dy * stopT;
+        fx = sx + segDirX * stopT;
+        fy = sy + segDirY * stopT;
         stoppedByCap = true;
         break;
       }
     }
 
-    // Also detonate any explosive barrels intersecting this laser segment
     for (const b of level.barrels) {
       if (b.dead || hitBarrelIds.has(b.id)) continue;
-      if (pointToSegmentDist(b.x, b.y, ox, oy, ex, ey) <= b.radius + 9) {
+      if (pointToSegmentDist(b.x, b.y, sx, sy, fx, fy) <= b.radius + 10) {
         hitBarrelIds.add(b.id);
         damageBarrel(level, player, run, b.id, segDmg);
       }
     }
 
+    return { endX: fx, endY: fy, stoppedByCap };
+  };
+
+  // Smart Orbital Prism Refraction when a solid planet blocks LOS to locked target!
+  if (target) {
+    const tdx = target.x - ox;
+    const tdy = target.y - oy;
+    const tDist = Math.hypot(tdx, tdy);
+    const blockHit =
+      tDist > 12
+        ? raycastPlanets(level.planets, ox, oy, tdx, tdy, tDist - 8, null)
+        : null;
+    if (blockHit) {
+      const pl = findPlanetById(level, blockHit.planetId);
+      if (pl) {
+        const aOrigin = Math.atan2(oy - pl.y, ox - pl.x);
+        const aTarget = Math.atan2(target.y - pl.y, target.x - pl.x);
+        const rawDelta = angleDiff(aOrigin, aTarget);
+        const sign =
+          Math.abs(Math.abs(rawDelta) - Math.PI) < 0.08
+            ? player.facing >= 0
+              ? 1
+              : -1
+            : rawDelta >= 0
+              ? 1
+              : -1;
+        const signedSpan =
+          Math.abs(Math.abs(rawDelta) - Math.PI) < 0.08 ? sign * Math.PI : rawDelta;
+        const outerR = planetOuterRadius(pl);
+        // Use 2 prism refraction nodes for deep backside (>125°) or 1 node for medium wrap
+        const nodeCount = Math.abs(signedSpan) > 2.15 && maxBounces >= 2 ? 2 : 1;
+        const mirrorR = outerR + Math.max(26, outerR * (nodeCount === 2 ? 0.34 : 0.42));
+        const waypoints: Vec2[] = [];
+        for (let k = 1; k <= nodeCount; k++) {
+          const ang = aOrigin + (signedSpan * k) / (nodeCount + 1);
+          waypoints.push({
+            x: pl.x + Math.cos(ang) * mirrorR,
+            y: pl.y + Math.sin(ang) * mirrorR,
+          });
+        }
+        waypoints.push({ x: target.x, y: target.y });
+
+        let curX = ox;
+        let curY = oy;
+        let stopped = false;
+        let lastDir = dir;
+        for (let w = 0; w < waypoints.length && !stopped && hitsUsed < maxHits; w++) {
+          const wp = waypoints[w];
+          const sdx = wp.x - curX;
+          const sdy = wp.y - curY;
+          const sLen = Math.hypot(sdx, sdy);
+          if (sLen < 2) continue;
+          const sDir = { x: sdx / sLen, y: sdy / sLen };
+          lastDir = sDir;
+          const res = sweepSegment(curX, curY, wp.x, wp.y, sDir.x, sDir.y, sLen, w);
+          points.push({ x: res.endX, y: res.endY });
+          if (w < waypoints.length - 1 && !res.stoppedByCap) {
+            spawnParticles(level, wp.x, wp.y, 6, color, 40, 140, 2, 5, 'diamond');
+          }
+          curX = res.endX;
+          curY = res.endY;
+          stopped = res.stoppedByCap;
+          remDist -= sLen;
+        }
+
+        // If we still have hits left after hitting the backside target, extend slightly past it!
+        if (!stopped && hitsUsed < maxHits && remDist > 40) {
+          const extLen = Math.min(remDist, 220);
+          const extHit = raycastPlanets(level.planets, curX, curY, lastDir.x, lastDir.y, extLen, null);
+          const ex = extHit ? extHit.point.x : curX + lastDir.x * extLen;
+          const ey = extHit ? extHit.point.y : curY + lastDir.y * extLen;
+          const actualLen = extHit ? extHit.distance : extLen;
+          const res = sweepSegment(curX, curY, ex, ey, lastDir.x, lastDir.y, actualLen, waypoints.length);
+          points.push({ x: res.endX, y: res.endY });
+        }
+
+        level.laserRays.push({
+          points,
+          timer: 0.26,
+          duration: 0.26,
+          width: 6.5,
+          color,
+          piercing: false,
+        });
+        return;
+      }
+    }
+  }
+
+  for (let b = 0; b <= maxBounces && remDist > 20 && hitsUsed < maxHits; b++) {
+    const segMax = Math.min(remDist, 420);
+    const hit = raycastPlanets(level.planets, ox, oy, dx, dy, segMax, ignoreId);
+    let ex = hit ? hit.point.x : ox + dx * segMax;
+    let ey = hit ? hit.point.y : oy + dy * segMax;
+    const segLen = hit ? hit.distance : segMax;
+
+    const res = sweepSegment(ox, oy, ex, ey, dx, dy, segLen, b);
+    ex = res.endX;
+    ey = res.endY;
     points.push({ x: ex, y: ey });
 
-    if (stoppedByCap || !hit) break;
+    if (res.stoppedByCap || !hit) break;
 
     spawnParticles(level, hit.point.x, hit.point.y, 6, color, 40, 140, 2, 5, 'diamond');
-    // Reflect direction across planet normal
+    // Reflect direction across planet normal, with smart aim-assist toward nearest unhit enemy in reflected hemisphere!
     const vn = dx * hit.normal.x + dy * hit.normal.y;
-    const r = normalize(dx - 2 * vn * hit.normal.x, dy - 2 * vn * hit.normal.y);
-    ox = hit.point.x + hit.normal.x * 2;
-    oy = hit.point.y + hit.normal.y * 2;
+    let r = normalize(dx - 2 * vn * hit.normal.x, dy - 2 * vn * hit.normal.y);
+    const rx = hit.point.x + hit.normal.x * 2;
+    const ry = hit.point.y + hit.normal.y * 2;
+    let bestReflectDir: Vec2 | null = null;
+    let bestReflectScore = 400;
+    for (const e of level.enemies) {
+      if (e.dead || e.aiState === 'phased' || hitEnemyIds.has(e.id)) continue;
+      const toE = normalize(e.x - rx, e.y - ry);
+      if (toE.x * hit.normal.x + toE.y * hit.normal.y <= 0.05) continue;
+      const ed = Math.hypot(e.x - rx, e.y - ry);
+      if (ed < bestReflectScore) {
+        bestReflectScore = ed;
+        bestReflectDir = toE;
+      }
+    }
+    if (bestReflectDir) {
+      r = bestReflectDir;
+    }
+    ox = rx;
+    oy = ry;
     dx = r.x;
     dy = r.y;
     ignoreId = hit.planetId;
@@ -2145,6 +2333,8 @@ function makePlayerProj(
 
   let gravityFactor = base.gravityFactor;
   let damage = base.damage;
+  let bonusHoming = 0;
+  let planetSkims = base.planetSkims ?? 0;
   if (run.mods.gravityCurve) {
     if (
       base.kind === 'pulse' ||
@@ -2155,23 +2345,26 @@ function makePlayerProj(
       base.kind === 'firework' ||
       base.kind === 'flame'
     ) {
-      gravityFactor = Math.max(base.gravityFactor * 1.65, 1.35);
+      gravityFactor = Math.max(base.gravityFactor * 1.45, 1.35);
+      planetSkims += 1;
     } else if (base.gravityFactor > 0) {
-      gravityFactor = Math.max(base.gravityFactor * 1.65, 0.72);
+      gravityFactor = Math.max(base.gravityFactor * 1.45, 0.8);
     } else {
-      gravityFactor = 0.55;
+      gravityFactor = 0.6;
     }
-    damage = Math.round(base.damage * 1.12);
+    bonusHoming = 1.4;
+    damage = Math.round(base.damage * 1.15);
   }
 
   const proj: Projectile = {
     ...base,
     damage,
     gravityFactor,
+    planetSkims,
     id: nextCombatId(),
     fromPlayer: true,
     pierce: base.pierce + run.mods.pierceBonus + modPierce,
-    homing: base.homing + run.mods.homingBonus * 2.8,
+    homing: base.homing + bonusHoming + run.mods.homingBonus * 2.8,
     hitIds: new Set<number>(),
     spin: 0,
     trail: [],
@@ -2279,23 +2472,19 @@ export function fireWeapon(
   if (inst.weaponId === 'plasma_beam' && (quickSwapReady || continuousTickCost === 0 || run.mp >= continuousTickCost)) {
     const rawEndX = target ? target.x : smartBarrel ? smartBarrel.x : player.x + dir.x * 240;
     const rawEndY = target ? target.y : smartBarrel ? smartBarrel.y : player.y + dir.y * 240;
-    const rawDist = Math.hypot(rawEndX - player.x, rawEndY - player.y);
-    const plasmaBlock =
-      rawDist > 10
-        ? raycastPlanets(level.planets, player.x, player.y, rawEndX - player.x, rawEndY - player.y, rawDist - 8, null)
-        : null;
-    const endX = plasmaBlock ? plasmaBlock.point.x : rawEndX;
-    const endY = plasmaBlock ? plasmaBlock.point.y : rawEndY;
-    if (plasmaBlock && Math.random() < dt * 24) {
-      spawnParticles(level, endX, endY, 1, def.color, 35, 120, 2, 4, 'diamond');
-    }
+    const lensArc =
+      target || smartBarrel
+        ? computeGravitationalLensArc(level, player.x, player.y, rawEndX, rawEndY, player.facing)
+        : { blocked: false };
     level.tethers.push({
       x1: player.x,
       y1: player.y,
-      x2: endX,
-      y2: endY,
+      x2: rawEndX,
+      y2: rawEndY,
+      cx: lensArc.cx,
+      cy: lensArc.cy,
       color: def.color,
-      width: plasmaBlock ? 4.5 : 4.5 + player.plasmaRampStack * 1.4,
+      width: 4.5 + player.plasmaRampStack * 1.4,
       kind: 'plasma',
     });
   }
@@ -2623,22 +2812,25 @@ export function fireWeapon(
       const airRate = player.grounded ? 1 : 1.25;
       player.fireCooldown = def.fireInterval / (rateMult * airRate);
       sfx.shoot('pulse');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const count = 1 + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.14;
-        const a = baseAngle + spread;
+        const a = launchAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'pulse',
           x: player.x + Math.cos(a) * 14,
           y: player.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 570,
-          vy: Math.sin(a) * 570,
+          vx: Math.cos(a) * 560,
+          vy: Math.sin(a) * 560,
           radius: stareyeFourth ? 7.5 : 5.5,
           damage: baseDmg,
-          life: 0.95,
-          maxLife: 0.95,
-          gravityFactor: 0.26,
-          homing: 1.6,
+          life: 1.15,
+          maxLife: 1.15,
+          gravityFactor: 0.56,
+          homing: 2.4,
+          planetSkims: 2,
           pierce: stareyeFourth ? 2 : 0,
           color: stareyeFourth ? '#a8f9ff' : def.color,
         });
@@ -2649,24 +2841,27 @@ export function fireWeapon(
     case 'twin_pulse_rifle': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('pulse');
-      const perpX = -dir.y;
-      const perpY = dir.x;
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
+      const perpX = -launchDir.y;
+      const perpY = launchDir.x;
       const total = 2 + extra;
       for (let i = 0; i < total; i++) {
         const lane = i - (total - 1) / 2;
-        const a = baseAngle + (total > 2 ? lane * 0.06 : 0);
+        const a = launchAngle + (total > 2 ? lane * 0.06 : 0);
         makePlayerProj(level, inst, run, {
           kind: 'bolt',
-          x: player.x + dir.x * 14 + perpX * lane * 7.5,
-          y: player.y + dir.y * 14 + perpY * lane * 7.5,
-          vx: Math.cos(a) * 610,
-          vy: Math.sin(a) * 610,
+          x: player.x + launchDir.x * 14 + perpX * lane * 7.5,
+          y: player.y + launchDir.y * 14 + perpY * lane * 7.5,
+          vx: Math.cos(a) * 595,
+          vy: Math.sin(a) * 595,
           radius: stareyeFourth ? 6.5 : 4.5,
           damage: baseDmg,
-          life: 0.9,
-          maxLife: 0.9,
-          gravityFactor: 0.18,
-          homing: 1.4,
+          life: 1.12,
+          maxLife: 1.12,
+          gravityFactor: 0.48,
+          homing: 2.2,
+          planetSkims: 2,
           pierce: stareyeFourth ? 2 : 0,
           color: stareyeFourth ? '#a8f9ff' : def.color,
         });
@@ -2677,28 +2872,31 @@ export function fireWeapon(
     case 'recoil_crossbow': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('pulse');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const count = 1 + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.12;
-        const a = baseAngle + spread;
+        const a = launchAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'bolt',
           x: player.x + Math.cos(a) * 16,
           y: player.y + Math.sin(a) * 16,
-          vx: Math.cos(a) * 720,
-          vy: Math.sin(a) * 720,
+          vx: Math.cos(a) * 690,
+          vy: Math.sin(a) * 690,
           radius: 5.5,
           damage: baseDmg,
-          life: 0.85,
-          maxLife: 0.85,
-          gravityFactor: 0.12,
-          homing: 1.1,
+          life: 1.1,
+          maxLife: 1.1,
+          gravityFactor: 0.46,
+          homing: 2.1,
+          planetSkims: 2,
           pierce: stareyeFourth ? 2 : 0,
           color: def.color,
         });
       }
       if (!player.grounded) {
-        applyAirRecoil(player, dir, 120, level, def.color);
+        applyAirRecoil(player, launchDir, 120, level, def.color);
       }
       break;
     }
@@ -2707,23 +2905,26 @@ export function fireWeapon(
       const heatRate = 1 + player.gatlingHeat * 1.1; // up to 2.1x!
       player.fireCooldown = def.fireInterval / (rateMult * heatRate);
       sfx.shoot('pulse');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const count = 1 + extra;
       for (let i = 0; i < count; i++) {
-        const jitter = (Math.random() - 0.5) * 0.16;
+        const jitter = (Math.random() - 0.5) * 0.14;
         const spread = count === 1 ? jitter : (i - (count - 1) / 2) * 0.1 + jitter * 0.5;
-        const a = baseAngle + spread;
+        const a = launchAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'bolt',
           x: player.x + Math.cos(a) * 15,
           y: player.y + Math.sin(a) * 15,
-          vx: Math.cos(a) * 630,
-          vy: Math.sin(a) * 630,
+          vx: Math.cos(a) * 610,
+          vy: Math.sin(a) * 610,
           radius: 4.5,
           damage: baseDmg,
-          life: 0.82,
-          maxLife: 0.82,
-          gravityFactor: 0.15,
-          homing: 1.0,
+          life: 1.05,
+          maxLife: 1.05,
+          gravityFactor: 0.48,
+          homing: 2.0,
+          planetSkims: 2,
           pierce: stareyeFourth ? 2 : 0,
           color: def.color,
         });
@@ -2734,23 +2935,25 @@ export function fireWeapon(
     case 'gravity_starbow': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('glaive');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const splitTriple = player.landedNewPlanetTimer > 0;
       const count = (splitTriple ? 3 : 1) + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.2;
-        const a = baseAngle + spread;
+        const a = launchAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'arrow',
           x: player.x + Math.cos(a) * 16,
           y: player.y + Math.sin(a) * 16,
-          vx: Math.cos(a) * 580,
-          vy: Math.sin(a) * 580,
+          vx: Math.cos(a) * 575,
+          vy: Math.sin(a) * 575,
           radius: 6.5,
           damage: splitTriple ? Math.round(baseDmg * 0.78) : baseDmg,
           life: 1.45,
           maxLife: 1.45,
           gravityFactor: 0.78,
-          homing: splitTriple ? 4.6 : 1.5,
+          homing: splitTriple ? 4.6 : 2.3,
           pierce: 2 + (stareyeFourth ? 2 : 0),
           color: def.color,
         });
@@ -2765,11 +2968,13 @@ export function fireWeapon(
     case 'starburst_scatter': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('scatter');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const count = 3 + extra;
       for (let i = 0; i < count; i++) {
-        const spread = (i - (count - 1) / 2) * 0.19;
-        const a = baseAngle + spread;
-        const speed = 520 + (Math.random() - 0.5) * 45;
+        const spread = (i - (count - 1) / 2) * 0.17;
+        const a = launchAngle + spread;
+        const speed = 520 + (Math.random() - 0.5) * 40;
         makePlayerProj(level, inst, run, {
           kind: 'scatter',
           x: player.x + Math.cos(a) * 14,
@@ -2778,16 +2983,17 @@ export function fireWeapon(
           vy: Math.sin(a) * speed,
           radius: 5,
           damage: baseDmg,
-          life: 0.65,
-          maxLife: 0.65,
-          gravityFactor: 0.2,
-          homing: 0.8,
+          life: 0.92,
+          maxLife: 0.92,
+          gravityFactor: 0.56,
+          homing: 1.9,
+          planetSkims: 2,
           pierce: stareyeFourth ? 2 : 0,
           color: def.color,
         });
       }
       if (!player.grounded) {
-        applyAirRecoil(player, dir, 235, level, def.color);
+        applyAirRecoil(player, launchDir, 235, level, def.color);
       }
       break;
     }
@@ -2795,24 +3001,27 @@ export function fireWeapon(
     case 'firework_cannon': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('heavy');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'lob', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const bonusSubs = Math.min(4, Math.floor(player.peakAltitude / 45));
       const subCount = 6 + bonusSubs;
       const count = 1 + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.18;
-        const a = baseAngle + spread;
+        const a = launchAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'firework',
           x: player.x + Math.cos(a) * 16,
           y: player.y + Math.sin(a) * 16,
-          vx: Math.cos(a) * 430,
-          vy: Math.sin(a) * 430,
+          vx: Math.cos(a) * 440,
+          vy: Math.sin(a) * 440,
           radius: 8.5,
           damage: baseDmg,
-          life: 0.72,
-          maxLife: 0.72,
-          gravityFactor: 0.32,
-          homing: 1.2,
+          life: 0.95,
+          maxLife: 0.95,
+          gravityFactor: 0.68,
+          homing: 2.2,
+          planetSkims: 1,
           pierce: 0,
           color: def.color,
           subCount,
@@ -2824,22 +3033,24 @@ export function fireWeapon(
     case 'core_flamethrower': {
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('scatter');
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'skim', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const count = 1 + (extra > 0 ? 1 : 0);
       for (let i = 0; i < count; i++) {
-        const spread = (Math.random() - 0.5) * 0.28;
-        const a = baseAngle + spread;
+        const spread = (Math.random() - 0.5) * 0.24;
+        const a = launchAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'flame',
           x: player.x + Math.cos(a) * 16,
           y: player.y + Math.sin(a) * 16,
-          vx: Math.cos(a) * 320,
-          vy: Math.sin(a) * 320,
+          vx: Math.cos(a) * 345,
+          vy: Math.sin(a) * 345,
           radius: 11,
           damage: baseDmg,
-          life: 0.58,
-          maxLife: 0.58,
-          gravityFactor: 0.58,
-          homing: 0.4,
+          life: 0.78,
+          maxLife: 0.78,
+          gravityFactor: 0.76,
+          homing: 1.4,
           pierce: 3,
           color: def.color,
           burn: true,
@@ -2852,29 +3063,32 @@ export function fireWeapon(
       player.fireCooldown = def.fireInterval / rateMult;
       sfx.shoot('heavy');
       addScreenShake(level, 4.5, 0.12);
+      const launchDir = computeGravityLaunchDir(level, player.x, player.y, target, dir, 'lob', player.facing);
+      const launchAngle = Math.atan2(launchDir.y, launchDir.x);
       const count = 1 + extra;
       for (let i = 0; i < count; i++) {
         const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.18;
-        const a = baseAngle + spread;
+        const a = launchAngle + spread;
         makePlayerProj(level, inst, run, {
           kind: 'rocket',
           x: player.x + Math.cos(a) * 18,
           y: player.y + Math.sin(a) * 18,
-          vx: Math.cos(a) * 440,
-          vy: Math.sin(a) * 440,
+          vx: Math.cos(a) * 455,
+          vy: Math.sin(a) * 455,
           radius: 9,
           damage: baseDmg,
-          life: 1.4,
-          maxLife: 1.4,
-          gravityFactor: 0.14,
-          homing: 1.3,
+          life: 1.65,
+          maxLife: 1.65,
+          gravityFactor: 0.52,
+          homing: 2.6,
+          planetSkims: 1,
           pierce: 0,
           color: def.color,
-          blastRadius: 88,
+          blastRadius: 96,
         });
       }
       if (!player.grounded) {
-        applyAirRecoil(player, dir, 335, level, def.color);
+        applyAirRecoil(player, launchDir, 335, level, def.color);
         addFloatingText(level, player.x, player.y - 26, '火箭跳!', def.color, 1.0);
       }
       break;
@@ -2898,7 +3112,7 @@ export function fireWeapon(
       sfx.shoot('laser');
       const bounces = 2 + (!player.grounded ? 1 : 0);
       const maxHits = 2 + countMod(inst, 'pierce_prism');
-      firePrismLaser(level, player, run, player.x, player.y, dir, bounces, baseDmg, forceCrit, def.color, maxHits);
+      firePrismLaser(level, player, run, player.x, player.y, dir, bounces, baseDmg, forceCrit, def.color, maxHits, target);
       break;
     }
 
@@ -2907,33 +3121,11 @@ export function fireWeapon(
       sfx.shoot('laser');
       const targetKey = target ? (target.kind === 'boss_body' ? -1 : target.id) : null;
       if (target && targetKey !== null) {
-        const beamDist = Math.hypot(target.x - player.x, target.y - player.y);
-        const blockHit =
-          beamDist > 10
-            ? raycastPlanets(
-                level.planets,
-                player.x,
-                player.y,
-                target.x - player.x,
-                target.y - player.y,
-                beamDist - 8,
-                null
-              )
-            : null;
-        const endX = blockHit ? blockHit.point.x : target.x;
-        const endY = blockHit ? blockHit.point.y : target.y;
         for (const b of level.barrels) {
           if (b.dead) continue;
-          if (pointToSegmentDist(b.x, b.y, player.x, player.y, endX, endY) <= b.radius + 9) {
+          if (pointToSegmentDist(b.x, b.y, player.x, player.y, target.x, target.y) <= b.radius + 9) {
             damageBarrel(level, player, run, b.id, baseDmg);
           }
-        }
-        if (blockHit) {
-          // Blocked by a solid planet: sparks on surface, reset ramp, deal 0 damage!
-          player.plasmaRampStack = 0;
-          player.plasmaTargetId = null;
-          spawnParticles(level, blockHit.point.x, blockHit.point.y, 5, def.color, 40, 130, 2, 4, 'diamond');
-          break;
         }
         if (player.plasmaTargetId === targetKey || player.landedNewPlanetTimer > 0) {
           player.plasmaRampStack = Math.min(4, player.plasmaRampStack + 0.5);
@@ -2949,22 +3141,7 @@ export function fireWeapon(
           allowSplitStardust: true,
         });
       } else if (smartBarrel) {
-        const beamDist = Math.hypot(smartBarrel.x - player.x, smartBarrel.y - player.y);
-        const blockHit =
-          beamDist > 10
-            ? raycastPlanets(
-                level.planets,
-                player.x,
-                player.y,
-                smartBarrel.x - player.x,
-                smartBarrel.y - player.y,
-                beamDist - 8,
-                null
-              )
-            : null;
-        if (!blockHit) {
-          damageBarrel(level, player, run, smartBarrel.id, baseDmg);
-        }
+        damageBarrel(level, player, run, smartBarrel.id, baseDmg);
       }
       break;
     }
@@ -3276,10 +3453,7 @@ export function fireWingmanMirroredShot(
   const inst = getActiveWeapon(run);
   const def = getWeaponDef(inst.weaponId);
   const rawDir = normalize(target.x - originX, target.y - originY);
-  const dir =
-    inst.weaponId === 'orbit_glaive' || inst.weaponId === 'orbit_rivet' || inst.weaponId === 'stardust_staff'
-      ? computeGravityLaunchDir(level, originX, originY, target, rawDir)
-      : rawDir;
+  const dir = computeGravityLaunchDir(level, originX, originY, target, rawDir, 'skim', player.facing);
   const baseAngle = Math.atan2(dir.y, dir.x);
   const dmg = Math.max(6, Math.round(getWeaponDamage(inst) * 0.55));
 
@@ -3288,7 +3462,7 @@ export function fireWingmanMirroredShot(
     return;
   }
   if (inst.weaponId === 'prism_cannon' || inst.weaponId === 'orbital_railgun' || inst.weaponId === 'plasma_beam') {
-    firePrismLaser(level, player, run, originX, originY, dir, 1, dmg, false, def.color, 2);
+    firePrismLaser(level, player, run, originX, originY, dir, 1, dmg, false, def.color, 2, target);
     return;
   }
 
@@ -3314,10 +3488,11 @@ export function fireWingmanMirroredShot(
     vy: Math.sin(baseAngle) * 560,
     radius: kind === 'katana_wave' ? 11 : 5,
     damage: dmg,
-    life: 0.85,
-    maxLife: 0.85,
-    gravityFactor: def.category === 'gravity' ? 0.45 : 0.16,
-    homing: 2.2,
+    life: 1.05,
+    maxLife: 1.05,
+    gravityFactor: def.category === 'gravity' ? 0.52 : 0.48,
+    homing: 2.5,
+    planetSkims: 2,
     pierce: def.melee ? 2 : 0,
     color: '#00f5d4',
     cleaveProjectiles: def.melee,

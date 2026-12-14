@@ -114,7 +114,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.1,
     range: 410,
     color: '#5cf2ff',
-    desc: '轻快连射光弹，微随引力拐弯',
+    desc: '轻快连射弧光弹，顺引力绕星追敌',
     jumpSynergy: '滞空射速 +25%',
   },
   twin_pulse_rifle: {
@@ -128,7 +128,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.15,
     range: 420,
     color: '#00f5d4',
-    desc: '双管高速连射，手感轻快',
+    desc: '双管高速弧射，顺星轨夹击背敌',
     jumpSynergy: '滞空暴击率翻倍',
   },
   recoil_crossbow: {
@@ -142,7 +142,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.28,
     range: 460,
     color: '#a8f9ff',
-    desc: '高速精准弩箭，暴击极高',
+    desc: '高速暴击弧箭，掠星折射绕背',
     jumpSynergy: '空中开火微后坐调落点',
   },
   stardust_gatling: {
@@ -156,7 +156,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.1,
     range: 430,
     color: '#81ecec',
-    desc: '按住越转越快，密集倾泻弹雨',
+    desc: '越转越快，弧形弹雨沿星扫射',
     jumpSynergy: '起跳不断预热并缓降',
   },
   gravity_starbow: {
@@ -186,7 +186,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.12,
     range: 330,
     color: '#a8f9ff',
-    desc: '3发扇形霰弹，近中爆发高',
+    desc: '3发星弧霰弹，掠星扫射近中敌',
     jumpSynergy: '空中开火强后坐飞跃远星',
   },
   firework_cannon: {
@@ -200,7 +200,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.14,
     range: 450,
     color: '#48f5ff',
-    desc: '母弹绽放6颗坠星子爆弹',
+    desc: '高抛过星母弹，绽放6颗坠星爆弹',
     jumpSynergy: '滞空越高子爆弹越多',
   },
   core_flamethrower: {
@@ -229,7 +229,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.18,
     range: 510,
     color: '#74b9ff',
-    desc: '大范围爆破，气浪可清弹',
+    desc: '弧线制导重火箭，越星大范围爆破',
     jumpSynergy: '空中开火触发火箭跳',
   },
 
@@ -259,7 +259,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.18,
     range: 450,
     color: '#a8f9ff',
-    desc: '瞬发光束，触星折射2次',
+    desc: '智能绕星折光束，折射无视前盾',
     jumpSynergy: '滞空开火多折射1次',
   },
   plasma_beam: {
@@ -274,7 +274,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     critChance: 0.14,
     range: 420,
     color: '#81ecec',
-    desc: '持续锁敌光束，越烧越痛',
+    desc: '引力折弯电浆束，绕星锁敌越烧越痛',
     jumpSynergy: '换星保层数且立刻升档',
   },
   orbital_railgun: {

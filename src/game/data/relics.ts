@@ -175,7 +175,7 @@ export const RELICS: RelicDef[] = [
     id: 'gravity_curve',
     name: '引力弧线',
     tag: '运动联动',
-    desc: '常规弹道随引力绕背，伤害+12%',
+    desc: '全弹道强力环星追敌，伤害+15%',
     icon: '◎',
     color: '#c77dff',
     apply: (run) => {

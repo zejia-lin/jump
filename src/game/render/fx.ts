@@ -685,10 +685,16 @@ function renderTether(
     ctx.stroke();
   } else if (t.kind === 'plasma') {
     // Player Plasma Beam — Bright Friendly Cyan / Aqua with pure white luminous core
+    // Supports optional quadratic Bezier gravitational-lensing curve around planets!
     const pulse = 1 + 0.16 * Math.sin(time * 28);
+    const hasCurve = typeof t.cx === 'number' && typeof t.cy === 'number';
     ctx.beginPath();
     ctx.moveTo(t.x1, t.y1);
-    ctx.lineTo(t.x2, t.y2);
+    if (hasCurve) {
+      ctx.quadraticCurveTo(t.cx!, t.cy!, t.x2, t.y2);
+    } else {
+      ctx.lineTo(t.x2, t.y2);
+    }
 
     ctx.strokeStyle = FRIENDLY_CYAN;
     ctx.globalAlpha = 0.36;
@@ -705,11 +711,16 @@ function renderTether(
     ctx.lineWidth = Math.max(1.8, t.width * 0.48);
     ctx.stroke();
 
-    // Traveling luminous plasma beads along beam
+    // Traveling luminous plasma beads along beam (or along gravitational-lensing Bezier arc!)
     for (let i = 0; i < 3; i++) {
       const u = (time * 2.4 + i / 3) % 1;
-      const bx = t.x1 + dx * u;
-      const by = t.y1 + dy * u;
+      const omt = 1 - u;
+      const bx = hasCurve
+        ? omt * omt * t.x1 + 2 * omt * u * t.cx! + u * u * t.x2
+        : t.x1 + dx * u;
+      const by = hasCurve
+        ? omt * omt * t.y1 + 2 * omt * u * t.cy! + u * u * t.y2
+        : t.y1 + dy * u;
       ctx.beginPath();
       ctx.arc(bx, by, t.width * 0.95, 0, TWO_PI);
       ctx.fillStyle = FRIENDLY_CYAN;

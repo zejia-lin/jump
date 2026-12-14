@@ -530,6 +530,7 @@ export interface Projectile {
   orbitWrap?: boolean; // StarCoreMod: orbit_wrap
   orbitingPlanetId?: number | null;
   orbitRemaining?: number;
+  planetSkims?: number; // Remaining orbital planet surface glancings/wraps
   splitStardust?: boolean; // StarCoreMod: split_stardust
   subCount?: number; // firework sub bombs
   blastRadius?: number;
@@ -595,6 +596,8 @@ export interface TetherBeam {
   y1: number;
   x2: number;
   y2: number;
+  cx?: number; // Optional quadratic Bezier control point for gravitational-lensing curved beams
+  cy?: number;
   color: string;
   width: number;
   kind: 'magnet' | 'plasma' | 'repair' | 'oracle';
