@@ -1,4 +1,5 @@
 import type { GameEvent, GameSnapshot, IRenderer, TileType } from '../core/types';
+import { HDAssetStore } from './AssetLoader';
 import { Effects2D } from './Effects2D';
 import { drawProjectile, drawTank } from './TankSprites';
 import {
@@ -35,6 +36,7 @@ export class CanvasRenderer implements IRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly effects = new Effects2D();
+  private readonly assets = new HDAssetStore();
   private atlas: TileTextureAtlas | null = null;
 
   private cssWidth = 0;
@@ -184,6 +186,7 @@ export class CanvasRenderer implements IRenderer {
       for (let col = 0; col < cols; col++) {
         const cell = cells[rowOffset + col];
         const x = col * cellSize;
+        const variantIdx = col * 7 + row * 13;
 
         if (cell.type === 'RIVER') {
           const top = row > 0 && cells[(row - 1) * cols + col].type === 'RIVER';
@@ -192,43 +195,71 @@ export class CanvasRenderer implements IRenderer {
           const left = col > 0 && cells[rowOffset + col - 1].type === 'RIVER';
           const right =
             col < cols - 1 && cells[rowOffset + col + 1].type === 'RIVER';
-          drawRiverHD(ctx, atlas, x, y, cellSize, t, col, row, {
-            top,
-            right,
-            bottom,
-            left,
-          });
+          drawRiverHD(
+            ctx,
+            atlas,
+            x,
+            y,
+            cellSize,
+            t,
+            col,
+            row,
+            { top, right, bottom, left },
+            this.assets,
+          );
         } else if (cell.type === 'SNOW') {
-          drawSnowHD(ctx, atlas, x, y, cellSize + bleed, t, col, row);
+          drawSnowHD(ctx, atlas, x, y, cellSize + bleed, t, col, row, this.assets);
         } else {
-          // Base compacted military earth under empty, walls, forest, scorched, and HQ
+          // Base sunlit battlefield earth under empty, walls, forest, scorched, and HQ
+          const hdGround = this.assets.getVariant('ground', variantIdx);
           ctx.drawImage(
-            atlas.getGround(col, row),
+            hdGround ?? atlas.getGround(col, row),
             x,
             y,
             cellSize + bleed,
             cellSize + bleed,
           );
           if (cell.type === 'SCORCHED_FOREST') {
-            ctx.drawImage(atlas.getScorched(col, row), x, y, cellSize, cellSize);
+            const hdScorched = this.assets.getVariant('scorched', variantIdx);
+            ctx.drawImage(
+              hdScorched ?? atlas.getScorched(col, row),
+              x,
+              y,
+              cellSize,
+              cellSize,
+            );
           }
         }
       }
     }
 
     // Soft dappled woodland undergrowth shadows beneath forest canopies
-    for (let row = 0; row < rows; row++) {
-      const y = row * cellSize;
-      const rowOffset = row * cols;
-      for (let col = 0; col < cols; col++) {
-        if (cells[rowOffset + col].type === 'FOREST') {
-          ctx.drawImage(
-            atlas.getForestShadow(col, row),
-            col * cellSize - overhang,
-            y - overhang,
-            cellSize + overhang * 2,
-            cellSize + overhang * 2,
-          );
+    const hasHdForest = this.assets.get('forest') !== null;
+    if (hasHdForest) {
+      ctx.fillStyle = 'rgba(20, 48, 26, 0.14)';
+      for (let row = 0; row < rows; row++) {
+        const y = row * cellSize;
+        const rowOffset = row * cols;
+        for (let col = 0; col < cols; col++) {
+          if (cells[rowOffset + col].type === 'FOREST') {
+            ctx.fillRect(col * cellSize + 1.5, y + 2, cellSize, cellSize);
+          }
+        }
+      }
+    } else {
+      for (let row = 0; row < rows; row++) {
+        const y = row * cellSize;
+        const rowOffset = row * cols;
+        for (let col = 0; col < cols; col++) {
+          if (cells[rowOffset + col].type === 'FOREST') {
+            ctx.drawImage(
+              atlas.getForestShadow(col, row),
+              col * cellSize - overhang,
+              y - overhang,
+              cellSize + overhang * 2,
+              cellSize + overhang * 2,
+            );
+          }
         }
       }
     }
@@ -288,6 +319,12 @@ export class CanvasRenderer implements IRenderer {
     // =========================================================================
     // PASS 3: Solid Walls (Brick, 3-Stage Reinforced, Steel, Energy) & Eagle HQ
     // =========================================================================
+    const hdBrick = this.assets.get('brick');
+    const hdReinforced3 = this.assets.get('reinforced_3');
+    const hdReinforced2 = this.assets.get('reinforced_2');
+    const hdReinforced1 = this.assets.get('reinforced_1');
+    const hdSteel = this.assets.get('steel');
+
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
       const rowOffset = row * cols;
@@ -297,22 +334,41 @@ export class CanvasRenderer implements IRenderer {
 
         switch (cell.type) {
           case 'BRICK':
-            ctx.drawImage(atlas.getBrick(col, row), x, y, cellSize, cellSize);
-            break;
-          case 'REINFORCED_BRICK':
             ctx.drawImage(
-              atlas.getReinforcedBrick(col, row, cell.hp),
+              hdBrick ?? atlas.getBrick(col, row),
               x,
               y,
               cellSize,
               cellSize,
             );
             break;
+          case 'REINFORCED_BRICK': {
+            const hdReinf =
+              cell.hp >= 3
+                ? hdReinforced3
+                : cell.hp === 2
+                  ? hdReinforced2
+                  : hdReinforced1;
+            ctx.drawImage(
+              hdReinf ?? atlas.getReinforcedBrick(col, row, cell.hp),
+              x,
+              y,
+              cellSize,
+              cellSize,
+            );
+            break;
+          }
           case 'STEEL':
-            ctx.drawImage(atlas.getSteel(col, row), x, y, cellSize, cellSize);
+            ctx.drawImage(
+              hdSteel ?? atlas.getSteel(col, row),
+              x,
+              y,
+              cellSize,
+              cellSize,
+            );
             break;
           case 'ENERGY_WALL':
-            drawEnergyWallHD(ctx, atlas, x, y, cellSize, t, col, row);
+            drawEnergyWallHD(ctx, atlas, x, y, cellSize, t, col, row, this.assets);
             break;
           default:
             break;
@@ -329,6 +385,7 @@ export class CanvasRenderer implements IRenderer {
       base.alive,
       t,
       this.effects.isBaseUnderAttack(),
+      this.assets,
     );
 
     // =========================================================================
@@ -336,13 +393,13 @@ export class CanvasRenderer implements IRenderer {
     // =========================================================================
     for (const enemy of snapshot.enemies) {
       if (enemy.alive) {
-        drawTank(ctx, enemy, t);
+        drawTank(ctx, enemy, t, this.assets);
       }
     }
 
     for (const player of snapshot.players) {
       if (player.alive) {
-        drawTank(ctx, player, t);
+        drawTank(ctx, player, t, this.assets);
       }
     }
 
@@ -351,8 +408,9 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 5: Overhanging Dense Forest Canopy (DRAWN OVER TANKS!) + Fire Overlay
+    // PASS 5: Dense Green Forest Canopy Mask (DRAWN OVER TANKS!) + Fire Overlay
     // =========================================================================
+    const hdForestOverhang = cellSize * 0.04;
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
       const rowOffset = row * cols;
@@ -361,13 +419,28 @@ export class CanvasRenderer implements IRenderer {
         const x = col * cellSize;
 
         if (cell.type === 'FOREST') {
-          ctx.drawImage(
-            atlas.getForestCanopy(col, row),
-            x - overhang,
-            y - overhang,
-            cellSize + overhang * 2,
-            cellSize + overhang * 2,
-          );
+          const hdForest = this.assets.getVariant('forest', col * 5 + row * 11);
+          if (hdForest) {
+            ctx.save();
+            // Dense green foliage canopy mask with natural leaf-gap peepholes so tanks remain glimpsed underneath
+            ctx.globalAlpha = 0.9;
+            ctx.drawImage(
+              hdForest,
+              x - hdForestOverhang,
+              y - hdForestOverhang,
+              cellSize + hdForestOverhang * 2,
+              cellSize + hdForestOverhang * 2,
+            );
+            ctx.restore();
+          } else {
+            ctx.drawImage(
+              atlas.getForestCanopy(col, row),
+              x - overhang,
+              y - overhang,
+              cellSize + overhang * 2,
+              cellSize + overhang * 2,
+            );
+          }
         }
         if (cell.burning) {
           drawBurningOverlayHD(ctx, x, y, cellSize, t, col, row);

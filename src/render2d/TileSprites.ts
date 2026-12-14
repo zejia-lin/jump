@@ -1,20 +1,8 @@
+import type { HDAssetStore } from './AssetLoader';
+
 /**
  * High-resolution (64x64 px per half-tile, 128x128 px for Eagle HQ, 96x96 px overhanging canopy)
- * procedural offscreen Canvas 2D CEL-SHADED ILLUSTRATED texture atlas for Tank 2004 Remake.
- *
- * Inspired by Advance Wars: Re-Boot Camp / Kingdom Rush / polished Metal Slug:
- * - Clean confident dark ink outlines (#1c2331)
- * - Crisp 2-tone cel shading + sharp specular highlights (zero muddy noise!)
- * - 100% exclusive terrain hue families (zero color collisions):
- *   Ground = warm cream-sandstone (#ddd1ae..#e5dab9)
- *   Normal Brick = bright terracotta orange-red (#e05a2b / #f27c49) + cream mortar
- *   Reinforced Brick (3 HP) = deep rich mahogany/crimson-umber (#6e2c26 / #8c3c32) + antique brass clasps
- *   Steel Wall = bright cool silver-white (#d8e2ec..#f5f9fc) + dark-steel rivets
- *   Energy Wall = vibrant amethyst/magenta-violet crystal (#9333ea / #c026d3 / #f0abfc) + pearl-white caps
- *   River = exclusive sparkling azure/cerulean blue (#1b8ed6..#3fb6f2) + sandy banks
- *   Dense Forest = lush cartoon-crisp emerald/leaf-green (#1f7a3e / #34a853 / #7ce063)
- *   Scorched Forest = warm ash-gray soil + clean stylized charcoal-brown stumps
- *   Snow = pure crisp ice-white (#ffffff..#eef7ff) + pale sky-blue drift curves
+ * procedural fallback texture atlas + HD pre-rendered asset overlay helpers for Tank 2004 Remake.
  */
 
 export const TILE_TEX_SIZE = 64;
@@ -710,7 +698,7 @@ function bakeEnergyHousingTile(): HTMLCanvasElement {
   return canvas;
 }
 
-/** Draws vibrant amethyst/magenta-violet crystal Energy Wall with animated plasma core. */
+/** Draws electric-blue sci-fi Energy Wall with subtle animated plasma pulse. */
 export function drawEnergyWallHD(
   ctx: CanvasRenderingContext2D,
   atlas: TileTextureAtlas,
@@ -720,40 +708,38 @@ export function drawEnergyWallHD(
   timeSec: number,
   col: number,
   row: number,
+  assets?: HDAssetStore,
 ): void {
-  ctx.drawImage(atlas.energyHousing, x, y, size, size);
-
-  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.2 + (col + row) * 0.6);
+  const hdImg = assets?.get('energy') ?? null;
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.4 + (col + row) * 0.65);
   const cx = x + size * 0.5;
   const cy = y + size * 0.5;
 
-  // Radiant fuchsia-violet crystal glow
+  if (hdImg) {
+    ctx.drawImage(hdImg, x, y, size, size);
+
+    // Subtle electric-sapphire & cyan core breathing pulse over HD tech block
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(cx, cy, size * 0.04, cx, cy, size * 0.4);
+    glow.addColorStop(0, `rgba(186, 240, 255, ${(0.22 + pulse * 0.2).toFixed(3)})`);
+    glow.addColorStop(0.55, `rgba(14, 165, 233, ${(0.14 + pulse * 0.14).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(2, 132, 199, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x + size * 0.1, y + size * 0.1, size * 0.8, size * 0.8);
+    ctx.restore();
+    return;
+  }
+
+  ctx.drawImage(atlas.energyHousing, x, y, size, size);
+
+  // Fallback electric-blue core pulse
   const glow = ctx.createRadialGradient(cx, cy, size * 0.05, cx, cy, size * 0.42);
   glow.addColorStop(0, `rgba(255, 255, 255, ${(0.85 + pulse * 0.15).toFixed(2)})`);
-  glow.addColorStop(0.42, `rgba(240, 171, 252, ${(0.72 + pulse * 0.24).toFixed(2)})`);
-  glow.addColorStop(1, 'rgba(192, 38, 211, 0)');
+  glow.addColorStop(0.42, `rgba(125, 211, 252, ${(0.72 + pulse * 0.24).toFixed(2)})`);
+  glow.addColorStop(1, 'rgba(2, 132, 199, 0)');
   ctx.fillStyle = glow;
   ctx.fillRect(x + size * 0.14, y + size * 0.14, size * 0.72, size * 0.72);
-
-  // Twin luminous orchid-white plasma barrier bars
-  ctx.fillStyle = `rgba(245, 208, 254, ${(0.84 + pulse * 0.16).toFixed(2)})`;
-  ctx.fillRect(x + size * 0.18, y + size * 0.34, size * 0.64, size * 0.11);
-  ctx.fillRect(x + size * 0.18, y + size * 0.55, size * 0.64, size * 0.11);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(x + size * 0.22, y + size * 0.37, size * 0.56, size * 0.045);
-  ctx.fillRect(x + size * 0.22, y + size * 0.58, size * 0.56, size * 0.045);
-
-  // Crisp glowing diamond plasma spark in center
-  const r = size * (0.1 + pulse * 0.04);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - r);
-  ctx.lineTo(cx + r, cy);
-  ctx.lineTo(cx, cy + r);
-  ctx.lineTo(cx - r, cy);
-  ctx.closePath();
-  ctx.fill();
 }
 
 /* ============================================================================
@@ -917,7 +903,7 @@ function bakeRiverBaseTile(variant: number): HTMLCanvasElement {
   return canvas;
 }
 
-/** Draws exclusive azure River with clean sandy-tan shoreline banks & stylized white waves. */
+/** Draws natural turquoise-aqua River with soft sandy banks & gentle animated sunlit ripples. */
 export function drawRiverHD(
   ctx: CanvasRenderingContext2D,
   atlas: TileTextureAtlas,
@@ -928,18 +914,87 @@ export function drawRiverHD(
   col: number,
   row: number,
   neighbors: RiverNeighbors,
+  assets?: HDAssetStore,
 ): void {
+  const hdRiver = assets?.get('river') ?? null;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, size + 0.35, size + 0.35);
+  ctx.clip();
+
+  if (hdRiver) {
+    // Seamless gentle water current scroll using the tileable HD turquoise water texture
+    const drift = ((timeSec * 3.8) % size + size) % size;
+    ctx.drawImage(hdRiver, x + drift - size, y, size + 0.4, size + 0.4);
+    ctx.drawImage(hdRiver, x + drift, y, size + 0.4, size + 0.4);
+
+    // Subtle sunlit surface glint diamonds
+    const glint = Math.sin(timeSec * 2.8 + col * 1.9 + row * 2.5);
+    if (glint > 0.72) {
+      const gx = x + size * (0.22 + hash2D(col, row, 41) * 0.56);
+      const gy = y + size * (0.22 + hash2D(col, row, 42) * 0.56);
+      const r = size * 0.1 * ((glint - 0.72) / 0.28);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(gx, gy - r);
+      ctx.lineTo(gx + r * 0.65, gy);
+      ctx.lineTo(gx, gy + r);
+      ctx.lineTo(gx - r * 0.65, gy);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Soft natural warm-sand shoreline transition + translucent foam along non-river edges
+    const bank = size * 0.13;
+    const foam = size * 0.08;
+    if (!neighbors.top) {
+      const g = ctx.createLinearGradient(x, y, x, y + bank + foam);
+      g.addColorStop(0, '#ddd0ae');
+      g.addColorStop(0.55, '#cbb98c');
+      g.addColorStop(0.7, 'rgba(210, 248, 244, 0.68)');
+      g.addColorStop(1, 'rgba(210, 248, 244, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, size + 0.4, bank + foam);
+    }
+    if (!neighbors.left) {
+      const g = ctx.createLinearGradient(x, y, x + bank + foam, y);
+      g.addColorStop(0, '#ddd0ae');
+      g.addColorStop(0.55, '#cbb98c');
+      g.addColorStop(0.7, 'rgba(210, 248, 244, 0.68)');
+      g.addColorStop(1, 'rgba(210, 248, 244, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, bank + foam, size + 0.4);
+    }
+    if (!neighbors.bottom) {
+      const g = ctx.createLinearGradient(x, y + size, x, y + size - bank - foam);
+      g.addColorStop(0, '#e3d8b8');
+      g.addColorStop(0.55, '#d4c398');
+      g.addColorStop(0.7, 'rgba(210, 248, 244, 0.62)');
+      g.addColorStop(1, 'rgba(210, 248, 244, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y + size - bank - foam, size + 0.4, bank + foam + 0.4);
+    }
+    if (!neighbors.right) {
+      const g = ctx.createLinearGradient(x + size, y, x + size - bank - foam, y);
+      g.addColorStop(0, '#e3d8b8');
+      g.addColorStop(0.55, '#d4c398');
+      g.addColorStop(0.7, 'rgba(210, 248, 244, 0.62)');
+      g.addColorStop(1, 'rgba(210, 248, 244, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x + size - bank - foam, y, bank + foam + 0.4, size + 0.4);
+    }
+
+    ctx.restore();
+    return;
+  }
+
   ctx.drawImage(atlas.getRiverBase(col, row), x, y, size + 0.35, size + 0.35);
 
   const flow = ((timeSec * 8.5 + col * 5 + row * 7) % size + size) % size;
   const wLen = size * 0.46;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, size, size);
-  ctx.clip();
-
-  // Crisp stylized cartoon-arcade white curved wave crests
+  // Crisp fallback white curved wave crests
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
   ctx.lineWidth = Math.max(1.1, size * 0.08);
   ctx.lineCap = 'round';
@@ -956,23 +1011,6 @@ export function drawRiverHD(
   drawWaveLine(((flow + size * 0.5) % size) - size * 0.2, size * 0.74, wLen * 0.88);
   drawWaveLine(((flow + size * 0.5) % size) - size * 1.2, size * 0.74, wLen * 0.88);
 
-  // Crisp 4-point sparkling sunlight diamonds
-  const glint = Math.sin(timeSec * 3.2 + col * 1.8 + row * 2.4);
-  if (glint > 0.65) {
-    const gx = x + size * (0.24 + hash2D(col, row, 41) * 0.52);
-    const gy = y + size * (0.24 + hash2D(col, row, 42) * 0.52);
-    const r = size * 0.12 * ((glint - 0.65) / 0.35);
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(gx, gy - r);
-    ctx.lineTo(gx + r * 0.7, gy);
-    ctx.lineTo(gx, gy + r);
-    ctx.lineTo(gx - r * 0.7, gy);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Clean cel-shaded sandy-tan shoreline banks & crisp shallow turquoise foam edge
   const bank = size * 0.14;
   const foam = size * 0.08;
 
@@ -981,32 +1019,24 @@ export function drawRiverHD(
     ctx.fillRect(x, y, size, bank);
     ctx.fillStyle = '#7cdcf5';
     ctx.fillRect(x, y + bank, size, foam);
-    ctx.fillStyle = 'rgba(28, 35, 49, 0.38)';
-    ctx.fillRect(x, y + bank - 0.6, size, 0.8);
   }
   if (!neighbors.left) {
     ctx.fillStyle = '#e8d59e';
     ctx.fillRect(x, y, bank, size);
     ctx.fillStyle = '#7cdcf5';
     ctx.fillRect(x + bank, y, foam, size);
-    ctx.fillStyle = 'rgba(28, 35, 49, 0.38)';
-    ctx.fillRect(x + bank - 0.6, y, 0.8, size);
   }
   if (!neighbors.bottom) {
     ctx.fillStyle = '#efe0b4';
     ctx.fillRect(x, y + size - bank, size, bank);
     ctx.fillStyle = '#7cdcf5';
     ctx.fillRect(x, y + size - bank - foam, size, foam);
-    ctx.fillStyle = 'rgba(28, 35, 49, 0.32)';
-    ctx.fillRect(x, y + size - bank, size, 0.8);
   }
   if (!neighbors.right) {
     ctx.fillStyle = '#efe0b4';
     ctx.fillRect(x + size - bank, y, bank, size);
     ctx.fillStyle = '#7cdcf5';
     ctx.fillRect(x + size - bank - foam, y, foam, size);
-    ctx.fillStyle = 'rgba(28, 35, 49, 0.32)';
-    ctx.fillRect(x + size - bank, y, 0.8, size);
   }
 
   ctx.restore();
@@ -1059,15 +1089,17 @@ export function drawSnowHD(
   timeSec: number,
   col: number,
   row: number,
+  assets?: HDAssetStore,
 ): void {
-  ctx.drawImage(atlas.getSnow(col, row), x, y, size, size);
+  const hdSnow = assets?.getVariant('snow', col * 7 + row * 11) ?? null;
+  ctx.drawImage(hdSnow ?? atlas.getSnow(col, row), x, y, size, size);
 
   const sparkle = Math.sin(timeSec * 2.8 + col * 2.3 + row * 1.7);
-  if (sparkle > 0.74) {
+  if (sparkle > 0.78) {
     const sx = x + size * (0.22 + hash2D(col, row, 55) * 0.56);
     const sy = y + size * (0.22 + hash2D(col, row, 56) * 0.56);
-    const r = size * 0.11 * ((sparkle - 0.74) / 0.26);
-    ctx.fillStyle = '#7dd3fc';
+    const r = size * 0.09 * ((sparkle - 0.78) / 0.22);
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
     ctx.beginPath();
     ctx.moveTo(sx, sy - r);
     ctx.lineTo(sx + r * 0.35, sy - r * 0.35);
@@ -1333,8 +1365,16 @@ export function drawBaseEagleHD(
   alive: boolean,
   timeSec: number,
   underAttack: boolean,
+  assets?: HDAssetStore,
 ): void {
-  ctx.drawImage(alive ? atlas.eagleAlive : atlas.eagleDestroyed, x, y, size, size);
+  const hdEagle = assets?.get(alive ? 'eagle_alive' : 'eagle_destroyed') ?? null;
+  ctx.drawImage(
+    hdEagle ?? (alive ? atlas.eagleAlive : atlas.eagleDestroyed),
+    x,
+    y,
+    size,
+    size,
+  );
 
   if (alive) {
     const pulse = 0.6 + 0.4 * Math.sin(timeSec * (underAttack ? 16 : 3.4));

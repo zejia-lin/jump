@@ -663,7 +663,7 @@ export class Effects2D {
       y,
       startRadius: 2,
       endRadius: isEnergy ? 16 : 10,
-      color: isEnergy ? '#c026d3' : '#d97706',
+      color: isEnergy ? '#0ea5e9' : '#d97706',
       lineWidth: 2.4,
       age: 0,
       lifetime: 0.2,
@@ -671,7 +671,7 @@ export class Effects2D {
     });
 
     const colors = isEnergy
-      ? ['#ffffff', '#f0abfc', '#c026d3']
+      ? ['#ffffff', '#7dd3fc', '#0284c7']
       : ['#ffffff', '#f59e0b', '#ea580c'];
 
     // Crisp metallic ricochet spark shower

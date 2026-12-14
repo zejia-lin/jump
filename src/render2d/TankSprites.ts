@@ -5,6 +5,28 @@ import type {
   ProjectileState,
   TankState,
 } from '../core/types';
+import type { AssetKey, HDAssetStore } from './AssetLoader';
+
+function getTankAssetKey(tank: TankState): AssetKey {
+  if (tank.team === 'PLAYER') {
+    return tank.playerId === 2 ? 'tank_p2' : 'tank_p1';
+  }
+  switch (tank.enemyType) {
+    case 'RAPID':
+      return 'tank_enemy_rapid';
+    case 'FLAME':
+      return 'tank_enemy_flame';
+    case 'DEMOLITION':
+      return 'tank_enemy_demo';
+    case 'ARMOR_PIERCING':
+      return 'tank_enemy_ap';
+    case 'MINELAYER':
+      return 'tank_enemy_mine';
+    case 'STANDARD':
+    default:
+      return 'tank_enemy_standard';
+  }
+}
 
 const INK = '#1c2331';
 
@@ -111,6 +133,7 @@ export function drawTank(
   ctx: CanvasRenderingContext2D,
   tank: TankState,
   timeSec: number,
+  assets?: HDAssetStore,
 ): void {
   if (!tank.alive) return;
 
@@ -119,6 +142,7 @@ export function drawTank(
   const scale = tank.width / 64;
   const rot = directionToAngle(tank.direction);
   const metrics = getChassisMetrics(tank);
+  const hdSprite = assets ? assets.get(getTankAssetKey(tank)) : null;
 
   // Camouflage stealth translucency inside dense forest (unless recently fired)
   const isCamoStealth =
@@ -136,32 +160,32 @@ export function drawTank(
 
   // 1. Clean soft daylight SE drop shadow
   ctx.save();
-  ctx.translate(4.2, 4.8);
+  ctx.translate(4.0, 4.6);
   ctx.rotate(rot);
   const shW =
     tank.equipment === 'AMPHIBIOUS' ? metrics.shadowW + 12 : metrics.shadowW;
-  ctx.fillStyle = 'rgba(32, 40, 48, 0.24)';
-  traceRoundedRect(ctx, -shW * 0.5, -metrics.shadowH * 0.5, shW, metrics.shadowH, 7);
+  ctx.fillStyle = 'rgba(24, 30, 38, 0.30)';
+  traceRoundedRect(ctx, -shW * 0.5, -metrics.shadowH * 0.5, shW, metrics.shadowH, 8);
   ctx.fill();
   ctx.restore();
 
-  // Subtle hero rim glow under Player Vanguard tanks so they shine unmistakably
+  // Subtle hero rim glow under Player Vanguard tanks so they stand out unmistakably
   if (tank.team === 'PLAYER' && !isCamoStealth) {
-    const heroGlow = ctx.createRadialGradient(0, 0, 14, 0, 0, 36);
+    const heroGlow = ctx.createRadialGradient(0, 0, 14, 0, 0, 38);
     if (tank.playerId === 2) {
-      heroGlow.addColorStop(0, 'rgba(16, 185, 129, 0.22)');
+      heroGlow.addColorStop(0, 'rgba(16, 185, 129, 0.26)');
       heroGlow.addColorStop(1, 'rgba(16, 185, 129, 0)');
     } else {
-      heroGlow.addColorStop(0, 'rgba(245, 158, 11, 0.24)');
+      heroGlow.addColorStop(0, 'rgba(245, 158, 11, 0.28)');
       heroGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
     }
     ctx.fillStyle = heroGlow;
     ctx.beginPath();
-    ctx.arc(0, 0, 36, 0, Math.PI * 2);
+    ctx.arc(0, 0, 38, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 2. Oriented bespoke vehicle + equipment attachments
+  // 2. Oriented HD pre-rendered vehicle sprite + equipment attachments
   ctx.save();
   ctx.rotate(rot);
 
@@ -169,19 +193,55 @@ export function drawTank(
     drawAmphibiousPontoons(ctx, metrics.trackOuter);
   }
 
-  drawTreads(
-    ctx,
-    tank.treadFrame,
-    metrics,
-    tank.equipment === 'SNOW_TREADS',
-    tank.sliding,
-    tank.team === 'PLAYER',
-  );
+  if (hdSprite) {
+    // Subtle engine vibration & sliding ice-skid feedback
+    const rumbleY = tank.moving ? Math.sin(tank.treadFrame * 3.8) * 0.55 : 0;
+    const spriteSpan = 68; // Tight-centered HD sprite fills the 64x64 corridor crisply without wall clipping
+    ctx.drawImage(
+      hdSprite,
+      -spriteSpan * 0.5,
+      -spriteSpan * 0.5 + rumbleY,
+      spriteSpan,
+      spriteSpan,
+    );
 
-  if (tank.team === 'PLAYER') {
-    drawPlayerVanguard(ctx, tank, timeSec);
+    if (tank.sliding) {
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.65)';
+      ctx.fillRect(-24, 29, 10, 5);
+      ctx.fillRect(14, 29, 10, 5);
+    }
+
+    // Subtle upgraded primary-level chevron indicator on player tanks (Lv1+)
+    if (tank.team === 'PLAYER' && tank.primaryLevel >= 1) {
+      ctx.save();
+      ctx.strokeStyle = tank.playerId === 2 ? '#a7f3d0' : '#fef08a';
+      ctx.lineWidth = 1.6;
+      const chevrons = Math.min(3, tank.primaryLevel);
+      for (let i = 0; i < chevrons; i++) {
+        const cyOff = 24 - i * 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-5, cyOff + 2);
+        ctx.lineTo(0, cyOff - 1.5);
+        ctx.lineTo(5, cyOff + 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   } else {
-    drawEnemyVehicle(ctx, tank, timeSec);
+    drawTreads(
+      ctx,
+      tank.treadFrame,
+      metrics,
+      tank.equipment === 'SNOW_TREADS',
+      tank.sliding,
+      tank.team === 'PLAYER',
+    );
+
+    if (tank.team === 'PLAYER') {
+      drawPlayerVanguard(ctx, tank, timeSec);
+    } else {
+      drawEnemyVehicle(ctx, tank, timeSec);
+    }
   }
 
   if (tank.equipment === 'CAMOUFLAGE') {
