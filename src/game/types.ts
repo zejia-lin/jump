@@ -18,7 +18,7 @@ export type GameScreen =
   | 'VICTORY'
   | 'GAME_OVER';
 
-export type GameDifficulty = 'easy' | 'normal' | 'hard';
+export type GameDifficulty = 'easy' | 'normal' | 'hard' | 'hell';
 export type MapComplexity = 'simple' | 'normal' | 'huge';
 
 export type CharacterId =

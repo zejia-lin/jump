@@ -14,7 +14,7 @@ import {
   triggerTacticalSkill,
   updateCombatAndWorld,
 } from './combat';
-import { CHARACTERS, getCharacter } from './data/characters';
+import { CHARACTERS, getCharacter, getEffectiveCharacterStats } from './data/characters';
 import {
   createDefaultModifiers,
   RELICS,
@@ -740,7 +740,7 @@ export class GameEngine {
           this.setScreen('HISTORY');
         } else if (id.startsWith('title:diff:')) {
           const raw = id.slice('title:diff:'.length);
-          if (raw === 'easy' || raw === 'normal' || raw === 'hard') {
+          if (raw === 'easy' || raw === 'normal' || raw === 'hard' || raw === 'hell') {
             const difficulty: GameDifficulty = raw;
             this.ui.selectedDifficulty = difficulty;
             saveUserRunPrefs({
@@ -1594,7 +1594,8 @@ export class GameEngine {
     clonedRun.difficulty =
       clonedRun.difficulty === 'easy' ||
       clonedRun.difficulty === 'normal' ||
-      clonedRun.difficulty === 'hard'
+      clonedRun.difficulty === 'hard' ||
+      clonedRun.difficulty === 'hell'
         ? clonedRun.difficulty
         : 'normal';
     clonedRun.mapComplexity =
@@ -1642,6 +1643,12 @@ export class GameEngine {
     this.runSeed = Math.floor(Math.random() * 1_000_000_000) + 1;
 
     const starterWeapon: WeaponInstance = createWeaponInstance(1, char.weaponId);
+    const difficulty = this.ui.selectedDifficulty;
+    const effectiveStats = getEffectiveCharacterStats(char, difficulty);
+    const baseMods = createDefaultModifiers();
+    baseMods.damageMult = effectiveStats.damageMult;
+    baseMods.cooldownMult = effectiveStats.cooldownMult;
+    baseMods.shieldRegenSpeedMult = effectiveStats.shieldRegenSpeedMult;
 
     this.run = {
       characterId: char.id,
@@ -1650,14 +1657,14 @@ export class GameEngine {
       stagesPerSector: STAGES_PER_SECTOR,
       mainSectors: 3,
       inVoidAbyss: false,
-      hp: char.maxHp,
-      maxHp: char.maxHp,
-      shield: char.maxShield,
-      maxShield: char.maxShield,
+      hp: effectiveStats.maxHp,
+      maxHp: effectiveStats.maxHp,
+      shield: effectiveStats.maxShield,
+      maxShield: effectiveStats.maxShield,
       shieldRegenDelay: 0,
       shieldRegenAccum: 0,
-      mp: char.maxMp,
-      maxMp: char.maxMp,
+      mp: effectiveStats.maxMp,
+      maxMp: effectiveStats.maxMp,
       diamonds: 3,
       totalKills: 0,
       vampireCounter: 0,
@@ -1667,10 +1674,10 @@ export class GameEngine {
       nextWeaponUid: 2,
       relicCounts: {},
       relicOrder: [],
-      mods: createDefaultModifiers(),
+      mods: baseMods,
       shopRerollCost: 4,
       shopTalentRerollCost: 8,
-      difficulty: this.ui.selectedDifficulty,
+      difficulty,
       mapComplexity: this.ui.selectedMapComplexity,
       isTutorial: false,
       saveSlotIndex: slot,
@@ -3427,7 +3434,7 @@ export class GameEngine {
     const char = getCharacter(charId);
     run.characterId = char.id;
     if (this.player) {
-      this.player.tacticalMaxCooldown = char.tacticalSkillCooldown;
+      this.player.tacticalMaxCooldown = char.tacticalSkillCooldown * run.mods.cooldownMult;
       this.player.tacticalCooldown = Math.min(
         this.player.tacticalCooldown,
         this.player.tacticalMaxCooldown

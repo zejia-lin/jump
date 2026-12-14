@@ -1,4 +1,4 @@
-import type { CharacterDef, CharacterId } from '../types';
+import type { CharacterDef, CharacterId, GameDifficulty } from '../types';
 
 export const CHARACTERS: CharacterDef[] = [
   {
@@ -138,4 +138,54 @@ export const CHARACTERS: CharacterDef[] = [
 
 export function getCharacter(id: CharacterId): CharacterDef {
   return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
+}
+
+export interface EffectiveCharacterStats {
+  maxHp: number;
+  maxShield: number;
+  maxMp: number;
+  damageMult: number;
+  cooldownMult: number;
+  shieldRegenSpeedMult: number;
+  tacticalSkillCooldown: number;
+  isHellPenalty: boolean;
+}
+
+/**
+ * Computes effective starting character stats for the selected difficulty.
+ * In Hell mode (`hell`), characters suffer reduced HP/Shield/MP, -10% base attack,
+ * +15% skill cooldown, and -20% shield regen speed while preserving jump/move physics.
+ */
+export function getEffectiveCharacterStats(
+  char: CharacterDef,
+  difficulty: GameDifficulty = 'normal'
+): EffectiveCharacterStats {
+  if (difficulty !== 'hell') {
+    return {
+      maxHp: char.maxHp,
+      maxShield: char.maxShield,
+      maxMp: char.maxMp,
+      damageMult: 1,
+      cooldownMult: 1,
+      shieldRegenSpeedMult: 1,
+      tacticalSkillCooldown: char.tacticalSkillCooldown,
+      isHellPenalty: false,
+    };
+  }
+
+  const maxHp = Math.max(3, char.maxHp - (char.maxHp >= 8 ? 2 : 1));
+  const maxShield = Math.max(3, Math.floor(char.maxShield * 0.75));
+  const maxMp = Math.max(70, char.maxMp - 30);
+  const cooldownMult = 1.15;
+
+  return {
+    maxHp,
+    maxShield,
+    maxMp,
+    damageMult: 0.9,
+    cooldownMult,
+    shieldRegenSpeedMult: 0.8,
+    tacticalSkillCooldown: Number((char.tacticalSkillCooldown * cooldownMult).toFixed(1)),
+    isHellPenalty: true,
+  };
 }

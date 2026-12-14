@@ -33,7 +33,7 @@ export const SAVE_SLOT_COUNT = 3;
 export const MAX_CLEAR_HISTORY = 30;
 
 function normalizeDifficulty(val: unknown): GameDifficulty {
-  if (val === 'easy' || val === 'normal' || val === 'hard') return val;
+  if (val === 'easy' || val === 'normal' || val === 'hard' || val === 'hell') return val;
   return DEFAULT_RUN_PREFS.difficulty;
 }
 

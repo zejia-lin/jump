@@ -4,6 +4,7 @@ export const DIFFICULTY_LABEL: Record<GameDifficulty, string> = {
   easy: '简单',
   normal: '普通',
   hard: '困难',
+  hell: '地狱',
 };
 
 export const MAP_COMPLEXITY_LABEL: Record<MapComplexity, string> = {
@@ -523,12 +524,33 @@ export function getStageDifficulty(
     ...row,
   };
 
-  if (difficulty === 'normal') {
+  // Hard mode = former Normal baseline (STAGE_DIFFICULTY_TABLE)
+  if (difficulty === 'hard') {
     return base;
   }
 
+  // Easy mode = new extra-forgiving mode (gentler than former Easy)
   if (difficulty === 'easy') {
-    const easyHeavy = Math.max(1, base.heavyDmg - 1);
+    const easyHeavy = Math.max(1, base.heavyDmg - 2);
+    return {
+      ...base,
+      enemyHpMult: Number((base.enemyHpMult * 0.5).toFixed(2)),
+      bossHpMult: Number((base.bossHpMult * 0.52).toFixed(2)),
+      enemyFireRateMult: Number((base.enemyFireRateMult * 0.65).toFixed(2)),
+      enemyProjSpeedMult: Number((base.enemyProjSpeedMult * 0.72).toFixed(2)),
+      bulletDensityScale: Number((base.bulletDensityScale * 0.56).toFixed(2)),
+      enemyCountScale: Number((base.enemyCountScale * 0.6).toFixed(2)),
+      hazardScale: Number((base.hazardScale * 0.52).toFixed(2)),
+      allowElites: sIdx === 0 || (sIdx === 1 && stIdx < 2) ? false : base.allowElites,
+      lightDmg: 1,
+      mediumDmg: 1,
+      heavyDmg: easyHeavy,
+    };
+  }
+
+  // Normal mode = former Easy tuning
+  if (difficulty === 'normal') {
+    const normalHeavy = Math.max(1, base.heavyDmg - 1);
     return {
       ...base,
       enemyHpMult: Number((base.enemyHpMult * 0.7).toFixed(2)),
@@ -540,12 +562,12 @@ export function getStageDifficulty(
       hazardScale: Number((base.hazardScale * 0.7).toFixed(2)),
       allowElites: sIdx === 0 && stIdx < 2 ? false : base.allowElites,
       lightDmg: 1,
-      mediumDmg: Math.max(1, Math.min(easyHeavy, base.mediumDmg - (sIdx >= 2 ? 1 : 0))),
-      heavyDmg: easyHeavy,
+      mediumDmg: Math.max(1, Math.min(normalHeavy, base.mediumDmg - (sIdx >= 2 ? 1 : 0))),
+      heavyDmg: normalHeavy,
     };
   }
 
-  // Hard mode: relentless enemy density, elites from 1-1, intense barrages & high threat
+  // Hell mode = former Hard tuning (plus player stat reductions applied at run start)
   return {
     ...base,
     enemyHpMult: Number((base.enemyHpMult * 1.56).toFixed(2)),

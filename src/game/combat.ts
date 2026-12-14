@@ -755,7 +755,7 @@ function updateEnemyAI(
   onShieldBreak: () => void
 ): void {
   const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, level.difficulty ?? 'normal');
-  const isHard = !level.isTutorial && level.difficulty === 'hard';
+  const isHell = !level.isTutorial && level.difficulty === 'hell';
   const densityScale = level.isTutorial
     ? Math.min(diff.bulletDensityScale, 0.52)
     : diff.bulletDensityScale;
@@ -791,7 +791,7 @@ function updateEnemyAI(
           const baseAim = Math.atan2(player.y - e.y, player.x - e.x);
           e.aimAngle = baseAim;
           // Staggered accelerating lance shots scaled by bulletDensityScale!
-          const shotCount = scaleBulletCount(3, densityScale, 2, isHard ? 7 : 5);
+          const shotCount = scaleBulletCount(3, densityScale, 2, isHell ? 7 : 5);
           for (let i = 0; i < shotCount; i++) {
             const offset = shotCount === 1 ? 0 : (i - (shotCount - 1) / 2) * 0.14;
             const a = baseAim + offset;
@@ -816,8 +816,8 @@ function updateEnemyAI(
               baseSpeed: 245,
             });
           }
-          if (isHard) {
-            // Secondary staggered aimed follow-up lance on Hard!
+          if (isHell) {
+            // Secondary staggered aimed follow-up lance on Hell!
             spawnEnemyProjectile(level, {
               kind: 'sniper_shot',
               x: e.x + Math.cos(baseAim) * 12,
@@ -883,7 +883,7 @@ function updateEnemyAI(
           }
           // Rotating spiral pinwheel around the jelly scaled by bulletDensityScale!
           const baseA = Math.atan2(player.y - e.y, player.x - e.x);
-          const petals = scaleBulletCount(4, densityScale, 3, isHard ? 7 : 5);
+          const petals = scaleBulletCount(4, densityScale, 3, isHell ? 7 : 5);
           for (let k = 0; k < petals; k++) {
             const a = baseA + (k / petals) * Math.PI * 2;
             spawnEnemyProjectile(level, {
@@ -908,8 +908,8 @@ function updateEnemyAI(
               baseSpeed: 145,
             });
           }
-          if (isHard) {
-            // Counter-rotating inner spiral arms on Hard!
+          if (isHell) {
+            // Counter-rotating inner spiral arms on Hell!
             const innerArms = Math.min(4, Math.max(2, Math.round(petals * 0.5)));
             for (let k = 0; k < innerArms; k++) {
               const a = baseA + ((k + 0.5) / innerArms) * Math.PI * 2;
@@ -1900,21 +1900,38 @@ interface BossDifficultyScaling {
 function getBossDifficultyScaling(level: LevelState, m: Monster): BossDifficultyScaling {
   const diffLevel: GameDifficulty = level.difficulty ?? 'normal';
   const diff = getStageDifficulty(level.sectorIndex, level.stageIndex, diffLevel);
-  const diffAggro = diffLevel === 'easy' ? 0.8 : diffLevel === 'hard' ? 1.22 : 1.0;
-  const bossTempo = clamp(diff.enemyFireRateMult * (m.bossPhase === 2 ? 1.14 : 1.0), 0.58, 1.72);
-  // Sensibly capped movement speed scaling: easy ~0.78, normal ~0.95-1.05, hard ~1.18-1.28 (gentle P2 bump)
+  const diffAggro =
+    diffLevel === 'easy'
+      ? 0.66
+      : diffLevel === 'normal'
+        ? 0.8
+        : diffLevel === 'hell'
+          ? 1.22
+          : 1.0;
+  const bossTempo = clamp(diff.enemyFireRateMult * (m.bossPhase === 2 ? 1.14 : 1.0), 0.48, 1.72);
+  // Sensibly capped movement speed scaling:
+  // easy ~0.65, normal (former easy) ~0.78, hard (former normal) ~0.95-1.05, hell (former hard) ~1.18-1.28
   const baseMoveScale =
     diffLevel === 'easy'
-      ? 0.74 + diff.progress * 0.08
-      : diffLevel === 'hard'
-        ? 1.16 + diff.progress * 0.12
-        : 0.94 + diff.progress * 0.11;
+      ? 0.62 + diff.progress * 0.07
+      : diffLevel === 'normal'
+        ? 0.74 + diff.progress * 0.08
+        : diffLevel === 'hell'
+          ? 1.16 + diff.progress * 0.12
+          : 0.94 + diff.progress * 0.11;
   const moveSpeedScale = clamp(
     baseMoveScale * (m.bossPhase === 2 ? 1.06 : 1.0),
-    0.72,
+    0.6,
     1.32
   );
-  const telegraphScale = diffLevel === 'easy' ? 1.2 : diffLevel === 'hard' ? 0.86 : 1.0;
+  const telegraphScale =
+    diffLevel === 'easy'
+      ? 1.36
+      : diffLevel === 'normal'
+        ? 1.2
+        : diffLevel === 'hell'
+          ? 0.86
+          : 1.0;
   return {
     diff,
     diffLevel,
@@ -2083,7 +2100,7 @@ function triggerStationaryAntiCampStrike(
       sfx.shoot('heavy');
     } else {
       const distToPlayer = Math.hypot(player.x - originX, player.y - originY);
-      const shellCount = isP2 || diffLevel === 'hard' ? 3 : 2;
+      const shellCount = isP2 || diffLevel === 'hell' ? 3 : 2;
       const baseSpeed = clamp(distToPlayer * 0.78, 225, 330);
       for (let i = 0; i < shellCount; i++) {
         const offset = shellCount === 1 ? 0 : (i - (shellCount - 1) / 2) * 0.14;
@@ -2128,8 +2145,8 @@ function triggerStationaryAntiCampStrike(
         1.16,
         '#00f5d4'
       );
-      if (isP2 && diffLevel === 'hard') {
-        // Hard Phase 2 only: narrow static flanking rails (0.5s fire, NEVER 2.8s sweeping lasers!)
+      if (isP2 && diffLevel === 'hell') {
+        // Hell Phase 2 only: narrow static flanking rails (0.5s fire, NEVER 2.8s sweeping lasers!)
         for (const side of [-1, 1]) {
           spawnBossBeamHelper(
             level,
@@ -2148,7 +2165,7 @@ function triggerStationaryAntiCampStrike(
       }
       addFloatingText(level, m.x, m.y - 48, '棱镜锁狙!', '#00f5d4', 1.2);
     } else {
-      const boltCount = isP2 || diffLevel === 'hard' ? 3 : 2;
+      const boltCount = isP2 || diffLevel === 'hell' ? 3 : 2;
       for (let i = 0; i < boltCount; i++) {
         const offset = boltCount === 1 ? 0 : (i - (boltCount - 1) / 2) * 0.22;
         const oa = aimToPlayer + offset;
@@ -2497,8 +2514,11 @@ function updateFreeFloatBossMovement(
       const velDir = normalize(m.bossVx, m.bossVy);
       updateBossOrientation(m, velDir.x * 0.68, velDir.y * 0.65 - 0.45, dt, 9.5);
 
-      // Strictly light sparse frost shards during glide (2 in P1, 3 in P2, +1 on Hard)
-      const shardCap = (isP2 ? 3 : 2) + (diffLevel === 'hard' ? 1 : 0);
+      // Strictly light sparse frost shards during glide (1-2 on Easy, 2/3 on Normal/Hard, +1 on Hell)
+      const shardCap = Math.max(
+        1,
+        (isP2 ? 3 : 2) + (diffLevel === 'hell' ? 1 : diffLevel === 'easy' ? -1 : 0)
+      );
       const nextThreshold = (aux.swoopSparksEmitted + 1) / (shardCap + 1);
       if (aux.swoopSparksEmitted < shardCap && u >= nextThreshold) {
         aux.swoopSparksEmitted += 1;
@@ -3916,7 +3936,7 @@ function fireBossPattern(level: LevelState, player: PlayerState): void {
   }
 
   // Scale boss attack cadence cleanly by stage progression, selected difficulty, and Phase 2 tempo!
-  m.bossFireTimer = (m.bossFireTimer * 1.06) / clamp(bossTempo, 0.58, 1.72);
+  m.bossFireTimer = (m.bossFireTimer * 1.06) / clamp(bossTempo, 0.48, 1.72);
   m.bossPatternIndex = (pattern + 1) % 3;
   m.bossTelegraph = 0;
 }

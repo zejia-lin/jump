@@ -1,5 +1,5 @@
 import { DIFFICULTY_LABEL, getBiomePalette, MAP_COMPLEXITY_LABEL } from '../data/biomes';
-import { CHARACTERS, getCharacter } from '../data/characters';
+import { CHARACTERS, getCharacter, getEffectiveCharacterStats } from '../data/characters';
 import { getRelicById } from '../data/relics';
 import {
   getEffectiveMpCost,
@@ -163,7 +163,8 @@ function formatModeTag(
 const TITLE_DIFF_OPTIONS: Array<{ value: GameDifficulty; id: string; accent: string }> = [
   { value: 'easy', id: 'title:diff:easy', accent: '#38ef7d' },
   { value: 'normal', id: 'title:diff:normal', accent: '#5cf2ff' },
-  { value: 'hard', id: 'title:diff:hard', accent: '#ff6b81' },
+  { value: 'hard', id: 'title:diff:hard', accent: '#ff9f43' },
+  { value: 'hell', id: 'title:diff:hell', accent: '#ff4757' },
 ];
 
 const TITLE_MAP_OPTIONS: Array<{ value: MapComplexity; id: string; accent: string }> = [
@@ -198,11 +199,10 @@ function drawTitleModeSelectors(
     false
   );
 
-  const labelW = compact ? 32 : 42;
+  const labelW = compact ? 30 : 42;
   const segGap = compact ? 4 : 6;
   const segStartX = x + padX + labelW + (compact ? 4 : 6);
   const segAvailW = w - padX * 2 - labelW - (compact ? 4 : 6);
-  const segW = Math.floor((segAvailW - segGap * 2) / 3);
 
   const drawRow = <T extends string>(
     rowY: number,
@@ -211,6 +211,10 @@ function drawTitleModeSelectors(
     options: Array<{ value: T; id: string; accent: string }>,
     labels: Record<T, string>
   ) => {
+    const count = Math.max(1, options.length);
+    const rowGapX = compact && count >= 4 ? 3 : segGap;
+    const segW = Math.floor((segAvailW - rowGapX * (count - 1)) / count);
+
     ctx.font = `800 ${compact ? 10.5 : 12}px ${FONT_SANS}`;
     ctx.fillStyle = 'rgba(225, 232, 255, 0.88)';
     ctx.textAlign = 'center';
@@ -219,7 +223,7 @@ function drawTitleModeSelectors(
 
     for (let i = 0; i < options.length; i++) {
       const opt = options[i];
-      const sx = segStartX + i * (segW + segGap);
+      const sx = segStartX + i * (segW + rowGapX);
       const sw = i === options.length - 1 ? x + w - padX - sx : segW;
       const isSel = selectedValue === opt.value;
       const isHov = ui.hoveredId === opt.id;
@@ -240,11 +244,11 @@ function drawTitleModeSelectors(
         isSel ? 1.8 : 1.1
       );
 
-      ctx.font = `900 ${compact ? 10.5 : 12}px ${FONT_SANS}`;
+      ctx.font = `900 ${compact ? (count >= 4 ? 10 : 10.5) : 12}px ${FONT_SANS}`;
       ctx.fillStyle = isSel ? '#140c24' : isHov ? '#ffffff' : 'rgba(235, 235, 250, 0.84)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(labels[opt.value], sx + sw / 2, rowY + rowH / 2 + 0.5, sw - 8);
+      ctx.fillText(labels[opt.value], sx + sw / 2, rowY + rowH / 2 + 0.5, sw - 6);
     }
   };
 
@@ -2665,13 +2669,18 @@ function renderCharSelectScreen(
 
   // Top Bar: Title + compact Mode Badge Pill (难度 · 地图)
   const topMidY = muteRect.y + muteRect.h / 2;
-  const modeLabel = `${DIFFICULTY_LABEL[ui.selectedDifficulty]} · ${MAP_COMPLEXITY_LABEL[ui.selectedMapComplexity]}图`;
+  const isHellMode = ui.selectedDifficulty === 'hell';
+  const modeLabel = isHellMode && !mobile
+    ? `${DIFFICULTY_LABEL[ui.selectedDifficulty]} · ${MAP_COMPLEXITY_LABEL[ui.selectedMapComplexity]}图 · 属性削弱`
+    : `${DIFFICULTY_LABEL[ui.selectedDifficulty]} · ${MAP_COMPLEXITY_LABEL[ui.selectedMapComplexity]}图`;
   const modeAccent =
-    ui.selectedDifficulty === 'hard' || ui.selectedMapComplexity === 'huge'
-      ? '#ff9f43'
-      : ui.selectedDifficulty === 'easy' && ui.selectedMapComplexity === 'simple'
-        ? '#38ef7d'
-        : '#5cf2ff';
+    ui.selectedDifficulty === 'hell'
+      ? '#ff4757'
+      : ui.selectedDifficulty === 'hard' || ui.selectedMapComplexity === 'huge'
+        ? '#ff9f43'
+        : ui.selectedDifficulty === 'easy' && ui.selectedMapComplexity === 'simple'
+          ? '#38ef7d'
+          : '#5cf2ff';
 
   const centerLeftBound = backRect.x + backRect.w + 8;
   const centerRightBound = muteRect.x - 8;
@@ -2682,7 +2691,7 @@ function renderCharSelectScreen(
   const titleTxt = '选择角色';
   const titleW = ctx.measureText(titleTxt).width;
   ctx.font = `800 ${mobile ? 10 : 11.5}px ${FONT_SANS}`;
-  const modePillW = Math.min(130, ctx.measureText(modeLabel).width + (mobile ? 14 : 20));
+  const modePillW = Math.min(isHellMode && !mobile ? 210 : 134, ctx.measureText(modeLabel).width + (mobile ? 14 : 20));
   const modePillH = mobile ? 20 : 24;
   const headGap = mobile ? 8 : 12;
   const showModeInline = titleW + headGap + modePillW <= centerAvailW;
@@ -2764,21 +2773,43 @@ function renderCharSelectScreen(
       ctx.fillText(focusedChar.title, tpX + titlePillW / 2, nameRowY + 0.5, titlePillW - 6);
     }
 
-    // Stat Badges Row (♥ HP / ◈ 护盾 / ✦ 蓝量)
+    // Stat Badges Row (♥ HP / ◈ 护盾 / ✦ 蓝量) — reflects Hell mode stat reduction!
+    const effStats = getEffectiveCharacterStats(focusedChar, ui.selectedDifficulty);
     const statY = cy + (compactPane ? (tiny ? 25 : 29) : 40);
     const statH = compactPane ? (tiny ? 19 : 22) : 26;
     const statGap = compactPane ? 5 : 8;
-    const statItems = [
-      { label: `♥ ${focusedChar.maxHp}`, color: '#ff6b81' },
-      { label: `◈ ${focusedChar.maxShield}`, color: '#74f2ff' },
-      { label: `✦ ${focusedChar.maxMp}`, color: '#70a1ff' },
-    ];
+    const hpDiff = effStats.maxHp - focusedChar.maxHp;
+    const shDiff = effStats.maxShield - focusedChar.maxShield;
+    const mpDiff = effStats.maxMp - focusedChar.maxMp;
+    const statItems = effStats.isHellPenalty
+      ? [
+          {
+            label: compactPane ? `♥ ${effStats.maxHp}↓` : `♥ ${effStats.maxHp} (${hpDiff})`,
+            color: '#ff4757',
+            fill: 'rgba(255, 71, 87, 0.16)',
+          },
+          {
+            label: compactPane ? `◈ ${effStats.maxShield}↓` : `◈ ${effStats.maxShield} (${shDiff})`,
+            color: '#ff7b8a',
+            fill: 'rgba(255, 71, 87, 0.14)',
+          },
+          {
+            label: compactPane ? `✦ ${effStats.maxMp}↓` : `✦ ${effStats.maxMp} (${mpDiff})`,
+            color: '#ff9aa2',
+            fill: 'rgba(255, 71, 87, 0.14)',
+          },
+        ]
+      : [
+          { label: `♥ ${effStats.maxHp}`, color: '#ff6b81', fill: 'rgba(255, 255, 255, 0.08)' },
+          { label: `◈ ${effStats.maxShield}`, color: '#74f2ff', fill: 'rgba(255, 255, 255, 0.08)' },
+          { label: `✦ ${effStats.maxMp}`, color: '#70a1ff', fill: 'rgba(255, 255, 255, 0.08)' },
+        ];
     const statW = Math.floor((infoW - statGap * 2) / 3);
     for (let s = 0; s < statItems.length; s++) {
       const sx = infoX + s * (statW + statGap);
-      drawPill(ctx, sx, statY, statW, statH, 'rgba(255, 255, 255, 0.08)', statItems[s].color, 1.1);
-      ctx.font = `800 ${compactPane ? (tiny ? 10 : 11) : 12.5}px ${FONT_DISPLAY}`;
-      ctx.fillStyle = '#ffffff';
+      drawPill(ctx, sx, statY, statW, statH, statItems[s].fill, statItems[s].color, 1.15);
+      ctx.font = `800 ${compactPane ? (tiny ? 10 : 11) : 12}px ${FONT_DISPLAY}`;
+      ctx.fillStyle = effStats.isHellPenalty ? '#ffe4e8' : '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(statItems[s].label, sx + statW / 2, statY + statH / 2 + 0.5, statW - 6);
@@ -2933,10 +2964,14 @@ function renderCharSelectScreen(
       drawWrappedText(ctx, desc, sx, dY, sw, lh, 'left', maxL);
     };
 
+    const skillTitle = effStats.isHellPenalty
+      ? `技能 · ${focusedChar.tacticalSkillName} (${effStats.tacticalSkillCooldown}s↑ · 攻-10%)`
+      : `技能 · ${focusedChar.tacticalSkillName} (${effStats.tacticalSkillCooldown}s)`;
+
     drawSkillBox(
       cy,
       skillH,
-      `技能 · ${focusedChar.tacticalSkillName} (${focusedChar.tacticalSkillCooldown}s)`,
+      skillTitle,
       focusedChar.tacticalSkillDesc,
       focusedChar.accentColor,
       `${focusedChar.accentColor}16`,
@@ -5524,13 +5559,14 @@ function renderPausedOverlay(
     const skillsW = bodyX + leftW - skillStartX - (mobile ? 6 : 14);
     const halfSkillGap = mobile ? 8 : 14;
 
+    const effSkillCd = Number((ch.tacticalSkillCooldown * run.mods.cooldownMult).toFixed(1));
     if (!mobile) {
       const colW = Math.floor((skillsW - halfSkillGap) / 2);
       ctx.font = `900 12.5px ${FONT_SANS}`;
       ctx.fillStyle = ch.accentColor;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(`✦ 主动技能 · ${ch.tacticalSkillName} (CD ${ch.tacticalSkillCooldown}s)`, skillStartX, charY + 11, colW);
+      ctx.fillText(`✦ 主动技能 · ${ch.tacticalSkillName} (CD ${effSkillCd}s)`, skillStartX, charY + 11, colW);
       ctx.font = `700 11.5px ${FONT_SANS}`;
       ctx.fillStyle = '#eef2ff';
       drawWrappedText(ctx, ch.tacticalSkillDesc, skillStartX, charY + 32, colW, 17, 'left', 4);
@@ -5552,7 +5588,7 @@ function renderPausedOverlay(
       ctx.fillStyle = ch.accentColor;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(`✦ 主动·${ch.tacticalSkillName} (${ch.tacticalSkillCooldown}s)`, skillStartX, r1Y, skillsW);
+      ctx.fillText(`✦ 主动·${ch.tacticalSkillName} (${effSkillCd}s)`, skillStartX, r1Y, skillsW);
       ctx.font = `700 9px ${FONT_SANS}`;
       ctx.fillStyle = '#eef2ff';
       drawWrappedText(ctx, ch.tacticalSkillDesc, skillStartX, r1Y + 12, skillsW, 11, 'left', maxDescLines);
