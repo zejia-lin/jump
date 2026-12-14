@@ -1108,9 +1108,9 @@ export function updatePlayerPhysics(
   }
   level.nearbyWeapon = closestDrop;
 
-  // Sync stage POIs to their host planets and track closest interactive POI within 68px
+  // Sync stage POIs to their host planets and track closest interactive POI within 76px
   let closestPoi: StagePoi | null = null;
-  let closestPoiDist = 68;
+  let closestPoiDist = 76;
   for (const poi of level.pois) {
     const host = findPlanetById(level, poi.planetId);
     if (host) {
@@ -1120,7 +1120,13 @@ export function updatePlayerPhysics(
       poi.nx = pt.nx;
       poi.ny = pt.ny;
     }
-    if (!player.eaten && (poi.kind === 'shop' || (poi.kind === 'sacrifice' && !poi.used))) {
+    const isInteractivePoi =
+      poi.kind === 'shop' ||
+      poi.kind === 'forge' ||
+      (poi.kind === 'sacrifice' && !poi.used) ||
+      (poi.kind === 'bounty' && !poi.used) ||
+      (poi.kind === 'vault' && !poi.used);
+    if (!player.eaten && !player.downed && isInteractivePoi) {
       const d = Math.hypot(player.x - poi.x, player.y - poi.y);
       if (d < closestPoiDist) {
         closestPoiDist = d;

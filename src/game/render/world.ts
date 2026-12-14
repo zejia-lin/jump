@@ -3294,10 +3294,20 @@ function renderForgePoi(
       ctx,
       sx + nx * 64,
       sy + ny * 64,
-      isTouchUi ? label : `[E] ${label}`,
+      isTouchUi ? `点击交互 · ${label}` : `[E] ${label}`,
       '#ff9f43',
       '#fff4c2',
       pulse
+    );
+  } else {
+    drawPoiPromptPill(
+      ctx,
+      sx + nx * 58,
+      sy + ny * 58,
+      '星穹锻造炉',
+      'rgba(255, 159, 67, 0.55)',
+      '#ffe5b4',
+      pulse * 0.4
     );
   }
 }
@@ -3689,17 +3699,29 @@ function renderBountyPoi(
   ctx.restore();
 
   // Upright prompt pill while unused & not yet active
-  if (active && !isTrialLive && isNearby) {
+  if (active && !isTrialLive) {
     const label = poi.label || '开启悬赏试炼';
-    drawPoiPromptPill(
-      ctx,
-      sx + nx * 66,
-      sy + ny * 66,
-      isTouchUi ? label : `[E] ${label}`,
-      '#ffd166',
-      '#fff4c2',
-      pulse
-    );
+    if (isNearby) {
+      drawPoiPromptPill(
+        ctx,
+        sx + nx * 66,
+        sy + ny * 66,
+        isTouchUi ? `点击交互 · ${label}` : `[E] ${label}`,
+        '#ffd166',
+        '#fff4c2',
+        pulse
+      );
+    } else {
+      drawPoiPromptPill(
+        ctx,
+        sx + nx * 60,
+        sy + ny * 60,
+        '悬赏试炼台',
+        'rgba(255, 209, 102, 0.55)',
+        '#fff4c2',
+        pulse * 0.4
+      );
+    }
   }
 }
 
