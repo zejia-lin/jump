@@ -1,49 +1,51 @@
 :root {
-  /* Military Command Console Palette (Olive-Charcoal & Machined Gunmetal) */
-  --t-bg: #0e110e;
-  --t-bg-deep: #090b09;
-  --t-surface: #141714;
-  --t-surface-2: #1b1f1a;
-  --t-surface-3: #242a22;
-  --t-recess: #0c0f0c;
+  /* Bright Sunlit Daylight Tactical Palette — ZERO Dark Theme */
+  --t-bg: #e2e8dc;
+  --t-bg-soft: #eef3ea;
+  --t-glass: rgba(250, 252, 248, 0.78);
+  --t-glass-strong: rgba(252, 253, 250, 0.94);
+  --t-glass-inset: rgba(235, 241, 232, 0.72);
+  --t-backdrop: rgba(226, 236, 224, 0.58);
+  --t-modal-backdrop: rgba(216, 229, 220, 0.66);
 
-  --t-border: #2f362d;
-  --t-border-bevel: #394036;
-  --t-border-strong: #4e584a;
-  --t-highlight: rgba(224, 236, 214, 0.08);
-  --t-shadow-inset: rgba(0, 0, 0, 0.72);
+  --t-border: rgba(30, 41, 59, 0.14);
+  --t-border-strong: rgba(30, 41, 59, 0.24);
+  --t-highlight: rgba(255, 255, 255, 0.85);
 
-  --t-text: #e3e7dc;
-  --t-text-muted: #98a391;
-  --t-text-dim: #697464;
+  --t-text: #18222f;
+  --t-text-muted: #475569;
+  --t-text-dim: #64748b;
 
-  /* 1P Warm Brass / Desert Amber */
-  --t-p1: #d99b26;
-  --t-p1-bright: #ecb84d;
-  --t-p1-dim: #8f6315;
-  --t-p1-bg: rgba(217, 155, 38, 0.14);
+  /* 1P Warm Sunlit Gold / Amber */
+  --t-p1: #d97706;
+  --t-p1-bright: #f59e0b;
+  --t-p1-bg: rgba(245, 158, 11, 0.14);
+  --t-p1-border: rgba(217, 119, 6, 0.38);
 
-  /* 2P Tactical Jade / Woodland Emerald */
-  --t-p2: #3ea87b;
-  --t-p2-bright: #5ec79a;
-  --t-p2-dim: #24664a;
-  --t-p2-bg: rgba(62, 168, 123, 0.14);
+  /* 2P Fresh Emerald / Tactical Jade */
+  --t-p2: #059669;
+  --t-p2-bright: #10b981;
+  --t-p2-bg: rgba(16, 185, 129, 0.14);
+  --t-p2-border: rgba(5, 150, 105, 0.38);
 
-  /* Tactical Instrument Accents */
-  --t-cyan: #57a9c4;
-  --t-cyan-bright: #83cde5;
-  --t-olive-ok: #6da650;
-  --t-danger: #c94c3f;
-  --t-danger-bright: #e77164;
-  --t-danger-bg: rgba(201, 76, 63, 0.18);
-  --t-warning: #d99b26;
+  /* Daylight Accents */
+  --t-sky: #0284c7;
+  --t-sky-bright: #38bdf8;
+  --t-sky-bg: rgba(14, 165, 233, 0.12);
+  --t-ok: #15803d;
+  --t-ok-bg: rgba(34, 197, 94, 0.14);
+  --t-danger: #dc2626;
+  --t-danger-bg: rgba(239, 68, 68, 0.13);
+  --t-warning: #b45309;
+  --t-warning-bg: rgba(245, 158, 11, 0.16);
 
   --t-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --t-font-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
 
-  --t-radius: 5px;
-  --t-radius-sm: 3px;
-  --t-shadow: 0 22px 54px rgba(0, 0, 0, 0.75);
+  --t-radius: 12px;
+  --t-radius-sm: 8px;
+  --t-shadow-hud: 0 8px 24px rgba(25, 45, 35, 0.14), 0 1px 3px rgba(25, 45, 35, 0.08);
+  --t-shadow-card: 0 20px 48px rgba(25, 45, 35, 0.18), 0 2px 8px rgba(25, 45, 35, 0.08);
 }
 
 *,
@@ -60,7 +62,7 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--t-bg-deep);
+  background-color: var(--t-bg);
   color: var(--t-text);
   font-family: var(--t-font-sans);
   -webkit-font-smoothing: antialiased;
@@ -72,228 +74,26 @@ body,
 }
 
 /* ============================================================
-   Main Armored Console Shell & Compact 40px Topbar
+   Full-Viewport 100vw x 100dvh Shell & Canvas (ZERO Sidebars)
    ============================================================ */
 
 .t2004-shell {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
+  width: 100vw;
   height: 100dvh;
   overflow: hidden;
-  background:
-    repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.012) 0px,
-      rgba(255, 255, 255, 0.012) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    radial-gradient(circle at 50% 0%, rgba(114, 134, 104, 0.09), transparent 55%),
-    linear-gradient(180deg, #131613 0%, #0b0e0b 100%);
-}
-
-.t2004-topbar {
-  flex: 0 0 40px;
-  height: 40px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  background: linear-gradient(180deg, #1d221c 0%, #141814 100%);
-  border-bottom: 1px solid var(--t-border-bevel);
-  box-shadow:
-    inset 0 1px 0 var(--t-highlight),
-    0 2px 10px rgba(0, 0, 0, 0.55);
-  z-index: 4;
-}
-
-.t2004-topbar-group,
-.t2004-topbar-center,
-.t2004-topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.t2004-topbar-brand {
-  font-family: var(--t-font-mono);
-  font-weight: 800;
-  font-size: 13px;
-  letter-spacing: 0.14em;
-  color: var(--t-p1-bright);
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8);
-  white-space: nowrap;
-}
-
-.t2004-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: var(--t-radius-sm);
-  font-family: var(--t-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  background: var(--t-recess);
-  border: 1px solid var(--t-border-bevel);
-  box-shadow: inset 0 1px 2px var(--t-shadow-inset);
-  color: var(--t-text-muted);
-  white-space: nowrap;
-}
-
-.t2004-stage-title {
-  font-family: var(--t-font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--t-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.t2004-enemy-counter {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 26px;
-  padding: 0 8px;
-  background: var(--t-recess);
-  border: 1px solid var(--t-border);
-  border-radius: var(--t-radius-sm);
-  box-shadow: inset 0 1px 3px var(--t-shadow-inset);
-}
-
-.t2004-meta-label {
-  font-family: var(--t-font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--t-text-dim);
-}
-
-.t2004-enemy-num {
-  font-family: var(--t-font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--t-danger-bright);
-  white-space: nowrap;
-}
-
-.t2004-enemy-grid {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 2px;
-  max-width: 150px;
-  overflow: hidden;
-}
-
-.t2004-enemy-pip {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 1px;
-  background: rgba(201, 76, 63, 0.28);
-  border: 1px solid rgba(201, 76, 63, 0.65);
-}
-
-.t2004-enemy-pip.is-active {
-  background: var(--t-danger);
-  border-color: #f29a8f;
-  box-shadow: 0 0 4px rgba(201, 76, 63, 0.75);
-}
-
-.t2004-enemy-extra {
-  font-family: var(--t-font-mono);
-  font-size: 9px;
-  color: var(--t-danger-bright);
-  margin-left: 2px;
-}
-
-.t2004-base-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--t-radius-sm);
-  font-family: var(--t-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  white-space: nowrap;
-  border: 1px solid transparent;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-.t2004-base-badge.is-secure {
-  background: rgba(109, 166, 80, 0.14);
-  border-color: rgba(109, 166, 80, 0.45);
-  color: #a9d98e;
-}
-
-.t2004-base-badge.is-fortified {
-  background: rgba(87, 169, 196, 0.16);
-  border-color: rgba(87, 169, 196, 0.55);
-  color: var(--t-cyan-bright);
-}
-
-.t2004-base-badge.is-destroyed {
-  background: rgba(201, 76, 63, 0.22);
-  border-color: rgba(201, 76, 63, 0.75);
-  color: #f6aba2;
-  animation: t2004-pulse 0.85s ease-in-out infinite;
-}
-
-/* ============================================================
-   Arena Grid — Maximized Widescreen Battlefield (80%+ Viewport)
-   ============================================================ */
-
-.t2004-arena-row {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr) 180px;
-  gap: 6px;
-  padding: 6px;
-  overflow: hidden;
-}
-
-/* In 1P mode, collapse inactive 2P rail so 48x34 battlefield takes ~87%+ width */
-.t2004-shell.is-mode-1p .t2004-arena-row {
-  grid-template-columns: 184px minmax(0, 1fr);
-}
-
-.t2004-shell.is-mode-1p .t2004-player-panel.t2004-p2 {
-  display: none;
-}
-
-.t2004-stage-column {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  background: linear-gradient(180deg, #e7eee2 0%, #dce4d5 100%);
 }
 
 .t2004-canvas-host {
-  position: relative;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0d100d;
-  border: 1px solid var(--t-border-strong);
-  border-radius: var(--t-radius-sm);
-  box-shadow:
-    inset 0 0 18px rgba(0, 0, 0, 0.8),
-    0 6px 22px rgba(0, 0, 0, 0.5);
+  background: transparent;
   overflow: hidden;
 }
 
@@ -306,188 +106,327 @@ body,
 }
 
 /* ============================================================
-   Slim 1P / 2P Military Instrument Side Panels (180px)
+   Floating Translucent Daylight HUD Layer (pointer-events: none)
+   ============================================================ */
+
+.t2004-hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  transition: opacity 160ms ease;
+}
+
+.t2004-shell.is-menu .t2004-hud-layer {
+  opacity: 0;
+}
+
+/* Minimal Top-Center Translucent Status Pill */
+.t2004-top-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 220px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--t-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--t-border);
+  box-shadow:
+    inset 0 1px 0 var(--t-highlight),
+    var(--t-shadow-hud);
+  pointer-events: none;
+}
+
+.t2004-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--t-font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  background: rgba(24, 34, 47, 0.08);
+  color: var(--t-text);
+  white-space: nowrap;
+}
+
+.t2004-stage-title {
+  font-family: var(--t-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--t-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t2004-pill-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--t-border-strong);
+  flex: 0 0 auto;
+}
+
+.t2004-enemy-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.t2004-meta-label {
+  font-family: var(--t-font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--t-text-dim);
+}
+
+.t2004-enemy-num {
+  font-family: var(--t-font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--t-danger);
+  white-space: nowrap;
+}
+
+.t2004-enemy-grid {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.t2004-enemy-pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+  background: rgba(220, 38, 38, 0.24);
+  border: 1px solid rgba(220, 38, 38, 0.55);
+}
+
+.t2004-enemy-pip.is-active {
+  background: #ef4444;
+  border-color: #b91c1c;
+}
+
+.t2004-enemy-extra {
+  font-family: var(--t-font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--t-danger);
+  margin-left: 2px;
+}
+
+.t2004-base-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--t-font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.t2004-base-badge.is-secure {
+  background: var(--t-ok-bg);
+  color: var(--t-ok);
+}
+
+.t2004-base-badge.is-fortified {
+  background: var(--t-sky-bg);
+  color: var(--t-sky);
+}
+
+.t2004-base-badge.is-destroyed {
+  background: var(--t-danger-bg);
+  color: var(--t-danger);
+  animation: t2004-pulse 0.85s ease-in-out infinite;
+}
+
+/* Top-Right Translucent Quick Buttons (pointer-events: auto) */
+.t2004-top-controls {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.t2004-float-btn {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--t-border);
+  background: var(--t-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--t-text);
+  font-family: var(--t-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 var(--t-highlight),
+    var(--t-shadow-hud);
+  transition: background 120ms ease, transform 100ms ease, border-color 120ms ease;
+}
+
+.t2004-float-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: var(--t-border-strong);
+  transform: translateY(-1px);
+}
+
+.t2004-float-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ============================================================
+   Translucent Floating Corner HUDs (Bottom-Left 1P, Bottom-Right 2P)
    ============================================================ */
 
 .t2004-player-panel {
-  min-height: 0;
+  position: absolute;
+  bottom: 14px;
+  width: 238px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 8px;
-  background:
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.01) 0px,
-      rgba(255, 255, 255, 0.01) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
-    linear-gradient(180deg, #1b1f1a 0%, #131713 100%);
-  border: 1px solid var(--t-border-bevel);
-  border-radius: var(--t-radius-sm);
+  gap: 6px;
+  padding: 9px 11px;
+  background: var(--t-glass);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--t-border);
+  border-radius: var(--t-radius);
   box-shadow:
     inset 0 1px 0 var(--t-highlight),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.55);
-  overflow: hidden;
+    var(--t-shadow-hud);
+  pointer-events: none;
 }
 
 .t2004-player-panel.t2004-p1 {
-  border-top: 2px solid var(--t-p1);
+  left: 14px;
+  border-color: var(--t-p1-border);
+  border-left: 3.5px solid var(--t-p1);
 }
 
 .t2004-player-panel.t2004-p2 {
-  border-top: 2px solid var(--t-p2);
+  right: 14px;
+  border-color: var(--t-p2-border);
+  border-right: 3.5px solid var(--t-p2);
 }
 
-.t2004-player-panel.is-standby {
-  opacity: 0.78;
+/* Completely hide 2P corner HUD in 1P mode so bottom-right is unobstructed */
+.t2004-shell.is-mode-1p .t2004-player-panel.t2004-p2 {
+  display: none !important;
 }
 
 .t2004-panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--t-border);
+  gap: 6px;
+}
+
+.t2004-panel-id,
+.t2004-panel-vitals {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .t2004-player-tag {
   display: inline-flex;
   align-items: center;
-  padding: 2px 6px;
-  border-radius: 2px;
+  padding: 2px 7px;
+  border-radius: 5px;
   font-family: var(--t-font-mono);
   font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 
 .t2004-tag-p1 {
   background: var(--t-p1-bg);
-  color: var(--t-p1-bright);
-  border: 1px solid rgba(217, 155, 38, 0.45);
+  color: #b45309;
+  border: 1px solid var(--t-p1-border);
 }
 
 .t2004-tag-p2 {
   background: var(--t-p2-bg);
-  color: var(--t-p2-bright);
-  border: 1px solid rgba(62, 168, 123, 0.45);
+  color: #047857;
+  border: 1px solid var(--t-p2-border);
 }
 
 .t2004-status-chip {
   font-family: var(--t-font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 2px 5px;
-  border-radius: 2px;
-  background: var(--t-recess);
-  border: 1px solid var(--t-border);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.14);
   color: var(--t-text-muted);
 }
 
 .t2004-status-chip[data-state='active'] {
-  background: rgba(109, 166, 80, 0.14);
-  border-color: rgba(109, 166, 80, 0.4);
-  color: #a9d98e;
+  background: var(--t-ok-bg);
+  color: var(--t-ok);
 }
 
 .t2004-status-chip[data-state='invuln'] {
-  background: rgba(87, 169, 196, 0.18);
-  border-color: rgba(87, 169, 196, 0.48);
-  color: var(--t-cyan-bright);
+  background: var(--t-sky-bg);
+  color: var(--t-sky);
 }
 
 .t2004-status-chip[data-state='respawn'] {
-  background: rgba(217, 155, 38, 0.18);
-  border-color: rgba(217, 155, 38, 0.5);
-  color: var(--t-p1-bright);
+  background: var(--t-warning-bg);
+  color: var(--t-warning);
 }
 
 .t2004-status-chip[data-state='dead'] {
-  background: rgba(201, 76, 63, 0.2);
-  border-color: rgba(201, 76, 63, 0.55);
-  color: #f6aba2;
+  background: var(--t-danger-bg);
+  color: var(--t-danger);
 }
 
-.t2004-standby-card {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 12px 8px;
-  border: 1px dashed var(--t-border-bevel);
-  border-radius: var(--t-radius-sm);
-  background: var(--t-recess);
-  gap: 5px;
+.t2004-lives-val {
+  font-family: var(--t-font-mono);
+  font-size: 12px;
+  font-weight: 800;
 }
 
-.t2004-standby-title {
+.t2004-p1 .t2004-lives-val {
+  color: #b45309;
+}
+
+.t2004-p2 .t2004-lives-val {
+  color: #047857;
+}
+
+.t2004-score-val {
   font-family: var(--t-font-mono);
   font-size: 11px;
   font-weight: 700;
   color: var(--t-text-muted);
-  letter-spacing: 0.08em;
 }
 
-.t2004-standby-desc {
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--t-text-dim);
-}
-
-.t2004-stats-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow: hidden;
-}
-
-.t2004-metric-row {
+/* Compact 3-gauge strip: Shield | Cannon | Speed */
+.t2004-gauges-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-}
-
-.t2004-metric-box {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 5px 6px;
-  border-radius: var(--t-radius-sm);
-  background: var(--t-recess);
-  border: 1px solid var(--t-border);
-  box-shadow: inset 0 1px 4px var(--t-shadow-inset);
-}
-
-.t2004-metric-label {
-  font-family: var(--t-font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--t-text-dim);
-}
-
-.t2004-metric-value {
-  font-family: var(--t-font-mono);
-  font-size: 14px;
-  font-weight: 800;
-  color: var(--t-text);
-  line-height: 1.15;
-}
-
-.t2004-p1 .t2004-lives-val {
-  color: var(--t-p1-bright);
-}
-
-.t2004-p2 .t2004-lives-val {
-  color: var(--t-p2-bright);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .t2004-stat-block {
@@ -500,60 +439,72 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 3px;
+}
+
+.t2004-metric-label {
+  font-family: var(--t-font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--t-text-dim);
 }
 
 .t2004-stat-note {
   font-family: var(--t-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--t-text-muted);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--t-text);
 }
 
 .t2004-pips {
   display: flex;
-  gap: 3px;
+  gap: 2.5px;
 }
 
 .t2004-pip {
   flex: 1 1 0;
-  height: 7px;
+  height: 6px;
   border-radius: 2px;
-  background: var(--t-recess);
-  border: 1px solid var(--t-border);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.75);
+  background: rgba(30, 41, 59, 0.12);
+  border: 1px solid rgba(30, 41, 59, 0.1);
 }
 
 .t2004-shield-pips .t2004-pip.is-filled {
-  background: linear-gradient(180deg, #6dc0db 0%, #3b89a4 100%);
-  border-color: #8fd6ec;
-  box-shadow: 0 0 6px rgba(87, 169, 196, 0.45);
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  border-color: #0284c7;
 }
 
 .t2004-level-pips .t2004-pip.is-filled {
-  background: linear-gradient(180deg, #eab64a 0%, #b77e1a 100%);
-  border-color: #f3ce7b;
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  border-color: #b45309;
 }
 
 .t2004-speed-pips .t2004-pip.is-filled {
-  background: linear-gradient(180deg, #5cc296 0%, #2e8460 100%);
-  border-color: #8adbb6;
+  background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+  border-color: #047857;
+}
+
+/* Compact 2-column slots: Secondary weapon + Gear */
+.t2004-slots-row {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 6px;
 }
 
 .t2004-slot-card {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 6px 7px;
-  border-radius: var(--t-radius-sm);
-  background: var(--t-recess);
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--t-glass-inset);
   border: 1px solid var(--t-border);
-  box-shadow: inset 0 1px 4px var(--t-shadow-inset);
 }
 
 .t2004-slot-name {
   font-family: var(--t-font-mono);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--t-text);
   white-space: nowrap;
@@ -563,85 +514,67 @@ body,
 
 .t2004-slot-ammo {
   font-family: var(--t-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--t-cyan-bright);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--t-sky);
 }
 
 .t2004-ammo-track {
   width: 100%;
-  height: 4px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.06);
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.12);
   overflow: hidden;
 }
 
 .t2004-ammo-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #4b94ad, #83cde5);
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
   transition: width 120ms ease-out;
 }
 
 .t2004-equip-badge {
   font-family: var(--t-font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.05);
+  font-size: 8.5px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(30, 41, 59, 0.08);
   color: var(--t-text-dim);
 }
 
 .t2004-equip-badge.is-equipped {
-  background: rgba(87, 169, 196, 0.2);
-  color: var(--t-cyan-bright);
+  background: var(--t-sky-bg);
+  color: var(--t-sky);
 }
 
-.t2004-keyhint-card {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 7px;
-  border-radius: var(--t-radius-sm);
-  background: var(--t-recess);
-  border: 1px solid var(--t-border);
-  box-shadow: inset 0 1px 3px var(--t-shadow-inset);
-}
-
-.t2004-keyhint-title {
-  font-family: var(--t-font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--t-text-dim);
-}
-
-.t2004-keyhint-row {
+/* Ultra-compact single-line key hint strip */
+.t2004-keyhint-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  font-size: 10px;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--t-border);
+  font-size: 9.5px;
   color: var(--t-text-muted);
 }
 
-.t2004-keyhint-row kbd {
+.t2004-keyhint-strip kbd {
   font-family: var(--t-font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   padding: 1px 4px;
-  border-radius: 2px;
-  background: var(--t-surface-2);
-  border: 1px solid var(--t-border-bevel);
-  border-bottom-color: #101310;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid var(--t-border-strong);
+  border-bottom-width: 2px;
   color: var(--t-text);
-  white-space: nowrap;
 }
 
 /* ============================================================
-   Overlays — Armored Command Deck (Title, Pause, Results)
+   Bright Daylight Overlays (Title, Pause, Stage Clear, Game Over)
    ============================================================ */
 
 .t2004-overlay-host {
@@ -657,36 +590,30 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px;
-  background: rgba(8, 10, 8, 0.78);
-  backdrop-filter: blur(5px);
+  padding: 20px;
+  background: var(--t-backdrop);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
 }
 
 .t2004-title-card {
-  position: relative;
   width: min(740px, 100%);
   max-height: calc(100dvh - 36px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 24px 26px;
-  background:
-    repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.012) 0px,
-      rgba(255, 255, 255, 0.012) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
-    linear-gradient(180deg, #1d221c 0%, #131713 100%);
-  border: 1px solid var(--t-border-strong);
-  border-top: 3px solid var(--t-p1);
-  border-radius: var(--t-radius);
+  padding: 26px 28px;
+  background: var(--t-glass-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--t-border);
+  border-top: 4px solid var(--t-p1-bright);
+  border-radius: 16px;
   box-shadow:
-    inset 0 1px 0 var(--t-highlight),
-    var(--t-shadow);
+    inset 0 1px 0 #ffffff,
+    var(--t-shadow-card);
 }
 
 .t2004-title-hero {
@@ -697,33 +624,30 @@ body,
 
 .t2004-title-kicker {
   font-family: var(--t-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  color: var(--t-p2-bright);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: var(--t-p2);
   margin-bottom: 6px;
 }
 
 .t2004-title-logo {
   margin: 0;
   font-family: var(--t-font-mono);
-  font-size: clamp(32px, 4.8vw, 46px);
+  font-size: clamp(34px, 5vw, 48px);
   font-weight: 900;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   color: var(--t-text);
-  text-shadow:
-    0 2px 0 #090b09,
-    0 6px 20px rgba(0, 0, 0, 0.65);
+  text-shadow: 0 2px 0 rgba(255, 255, 255, 0.9);
 }
 
 .t2004-title-logo span {
-  color: var(--t-p1-bright);
+  color: var(--t-p1);
 }
 
 .t2004-title-tagline {
   margin: 8px 0 0;
-  font-size: 12px;
-  letter-spacing: 0.04em;
+  font-size: 13px;
   color: var(--t-text-muted);
 }
 
@@ -741,9 +665,9 @@ body,
 
 .t2004-section-label {
   font-family: var(--t-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
   color: var(--t-text-dim);
 }
 
@@ -758,30 +682,30 @@ body,
   flex-direction: column;
   align-items: flex-start;
   gap: 5px;
-  padding: 11px 13px;
+  padding: 12px 14px;
   text-align: left;
-  background: var(--t-recess);
-  border: 1px solid var(--t-border-bevel);
-  border-left: 3px solid var(--t-border-strong);
-  border-radius: var(--t-radius-sm);
+  background: rgba(243, 247, 241, 0.9);
+  border: 1px solid var(--t-border);
+  border-left: 3.5px solid rgba(100, 116, 139, 0.35);
+  border-radius: 10px;
   color: var(--t-text);
   cursor: pointer;
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.6);
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
 }
 
 .t2004-stage-card:hover {
+  background: #ffffff;
   border-color: var(--t-border-strong);
-  background: #161b16;
+  box-shadow: 0 4px 12px rgba(25, 45, 35, 0.08);
 }
 
 .t2004-stage-card.is-selected {
-  border-color: rgba(217, 155, 38, 0.65);
-  border-left-color: var(--t-p1-bright);
-  background: rgba(217, 155, 38, 0.1);
+  background: #fffdf6;
+  border-color: var(--t-p1-border);
+  border-left-color: var(--t-p1);
   box-shadow:
-    inset 0 1px 4px rgba(0, 0, 0, 0.4),
-    0 0 0 1px rgba(217, 155, 38, 0.25);
+    0 0 0 2px rgba(245, 158, 11, 0.2),
+    0 6px 16px rgba(217, 119, 6, 0.1);
 }
 
 .t2004-stage-card-top {
@@ -796,24 +720,25 @@ body,
   font-family: var(--t-font-mono);
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.08em;
-  color: var(--t-p1-bright);
+  letter-spacing: 0.06em;
+  color: var(--t-p1);
 }
 
 .t2004-stage-meta {
   font-family: var(--t-font-mono);
   font-size: 10px;
+  font-weight: 600;
   color: var(--t-text-dim);
 }
 
 .t2004-stage-name {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--t-text);
 }
 
 .t2004-stage-desc {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--t-text-muted);
 }
@@ -831,15 +756,15 @@ body,
   align-items: center;
   justify-content: center;
   gap: 10px 16px;
-  padding: 10px 12px 2px;
+  padding-top: 12px;
   border-top: 1px solid var(--t-border);
 }
 
 .t2004-keybar-item {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11.5px;
+  gap: 6px;
+  font-size: 12px;
   color: var(--t-text-muted);
 }
 
@@ -847,79 +772,79 @@ body,
   font-family: var(--t-font-mono);
   font-size: 11px;
   color: var(--t-text);
-  padding: 1px 5px;
-  border-radius: 2px;
-  background: var(--t-recess);
-  border: 1px solid var(--t-border);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #ffffff;
+  border: 1px solid var(--t-border-strong);
+  border-bottom-width: 2px;
 }
 
 /* Pause / Stage Clear / Game Over Card */
 .t2004-result-card {
-  width: min(390px, 100%);
+  width: min(396px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 22px 24px;
-  background: linear-gradient(180deg, #1d221c 0%, #131713 100%);
-  border: 1px solid var(--t-border-strong);
-  border-top: 3px solid var(--t-p1);
-  border-radius: var(--t-radius);
+  gap: 15px;
+  padding: 24px 26px;
+  background: var(--t-glass-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--t-border);
+  border-top: 4px solid var(--t-p1-bright);
+  border-radius: 16px;
   box-shadow:
-    inset 0 1px 0 var(--t-highlight),
-    var(--t-shadow);
+    inset 0 1px 0 #ffffff,
+    var(--t-shadow-card);
   text-align: center;
 }
 
 .t2004-result-card[data-status='STAGE_CLEAR'] {
   border-top-color: var(--t-p2-bright);
-  border-color: rgba(62, 168, 123, 0.55);
 }
 
 .t2004-result-card[data-status='GAME_OVER'] {
-  border-top-color: var(--t-danger-bright);
-  border-color: rgba(201, 76, 63, 0.6);
+  border-top-color: var(--t-danger);
 }
 
 .t2004-result-kicker {
   font-family: var(--t-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  color: var(--t-p1-bright);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--t-p1);
 }
 
 .t2004-result-card[data-status='STAGE_CLEAR'] .t2004-result-kicker {
-  color: var(--t-p2-bright);
+  color: var(--t-p2);
 }
 
 .t2004-result-card[data-status='GAME_OVER'] .t2004-result-kicker {
-  color: var(--t-danger-bright);
+  color: var(--t-danger);
 }
 
 .t2004-result-title {
   margin: 6px 0 4px;
   font-family: var(--t-font-mono);
-  font-size: 24px;
+  font-size: 26px;
   font-weight: 900;
-  letter-spacing: 0.1em;
-  text-shadow: 0 2px 0 #090b09;
+  letter-spacing: 0.08em;
+  color: var(--t-text);
 }
 
 .t2004-result-sub {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t-text-muted);
 }
 
 .t2004-result-scores {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 10px 12px;
-  border-radius: var(--t-radius-sm);
-  background: var(--t-recess);
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--t-glass-inset);
   border: 1px solid var(--t-border);
-  box-shadow: inset 0 1px 4px var(--t-shadow-inset);
 }
 
 .t2004-result-score-row {
@@ -927,30 +852,31 @@ body,
   align-items: center;
   justify-content: space-between;
   font-family: var(--t-font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
+  color: var(--t-text);
 }
 
 .t2004-result-score-row.is-total {
-  padding-top: 7px;
+  padding-top: 8px;
   border-top: 1px solid var(--t-border);
-  color: var(--t-p1-bright);
+  color: var(--t-p1);
 }
 
 .t2004-menu-stack {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .t2004-result-hint {
   margin: 0;
   font-family: var(--t-font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--t-text-dim);
 }
 
 /* ============================================================
-   Key Bindings Modal (pointer-events: auto strictly preserved!)
+   Bright Daylight Key Bindings Modal (pointer-events: auto!)
    ============================================================ */
 
 .t2004-modal-backdrop {
@@ -960,27 +886,28 @@ body,
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(6, 8, 6, 0.84);
-  backdrop-filter: blur(6px);
+  background: var(--t-modal-backdrop);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   pointer-events: auto;
   z-index: 50;
 }
 
 .t2004-modal {
-  width: min(700px, 100%);
+  width: min(710px, 100%);
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px;
-  background: linear-gradient(180deg, #1d221c 0%, #131713 100%);
-  border: 1px solid var(--t-border-strong);
-  border-top: 3px solid var(--t-p1);
-  border-radius: var(--t-radius);
+  gap: 13px;
+  padding: 20px 22px;
+  background: var(--t-glass-strong);
+  border: 1px solid var(--t-border);
+  border-top: 4px solid var(--t-sky);
+  border-radius: 16px;
   box-shadow:
-    inset 0 1px 0 var(--t-highlight),
-    var(--t-shadow);
+    inset 0 1px 0 #ffffff,
+    var(--t-shadow-card);
 }
 
 .t2004-modal-header {
@@ -995,64 +922,65 @@ body,
 .t2004-modal-title {
   margin: 0;
   font-family: var(--t-font-mono);
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 800;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   color: var(--t-text);
 }
 
 .t2004-modal-subtitle {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t-text-muted);
 }
 
 .t2004-icon-btn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--t-radius-sm);
-  border: 1px solid var(--t-border-bevel);
-  background: var(--t-surface-2);
+  border-radius: 8px;
+  border: 1px solid var(--t-border);
+  background: #ffffff;
   color: var(--t-text-muted);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .t2004-icon-btn:hover {
   color: var(--t-text);
   border-color: var(--t-border-strong);
-  background: var(--t-surface-3);
+  background: var(--t-bg-soft);
 }
 
 .t2004-kb-banner {
-  padding: 8px 11px;
-  border-radius: var(--t-radius-sm);
+  padding: 9px 12px;
+  border-radius: 8px;
   font-family: var(--t-font-mono);
-  font-size: 11px;
-  background: rgba(87, 169, 196, 0.12);
-  border: 1px solid rgba(87, 169, 196, 0.35);
-  color: #bce4f1;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--t-sky-bg);
+  border: 1px solid rgba(2, 132, 199, 0.25);
+  color: #0369a1;
 }
 
 .t2004-kb-banner[data-tone='success'] {
-  background: rgba(109, 166, 80, 0.15);
-  border-color: rgba(109, 166, 80, 0.45);
-  color: #c2e8ad;
+  background: var(--t-ok-bg);
+  border-color: rgba(21, 128, 61, 0.28);
+  color: var(--t-ok);
 }
 
 .t2004-kb-banner[data-tone='warning'] {
-  background: rgba(217, 155, 38, 0.16);
-  border-color: rgba(217, 155, 38, 0.5);
-  color: #f6d58f;
+  background: var(--t-warning-bg);
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #92400e;
 }
 
 .t2004-kb-banner[data-tone='error'] {
-  background: rgba(201, 76, 63, 0.18);
-  border-color: rgba(201, 76, 63, 0.52);
-  color: #f7bab3;
+  background: var(--t-danger-bg);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #b91c1c;
 }
 
 .t2004-kb-conflict {
@@ -1062,32 +990,31 @@ body,
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: var(--t-radius-sm);
-  background: rgba(217, 155, 38, 0.14);
-  border: 1px solid rgba(217, 155, 38, 0.6);
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid rgba(217, 119, 6, 0.45);
 }
 
 .t2004-kb-conflict-text {
   font-size: 12px;
-  font-weight: 600;
-  color: #fbe5b2;
+  font-weight: 700;
+  color: #92400e;
 }
 
 .t2004-kb-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .t2004-kb-col {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 11px;
-  border-radius: var(--t-radius-sm);
-  background: var(--t-recess);
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--t-glass-inset);
   border: 1px solid var(--t-border);
-  box-shadow: inset 0 1px 4px var(--t-shadow-inset);
 }
 
 .t2004-kb-col-header {
@@ -1102,6 +1029,7 @@ body,
 .t2004-kb-col-hint {
   font-family: var(--t-font-mono);
   font-size: 10px;
+  font-weight: 600;
   color: var(--t-text-dim);
 }
 
@@ -1119,43 +1047,43 @@ body,
 }
 
 .t2004-kb-action {
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--t-text-muted);
 }
 
 .t2004-keycap-btn {
-  min-width: 108px;
-  padding: 5px 10px;
-  border-radius: var(--t-radius-sm);
+  min-width: 110px;
+  padding: 6px 10px;
+  border-radius: 7px;
   border: 1px solid var(--t-border-strong);
-  border-bottom: 2px solid #0b0e0b;
-  background: linear-gradient(180deg, #252b23 0%, #1a1f19 100%);
+  border-bottom: 2.5px solid rgba(30, 41, 59, 0.25);
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f0 100%);
   color: var(--t-text);
   font-family: var(--t-font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 var(--t-highlight);
-  transition: background 110ms ease, border-color 110ms ease;
+  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
 }
 
 .t2004-keycap-btn:hover {
-  background: linear-gradient(180deg, #2e362c 0%, #20261f 100%);
-  border-color: var(--t-p1);
+  background: #ffffff;
+  border-color: var(--t-sky);
 }
 
 .t2004-keycap-btn.is-listening {
-  background: rgba(87, 169, 196, 0.22);
-  border-color: var(--t-cyan-bright);
-  color: #e6f7fc;
-  box-shadow: 0 0 0 2px rgba(87, 169, 196, 0.35);
+  background: #e0f2fe;
+  border-color: var(--t-sky);
+  color: #0369a1;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.32);
   animation: t2004-pulse 0.85s ease-in-out infinite;
 }
 
 .t2004-keycap-btn.is-conflict {
-  border-color: var(--t-warning);
-  background: rgba(217, 155, 38, 0.22);
-  color: #fce7b6;
+  border-color: var(--t-p1);
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .t2004-modal-footer {
@@ -1176,7 +1104,7 @@ body,
 }
 
 /* ============================================================
-   Machined Hardware Push Buttons
+   Crisp Daylight Buttons
    ============================================================ */
 
 .t2004-btn {
@@ -1185,129 +1113,114 @@ body,
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 8px 13px;
-  border-radius: var(--t-radius-sm);
+  padding: 9px 14px;
+  border-radius: 9px;
   border: 1px solid var(--t-border-strong);
-  border-bottom: 2px solid #0b0e0b;
-  background: linear-gradient(180deg, #252b23 0%, #1a1f19 100%);
+  border-bottom: 2.5px solid rgba(30, 41, 59, 0.22);
+  background: linear-gradient(180deg, #ffffff 0%, #eff4ee 100%);
   color: var(--t-text);
   font-family: var(--t-font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 var(--t-highlight);
-  transition: transform 90ms ease, background 120ms ease, border-color 120ms ease;
+  transition: transform 90ms ease, background 120ms ease, box-shadow 120ms ease;
 }
 
 .t2004-btn:hover:not(:disabled) {
-  background: linear-gradient(180deg, #2e362c 0%, #212720 100%);
-  border-color: #626f5d;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(25, 45, 35, 0.12);
 }
 
 .t2004-btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(0);
 }
 
 .t2004-btn:disabled {
-  opacity: 0.42;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
-.t2004-btn-sm {
-  padding: 4px 9px;
-  font-size: 10px;
-}
-
 .t2004-btn-lg {
-  padding: 12px 13px;
+  padding: 13px 14px;
 }
 
 .t2004-btn-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
 }
 
 .t2004-btn-sub {
   font-family: var(--t-font-sans);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
-  opacity: 0.82;
+  opacity: 0.88;
 }
 
 .t2004-btn-primary {
-  background: linear-gradient(180deg, #b8821d 0%, #895e11 100%);
-  border-color: var(--t-p1-bright);
-  border-bottom-color: #4f3507;
-  color: #fff9ec;
+  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  border-color: #0284c7;
+  border-bottom-color: #0369a1;
+  color: #ffffff;
 }
 
 .t2004-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #cf9525 0%, #9b6c16 100%);
-  border-color: #f6cd76;
+  background: linear-gradient(180deg, #38bdf8 0%, #0ea5e9 100%);
 }
 
 .t2004-btn-1p {
-  background: linear-gradient(180deg, #b8821d 0%, #865c11 100%);
-  border-color: var(--t-p1-bright);
-  border-bottom-color: #4d3407;
-  color: #fff9ec;
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  border-color: #d97706;
+  border-bottom-color: #b45309;
+  color: #ffffff;
 }
 
 .t2004-btn-1p:hover:not(:disabled) {
-  background: linear-gradient(180deg, #cf9525 0%, #9b6c16 100%);
-  border-color: #f6cd76;
+  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%);
 }
 
 .t2004-btn-2p {
-  background: linear-gradient(180deg, #2e8460 0%, #1f5f44 100%);
-  border-color: var(--t-p2-bright);
-  border-bottom-color: #103827;
-  color: #effcf5;
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  border-color: #059669;
+  border-bottom-color: #047857;
+  color: #ffffff;
 }
 
 .t2004-btn-2p:hover:not(:disabled) {
-  background: linear-gradient(180deg, #379970 0%, #267051 100%);
-  border-color: #82dbb3;
+  background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
 }
 
 .t2004-btn-secondary {
-  background: linear-gradient(180deg, #252b23 0%, #1a1f19 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #f0f5ef 100%);
   border-color: var(--t-border-strong);
   color: var(--t-text);
 }
 
 .t2004-btn-warning {
-  background: rgba(217, 155, 38, 0.2);
-  border-color: rgba(217, 155, 38, 0.65);
-  color: #fae0a3;
-}
-
-.t2004-btn-warning:hover:not(:disabled) {
-  background: rgba(217, 155, 38, 0.3);
+  background: linear-gradient(180deg, #fef3c7 0%, #fde68a 100%);
+  border-color: #d97706;
+  border-bottom-color: #b45309;
+  color: #92400e;
 }
 
 .t2004-btn-danger {
-  background: rgba(201, 76, 63, 0.18);
-  border-color: rgba(201, 76, 63, 0.6);
-  color: #f7bab3;
-}
-
-.t2004-btn-danger:hover:not(:disabled) {
-  background: rgba(201, 76, 63, 0.3);
+  background: linear-gradient(180deg, #fee2e2 0%, #fecaca 100%);
+  border-color: #ef4444;
+  border-bottom-color: #b91c1c;
+  color: #b91c1c;
 }
 
 .t2004-btn-ghost {
-  background: rgba(255, 255, 255, 0.02);
-  border-color: var(--t-border-bevel);
+  background: rgba(255, 255, 255, 0.55);
+  border-color: var(--t-border);
   color: var(--t-text-muted);
 }
 
 .t2004-btn-ghost:hover:not(:disabled) {
+  background: #ffffff;
   color: var(--t-text);
   border-color: var(--t-border-strong);
-  background: rgba(255, 255, 255, 0.06);
 }
 
 @keyframes t2004-pulse {
@@ -1316,7 +1229,7 @@ body,
     opacity: 1;
   }
   50% {
-    opacity: 0.62;
+    opacity: 0.6;
   }
 }
 
@@ -1324,50 +1237,39 @@ body,
    Responsive Adjustments
    ============================================================ */
 
-@media (max-width: 1080px) {
-  .t2004-arena-row {
-    grid-template-columns: 168px minmax(0, 1fr) 168px;
-    gap: 5px;
-    padding: 5px;
-  }
-
-  .t2004-shell.is-mode-1p .t2004-arena-row {
-    grid-template-columns: 170px minmax(0, 1fr);
-  }
-
+@media (max-width: 960px) {
   .t2004-enemy-grid {
     display: none;
   }
-}
-
-@media (max-width: 780px) {
-  .t2004-arena-row,
-  .t2004-shell.is-mode-1p .t2004-arena-row {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
-
-  .t2004-shell.is-mode-1p .t2004-arena-row {
-    grid-template-columns: 1fr;
-  }
-
-  .t2004-stage-column {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
 
   .t2004-player-panel {
-    grid-row: 2;
-    padding: 7px;
-    gap: 5px;
+    width: 214px;
+    padding: 7px 9px;
+    bottom: 10px;
   }
 
-  .t2004-keyhint-card {
-    display: none;
+  .t2004-player-panel.t2004-p1 {
+    left: 10px;
   }
 
+  .t2004-player-panel.t2004-p2 {
+    right: 10px;
+  }
+}
+
+@media (max-width: 680px) {
   .t2004-title-actions,
   .t2004-kb-grid {
     grid-template-columns: 1fr;
+  }
+
+  .t2004-top-pill {
+    left: 10px;
+    transform: none;
+    max-width: calc(100vw - 150px);
+  }
+
+  .t2004-keyhint-strip {
+    display: none;
   }
 }

@@ -147,7 +147,7 @@ export class Effects2D {
           this.spawnTeleportFlare(
             ev.x,
             ev.y,
-            ev.team === 'PLAYER' ? '#f6d876' : '#f87171',
+            ev.team === 'PLAYER' ? '#f59e0b' : '#dc2626',
           );
           break;
         case 'TANK_SHIELD_HIT':
@@ -492,8 +492,8 @@ export class Effects2D {
         vy: Math.sin(a) * spd,
         startRadius: 2.5,
         endRadius: 8 + this.rand() * 3,
-        color: '#b8b6ad',
-        maxAlpha: 0.36,
+        color: '#e5e7eb',
+        maxAlpha: 0.42,
         age: 0,
         lifetime: 0.28 + this.rand() * 0.12,
         delay: 0.02,
@@ -656,16 +656,16 @@ export class Effects2D {
       y,
       startRadius: 2,
       endRadius: isEnergy ? 15 : 10,
-      color: isEnergy ? '#38bdf8' : '#fef08a',
-      lineWidth: 2,
+      color: isEnergy ? '#0284c7' : '#d97706',
+      lineWidth: 2.2,
       age: 0,
       lifetime: 0.2,
       delay: 0,
     });
 
     const colors = isEnergy
-      ? ['#ffffff', '#7dd3fc', '#0ea5e9']
-      : ['#ffffff', '#fef08a', '#f59e0b'];
+      ? ['#ffffff', '#0284c7', '#38bdf8']
+      : ['#ffffff', '#f59e0b', '#ea580c'];
 
     // Crisp metallic ricochet spark shower
     for (let i = 0; i < 11; i++) {
@@ -754,8 +754,8 @@ export class Effects2D {
         vy: Math.sin(a) * spd - 6,
         startRadius: 5,
         endRadius: 16 + this.rand() * 8,
-        color: i % 2 === 0 ? '#242220' : '#3a3531',
-        maxAlpha: 0.62,
+        color: i % 2 === 0 ? '#474c52' : '#646b73',
+        maxAlpha: 0.56,
         age: 0,
         lifetime: 0.65 + this.rand() * 0.32,
         delay: 0.08 + this.rand() * 0.08,

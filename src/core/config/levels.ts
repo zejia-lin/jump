@@ -39,8 +39,8 @@ export const TILE_CHAR_MAP: Record<string, TileType> = {
   Q: 'BASE_EAGLE',
 };
 
-const WIDESCREEN_COLS = 48; // 24 full tiles (768 logical px)
-const WIDESCREEN_ROWS = 34; // 17 full tiles (544 logical px)
+const GRAND_COLS = 64; // 32 full tiles (1024 logical px)
+const GRAND_ROWS = 42; // 21 full tiles (672 logical px)
 
 class GridBuilder {
   private readonly cols: number;
@@ -66,7 +66,7 @@ class GridBuilder {
     return this;
   }
 
-  /** Paints a rectangle and its horizontal mirror across the 48-col playfield. */
+  /** Paints a rectangle and its horizontal mirror across the 64-col playfield. */
   fillMirror(col: number, row: number, w: number, h: number, ch: string): this {
     this.fill(col, row, w, h, ch);
     this.fill(this.cols - col - w, row, w, h, ch);
@@ -75,6 +75,10 @@ class GridBuilder {
 
   clear(col: number, row: number, w: number, h: number): this {
     return this.fill(col, row, w, h, '.');
+  }
+
+  clearMirror(col: number, row: number, w: number, h: number): this {
+    return this.fillMirror(col, row, w, h, '.');
   }
 
   /** Places the 2x2 Base Eagle and its classic brick wall enclosure. */
@@ -118,68 +122,75 @@ function makeWave(count: number, rapidEvery = 4, shieldedEvery = 5): EnemyWaveEn
 }
 
 /**
- * Stage 1: "01 铁壁前哨" (Iron Bastion) — 48x34 half-tiles (24x17 full tiles).
- * - Broad northern staging avenues with 4 top spawns
- * - Sprawling connected flank forests (ideal for M2 fire spread & camo)
- * - Unbreakable Energy Wall central canyon flanking reinforced 3HP brick bastions
- * - Wide east-west River channel with 3 fortified bridge crossings
- * - Expansive central Snow tundra interlaced with Steel corridors
- * - Classic bottom Eagle HQ (22,32) framed by brick enclosure & 1P/2P spawns
+ * Stage 1: "01 铁壁前哨" (Iron Bastion) — 64x42 half-tiles (32x21 full tiles).
+ * Grand multi-front sunlit frontier battlefield:
+ * - 5 enemy spawn points (top corners, top center, upper-left/right flanks)
+ * - Sweeping 4-bridge river line across rows 13..16
+ * - Sprawling connected upper & lower flank forests (ideal for M2 fire spread & camo)
+ * - Broad central snowfields interlaced with steel corridors & 3HP reinforced citadels
+ * - Unbreakable energy-wall central canyon & lower flank anchor gates
+ * - Centered bottom Eagle HQ (30,40) with full brick enclosure & 1P (26,40) / 2P (34,40) spawns
  */
 function buildLevel1Grid(
   baseGrid: GridPoint,
   playerSpawns: Record<1 | 2, GridPoint>,
   enemySpawns: readonly GridPoint[],
 ): readonly string[] {
-  const g = new GridBuilder(WIDESCREEN_COLS, WIDESCREEN_ROWS);
+  const g = new GridBuilder(GRAND_COLS, GRAND_ROWS);
 
-  // 1. Broad central snowfields (mid-field rows 15..20)
-  g.fill(10, 15, 28, 6, 'I');
-  // Northern snow pockets along upper middle avenues
-  g.fillMirror(12, 6, 4, 3, 'I');
+  // 1. Broad central snowfields & northern snow pockets
+  g.fill(14, 18, 36, 8, 'I');
+  g.fillMirror(14, 5, 6, 4, 'I');
 
-  // 2. Wide River channel across rows 10..12 with 3 clean bridge crossings
-  g.fill(0, 10, 48, 3, 'W');
-  // Left bridge (cols 6..9), Center bridge (cols 22..25), Right bridge (cols 38..41)
-  g.clear(6, 10, 4, 3);
-  g.clear(22, 10, 4, 3);
-  g.clear(38, 10, 4, 3);
+  // 2. Wide east-west River channel (rows 13..16) with 4 broad tactical bridges
+  g.fill(0, 13, 64, 4, 'W');
+  // 4 bridges: far-left (8..11), center-left (22..25), center-right (38..41), far-right (52..55)
+  g.clearMirror(8, 13, 4, 4);
+  g.clearMirror(22, 13, 4, 4);
+  // Central river island fortress between inner bridges (cols 28..35)
+  g.clear(28, 13, 8, 4);
+  g.fill(29, 14, 6, 2, 'R');
 
-  // 3. Sprawling connected dense forest zones (upper & lower flanks for fire spread & camo)
-  g.fillMirror(0, 4, 6, 5, 'F');
-  g.fillMirror(6, 5, 4, 3, 'F'); // connected eastward arm
-  g.fillMirror(2, 22, 8, 5, 'F');
-  g.fillMirror(10, 23, 4, 3, 'F'); // connected inward forest spur
+  // 3. Sprawling connected dense forest zones (upper flanks & expansive southern woods)
+  g.fillMirror(4, 2, 8, 5, 'F');
+  g.fillMirror(6, 7, 6, 3, 'F'); // connected southward arm
+  g.fillMirror(2, 27, 10, 6, 'F');
+  g.fillMirror(12, 29, 6, 4, 'F'); // connected inward ambush belt
 
-  // 4. Unbreakable Energy Wall canyon framing upper-center & lower flank anchors
-  g.fill(20, 4, 2, 5, 'E');
-  g.fill(26, 4, 2, 5, 'E');
-  g.fillMirror(14, 17, 2, 3, 'E');
+  // 4. Unbreakable Energy Wall central canyon & mid-field choke pillars
+  g.fill(26, 4, 2, 6, 'E');
+  g.fill(36, 4, 2, 6, 'E');
+  g.fillMirror(18, 21, 2, 4, 'E');
 
-  // 5. Steel wall corridors guarding northern bridgeheads & mid-snow choke points
-  g.fillMirror(11, 2, 3, 2, 'S');
-  g.fillMirror(19, 14, 2, 2, 'S');
-  g.fill(22, 17, 4, 2, 'S');
-  g.fillMirror(4, 15, 2, 4, 'S');
+  // 5. Steel wall corridors guarding northern passes, snowfield heart & flanks
+  g.fillMirror(15, 2, 4, 2, 'S');
+  g.fillMirror(4, 19, 3, 4, 'S');
+  g.fill(29, 20, 6, 2, 'S');
+  g.fillMirror(24, 23, 2, 2, 'S');
+  g.fillMirror(14, 34, 4, 2, 'S');
 
-  // 6. 3HP Reinforced Brick bastions
-  g.fillMirror(10, 13, 3, 2, 'R'); // south bridgehead guardhouses
-  g.fillMirror(17, 21, 3, 2, 'R'); // central defensive bunkers
-  g.fill(22, 24, 4, 2, 'R'); // central HQ shield bastion
-  g.fillMirror(6, 2, 3, 2, 'R'); // upper flank pillboxes
+  // 6. 3HP Reinforced Brick citadels & bridgehead bastions
+  g.fillMirror(12, 17, 4, 2, 'R');
+  g.fillMirror(21, 27, 4, 2, 'R');
+  g.fill(29, 29, 6, 2, 'R'); // central HQ shield citadel
+  g.fillMirror(8, 20, 3, 2, 'R');
 
   // 7. Normal Brick walls, avenues, and tactical cover blocks
-  g.fillMirror(3, 0, 2, 3, 'B');
-  g.fill(22, 0, 4, 3, 'B');
-  g.fillMirror(14, 9, 4, 1, 'B'); // north river parapet
-  g.fillMirror(8, 16, 2, 4, 'B');
-  g.fillMirror(16, 15, 2, 2, 'B');
-  g.fillMirror(12, 26, 4, 2, 'B');
-  g.fillMirror(2, 28, 6, 2, 'B');
-  g.fill(20, 28, 8, 1, 'B'); // forward HQ screen wall (with wide side exits)
-  g.fillMirror(10, 30, 4, 2, 'B');
+  g.fillMirror(3, 0, 2, 2, 'B');
+  g.fillMirror(21, 0, 3, 3, 'B');
+  g.fill(29, 10, 6, 1, 'B'); // north river parapet
+  g.fillMirror(14, 11, 5, 1, 'B');
+  g.fillMirror(11, 22, 2, 4, 'B');
+  g.fillMirror(22, 19, 2, 2, 'B');
+  g.fillMirror(4, 35, 6, 2, 'B');
+  g.fillMirror(19, 34, 4, 2, 'B');
+  g.fill(27, 35, 10, 1, 'B'); // forward HQ screen wall (wide side lanes)
+  g.fillMirror(12, 38, 6, 2, 'B');
 
-  // 8. Eagle HQ + unobstructed spawns
+  // 8. Clear staging corridors for upper-flank spawns (0,8) & (62,8)
+  g.clearMirror(0, 8, 5, 3);
+
+  // 9. Eagle HQ + unobstructed spawns
   g.placeBaseHQ(baseGrid.col, baseGrid.row);
   g.clearSpawns([playerSpawns[1], playerSpawns[2], ...enemySpawns]);
 
@@ -187,126 +198,129 @@ function buildLevel1Grid(
 }
 
 /**
- * Stage 2: "02 冰河峡谷" (Frozen River Valley) — 48x34 half-tiles (24x17 full tiles).
- * - Multi-vector assault with 2 top-center spawns & 2 upper-flank spawns
- * - Broad northern glacial snow highway
- * - Twin sweeping river basins separated by a fortified central island
- * - Massive Energy Wall canyon gates & Steel trench lines
- * - Sprawling connected pine forest corridors along both flanks and mid-south
- * - Heavy 3HP Reinforced Brick twin citadels guarding the river crossings
+ * Stage 2: "02 冰河峡谷" (Frozen River Valley) — 64x42 half-tiles (32x21 full tiles).
+ * Grand glacial twin-river valley:
+ * - 5 enemy spawn points (top corners, top center, mid-upper flanks at row 10)
+ * - Expansive northern glacial snow plateau (rows 2..8) & southern snow corridors
+ * - Twin-bay grand river system (rows 16..20) with 4 bridges & central armored island
+ * - Massive connected pine forest valleys along both flanks (rows 11..15 & 23..32)
+ * - Dramatic Energy Wall canyon gates & Steel defense bulkheads
+ * - Centered bottom Eagle HQ (30,40) with full brick enclosure & 1P (26,40) / 2P (34,40) spawns
  */
 function buildLevel2Grid(
   baseGrid: GridPoint,
   playerSpawns: Record<1 | 2, GridPoint>,
   enemySpawns: readonly GridPoint[],
 ): readonly string[] {
-  const g = new GridBuilder(WIDESCREEN_COLS, WIDESCREEN_ROWS);
+  const g = new GridBuilder(GRAND_COLS, GRAND_ROWS);
 
-  // 1. Broad northern glacial snow highway & mid-south icy approaches
-  g.fill(6, 2, 36, 5, 'I');
-  g.fillMirror(16, 18, 5, 5, 'I');
+  // 1. Broad northern glacial snow plateau & southern bridgehead snowfields
+  g.fill(6, 2, 52, 7, 'I');
+  g.fillMirror(19, 23, 8, 6, 'I');
 
-  // 2. Wide twin-basin River across rows 12..15 with 4 crossings & fortified center island
-  g.fill(0, 12, 48, 4, 'W');
-  // Four bridge crossings: far-left (4..7), center-left (16..19), center-right (28..31), far-right (40..43)
-  g.clear(4, 12, 4, 4);
-  g.clear(16, 12, 4, 4);
-  g.clear(28, 12, 4, 4);
-  g.clear(40, 12, 4, 4);
-  // Central island between the inner bridges (cols 20..27, rows 12..15)
-  g.clear(20, 12, 8, 4);
-  g.fill(21, 13, 6, 2, 'R'); // 3HP reinforced island fortress
+  // 2. Twin-bay grand River system (rows 16..20) with 4 wide bridges & armored central island
+  g.fill(0, 16, 64, 5, 'W');
+  // 4 crossings: far-left (6..9), center-left (20..23), center-right (40..43), far-right (54..57)
+  g.clearMirror(6, 16, 4, 5);
+  g.clearMirror(20, 16, 4, 5);
+  // Central armored island (cols 26..37, rows 16..20) with twin causeways
+  g.clear(26, 16, 12, 5);
+  g.fill(28, 17, 8, 3, 'R');
+  g.fill(30, 18, 4, 1, 'S'); // reinforced steel core on island
 
-  // 3. Sprawling connected dense forest zones on flanks & southern ambush belts
-  g.fillMirror(2, 8, 9, 3, 'F');
-  g.fillMirror(0, 17, 7, 7, 'F');
-  g.fillMirror(7, 19, 5, 4, 'F'); // continuous connected forest mass
+  // 3. Sprawling connected pine forests along both valley flanks & southern groves
+  g.fillMirror(3, 12, 11, 3, 'F');
+  g.fillMirror(2, 22, 9, 9, 'F');
+  g.fillMirror(11, 25, 6, 5, 'F'); // continuous connected forest expanse
 
-  // 4. Unbreakable Energy Wall canyon walls channeling central valley combat
-  g.fillMirror(13, 7, 2, 4, 'E');
-  g.fill(22, 6, 4, 2, 'E');
-  g.fillMirror(10, 25, 2, 4, 'E');
+  // 4. Dramatic Energy Wall canyon gates channeling northern & southern approaches
+  g.fillMirror(16, 10, 2, 5, 'E');
+  g.fill(29, 9, 6, 2, 'E');
+  g.fillMirror(14, 31, 2, 5, 'E');
 
-  // 5. Steel wall fortifications & valley corridors
-  g.fillMirror(19, 2, 2, 3, 'S');
-  g.fillMirror(8, 16, 4, 2, 'S'); // southern bridgehead armor
-  g.fill(21, 21, 6, 2, 'S'); // central steel bulkhead
-  g.fillMirror(2, 26, 3, 2, 'S');
+  // 5. Steel wall fortifications & glacial trench bulkheads
+  g.fillMirror(22, 3, 3, 3, 'S');
+  g.fillMirror(10, 21, 5, 2, 'S'); // south bridgehead steel bunkers
+  g.fill(28, 26, 8, 2, 'S'); // central valley steel line
+  g.fillMirror(3, 33, 4, 2, 'S');
 
   // 6. 3HP Reinforced Brick citadels
-  g.fillMirror(5, 0, 4, 2, 'R');
-  g.fillMirror(14, 17, 2, 3, 'R');
-  g.fillMirror(15, 25, 3, 2, 'R');
-  g.fill(22, 26, 4, 2, 'R');
+  g.fillMirror(6, 0, 5, 2, 'R');
+  g.fillMirror(17, 22, 2, 4, 'R');
+  g.fillMirror(20, 31, 4, 2, 'R');
+  g.fill(29, 32, 6, 2, 'R');
 
   // 7. Normal Brick walls & destructible tactical lanes
-  g.fillMirror(10, 3, 3, 2, 'B');
-  g.fill(22, 0, 4, 3, 'B');
-  g.fillMirror(17, 8, 3, 2, 'B');
-  g.fillMirror(12, 21, 3, 2, 'B');
-  g.fillMirror(4, 29, 5, 2, 'B');
-  g.fillMirror(13, 29, 3, 2, 'B');
-  g.fill(20, 29, 8, 1, 'B');
+  g.fillMirror(12, 4, 4, 2, 'B');
+  g.fill(29, 3, 6, 2, 'B');
+  g.fillMirror(22, 11, 4, 2, 'B');
+  g.fillMirror(15, 27, 3, 2, 'B');
+  g.fillMirror(6, 36, 6, 2, 'B');
+  g.fillMirror(18, 36, 4, 2, 'B');
+  g.fill(27, 36, 10, 1, 'B');
 
-  // 8. Eagle HQ + unobstructed spawns (plus clear exit corridors for upper-flank spawns)
-  g.clear(0, 6, 4, 2);
-  g.clear(44, 6, 4, 2);
+  // 8. Clear staging corridors for upper-flank spawns (0,10) & (62,10)
+  g.clearMirror(0, 10, 5, 2);
+
+  // 9. Eagle HQ + unobstructed spawns
   g.placeBaseHQ(baseGrid.col, baseGrid.row);
   g.clearSpawns([playerSpawns[1], playerSpawns[2], ...enemySpawns]);
 
   return g.build();
 }
 
-const STAGE_1_BASE: GridPoint = { col: 22, row: 32 };
+const STAGE_1_BASE: GridPoint = { col: 30, row: 40 };
 const STAGE_1_PLAYER_SPAWNS: Record<1 | 2, GridPoint> = {
-  1: { col: 18, row: 32 },
-  2: { col: 26, row: 32 },
+  1: { col: 26, row: 40 },
+  2: { col: 34, row: 40 },
 };
 const STAGE_1_ENEMY_SPAWNS: readonly GridPoint[] = [
   { col: 0, row: 0 },
-  { col: 16, row: 0 },
   { col: 30, row: 0 },
-  { col: 46, row: 0 },
+  { col: 62, row: 0 },
+  { col: 0, row: 8 },
+  { col: 62, row: 8 },
 ];
 
-const STAGE_2_BASE: GridPoint = { col: 22, row: 32 };
+const STAGE_2_BASE: GridPoint = { col: 30, row: 40 };
 const STAGE_2_PLAYER_SPAWNS: Record<1 | 2, GridPoint> = {
-  1: { col: 18, row: 32 },
-  2: { col: 26, row: 32 },
+  1: { col: 26, row: 40 },
+  2: { col: 34, row: 40 },
 };
 const STAGE_2_ENEMY_SPAWNS: readonly GridPoint[] = [
-  { col: 0, row: 6 },
-  { col: 16, row: 0 },
+  { col: 0, row: 0 },
   { col: 30, row: 0 },
-  { col: 46, row: 6 },
+  { col: 62, row: 0 },
+  { col: 0, row: 10 },
+  { col: 62, row: 10 },
 ];
 
 export const LEVELS: readonly LevelDefinition[] = [
   {
     id: 'stage-1',
     name: '01 铁壁前哨',
-    description: '宽银幕大型综合战场（24×17）：宽阔河道三桥、连片密林、中央雪原、钢板与能量墙峡谷',
-    cols: WIDESCREEN_COLS,
-    rows: WIDESCREEN_ROWS,
+    description: '超大型全屏综合战场（32×21）：四桥河道、连片密林、中央雪原、钢板与能量墙峡谷',
+    cols: GRAND_COLS,
+    rows: GRAND_ROWS,
     grid: buildLevel1Grid(STAGE_1_BASE, STAGE_1_PLAYER_SPAWNS, STAGE_1_ENEMY_SPAWNS),
     baseGrid: STAGE_1_BASE,
     playerSpawns: STAGE_1_PLAYER_SPAWNS,
     enemySpawns: STAGE_1_ENEMY_SPAWNS,
-    maxActiveEnemies: 5,
-    enemyWave: makeWave(16, 4, 5),
+    maxActiveEnemies: 6,
+    enemyWave: makeWave(24, 4, 5),
   },
   {
     id: 'stage-2',
     name: '02 冰河峡谷',
-    description: '冰原高地与双湾河道（24×17）：四路侧翼突袭、江心加固堡垒、连片密林带与能量墙隘口',
-    cols: WIDESCREEN_COLS,
-    rows: WIDESCREEN_ROWS,
+    description: '冰原高地与双湾河道（32×21）：五路多线突袭、江心加固堡垒、连片密林与能量墙隘口',
+    cols: GRAND_COLS,
+    rows: GRAND_ROWS,
     grid: buildLevel2Grid(STAGE_2_BASE, STAGE_2_PLAYER_SPAWNS, STAGE_2_ENEMY_SPAWNS),
     baseGrid: STAGE_2_BASE,
     playerSpawns: STAGE_2_PLAYER_SPAWNS,
     enemySpawns: STAGE_2_ENEMY_SPAWNS,
-    maxActiveEnemies: 6,
-    enemyWave: makeWave(20, 3, 4),
+    maxActiveEnemies: 7,
+    enemyWave: makeWave(30, 3, 4),
   },
 ];
 

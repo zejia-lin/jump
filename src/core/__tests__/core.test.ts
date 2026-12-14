@@ -46,7 +46,7 @@ function makeTestLevel(overrides: Partial<LevelDefinition> = {}): LevelDefinitio
   };
 }
 
-test('Built-in M1 levels are 48x34 widescreen, showcase all 7 terrains, and have aligned unobstructed spawns', () => {
+test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, and have aligned unobstructed spawns', () => {
   assert.ok(LEVELS.length >= 2, 'Expected at least 2 starter levels');
 
   const requiredTerrains: TileType[] = [
@@ -61,16 +61,16 @@ test('Built-in M1 levels are 48x34 widescreen, showcase all 7 terrains, and have
   ];
 
   for (const level of LEVELS) {
-    assert.equal(level.cols, 48, `Level ${level.id} must be 48 half-tiles wide`);
-    assert.equal(level.rows, 34, `Level ${level.id} must be 34 half-tiles tall`);
-    assert.equal(level.grid.length, 34);
+    assert.equal(level.cols, 64, `Level ${level.id} must be 64 half-tiles wide`);
+    assert.equal(level.rows, 42, `Level ${level.id} must be 42 half-tiles tall`);
+    assert.equal(level.grid.length, 42);
     for (let r = 0; r < level.grid.length; r++) {
-      assert.equal(level.grid[r].length, 48, `Level ${level.id} row ${r} must be 48 chars`);
+      assert.equal(level.grid[r].length, 64, `Level ${level.id} row ${r} must be 64 chars`);
     }
 
     assert.equal(level.baseGrid.col % 2, 0, `Level ${level.id} base col must be even`);
     assert.equal(level.baseGrid.row % 2, 0, `Level ${level.id} base row must be even`);
-    assert.ok(level.enemySpawns.length >= 4, `Level ${level.id} should have at least 4 enemy spawns`);
+    assert.ok(level.enemySpawns.length >= 5, `Level ${level.id} should have at least 5 enemy spawns`);
 
     const map = TileMap.fromLevel(level);
     const snapshot = map.toSnapshot();

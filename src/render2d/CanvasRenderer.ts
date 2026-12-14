@@ -133,11 +133,11 @@ export class CanvasRenderer implements IRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.configureSmoothing();
 
-    // Cohesive dark olive-charcoal matte backing matching military command console
-    ctx.fillStyle = '#0e110e';
+    // Bright sunlit stone-sage canvas backdrop (NO dark/black letterbox!)
+    ctx.fillStyle = '#e2e7dc';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Fill available viewport maximally with minimal 2px machined frame margin
+    // Fill available full-viewport container maximally with minimal 2px light metallic trim
     const pad = 2;
     const availW = Math.max(32, cssW - pad * 2);
     const availH = Math.max(32, cssH - pad * 2);
@@ -149,10 +149,10 @@ export class CanvasRenderer implements IRenderer {
     const offsetX = (cssW - drawW) * 0.5 + shake.x;
     const offsetY = (cssH - drawH) * 0.5 + shake.y;
 
-    // Sleek machined gunmetal border around the battlefield
-    ctx.fillStyle = '#384036';
+    // Clean light metallic daylight bezel around the battlefield
+    ctx.fillStyle = '#adb8a9';
     ctx.fillRect(offsetX - 2, offsetY - 2, drawW + 4, drawH + 4);
-    ctx.fillStyle = '#181c17';
+    ctx.fillStyle = '#f4f7f1';
     ctx.fillRect(offsetX - 1, offsetY - 1, drawW + 2, drawH + 2);
 
     ctx.save();
@@ -171,10 +171,10 @@ export class CanvasRenderer implements IRenderer {
     const overhang = cellSize * 0.25; // Matches 96x96 canopy sprite over 64x64 cell
 
     // =========================================================================
-    // PASS 1: Terrain Ground (Earth, Snow, Scorched Forest, Neighbor-aware River)
+    // PASS 1: Terrain Ground (Sunlit Meadow, Snow, Scorched, Neighbor-aware River)
     // =========================================================================
-    // Seamless compacted-earth base underfill prevents sub-pixel hairlines at fractional scales
-    ctx.fillStyle = '#2d3129';
+    // Seamless sunlit meadow base underfill prevents sub-pixel hairlines at fractional scales
+    ctx.fillStyle = '#b6ca90';
     ctx.fillRect(0, 0, map.width, map.height);
 
     const bleed = 0.35;
@@ -234,13 +234,13 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 2: 2.5D Directional Southeast Drop Shadows from Walls & Eagle HQ
+    // PASS 2: Soft Cool-Tinted Daylight 2.5D SE Drop Shadows from Walls & Eagle HQ
     // =========================================================================
-    const shadowDx = 3.2;
-    const shadowDy = 3.8;
+    const shadowDx = 3.0;
+    const shadowDy = 3.6;
 
     // Soft outer penumbra
-    ctx.fillStyle = 'rgba(7, 10, 7, 0.2)';
+    ctx.fillStyle = 'rgba(35, 50, 42, 0.1)';
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
       const rowOffset = row * cols;
@@ -256,8 +256,8 @@ export class CanvasRenderer implements IRenderer {
       }
     }
 
-    // Core crisp directional shadow
-    ctx.fillStyle = 'rgba(6, 9, 6, 0.34)';
+    // Core crisp cool-tinted daylight shadow
+    ctx.fillStyle = 'rgba(35, 50, 42, 0.22)';
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
       const rowOffset = row * cols;
@@ -273,10 +273,10 @@ export class CanvasRenderer implements IRenderer {
       }
     }
 
-    // Eagle HQ elevated drop shadow
+    // Eagle HQ elevated daylight drop shadow
     const base = snapshot.base;
     if (base.alive) {
-      ctx.fillStyle = 'rgba(6, 9, 6, 0.42)';
+      ctx.fillStyle = 'rgba(35, 50, 42, 0.26)';
       ctx.fillRect(
         base.x + shadowDx + 0.5,
         base.y + shadowDy + 0.5,
