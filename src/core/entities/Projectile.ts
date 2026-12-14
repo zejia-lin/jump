@@ -33,6 +33,8 @@ export interface ProjectileInitOptions {
   damage: number;
   powerLevel: number;
   radius?: number;
+  maxRangePx?: number;
+  pierceRemaining?: number;
 }
 
 export class Projectile {
@@ -46,11 +48,14 @@ export class Projectile {
   readonly damage: number;
   readonly powerLevel: number;
   readonly radius: number;
+  readonly maxRangePx: number;
 
   x: number;
   y: number;
   readonly vx: number;
   readonly vy: number;
+  traveledPx = 0;
+  pierceRemaining: number;
   alive = true;
 
   constructor(opts: ProjectileInitOptions) {
@@ -66,6 +71,8 @@ export class Projectile {
     this.damage = opts.damage;
     this.powerLevel = opts.powerLevel;
     this.radius = opts.radius ?? PROJECTILE_RADIUS;
+    this.maxRangePx = opts.maxRangePx ?? Number.POSITIVE_INFINITY;
+    this.pierceRemaining = Math.max(0, Math.floor(opts.pierceRemaining ?? 0));
 
     const { dx, dy } = directionToVector(opts.direction);
     this.vx = dx * opts.speed;
@@ -73,8 +80,15 @@ export class Projectile {
   }
 
   step(dt: number): void {
-    this.x += this.vx * dt;
-    this.y += this.vy * dt;
+    const dx = this.vx * dt;
+    const dy = this.vy * dt;
+    this.x += dx;
+    this.y += dy;
+    this.traveledPx += Math.hypot(dx, dy);
+  }
+
+  hasReachedMaxRange(): boolean {
+    return this.traveledPx >= this.maxRangePx;
   }
 
   toState(): ProjectileState {

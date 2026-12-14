@@ -42,3 +42,16 @@ export const MAX_ACTIVE_ENEMIES_DEFAULT = 4;
 export const ENEMY_SPAWN_INTERVAL = 2.6;
 export const ENEMY_NEAR_BASE_DISTANCE_PX = TILE_SIZE * 4;
 export const SCORE_PER_ENEMY = 100;
+
+// M2: Spreading Forest Fire & Ground Fire (GDD 3.3)
+export const FIRE_BURN_DURATION = 3.5;
+export const FIRE_SPREAD_DELAY = 0.55;
+export const FIRE_DAMAGE_TICK = 0.4;
+export const FLAME_MAX_RANGE_PX = 256;
+export const GROUND_FIRE_DURATION = 3.5;
+
+// M2: Concealed 3-Tier Mines (GDD 5.3)
+export const MINE_DETECT_RADIUS_PX = 72;
+export const MINE_TRIGGER_RADIUS_PX = 14;
+export const MINE_ARM_DELAY = 0.35;
+export const ENEMY_MAX_MINES = 12;

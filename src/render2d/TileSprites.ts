@@ -1,3 +1,4 @@
+import type { MineState, PickupState, SecondaryWeaponType } from '../core/types';
 import type { HDAssetStore } from './AssetLoader';
 
 /**
@@ -1422,7 +1423,183 @@ export function drawBaseEagleHD(
   }
 }
 
-/** Optional M2-ready stylized cel-shaded fire overlay for burning cells. */
+/* ============================================================================
+ * 11. M2 ACTIVE FIRE ZONES & SPREADING FOREST FIRES
+ *     Multi-layered vivid flames (deep red-orange glow, dancing jagged tongues,
+ *     yellow-white flickering core, rising heat embers) with smooth fade-out.
+ * ============================================================================ */
+
+/**
+ * Draws an animated multi-layered fire zone over a half-tile cell.
+ * Works for both burning forests (canopy blaze) and open-ground flame zones (FLAME_SHELL).
+ * `intensity` in [0, 1] smoothly eases flame height & opacity during ignition and final 0.6s fade-out.
+ */
+export function drawFireZoneHD(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  timeSec: number,
+  col: number,
+  row: number,
+  intensity = 1,
+  isForestFire = true,
+): void {
+  const clampedIntensity = Math.max(0, Math.min(1, intensity));
+  if (clampedIntensity <= 0.01) return;
+
+  const h1 = hash2D(col, row, 71);
+  const h2 = hash2D(col, row, 79);
+  const h3 = hash2D(col, row, 83);
+  const phase = h1 * Math.PI * 2 + col * 1.3 + row * 1.9;
+  const flicker = 0.86 + 0.14 * Math.sin(timeSec * 14 + phase);
+  const sway = Math.sin(timeSec * 9.5 + phase * 1.4) * size * 0.09;
+
+  const cx = x + size * 0.5;
+  const cy = y + size * (isForestFire ? 0.56 : 0.62);
+  const scale = 0.55 + 0.45 * clampedIntensity;
+
+  ctx.save();
+  ctx.globalAlpha = clampedIntensity;
+
+  // 1. Warm deep red-orange base glow (sits richly over canopy, sand, and snow)
+  const glowR = size * (isForestFire ? 0.72 : 0.64) * flicker * scale;
+  const glow = ctx.createRadialGradient(cx, cy, size * 0.05, cx, cy, glowR);
+  glow.addColorStop(0, 'rgba(255, 243, 176, 0.88)');
+  glow.addColorStop(0.38, 'rgba(249, 115, 22, 0.72)');
+  glow.addColorStop(0.72, 'rgba(220, 38, 38, 0.44)');
+  glow.addColorStop(1, 'rgba(185, 28, 28, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Open-ground napalm scorched ember pool beneath FLAME_SHELL ground fire
+  if (!isForestFire) {
+    ctx.fillStyle = 'rgba(124, 45, 18, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      y + size * 0.68,
+      size * 0.42 * scale,
+      size * 0.24 * scale,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+
+  // 2. Subtle rising heat smoke wisp for forest canopy fires
+  if (isForestFire) {
+    const smokeCycle = ((timeSec * 0.85 + h2) % 1 + 1) % 1;
+    const smX = cx + sway * 1.4 + (h3 - 0.5) * size * 0.28;
+    const smY = y + size * (0.28 - smokeCycle * 0.48);
+    const smR = size * (0.14 + smokeCycle * 0.2) * scale;
+    const smAlpha = Math.sin(smokeCycle * Math.PI) * 0.32 * clampedIntensity;
+    if (smAlpha > 0.02) {
+      ctx.fillStyle = `rgba(55, 48, 44, ${smAlpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(smX, smY, smR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 3. Dancing jagged flame tongues (3 staggered overlapping tongues per tile)
+  const tongues: Array<{ ox: number; oy: number; w: number; h: number; freq: number; p: number }> =
+    isForestFire
+      ? [
+          { ox: -0.22 + h2 * 0.08, oy: 0.74, w: 0.28, h: 0.68, freq: 13.5, p: phase + 0.8 },
+          { ox: 0.22 - h3 * 0.08, oy: 0.76, w: 0.27, h: 0.64, freq: 15.2, p: phase + 2.3 },
+          { ox: (h1 - 0.5) * 0.1, oy: 0.82, w: 0.34, h: 0.88, freq: 11.8, p: phase },
+        ]
+      : [
+          { ox: -0.2 + h2 * 0.06, oy: 0.76, w: 0.24, h: 0.56, freq: 15.0, p: phase + 1.1 },
+          { ox: 0.2 - h3 * 0.06, oy: 0.78, w: 0.24, h: 0.52, freq: 16.5, p: phase + 2.7 },
+          { ox: (h1 - 0.5) * 0.08, oy: 0.82, w: 0.3, h: 0.74, freq: 12.6, p: phase },
+        ];
+
+  for (const tg of tongues) {
+    const tf = 0.82 + 0.22 * Math.sin(timeSec * tg.freq + tg.p);
+    const ts = Math.sin(timeSec * (tg.freq * 0.65) + tg.p) * size * 0.1;
+    const bx = cx + tg.ox * size;
+    const by = y + tg.oy * size;
+    const tw = tg.w * size * scale;
+    const th = tg.h * size * tf * scale;
+
+    // Outer deep crimson-orange tongue with crisp dark-umber outline for daylight & snow contrast
+    traceFlameTongue(ctx, bx, by, tw, th, ts);
+    ctx.fillStyle = '#dc2626';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(124, 24, 14, 0.75)';
+    ctx.lineWidth = Math.max(0.75, size * 0.045);
+    ctx.stroke();
+
+    // Mid vibrant fiery orange tongue
+    traceFlameTongue(ctx, bx, by - th * 0.04, tw * 0.74, th * 0.78, ts * 0.85);
+    ctx.fillStyle = '#f97316';
+    ctx.fill();
+
+    // Bright yellow-white flickering inner core
+    traceFlameTongue(ctx, bx, by - th * 0.06, tw * 0.44, th * 0.5, ts * 0.55);
+    ctx.fillStyle = tf > 0.94 ? '#ffffff' : '#fef08a';
+    ctx.fill();
+  }
+
+  // 4. Rising translucent glowing heat embers
+  const emberCount = isForestFire ? 3 : 2;
+  for (let i = 0; i < emberCount; i++) {
+    const seed = hash2D(col, row, 91 + i * 7);
+    const cycle = ((timeSec * (1.1 + i * 0.35) + seed) % 1 + 1) % 1;
+    const ex = cx + (seed - 0.5) * size * 0.62 + Math.sin(timeSec * 8 + seed * 12) * size * 0.08;
+    const ey = y + size * (0.62 - cycle * 0.95);
+    const er = Math.max(0.8, size * (0.065 - cycle * 0.03)) * scale;
+    const ea = Math.sin(cycle * Math.PI) * 0.92 * clampedIntensity;
+
+    ctx.fillStyle =
+      i === 0
+        ? `rgba(254, 240, 138, ${ea.toFixed(3)})`
+        : `rgba(251, 146, 60, ${ea.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(ex, ey, er, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function traceFlameTongue(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  halfW: number,
+  height: number,
+  tipSway: number,
+): void {
+  const tipX = bx + tipSway;
+  const tipY = by - height;
+  ctx.beginPath();
+  ctx.moveTo(bx, by + halfW * 0.2);
+  ctx.bezierCurveTo(
+    bx - halfW * 1.15,
+    by - height * 0.12,
+    bx - halfW * 0.78,
+    by - height * 0.62,
+    tipX,
+    tipY,
+  );
+  ctx.bezierCurveTo(
+    bx + halfW * 0.78,
+    by - height * 0.62,
+    bx + halfW * 1.15,
+    by - height * 0.12,
+    bx,
+    by + halfW * 0.2,
+  );
+  ctx.closePath();
+}
+
+/** Compatibility helper for legacy `cell.burning` flag when no FireZoneState covers the tile. */
 export function drawBurningOverlayHD(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1432,18 +1609,662 @@ export function drawBurningOverlayHD(
   col: number,
   row: number,
 ): void {
-  const t = timeSec * 10 + col * 1.7 + row * 2.3;
-  const cx = x + size * 0.5;
-  const cy = y + size * 0.55;
-  const flicker = 0.84 + 0.16 * Math.sin(t);
+  drawFireZoneHD(ctx, x, y, size, timeSec, col, row, 1, true);
+}
 
-  const glow = ctx.createRadialGradient(cx, cy, size * 0.05, cx, cy, size * 0.58 * flicker);
-  glow.addColorStop(0, 'rgba(255, 251, 204, 0.96)');
-  glow.addColorStop(0.42, 'rgba(249, 115, 22, 0.86)');
-  glow.addColorStop(0.76, 'rgba(220, 38, 38, 0.58)');
-  glow.addColorStop(1, 'rgba(220, 38, 38, 0)');
-  ctx.fillStyle = glow;
+/* ============================================================================
+ * 12. M2 3-TIER CONCEALED LANDMINES (Normal / Heavy / Super)
+ *     Strict GDD §5.3 concealment: enemy mines are invisible until detected!
+ * ============================================================================ */
+
+export function drawMineHD(
+  ctx: CanvasRenderingContext2D,
+  mine: MineState,
+  timeSec: number,
+): void {
+  // Strict GDD §5.3 concealment rule: hidden enemy mines must NOT be rendered at all!
+  if (mine.ownerTeam === 'ENEMY' && !mine.detected) {
+    return;
+  }
+
+  const isEnemy = mine.ownerTeam === 'ENEMY';
+  const baseR = Math.max(5.5, Math.min(9.2, (mine.radius || 10) * 0.66));
+  const tierScale =
+    mine.kind === 'MINE_SUPER' ? 1.2 : mine.kind === 'MINE_HEAVY' ? 1.05 : 0.9;
+  const r = baseR * tierScale;
+  const cx = mine.x;
+  const cy = mine.y;
+
+  const pulseFreq =
+    mine.kind === 'MINE_SUPER' ? 13 : mine.kind === 'MINE_HEAVY' ? 9.5 : 7.0;
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * pulseFreq + mine.col * 1.1 + mine.row * 1.7);
+
+  ctx.save();
+  // Friendly mines render slightly subtler (~0.82 opacity) so player recognizes safe ordnance
+  ctx.globalAlpha = isEnemy ? 1.0 : mine.armTimer > 0 ? 0.66 + 0.16 * pulse : 0.82;
+  ctx.translate(cx, cy);
+
+  // 1. Tactical / Danger Ring around mine
+  if (isEnemy) {
+    // Detected enemy mine: intense pulsing RED danger warning ring!
+    const warnR = r + 3.2 + pulse * (mine.kind === 'MINE_SUPER' ? 3.4 : 2.2);
+    const dangerGlow = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, warnR + 3);
+    dangerGlow.addColorStop(
+      0,
+      `rgba(239, 68, 68, ${(0.22 + pulse * 0.24).toFixed(3)})`,
+    );
+    dangerGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = dangerGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, warnR + 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(220, 38, 38, ${(0.62 + pulse * 0.36).toFixed(3)})`;
+    ctx.lineWidth = mine.kind === 'MINE_SUPER' ? 2.1 : 1.65;
+    ctx.beginPath();
+    ctx.arc(0, 0, warnR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Super mine gets a secondary rapid expanding shock-warning ring
+    if (mine.kind === 'MINE_SUPER') {
+      const wave = ((timeSec * 1.8 + mine.col * 0.3) % 1 + 1) % 1;
+      ctx.strokeStyle = `rgba(248, 113, 113, ${((1 - wave) * 0.72).toFixed(3)})`;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 2.5 + wave * 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    // Friendly player mine: translucent cyan-emerald dashed tactical ring
+    ctx.save();
+    ctx.rotate(timeSec * 0.75);
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.78)';
+    ctx.lineWidth = 1.45;
+    ctx.setLineDash([3.2, 2.5]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 3.1, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 2. Soft daylight SE contact shadow
+  ctx.fillStyle = 'rgba(28, 35, 49, 0.28)';
   ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.58 * flicker, 0, Math.PI * 2);
+  ctx.arc(1.2, 1.5, r * 1.05, 0, Math.PI * 2);
   ctx.fill();
+
+  // 3. Tier-specific industrial metal pressure mine body
+  if (mine.kind === 'MINE_NORMAL') {
+    // Tier 1: Compact lime-green-rimmed dark gunmetal disc + 4 pressure lugs + 1 dot
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      const lx = Math.cos(a) * (r * 0.92);
+      const ly = Math.sin(a) * (r * 0.92);
+      ctx.beginPath();
+      ctx.arc(lx, ly, r * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Crisp sunlit top-left bevel arc
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.arc(-r * 0.14, -r * 0.14, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lime-green Tier 1 accent ring
+    ctx.strokeStyle = '#84cc16';
+    ctx.lineWidth = Math.max(1.3, r * 0.2);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 1 central pressure sensor LED
+    ctx.fillStyle = isEnemy
+      ? pulse > 0.45
+        ? '#ef4444'
+        : '#fca5a5'
+      : pulse > 0.45
+        ? '#a3e635'
+        : '#dcfce7';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  } else if (mine.kind === 'MINE_HEAVY') {
+    // Tier 2: Larger spoked dark-steel disc with amber-orange hazard band + 2 dots
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.fillRect(-r * 0.18, -r * 1.14, r * 0.36, r * 0.32);
+      ctx.strokeRect(-r * 0.18, -r * 1.14, r * 0.36, r * 0.32);
+      ctx.restore();
+    }
+
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Bold amber-orange hazard band
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = Math.max(1.6, r * 0.24);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Radial spokes over center plate
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46);
+      ctx.lineTo(Math.cos(a) * r * 0.92, Math.sin(a) * r * 0.92);
+      ctx.stroke();
+    }
+
+    // Center pressure hub
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+
+    // 2 glowing Tier-2 indicator dots
+    const dotCol = isEnemy
+      ? pulse > 0.4
+        ? '#ef4444'
+        : '#fde047'
+      : pulse > 0.4
+        ? '#fbbf24'
+        : '#fef3c7';
+    for (const dx of [-r * 0.21, r * 0.21]) {
+      ctx.fillStyle = dotCol;
+      ctx.beginPath();
+      ctx.arc(dx, 0, r * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+  } else {
+    // Tier 3 (MINE_SUPER): Heavy octagonal red-core hazard mine with intense warning pulse + 3 dots
+    ctx.fillStyle = '#1e293b';
+    traceOctagon(ctx, 0, 0, r * 1.08);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Metallic bevel face
+    ctx.fillStyle = '#334155';
+    traceOctagon(ctx, -0.4, -0.4, r * 0.86);
+    ctx.fill();
+
+    // Intense crimson-red armored hazard ring
+    ctx.strokeStyle = pulse > 0.5 ? '#ef4444' : '#dc2626';
+    ctx.lineWidth = Math.max(1.8, r * 0.23);
+    traceOctagon(ctx, 0, 0, r * 0.72);
+    ctx.stroke();
+
+    // Glowing crimson-orange explosive core disc
+    ctx.fillStyle = isEnemy
+      ? pulse > 0.45
+        ? '#dc2626'
+        : '#991b1b'
+      : '#b91c1c';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // 3 glowing Tier-3 hazard pips in triangle
+    const pipCol = pulse > 0.45 ? '#fef08a' : '#fca5a5';
+    const tri: Array<[number, number]> = [
+      [0, -r * 0.22],
+      [-r * 0.21, r * 0.16],
+      [r * 0.21, r * 0.16],
+    ];
+    for (const [px, py] of tri) {
+      ctx.fillStyle = pipCol;
+      ctx.beginPath();
+      ctx.arc(px, py, r * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 13. M2 SECONDARY WEAPON SUPPLY CRATES (`snapshot.pickups`)
+ *     Crisp sunlit military supply crate with SE shadow, golden/cyan pulsing
+ *     beacon ring, dark-ink border, and unmistakable emblem for all 7 weapons!
+ * ============================================================================ */
+
+interface PickupPalette {
+  corner: string;
+  cornerHi: string;
+  beacon: string;
+  beaconAlt: string;
+}
+
+function getPickupPalette(kind: SecondaryWeaponType): PickupPalette {
+  switch (kind) {
+    case 'MACHINE_GUN':
+      return {
+        corner: '#f59e0b',
+        cornerHi: '#fef08a',
+        beacon: '#f59e0b',
+        beaconAlt: '#38bdf8',
+      };
+    case 'AP_SHELL':
+      return {
+        corner: '#06b6d4',
+        cornerHi: '#a5f3fc',
+        beacon: '#06b6d4',
+        beaconAlt: '#facc15',
+      };
+    case 'HE_SHELL':
+      return {
+        corner: '#ef4444',
+        cornerHi: '#fdba74',
+        beacon: '#f97316',
+        beaconAlt: '#facc15',
+      };
+    case 'FLAME_SHELL':
+      return {
+        corner: '#ea580c',
+        cornerHi: '#fde047',
+        beacon: '#f59e0b',
+        beaconAlt: '#fb923c',
+      };
+    case 'MINE_NORMAL':
+      return {
+        corner: '#65a30d',
+        cornerHi: '#bef264',
+        beacon: '#84cc16',
+        beaconAlt: '#38bdf8',
+      };
+    case 'MINE_HEAVY':
+      return {
+        corner: '#d97706',
+        cornerHi: '#fcd34d',
+        beacon: '#f59e0b',
+        beaconAlt: '#38bdf8',
+      };
+    case 'MINE_SUPER':
+      return {
+        corner: '#dc2626',
+        cornerHi: '#fca5a5',
+        beacon: '#ef4444',
+        beaconAlt: '#facc15',
+      };
+  }
+}
+
+export function drawPickupCrateHD(
+  ctx: CanvasRenderingContext2D,
+  pickup: PickupState,
+  timeSec: number,
+): void {
+  const cx = pickup.x + pickup.width * 0.5;
+  const cy = pickup.y + pickup.height * 0.5;
+  const span = Math.min(pickup.width, pickup.height);
+  const scale = span / 32;
+  const phase = pickup.col * 0.9 + pickup.row * 1.3;
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.4 + phase);
+  const bob = Math.sin(timeSec * 3.2 + phase) * 1.1;
+  const pal = getPickupPalette(pickup.kind);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  // 1. Gentle golden/cyan pulsing tactical beacon ring underneath crate
+  const beaconR = 17.5 + pulse * 3.2;
+  const halo = ctx.createRadialGradient(0, 0, 8, 0, 0, beaconR + 4);
+  halo.addColorStop(0, 'rgba(250, 204, 21, 0.24)');
+  halo.addColorStop(0.65, 'rgba(56, 189, 248, 0.16)');
+  halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, beaconR + 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.rotate(timeSec * 0.9 + phase);
+  ctx.strokeStyle = pal.beacon;
+  ctx.globalAlpha = 0.48 + pulse * 0.36;
+  ctx.lineWidth = 1.9;
+  ctx.beginPath();
+  ctx.arc(0, 0, beaconR, 0, Math.PI * 0.72);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, beaconR, Math.PI, Math.PI * 1.72);
+  ctx.stroke();
+
+  ctx.strokeStyle = pal.beaconAlt;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, beaconR - 1.2, Math.PI * 0.78, Math.PI * 0.94);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, beaconR - 1.2, Math.PI * 1.78, Math.PI * 1.94);
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Soft daylight SE drop shadow (stays grounded while crate gently bobs)
+  ctx.fillStyle = 'rgba(28, 35, 49, 0.28)';
+  traceRoundedRect(ctx, -12.5 + 2.4, -12.5 + 3.0, 25, 25, 4.5);
+  ctx.fill();
+
+  // 3. Sunlit military supply crate body (gently bobbing)
+  ctx.translate(0, bob);
+
+  // Warm sunlit ivory-khaki armored crate casing
+  ctx.fillStyle = '#f8f2dc';
+  traceRoundedRect(ctx, -13, -13, 26, 26, 4.5);
+  ctx.fill();
+
+  // Crisp top-left sunlit bevel & bottom-right warm bronze shade
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-11, -12, 22, 3);
+  ctx.fillRect(-12, -11, 3, 20);
+  ctx.fillStyle = '#d4c398';
+  ctx.fillRect(-11, 9.2, 22, 2.8);
+  ctx.fillRect(9.2, -10, 2.8, 20);
+
+  // Color-coded armored corner brackets
+  const corners: Array<[number, number]> = [
+    [-12.5, -12.5],
+    [6.5, -12.5],
+    [-12.5, 6.5],
+    [6.5, 6.5],
+  ];
+  for (const [bx, by] of corners) {
+    ctx.fillStyle = pal.corner;
+    traceRoundedRect(ctx, bx, by, 6, 6, 1.5);
+    ctx.fill();
+    ctx.fillStyle = pal.cornerHi;
+    ctx.fillRect(bx + 1, by + 1, 2.5, 2);
+  }
+
+  // Dark-ink crisp outer crate border
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.0;
+  traceRoundedRect(ctx, -13, -13, 26, 26, 4.5);
+  ctx.stroke();
+
+  // Recessed high-contrast slate emblem badge well (makes bright emblems pop on sand & snow!)
+  ctx.fillStyle = '#1e293b';
+  traceRoundedRect(ctx, -9.2, -9.2, 18.4, 18.4, 3);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Subtle top sheen inside emblem well
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.fillRect(-8.4, -8.4, 16.8, 6.5);
+
+  // 4. Unmistakable color-coded weapon emblem inside
+  drawPickupWeaponEmblem(ctx, pickup.kind, pulse);
+
+  ctx.restore();
+}
+
+function drawPickupWeaponEmblem(
+  ctx: CanvasRenderingContext2D,
+  kind: SecondaryWeaponType,
+  pulse: number,
+): void {
+  switch (kind) {
+    case 'MACHINE_GUN': {
+      // Golden triple vertical bullets
+      const xs = [-4.8, 0, 4.8];
+      for (const bx of xs) {
+        // Brass casing body
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(bx - 1.7, -1.5, 3.4, 7.2);
+        // Bright gold mid highlight
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(bx - 1.1, -1.5, 1.4, 7.2);
+        // Pointed bullet tip
+        ctx.fillStyle = '#fef9c3';
+        ctx.beginPath();
+        ctx.moveTo(bx, -6.5);
+        ctx.lineTo(bx + 1.7, -1.5);
+        ctx.lineTo(bx - 1.7, -1.5);
+        ctx.closePath();
+        ctx.fill();
+        // Dark ink rim
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(bx, -6.5);
+        ctx.lineTo(bx + 1.7, -1.5);
+        ctx.lineTo(bx + 1.7, 5.7);
+        ctx.lineTo(bx - 1.7, 5.7);
+        ctx.lineTo(bx - 1.7, -1.5);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'AP_SHELL': {
+      // Glowing electric-cyan armor-piercing arrow bolt
+      ctx.save();
+      ctx.rotate(-Math.PI / 4);
+      // Cyan energy aura
+      ctx.fillStyle = `rgba(56, 189, 248, ${(0.35 + pulse * 0.25).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 4.6, 8.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Piercing arrow silhouette
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(0, -8.2);
+      ctx.lineTo(4.2, -1.2);
+      ctx.lineTo(1.8, -1.8);
+      ctx.lineTo(2.4, 6.2);
+      ctx.lineTo(4.4, 7.8);
+      ctx.lineTo(0, 6.2);
+      ctx.lineTo(-4.4, 7.8);
+      ctx.lineTo(-2.4, 6.2);
+      ctx.lineTo(-1.8, -1.8);
+      ctx.lineTo(-4.2, -1.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Blazing white inner sabot core
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.4);
+      ctx.lineTo(1.5, -1.5);
+      ctx.lineTo(0.8, 5.0);
+      ctx.lineTo(-0.8, 5.0);
+      ctx.lineTo(-1.5, -1.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'HE_SHELL': {
+      // Crimson-orange starblast warhead
+      // 8-point fiery starblast behind warhead
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI) / 8;
+        const rad = i % 2 === 0 ? 7.8 : 4.2;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner crimson-red heavy warhead core
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.2);
+      ctx.lineTo(3.8, -1.2);
+      ctx.lineTo(3.2, 5.0);
+      ctx.lineTo(-3.2, 5.0);
+      ctx.lineTo(-3.8, -1.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.95;
+      ctx.stroke();
+
+      // Bright yellow explosive nose tip
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(0, -5.4);
+      ctx.lineTo(2.1, -1.8);
+      ctx.lineTo(-2.1, -1.8);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'FLAME_SHELL': {
+      // Bright orange-yellow multi-tongue flame emblem
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.moveTo(0, 7.2);
+      ctx.bezierCurveTo(-7.2, 5.6, -7.2, -1.4, -3.2, -4.4);
+      ctx.bezierCurveTo(-3.6, -1.5, -1.6, -1.2, -0.6, -7.8);
+      ctx.bezierCurveTo(3.8, -4.8, 3.0, -1.4, 4.6, -3.6);
+      ctx.bezierCurveTo(7.4, -0.2, 6.8, 5.8, 0, 7.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mid vibrant orange flame
+      ctx.fillStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.moveTo(0, 6.2);
+      ctx.bezierCurveTo(-4.8, 4.8, -4.6, 0.2, 0, -5.2);
+      ctx.bezierCurveTo(4.6, 0.2, 4.8, 4.8, 0, 6.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bright yellow-white core teardrop
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(0, 5.2);
+      ctx.bezierCurveTo(-2.4, 4.2, -2.2, 1.0, 0, -2.0);
+      ctx.bezierCurveTo(2.2, 1.0, 2.4, 4.2, 0, 5.2);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'MINE_NORMAL': {
+      // Lime-green 1-dot mine
+      ctx.fillStyle = '#64748b';
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 5.8, Math.sin(a) * 5.8, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#84cc16';
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+
+      // 1 bright lime-green center dot
+      ctx.fillStyle = '#bef264';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'MINE_HEAVY': {
+      // Amber-orange 2-dot heavy mine
+      ctx.fillStyle = '#94a3b8';
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 6.4, Math.sin(a) * 6.4, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // 2 bright amber-yellow dots side by side
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(-2.2, 0, 1.7, 0, Math.PI * 2);
+      ctx.arc(2.2, 0, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'MINE_SUPER': {
+      // Crimson-red 3-dot super octagonal mine
+      ctx.fillStyle = '#334155';
+      traceOctagon(ctx, 0, 0, 7.0);
+      ctx.fill();
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // 3 glowing crimson-white hazard dots in triangle
+      ctx.fillStyle = '#fca5a5';
+      const pts: Array<[number, number]> = [
+        [0, -2.5],
+        [-2.4, 2.0],
+        [2.4, 2.0],
+      ];
+      for (const [px, py] of pts) {
+        ctx.beginPath();
+        ctx.arc(px, py, 1.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+  }
 }

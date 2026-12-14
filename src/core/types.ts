@@ -52,6 +52,47 @@ export type SecondaryWeaponType =
   | 'MINE_HEAVY'
   | 'MINE_SUPER';
 
+export type MineKind = 'MINE_NORMAL' | 'MINE_HEAVY' | 'MINE_SUPER';
+
+export interface MineState {
+  id: string;
+  ownerId: string;
+  ownerTeam: TankTeam;
+  kind: MineKind;
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  blastRadiusHalfTiles: number;
+  /** Enemy mines stay concealed until a player approaches within proximity radius (GDD 5.3). */
+  detected: boolean;
+  armTimer: number;
+}
+
+export interface FireZoneState {
+  id: string;
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  remaining: number;
+  duration: number;
+  isForestFire: boolean;
+}
+
+export interface PickupState {
+  id: string;
+  kind: SecondaryWeaponType;
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface SecondaryWeaponState {
   type: SecondaryWeaponType;
   ammo: number;
@@ -176,6 +217,9 @@ export interface GameSnapshot {
   players: readonly TankState[];
   enemies: readonly TankState[];
   projectiles: readonly ProjectileState[];
+  mines: readonly MineState[];
+  fireZones: readonly FireZoneState[];
+  pickups: readonly PickupState[];
   remainingEnemySpawns: number;
   enemiesAlive: number;
   totalEnemies: number;
@@ -257,6 +301,64 @@ export type GameEvent =
   | {
       type: 'ENEMY_NEAR_BASE';
       tankId: string;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'MINE_PLACED';
+      mineId: string;
+      ownerTeam: TankTeam;
+      kind: MineKind;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'MINE_DETECTED';
+      mineId: string;
+      kind: MineKind;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'MINE_DETONATED';
+      mineId: string;
+      kind: MineKind;
+      x: number;
+      y: number;
+      radiusPx: number;
+    }
+  | {
+      type: 'EXPLOSION';
+      kind: 'HE_SHELL' | 'MINE_NORMAL' | 'MINE_HEAVY' | 'MINE_SUPER' | 'FLAME_IMPACT';
+      x: number;
+      y: number;
+      radiusPx: number;
+    }
+  | {
+      type: 'FOREST_IGNITED';
+      col: number;
+      row: number;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'FOREST_SCORCHED';
+      col: number;
+      row: number;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'ARMOR_BLOCKED';
+      tankId: string;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'PICKUP_COLLECTED';
+      pickupId: string;
+      kind: SecondaryWeaponType;
+      playerId: PlayerId;
       x: number;
       y: number;
     }

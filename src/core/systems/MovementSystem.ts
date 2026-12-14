@@ -317,13 +317,7 @@ export function moveTank(
     tank.treadFrame += movedDistance * 0.25;
   }
 
-  tank.inForest = map.isRectTouchingType(
-    tank.x,
-    tank.y,
-    tank.width,
-    tank.height,
-    'FOREST',
-  );
+  tank.inForest = map.isTankInForest(tank);
 
   return { movedDistance, blocked };
 }

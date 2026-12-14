@@ -105,40 +105,70 @@ export function secondaryWeaponSvg(type: SecondaryWeaponType | null): string {
   switch (type) {
     case 'MACHINE_GUN':
       return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <path d="M6 21 L6 10 Q6 5 8 5 Q10 5 10 10 L10 21 Z" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.7"/>
-        <path d="M11 21 L11 10 Q11 5 13 5 Q15 5 15 10 L15 21 Z" fill="#f59e0b" stroke="${STROKE}" stroke-width="1.7"/>
-        <path d="M16 21 L16 10 Q16 5 18 5 Q20 5 20 10 L20 21 Z" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.7"/>
+        <path d="M5.2 22 L5.2 10.5 Q5.2 5 7.5 4.2 Q9.8 5 9.8 10.5 L9.8 22 Z" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M10.7 22 L10.7 9.5 Q10.7 3.8 13 3 Q15.3 3.8 15.3 9.5 L15.3 22 Z" fill="#f59e0b" stroke="${STROKE}" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M16.2 22 L16.2 10.5 Q16.2 5 18.5 4.2 Q20.8 5 20.8 10.5 L20.8 22 Z" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.6" stroke-linejoin="round"/>
+        <rect x="3.5" y="13.5" width="19" height="3.6" rx="1" fill="#475569" stroke="${STROKE}" stroke-width="1.4"/>
+        <circle cx="7.5" cy="8.5" r="0.9" fill="#fef3c7"/>
+        <circle cx="13" cy="7.5" r="0.9" fill="#fef3c7"/>
+        <circle cx="18.5" cy="8.5" r="0.9" fill="#fef3c7"/>
       </svg>`;
     case 'AP_SHELL':
       return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <polygon points="13,2 19,12 16,12 16,23 10,23 10,12 7,12" fill="#38bdf8" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
-        <polygon points="13,5.5 15.8,11 10.2,11" fill="#e0f2fe"/>
+        <polygon points="13,2 19.5,12.2 16.4,12.2 17.5,23 8.5,23 9.6,12.2 6.5,12.2" fill="#38bdf8" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
+        <polygon points="13,4.8 16.2,11.2 9.8,11.2" fill="#e0f2fe"/>
+        <rect x="9.4" y="18.2" width="7.2" height="3.2" rx="0.6" fill="#0369a1" stroke="${STROKE}" stroke-width="1.1"/>
       </svg>`;
     case 'HE_SHELL':
       return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <polygon points="13,2 15.8,8 22,6 18.5,12 24,16 17.5,17.5 18,24 13,19.5 8,24 8.5,17.5 2,16 7.5,12 4,6 10.2,8" fill="#fb923c" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
-        <circle cx="13" cy="13.5" r="4" fill="#fef08a" stroke="${STROKE}" stroke-width="1.2"/>
+        <polygon points="13,1.8 15.8,7.8 22.2,5.6 18.6,11.6 24.2,15.5 17.6,17.2 18.4,24 13,19.4 7.6,24 8.4,17.2 1.8,15.5 7.4,11.6 3.8,5.6 10.2,7.8" fill="#fb923c" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
+        <polygon points="13,6.8 15.2,11.2 19.6,12.2 16,15 16.8,19 13,16.8 9.2,19 10,15 6.4,12.2 10.8,11.2" fill="#fde047"/>
+        <circle cx="13" cy="13.5" r="2.3" fill="#ffffff"/>
       </svg>`;
     case 'FLAME_SHELL':
       return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <path d="M13 2.5 C17 7.5 21 11.5 20.5 16.5 C20 20.8 16.8 23.5 13 23.5 C9.2 23.5 6 20.8 5.5 16.5 C5 12.5 8 9.2 9.5 7.5 C9.8 10 11 10.8 11.5 10.2 C10.5 7.5 11.5 4.8 13 2.5 Z" fill="#f97316" stroke="${STROKE}" stroke-width="1.8" stroke-linejoin="round"/>
-        <path d="M13 11.5 C15 14 16.5 16 16 18.5 C15.6 20.4 14.4 21.3 13 21.3 C11.6 21.3 10.4 20.4 10 18.5 C9.6 16 11 14 13 11.5 Z" fill="#fde047"/>
+        <path d="M13 2 C17.4 7 21.2 11.2 20.6 16.4 C20 21 16.8 23.6 13 23.6 C9.2 23.6 6 21 5.4 16.4 C4.8 12.2 7.8 9 9.5 7.2 C9.8 9.8 11 10.6 11.6 9.8 C10.6 7.2 11.5 4.4 13 2 Z" fill="#f97316" stroke="${STROKE}" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="M13 10.6 C15.4 13.4 16.8 15.8 16.3 18.4 C15.8 20.4 14.5 21.5 13 21.5 C11.5 21.5 10.2 20.4 9.7 18.4 C9.2 15.8 10.6 13.4 13 10.6 Z" fill="#fde047"/>
+        <path d="M13 14.8 C14.1 16.3 14.7 17.6 14.4 19 C14.1 19.9 13.6 20.4 13 20.4 C12.4 20.4 11.9 19.9 11.6 19 C11.3 17.6 11.9 16.3 13 14.8 Z" fill="#fffbeb"/>
       </svg>`;
     case 'MINE_NORMAL':
-    case 'MINE_HEAVY':
-    case 'MINE_SUPER': {
-      const cap =
-        type === 'MINE_SUPER'
-          ? '#ef4444'
-          : type === 'MINE_HEAVY'
-            ? '#f59e0b'
-            : '#a3e635';
       return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
-        <circle cx="13" cy="13" r="9.5" fill="#64748b" stroke="${STROKE}" stroke-width="1.9"/>
-        <circle cx="13" cy="13" r="5" fill="${cap}" stroke="${STROKE}" stroke-width="1.5"/>
-        <circle cx="13" cy="13" r="1.8" fill="#ffffff"/>
+        <path d="M6.8 4.4 L19.2 16.8 M19.2 4.4 L6.8 16.8" stroke="${STROKE}" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M6.8 4.4 L19.2 16.8 M19.2 4.4 L6.8 16.8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/>
+        <circle cx="13" cy="10.6" r="6.8" fill="#64748b" stroke="${STROKE}" stroke-width="1.7"/>
+        <circle cx="13" cy="10.6" r="3.7" fill="#a3e635" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="13" cy="10.6" r="1.3" fill="#ffffff"/>
+        <circle cx="13" cy="22.3" r="2.2" fill="#a3e635" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="12.4" cy="21.7" r="0.7" fill="#f7fee7"/>
       </svg>`;
-    }
+    case 'MINE_HEAVY':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <path d="M4 10.6 L22 10.6 M8.5 2.8 L17.5 18.4 M17.5 2.8 L8.5 18.4" stroke="${STROKE}" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M4 10.6 L22 10.6 M8.5 2.8 L17.5 18.4 M17.5 2.8 L8.5 18.4" stroke="#cbd5e1" stroke-width="1.4" stroke-linecap="round"/>
+        <circle cx="13" cy="10.6" r="6.8" fill="#475569" stroke="${STROKE}" stroke-width="1.7"/>
+        <circle cx="13" cy="10.6" r="5.1" fill="none" stroke="#fde68a" stroke-width="0.9" stroke-dasharray="2.4 1.8"/>
+        <circle cx="13" cy="10.6" r="3.7" fill="#f59e0b" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="13" cy="10.6" r="1.3" fill="#fffbeb"/>
+        <circle cx="9.4" cy="22.3" r="2.2" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="8.8" cy="21.7" r="0.7" fill="#fffbeb"/>
+        <circle cx="16.6" cy="22.3" r="2.2" fill="#fbbf24" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="16" cy="21.7" r="0.7" fill="#fffbeb"/>
+      </svg>`;
+    case 'MINE_SUPER':
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <path d="M13 1.7 L13 18.2 M3.8 10.6 L22.2 10.6 M6.5 4.1 L19.5 17.1 M19.5 4.1 L6.5 17.1" stroke="${STROKE}" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M13 1.7 L13 18.2 M3.8 10.6 L22.2 10.6 M6.5 4.1 L19.5 17.1 M19.5 4.1 L6.5 17.1" stroke="#fca5a5" stroke-width="1.3" stroke-linecap="round"/>
+        <circle cx="13" cy="10.6" r="6.8" fill="#334155" stroke="${STROKE}" stroke-width="1.7"/>
+        <circle cx="13" cy="10.6" r="5.3" fill="none" stroke="#f87171" stroke-width="1.1"/>
+        <circle cx="13" cy="10.6" r="3.8" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="13" cy="10.6" r="1.4" fill="#ffffff"/>
+        <circle cx="6.6" cy="22.3" r="2.2" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="6" cy="21.7" r="0.7" fill="#fee2e2"/>
+        <circle cx="13" cy="22.3" r="2.2" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="12.4" cy="21.7" r="0.7" fill="#fee2e2"/>
+        <circle cx="19.4" cy="22.3" r="2.2" fill="#ef4444" stroke="${STROKE}" stroke-width="1.3"/>
+        <circle cx="18.8" cy="21.7" r="0.7" fill="#fee2e2"/>
+      </svg>`;
   }
 }
 

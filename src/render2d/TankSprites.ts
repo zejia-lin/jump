@@ -1748,77 +1748,246 @@ export function drawProjectile(
 
   switch (proj.kind) {
     case 'MACHINE_GUN': {
+      // Tight fast golden tracer with fading amber speed streak
+      const tailGrad = ctx.createLinearGradient(0, 3, 0, 12.5);
+      tailGrad.addColorStop(0, 'rgba(245, 158, 11, 0.82)');
+      tailGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = tailGrad;
+      ctx.fillRect(-1.3, 3, 2.6, 9.5);
+
+      // Crisp dark-ink casing around high-velocity needle tracer
       ctx.fillStyle = INK;
-      ctx.fillRect(-2.0, -4.8, 4.0, 11);
+      ctx.beginPath();
+      ctx.moveTo(0, -6.4);
+      ctx.lineTo(2.1, -2.6);
+      ctx.lineTo(1.8, 5.4);
+      ctx.lineTo(-1.8, 5.4);
+      ctx.lineTo(-2.1, -2.6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Saturated brass-gold core
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(0, -5.0);
+      ctx.lineTo(1.2, -2.2);
+      ctx.lineTo(1.0, 4.4);
+      ctx.lineTo(-1.0, 4.4);
+      ctx.lineTo(-1.2, -2.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Luminous bright yellow-white tracer tip
       ctx.fillStyle = '#fef08a';
-      ctx.fillRect(-1.1, -4.0, 2.2, 9.2);
+      ctx.fillRect(-0.7, -4.0, 1.4, 5.2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-0.5, -4.6, 1.0, 2.2);
       break;
     }
+
     case 'AP_SHELL': {
+      // Sleek elongated glowing electric-cyan piercing dart with bright white core
+      const pulse = 0.85 + 0.15 * Math.sin(timeSec * 30);
+
+      // Electric-cyan energy aura halo + wake streak
+      const aura = ctx.createRadialGradient(0, -1, 1, 0, 0, 9.5 * pulse);
+      aura.addColorStop(0, 'rgba(125, 211, 252, 0.62)');
+      aura.addColorStop(0.55, 'rgba(14, 165, 233, 0.34)');
+      aura.addColorStop(1, 'rgba(14, 165, 233, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 5.5, 11.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const wake = ctx.createLinearGradient(0, 6, 0, 16);
+      wake.addColorStop(0, 'rgba(56, 189, 248, 0.78)');
+      wake.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = wake;
+      ctx.fillRect(-1.4, 6, 2.8, 10);
+
+      // Crisp dark-ink armor-piercing sabot dart silhouette with swept stabilizer fins
       ctx.fillStyle = INK;
       ctx.beginPath();
-      ctx.moveTo(0, -8.5);
-      ctx.lineTo(3.4, -1);
-      ctx.lineTo(2.4, 9.2);
-      ctx.lineTo(-2.4, 9.2);
-      ctx.lineTo(-3.4, -1);
+      ctx.moveTo(0, -10.8);
+      ctx.lineTo(2.9, -2.4);
+      ctx.lineTo(2.2, 4.8);
+      ctx.lineTo(4.2, 8.8);
+      ctx.lineTo(1.6, 7.8);
+      ctx.lineTo(0, 9.2);
+      ctx.lineTo(-1.6, 7.8);
+      ctx.lineTo(-4.2, 8.8);
+      ctx.lineTo(-2.2, 4.8);
+      ctx.lineTo(-2.9, -2.4);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#38bdf8';
+      // Electric-cyan glowing dart body
+      ctx.fillStyle = '#0ea5e9';
       ctx.beginPath();
-      ctx.moveTo(0, -6.8);
-      ctx.lineTo(2.0, -1);
-      ctx.lineTo(1.2, 7.6);
-      ctx.lineTo(-1.2, 7.6);
-      ctx.lineTo(-2.0, -1);
+      ctx.moveTo(0, -9.2);
+      ctx.lineTo(1.9, -2.2);
+      ctx.lineTo(1.4, 5.2);
+      ctx.lineTo(2.8, 7.6);
+      ctx.lineTo(0, 6.8);
+      ctx.lineTo(-2.8, 7.6);
+      ctx.lineTo(-1.4, 5.2);
+      ctx.lineTo(-1.9, -2.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Blazing pure-white inner piercing needle core
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, -7.8);
+      ctx.lineTo(0.95, -1.8);
+      ctx.lineTo(0.7, 5.6);
+      ctx.lineTo(-0.7, 5.6);
+      ctx.lineTo(-0.95, -1.8);
       ctx.closePath();
       ctx.fill();
       break;
     }
+
     case 'HE_SHELL': {
+      // Chunky heavy crimson-orange finned warhead with bright yellow nose tip
+      const thrust = 0.8 + 0.25 * Math.sin(timeSec * 38);
+
+      // Hot orange propulsion tail spark
+      const exhaust = ctx.createRadialGradient(0, 7.2, 0.5, 0, 7.8, 4.8 * thrust);
+      exhaust.addColorStop(0, '#fef08a');
+      exhaust.addColorStop(0.5, 'rgba(249, 115, 22, 0.85)');
+      exhaust.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = exhaust;
+      ctx.beginPath();
+      ctx.arc(0, 7.6, 4.8 * thrust, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Heavy finned warhead dark-ink silhouette
       ctx.fillStyle = INK;
       ctx.beginPath();
-      ctx.moveTo(0, -7.2);
-      ctx.lineTo(4.0, -1);
-      ctx.lineTo(3.4, 5.8);
-      ctx.lineTo(-3.4, 5.8);
-      ctx.lineTo(-4.0, -1);
+      ctx.moveTo(0, -8.2);
+      ctx.lineTo(4.2, -2.4);
+      ctx.lineTo(4.0, 2.8);
+      ctx.lineTo(5.4, 6.4);
+      ctx.lineTo(2.8, 6.4);
+      ctx.lineTo(2.4, 5.2);
+      ctx.lineTo(-2.4, 5.2);
+      ctx.lineTo(-2.8, 6.4);
+      ctx.lineTo(-5.4, 6.4);
+      ctx.lineTo(-4.0, 2.8);
+      ctx.lineTo(-4.2, -2.4);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.moveTo(0, -5.6);
-      ctx.lineTo(2.7, -1);
-      ctx.lineTo(2.3, 4.3);
-      ctx.lineTo(-2.3, 4.3);
-      ctx.lineTo(-2.7, -1);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#fef08a';
-      ctx.beginPath();
-      ctx.arc(0, -2.4, 1.5, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    }
-    case 'FLAME_SHELL': {
-      const flick = 0.88 + 0.22 * Math.sin(timeSec * 36);
+      // Deep crimson warhead casing
       ctx.fillStyle = '#dc2626';
       ctx.beginPath();
-      ctx.arc(0, 0, 5.4 * flick, 0, Math.PI * 2);
+      ctx.moveTo(0, -6.6);
+      ctx.lineTo(2.9, -2.0);
+      ctx.lineTo(2.8, 4.2);
+      ctx.lineTo(-2.8, 4.2);
+      ctx.lineTo(-2.9, -2.0);
+      ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
 
-      ctx.fillStyle = '#fef08a';
+      // Bold orange high-explosive mid band
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(-2.7, -0.4, 5.4, 2.4);
+
+      // Bright yellow-white warhead nose cone tip
+      ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.arc(0, -0.5, 3.0 * flick, 0, Math.PI * 2);
+      ctx.moveTo(0, -6.6);
+      ctx.lineTo(2.3, -2.4);
+      ctx.lineTo(-2.3, -2.4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(0, -3.6, 1.15, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
+
+    case 'FLAME_SHELL': {
+      // Vivid trailing blazing fireball with animated flicker
+      const phase = timeSec * 38 + proj.x * 0.15 + proj.y * 0.15;
+      const flick = 0.88 + 0.2 * Math.sin(phase);
+      const sway = Math.sin(phase * 0.72) * 1.4;
+
+      // Soft warm outer fire aura
+      const aura = ctx.createRadialGradient(0, 1, 1.5, 0, 2, 10.5 * flick);
+      aura.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+      aura.addColorStop(0.45, 'rgba(249, 115, 22, 0.56)');
+      aura.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.ellipse(0, 2.5, 6.8 * flick, 11.2 * flick, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Elongated trailing blazing comet body (dark crimson outline for snow/sand readability)
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.4 * flick);
+      ctx.bezierCurveTo(
+        5.8 * flick,
+        -4.8 * flick,
+        6.2 * flick,
+        2.6,
+        sway,
+        12.4 * flick,
+      );
+      ctx.bezierCurveTo(
+        -6.2 * flick,
+        2.6,
+        -5.8 * flick,
+        -4.8 * flick,
+        0,
+        -6.4 * flick,
+      );
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#7c1d12';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Vibrant fiery orange mid fireball
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(0, -5.0 * flick);
+      ctx.bezierCurveTo(
+        4.2 * flick,
+        -3.5 * flick,
+        4.2 * flick,
+        2.0,
+        sway * 0.6,
+        8.6 * flick,
+      );
+      ctx.bezierCurveTo(
+        -4.2 * flick,
+        2.0,
+        -4.2 * flick,
+        -3.5 * flick,
+        0,
+        -5.0 * flick,
+      );
+      ctx.closePath();
+      ctx.fill();
+
+      // Bright yellow-white flickering core
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, -1.0, 2.9 * flick, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -1.5, 1.45 * flick, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
     case 'PRIMARY':
     default: {
       const isPlayer = proj.ownerTeam === 'PLAYER';

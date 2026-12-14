@@ -14,13 +14,16 @@ import {
   type LevelDefinition,
 } from './config/levels.ts';
 import { BaseEagle } from './entities/BaseEagle.ts';
+import type { Mine } from './entities/Mine.ts';
+import { Pickup } from './entities/Pickup.ts';
 import type { Projectile } from './entities/Projectile.ts';
 import { Tank } from './entities/Tank.ts';
 import { EventQueue } from './events.ts';
+import { FireSystem } from './map/FireSystem.ts';
 import { TileMap } from './map/TileMap.ts';
 import { BasicEnemyAI } from './systems/BasicEnemyAI.ts';
 import { CombatSystem } from './systems/CombatSystem.ts';
-import { moveTank } from './systems/MovementSystem.ts';
+import { moveTank, rectsOverlap } from './systems/MovementSystem.ts';
 import type {
   GameEvent,
   GameInputs,
@@ -54,6 +57,7 @@ export class GameEngine {
   private readonly baseSeed: number;
   private readonly events = new EventQueue();
   private readonly combat = new CombatSystem();
+  private readonly fireSystem = new FireSystem();
 
   private mode: GameMode;
   private status: GameStatus;
@@ -63,12 +67,15 @@ export class GameEngine {
   private accumulator = 0;
   private gameOverReason: GameOverReason | null = null;
   private score: Record<PlayerId, number> = { 1: 0, 2: 0 };
+  private nextPickupSeq = 1;
 
   private map!: TileMap;
   private base!: BaseEagle;
   private players: Tank[] = [];
   private enemies: Tank[] = [];
   private projectiles: Projectile[] = [];
+  private mines: Mine[] = [];
+  private pickups: Pickup[] = [];
   private enemyAI!: BasicEnemyAI;
 
   constructor(options: GameEngineOptions = {}) {
@@ -209,19 +216,29 @@ export class GameEngine {
 
     const allTanks: Tank[] = [...this.players, ...this.enemies];
 
-    // 2. Player movement & primary firing (1P / 2P simultaneous)
+    // 2. Player movement, pickup collection, primary & secondary firing (1P / 2P simultaneous)
     for (const player of this.players) {
       if (!player.alive || player.playerId === null) {
         continue;
       }
       const input = inputs[player.playerId] ?? EMPTY_INPUT;
       moveTank(player, input.direction, dt, this.map, allTanks);
+      this.collectPickupsForPlayer(player);
       if (input.firePrimary) {
         this.combat.tryFirePrimary(player, this.projectiles, this.events);
       }
+      if (input.fireSecondary) {
+        this.combat.tryFireSecondary(
+          player,
+          this.projectiles,
+          this.mines,
+          this.map,
+          this.events,
+        );
+      }
     }
 
-    // 3. Enemy AI spawning, movement & shooting
+    // 3. Enemy AI spawning, movement, shooting & mine-laying
     this.enemyAI.step(
       dt,
       this.enemies,
@@ -231,6 +248,7 @@ export class GameEngine {
       this.projectiles,
       this.combat,
       this.events,
+      this.mines,
     );
 
     // Refresh allTanks in case enemyAI spawned a new enemy
@@ -244,22 +262,34 @@ export class GameEngine {
       this.base,
       updatedTanks,
       this.events,
-      { friendlyFireBullets: this.friendlyFireBullets },
+      {
+        friendlyFireBullets: this.friendlyFireBullets,
+        mines: this.mines,
+        fireSystem: this.fireSystem,
+      },
     );
+    this.handleDestroyedTanks(combatRes.destroyedTanks);
 
-    for (const { tank, killerPlayerId } of combatRes.destroyedTanks) {
-      if (tank.team === 'ENEMY') {
-        if (killerPlayerId !== null) {
-          this.score[killerPlayerId] =
-            (this.score[killerPlayerId] ?? 0) + SCORE_PER_ENEMY;
-        }
-      } else if (tank.team === 'PLAYER') {
-        tank.lives = Math.max(0, tank.lives - 1);
-        if (tank.lives > 0) {
-          tank.respawnTimer = PLAYER_RESPAWN_DELAY;
-        }
-      }
-    }
+    // 5. Concealed 3-tier mines proximity reveal & triggering
+    const mineRes = this.combat.stepMines(
+      dt,
+      this.mines,
+      this.map,
+      this.base,
+      updatedTanks,
+      this.events,
+    );
+    this.handleDestroyedTanks(mineRes.destroyedTanks);
+
+    // 6. Spreading forest fire & dual-team continuous burn damage
+    const fireRes = this.fireSystem.step(
+      dt,
+      this.map,
+      this.base,
+      updatedTanks,
+      this.events,
+    );
+    this.handleDestroyedTanks(fireRes.destroyedTanks);
 
     // Remove dead enemies from active list
     for (let i = this.enemies.length - 1; i >= 0; i--) {
@@ -268,8 +298,13 @@ export class GameEngine {
       }
     }
 
-    // 5. Win / Lose checks (GDD Section 2)
-    if (combatRes.baseDestroyed || !this.base.alive) {
+    // 7. Win / Lose checks (GDD Section 2)
+    if (
+      combatRes.baseDestroyed ||
+      mineRes.baseDestroyed ||
+      fireRes.baseDestroyed ||
+      !this.base.alive
+    ) {
       this.triggerGameOver('BASE_DESTROYED');
       return;
     }
@@ -311,6 +346,9 @@ export class GameEngine {
       players: this.players.map((p) => p.toState()),
       enemies: this.enemies.map((e) => e.toState()),
       projectiles: this.projectiles.map((p) => p.toState()),
+      mines: this.mines.map((m) => m.toState()),
+      fireZones: this.fireSystem.getStates(),
+      pickups: this.pickups.map((p) => p.toState()),
       remainingEnemySpawns: this.enemyAI.getRemainingSpawns(),
       enemiesAlive: this.enemies.length,
       totalEnemies: level.enemyWave.length,
@@ -340,6 +378,69 @@ export class GameEngine {
     return this.projectiles;
   }
 
+  getMines(): readonly Mine[] {
+    return this.mines;
+  }
+
+  getFireSystem(): FireSystem {
+    return this.fireSystem;
+  }
+
+  getPickups(): readonly Pickup[] {
+    return this.pickups;
+  }
+
+  private collectPickupsForPlayer(player: Tank): void {
+    if (player.playerId === null || this.pickups.length === 0) {
+      return;
+    }
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pickup = this.pickups[i];
+      if (
+        rectsOverlap(
+          player.x,
+          player.y,
+          player.width,
+          player.height,
+          pickup.x,
+          pickup.y,
+          pickup.width,
+          pickup.height,
+        )
+      ) {
+        player.equipSecondary(pickup.kind);
+        const pc = pickup.getCenter();
+        this.events.emit({
+          type: 'PICKUP_COLLECTED',
+          pickupId: pickup.id,
+          kind: pickup.kind,
+          playerId: player.playerId,
+          x: pc.x,
+          y: pc.y,
+        });
+        this.pickups.splice(i, 1);
+      }
+    }
+  }
+
+  private handleDestroyedTanks(
+    destroyed: ReadonlyArray<{ tank: Tank; killerPlayerId: PlayerId | null }>,
+  ): void {
+    for (const { tank, killerPlayerId } of destroyed) {
+      if (tank.team === 'ENEMY') {
+        if (killerPlayerId !== null) {
+          this.score[killerPlayerId] =
+            (this.score[killerPlayerId] ?? 0) + SCORE_PER_ENEMY;
+        }
+      } else if (tank.team === 'PLAYER') {
+        tank.lives = Math.max(0, tank.lives - 1);
+        if (tank.lives > 0) {
+          tank.respawnTimer = PLAYER_RESPAWN_DELAY;
+        }
+      }
+    }
+  }
+
   private triggerGameOver(reason: GameOverReason): void {
     this.status = 'GAME_OVER';
     this.gameOverReason = reason;
@@ -359,12 +460,28 @@ export class GameEngine {
     this.base = new BaseEagle(level.baseGrid.col, level.baseGrid.row);
     this.enemies = [];
     this.projectiles = [];
+    this.mines = [];
+    this.pickups = [];
+    this.fireSystem.clear();
     this.enemyAI = new BasicEnemyAI(level, this.baseSeed + index * 31);
     this.tick = 0;
     this.elapsedSeconds = 0;
     this.accumulator = 0;
     this.gameOverReason = null;
     this.events.clear();
+
+    if (level.initialPickups) {
+      for (const spec of level.initialPickups) {
+        this.pickups.push(
+          new Pickup({
+            id: `pickup_${this.nextPickupSeq++}`,
+            kind: spec.kind,
+            col: spec.col,
+            row: spec.row,
+          }),
+        );
+      }
+    }
 
     const prevPlayersById = new Map<PlayerId, Tank>();
     if (!resetPlayers) {

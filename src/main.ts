@@ -160,7 +160,7 @@ function bootstrap(): void {
     const snapshot = engine.getSnapshot();
 
     renderer.render(snapshot, events, frameDt);
-    hudView.update(snapshot);
+    hudView.update(snapshot, events);
 
     if (snapshot.status === 'MENU') {
       titleOverlay.show();

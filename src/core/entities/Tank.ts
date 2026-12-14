@@ -8,12 +8,14 @@ import {
   SPEED_LEVEL_MULTIPLIERS,
   TANK_SIZE,
 } from '../config/constants.ts';
+import { SECONDARY_WEAPON_CONFIGS } from '../config/weapons.ts';
 import type {
   Direction,
   EnemyType,
   EquipmentType,
   PlayerId,
   SecondaryWeaponState,
+  SecondaryWeaponType,
   TankState,
   TankTeam,
 } from '../types.ts';
@@ -73,6 +75,8 @@ export class Tank {
   inForest = false;
   fireExposeTimer = 0;
   fireCooldown = 0;
+  secondaryCooldown = 0;
+  fireDamageTimer = 0;
 
   // Snow inertia state
   slideRemainingPx = 0;
@@ -82,6 +86,7 @@ export class Tank {
   // Basic AI timers (used only for ENEMY team)
   aiTurnTimer = 0;
   aiFireTimer = 0;
+  aiSecondaryTimer = 0;
 
   constructor(opts: TankInitOptions) {
     this.id = opts.id;
@@ -163,6 +168,29 @@ export class Tank {
     }
   }
 
+  /**
+   * GDD 5.3 secondary weapon carry rule:
+   * - Single secondary slot; picking up a different type replaces the current weapon with full ammo.
+   * - Picking up the same type refills ammo up to maxAmmo (never exceeding cap).
+   */
+  equipSecondary(type: SecondaryWeaponType, ammoGrant?: number): void {
+    const cfg = SECONDARY_WEAPON_CONFIGS[type];
+    const grant = Math.max(1, Math.floor(ammoGrant ?? cfg.maxAmmo));
+    if (this.secondary && this.secondary.type === type) {
+      this.secondary = {
+        type,
+        ammo: Math.min(cfg.maxAmmo, this.secondary.ammo + grant),
+        maxAmmo: cfg.maxAmmo,
+      };
+    } else {
+      this.secondary = {
+        type,
+        ammo: Math.min(cfg.maxAmmo, grant),
+        maxAmmo: cfg.maxAmmo,
+      };
+    }
+  }
+
   applyDamage(damage: number): TankDamageResult {
     if (!this.alive) {
       return 'IMMUNE';
@@ -180,6 +208,7 @@ export class Tank {
     this.sliding = false;
     this.slideRemainingPx = 0;
     this.slideDirection = null;
+    this.fireDamageTimer = 0;
     return 'DESTROYED';
   }
 
@@ -215,6 +244,8 @@ export class Tank {
     this.invulnerableTimer = SPAWN_INVULNERABLE_DURATION;
     this.respawnTimer = 0;
     this.fireCooldown = 0;
+    this.secondaryCooldown = 0;
+    this.fireDamageTimer = 0;
     return droppedEquipment;
   }
 
@@ -224,6 +255,9 @@ export class Tank {
     }
     if (this.fireCooldown > 0) {
       this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    }
+    if (this.secondaryCooldown > 0) {
+      this.secondaryCooldown = Math.max(0, this.secondaryCooldown - dt);
     }
     if (this.fireExposeTimer > 0) {
       this.fireExposeTimer = Math.max(0, this.fireExposeTimer - dt);

@@ -118,13 +118,29 @@ export class TileMap {
     this.cells[row * this.cols + col] = createTileCell(type);
   }
 
+  setCellBurning(col: number, row: number, burning: boolean): void {
+    const cell = this.getCell(col, row);
+    if (!cell) {
+      return;
+    }
+    cell.burning = burning;
+  }
+
   scorchForestCell(col: number, row: number): boolean {
     const cell = this.getCell(col, row);
     if (!cell || cell.type !== 'FOREST') {
       return false;
     }
-    this.cells[row * this.cols + col] = createTileCell('SCORCHED_FOREST');
+    this.cells[row * this.cols + col] = {
+      ...createTileCell('SCORCHED_FOREST'),
+      burning: false,
+    };
     return true;
+  }
+
+  isTankInForest(tank: { x: number; y: number; width: number; height: number }): boolean {
+    // Only dense FOREST provides concealment; SCORCHED_FOREST does NOT (GDD 3.3).
+    return this.isRectTouchingType(tank.x, tank.y, tank.width, tank.height, 'FOREST');
   }
 
   isTankPassableCell(col: number, row: number, equipment: EquipmentType | null): boolean {
@@ -267,6 +283,9 @@ export class TileMap {
         return { outcome: 'BOUNCED', tileType, remainingHp: 0, col, row };
 
       case 'BRICK': {
+        if (projectileKind === 'FLAME_SHELL') {
+          return { outcome: 'BOUNCED', tileType, remainingHp: cell.hp, col, row };
+        }
         cell.hp = Math.max(0, cell.hp - damage);
         if (cell.hp <= 0) {
           this.setCell(col, row, 'EMPTY');
@@ -276,6 +295,9 @@ export class TileMap {
       }
 
       case 'REINFORCED_BRICK': {
+        if (projectileKind === 'FLAME_SHELL') {
+          return { outcome: 'BOUNCED', tileType, remainingHp: cell.hp, col, row };
+        }
         if (projectileKind === 'AP_SHELL' || projectileKind === 'HE_SHELL') {
           this.setCell(col, row, 'EMPTY');
           return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
@@ -287,6 +309,60 @@ export class TileMap {
         }
         return { outcome: 'DAMAGED', tileType, remainingHp: cell.hp, col, row };
       }
+    }
+  }
+
+  applyExplosionDamageToCell(
+    col: number,
+    row: number,
+    canBreakBrick: boolean,
+    canBreakReinforced: boolean,
+    canBreakSteel: boolean,
+  ): TileHitResult {
+    const cell = this.getCell(col, row);
+    if (!cell) {
+      return { outcome: 'PASS', tileType: 'EMPTY', remainingHp: 0, col, row };
+    }
+
+    const tileType = cell.type;
+    switch (tileType) {
+      case 'EMPTY':
+      case 'FOREST':
+      case 'SCORCHED_FOREST':
+      case 'RIVER':
+      case 'SNOW':
+        return { outcome: 'PASS', tileType, remainingHp: 0, col, row };
+
+      case 'ENERGY_WALL':
+        // GDD 3.2: Energy wall is absolutely indestructible by all weapons, mines, and explosions.
+        return { outcome: 'BOUNCED', tileType, remainingHp: 0, col, row };
+
+      case 'BASE_EAGLE':
+        if (canBreakBrick || canBreakReinforced || canBreakSteel) {
+          return { outcome: 'BASE_HIT', tileType, remainingHp: 0, col, row };
+        }
+        return { outcome: 'BOUNCED', tileType, remainingHp: 0, col, row };
+
+      case 'BRICK':
+        if (canBreakBrick) {
+          this.setCell(col, row, 'EMPTY');
+          return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
+        }
+        return { outcome: 'BOUNCED', tileType, remainingHp: cell.hp, col, row };
+
+      case 'REINFORCED_BRICK':
+        if (canBreakReinforced) {
+          this.setCell(col, row, 'EMPTY');
+          return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
+        }
+        return { outcome: 'BOUNCED', tileType, remainingHp: cell.hp, col, row };
+
+      case 'STEEL':
+        if (canBreakSteel) {
+          this.setCell(col, row, 'EMPTY');
+          return { outcome: 'DESTROYED', tileType, remainingHp: 0, col, row };
+        }
+        return { outcome: 'BOUNCED', tileType, remainingHp: 0, col, row };
     }
   }
 

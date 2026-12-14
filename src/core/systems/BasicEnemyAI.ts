@@ -1,19 +1,68 @@
 import {
+  ENEMY_MAX_MINES,
   ENEMY_NEAR_BASE_DISTANCE_PX,
   ENEMY_SPAWN_INTERVAL,
   HALF_TILE_SIZE,
 } from '../config/constants.ts';
 import type { EnemyWaveEntry, GridPoint, LevelDefinition } from '../config/levels.ts';
+import { SECONDARY_WEAPON_CONFIGS } from '../config/weapons.ts';
 import type { BaseEagle } from '../entities/BaseEagle.ts';
+import type { Mine } from '../entities/Mine.ts';
 import type { Projectile } from '../entities/Projectile.ts';
 import { Tank } from '../entities/Tank.ts';
 import type { EventQueue } from '../events.ts';
 import type { TileMap } from '../map/TileMap.ts';
-import type { Direction } from '../types.ts';
+import type {
+  Direction,
+  EnemyType,
+  SecondaryWeaponState,
+  SecondaryWeaponType,
+} from '../types.ts';
 import type { CombatSystem } from './CombatSystem.ts';
 import { canTankPlaceAt, moveTank } from './MovementSystem.ts';
 
 const ALL_DIRECTIONS: readonly Direction[] = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
+
+function getSignatureEnemySecondary(
+  enemyType: EnemyType,
+  colorVariant: number,
+): SecondaryWeaponState | null {
+  let weaponType: SecondaryWeaponType | null = null;
+  switch (enemyType) {
+    case 'ASSAULT':
+      weaponType = 'MACHINE_GUN';
+      break;
+    case 'FLAME':
+      weaponType = 'FLAME_SHELL';
+      break;
+    case 'DEMOLITION':
+      weaponType = 'HE_SHELL';
+      break;
+    case 'ARMOR_PIERCING':
+      weaponType = 'AP_SHELL';
+      break;
+    case 'MINELAYER':
+      if (colorVariant % 3 === 2) {
+        weaponType = 'MINE_SUPER';
+      } else if (colorVariant % 3 === 1) {
+        weaponType = 'MINE_HEAVY';
+      } else {
+        weaponType = 'MINE_NORMAL';
+      }
+      break;
+    case 'STANDARD':
+    case 'RAPID':
+    default:
+      return null;
+  }
+
+  const cfg = SECONDARY_WEAPON_CONFIGS[weaponType];
+  return {
+    type: weaponType,
+    ammo: cfg.maxAmmo,
+    maxAmmo: cfg.maxAmmo,
+  };
+}
 
 class SeededRng {
   private state: number;
@@ -65,6 +114,7 @@ export class BasicEnemyAI {
     projectiles: Projectile[],
     combat: CombatSystem,
     events: EventQueue,
+    mines: Mine[] = [],
   ): void {
     // 1. Spawn enemies up to maxActiveEnemies
     const aliveCount = enemies.reduce((acc, e) => acc + (e.alive ? 1 : 0), 0);
@@ -83,6 +133,13 @@ export class BasicEnemyAI {
 
     // 2. Drive each alive enemy
     const baseCenter = base.getCenter();
+    let activeEnemyMines = 0;
+    for (const m of mines) {
+      if (m.alive && m.ownerTeam === 'ENEMY') {
+        activeEnemyMines++;
+      }
+    }
+
     for (const enemy of enemies) {
       if (!enemy.alive) {
         continue;
@@ -90,6 +147,7 @@ export class BasicEnemyAI {
 
       enemy.aiTurnTimer -= dt;
       enemy.aiFireTimer -= dt;
+      enemy.aiSecondaryTimer -= dt;
 
       if (enemy.aiTurnTimer <= 0) {
         enemy.direction = this.pickDirection(enemy, baseCenter, false);
@@ -102,30 +160,45 @@ export class BasicEnemyAI {
         enemy.aiTurnTimer = this.rng.range(0.8, 2.0);
       }
 
+      // Main combat firing (signature M2 weapons for specialist enemy classes, GDD 6.1)
       if (enemy.aiFireTimer <= 0) {
-        combat.tryFirePrimary(enemy, projectiles, events);
+        const usesSecondaryCannon =
+          enemy.enemyType === 'ASSAULT' ||
+          enemy.enemyType === 'FLAME' ||
+          enemy.enemyType === 'DEMOLITION' ||
+          enemy.enemyType === 'ARMOR_PIERCING';
+
+        if (usesSecondaryCannon) {
+          this.ensureEnemySecondaryAmmo(enemy);
+          combat.tryFireSecondary(enemy, projectiles, mines, map, events);
+          // Replenish immediately if ammo ran out so AI never permanently loses its signature weapon
+          this.ensureEnemySecondaryAmmo(enemy);
+        } else {
+          combat.tryFirePrimary(enemy, projectiles, events);
+        }
+
         let minCd = 1.05;
         let maxCd = 2.1;
         switch (enemy.enemyType) {
           case 'ASSAULT':
-            minCd = 0.34;
-            maxCd = 0.72;
+            minCd = 0.14;
+            maxCd = 0.32;
             break;
           case 'RAPID':
             minCd = 0.48;
             maxCd = 0.92;
             break;
           case 'FLAME':
-            minCd = 0.85;
-            maxCd = 1.55;
+            minCd = 0.95;
+            maxCd = 1.75;
             break;
           case 'ARMOR_PIERCING':
-            minCd = 1.0;
-            maxCd = 1.85;
+            minCd = 1.05;
+            maxCd = 1.9;
             break;
           case 'DEMOLITION':
-            minCd = 1.35;
-            maxCd = 2.35;
+            minCd = 1.4;
+            maxCd = 2.4;
             break;
           case 'MINELAYER':
             minCd = 1.2;
@@ -135,6 +208,19 @@ export class BasicEnemyAI {
             break;
         }
         enemy.aiFireTimer = this.rng.range(minCd, maxCd);
+      }
+
+      // MINELAYER periodically lays concealed 3-tier mines along paths (respecting global ENEMY_MAX_MINES cap)
+      if (enemy.enemyType === 'MINELAYER' && enemy.aiSecondaryTimer <= 0) {
+        if (activeEnemyMines < ENEMY_MAX_MINES) {
+          this.ensureEnemySecondaryAmmo(enemy);
+          const laid = combat.tryFireSecondary(enemy, projectiles, mines, map, events);
+          if (laid) {
+            activeEnemyMines++;
+          }
+          this.ensureEnemySecondaryAmmo(enemy);
+        }
+        enemy.aiSecondaryTimer = this.rng.range(3.2, 5.8);
       }
 
       // Situational awareness event: ENEMY_NEAR_BASE (GDD 8.3)
@@ -156,6 +242,17 @@ export class BasicEnemyAI {
     }
   }
 
+  private ensureEnemySecondaryAmmo(enemy: Tank): void {
+    if (!enemy.enemyType) return;
+    if (!enemy.secondary) {
+      enemy.secondary = getSignatureEnemySecondary(enemy.enemyType, enemy.colorVariant);
+      return;
+    }
+    if (enemy.secondary.ammo <= 1) {
+      enemy.secondary.ammo = enemy.secondary.maxAmmo;
+    }
+  }
+
   private trySpawnNext(
     enemies: Tank[],
     allTanks: readonly Tank[],
@@ -173,11 +270,14 @@ export class BasicEnemyAI {
       const y = sp.row * HALF_TILE_SIZE;
 
       const entry = this.spawnQueue[0];
+      const colorVariant = entry.colorVariant ?? 0;
+      const signatureSecondary = getSignatureEnemySecondary(entry.enemyType, colorVariant);
+
       const candidate = new Tank({
         id: `enemy_${this.nextEnemySeq}`,
         team: 'ENEMY',
         enemyType: entry.enemyType,
-        colorVariant: entry.colorVariant ?? 0,
+        colorVariant,
         x,
         y,
         direction: 'DOWN',
@@ -186,6 +286,7 @@ export class BasicEnemyAI {
         invulnerableTimer: 0.6,
         primaryLevel: entry.primaryLevel ?? 0,
         speedLevel: entry.speedLevel ?? 0,
+        secondary: signatureSecondary,
       });
 
       if (canTankPlaceAt(candidate, x, y, map, allTanks)) {
@@ -194,6 +295,7 @@ export class BasicEnemyAI {
         this.nextSpawnIdx = (idx + 1) % this.spawnPoints.length;
         candidate.aiTurnTimer = this.rng.range(1.0, 2.2);
         candidate.aiFireTimer = this.rng.range(0.8, 1.8);
+        candidate.aiSecondaryTimer = this.rng.range(2.2, 4.2);
         enemies.push(candidate);
 
         const c = candidate.getCenter();

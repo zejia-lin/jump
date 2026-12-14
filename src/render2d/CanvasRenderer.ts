@@ -7,6 +7,9 @@ import {
   drawBaseEagleHD,
   drawBurningOverlayHD,
   drawEnergyWallHD,
+  drawFireZoneHD,
+  drawMineHD,
+  drawPickupCrateHD,
   drawRiverHD,
   drawSnowHD,
 } from './TileSprites';
@@ -28,9 +31,11 @@ function isElevatedWall(type: TileType): boolean {
  *   1. Ground Earth / Snow / Scorched Forest / Neighbor-aware River / Forest Undergrowth Shadow
  *   2. 2.5D Directional SE Drop Shadows from elevated walls & Eagle HQ
  *   3. Solid Walls (Brick, 3-stage Reinforced Brick, Brushed Steel, Pulsing Energy) & Eagle HQ
+ *   3.2 3-Tier Concealed Landmines (under tanks & forest canopy; hidden enemy mines omitted!)
+ *   3.5 Secondary Weapon Supply Crates (above ground, before tanks so tanks drive over cleanly)
  *   4. High-Detail Military Tanks & Projectiles
- *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Burning overlay
- *   6. Multi-stage 2D Military Effects (explosions, smoke, ricochet sparks, muzzle flashes)
+ *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Active Fire Zones & Burning Overlay
+ *   6. Multi-stage 2D Military Effects (explosions, smoke, ricochet sparks, muzzle flashes, radar pings)
  */
 export class CanvasRenderer implements IRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -389,6 +394,24 @@ export class CanvasRenderer implements IRenderer {
     );
 
     // =========================================================================
+    // PASS 3.2: 3-Tier Concealed Landmines (under tanks & forest canopy)
+    // =========================================================================
+    if (snapshot.mines && snapshot.mines.length > 0) {
+      for (const mine of snapshot.mines) {
+        drawMineHD(ctx, mine, t);
+      }
+    }
+
+    // =========================================================================
+    // PASS 3.5: Secondary Weapon Supply Crates (above ground, before tanks)
+    // =========================================================================
+    if (snapshot.pickups && snapshot.pickups.length > 0) {
+      for (const pickup of snapshot.pickups) {
+        drawPickupCrateHD(ctx, pickup, t);
+      }
+    }
+
+    // =========================================================================
     // PASS 4: High-Detail Military Tanks & Projectiles
     // =========================================================================
     for (const enemy of snapshot.enemies) {
@@ -408,9 +431,17 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 5: Dense Green Forest Canopy Mask (DRAWN OVER TANKS!) + Fire Overlay
+    // PASS 5: Dense Green Forest Canopy Mask (OVER TANKS!) + Active Fire Zones
     // =========================================================================
     const hdForestOverhang = cellSize * 0.04;
+    const coveredFireCells = new Set<number>();
+
+    if (snapshot.fireZones && snapshot.fireZones.length > 0) {
+      for (const fire of snapshot.fireZones) {
+        coveredFireCells.add(fire.row * cols + fire.col);
+      }
+    }
+
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
       const rowOffset = row * cols;
@@ -442,9 +473,40 @@ export class CanvasRenderer implements IRenderer {
             );
           }
         }
-        if (cell.burning) {
+        // Keep `cell.burning` compatibility without double-drawing when FireZoneState covers (col, row)
+        if (cell.burning && !coveredFireCells.has(rowOffset + col)) {
           drawBurningOverlayHD(ctx, x, y, cellSize, t, col, row);
         }
+      }
+    }
+
+    // Render all active M2 fire zones (burning forests + open-ground FLAME_SHELL zones) OVER canopy & tanks
+    if (snapshot.fireZones && snapshot.fireZones.length > 0) {
+      for (const fire of snapshot.fireZones) {
+        const fx = fire.col * cellSize;
+        const fy = fire.row * cellSize;
+        const fadeWindow = fire.duration > 0 ? Math.min(0.6, fire.duration) : 0.6;
+        const rawFade =
+          fire.remaining < fadeWindow
+            ? Math.max(0, Math.min(1, fire.remaining / Math.max(0.001, fadeWindow)))
+            : 1;
+        // Smooth ease-out right before transitioning to SCORCHED_FOREST
+        const easedOut = rawFade * rawFade * (3 - 2 * rawFade);
+        const elapsed = Math.max(0, fire.duration - fire.remaining);
+        const rampIn = elapsed < 0.14 ? Math.min(1, elapsed / 0.14) : 1;
+        const intensity = easedOut * rampIn;
+
+        drawFireZoneHD(
+          ctx,
+          fx,
+          fy,
+          cellSize,
+          t,
+          fire.col,
+          fire.row,
+          intensity,
+          fire.isForestFire,
+        );
       }
     }
 

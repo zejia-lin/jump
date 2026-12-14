@@ -1,6 +1,17 @@
-import type { EnemyType, LevelSummary, TileType } from '../types.ts';
+import type {
+  EnemyType,
+  LevelSummary,
+  SecondaryWeaponType,
+  TileType,
+} from '../types.ts';
 
 export interface GridPoint {
+  col: number;
+  row: number;
+}
+
+export interface InitialPickupSpec {
+  kind: SecondaryWeaponType;
   col: number;
   row: number;
 }
@@ -25,6 +36,7 @@ export interface LevelDefinition {
   enemySpawns: readonly GridPoint[];
   maxActiveEnemies: number;
   enemyWave: readonly EnemyWaveEntry[];
+  initialPickups?: readonly InitialPickupSpec[];
 }
 
 export const TILE_CHAR_MAP: Record<string, TileType> = {
@@ -348,6 +360,26 @@ const STAGE_2_ENEMY_SPAWNS: readonly GridPoint[] = [
   { col: 62, row: 10 },
 ];
 
+const STAGE_1_INITIAL_PICKUPS: readonly InitialPickupSpec[] = [
+  { kind: 'MACHINE_GUN', col: 22, row: 40 },
+  { kind: 'AP_SHELL', col: 38, row: 40 },
+  { kind: 'HE_SHELL', col: 24, row: 36 },
+  { kind: 'FLAME_SHELL', col: 38, row: 36 },
+  { kind: 'MINE_NORMAL', col: 19, row: 38 },
+  { kind: 'MINE_HEAVY', col: 43, row: 38 },
+  { kind: 'MINE_SUPER', col: 30, row: 32 },
+];
+
+const STAGE_2_INITIAL_PICKUPS: readonly InitialPickupSpec[] = [
+  { kind: 'MACHINE_GUN', col: 22, row: 40 },
+  { kind: 'AP_SHELL', col: 38, row: 40 },
+  { kind: 'HE_SHELL', col: 23, row: 36 },
+  { kind: 'FLAME_SHELL', col: 39, row: 36 },
+  { kind: 'MINE_NORMAL', col: 18, row: 39 },
+  { kind: 'MINE_HEAVY', col: 44, row: 39 },
+  { kind: 'MINE_SUPER', col: 26, row: 33 },
+];
+
 export const LEVELS: readonly LevelDefinition[] = [
   {
     id: 'stage-1',
@@ -361,6 +393,7 @@ export const LEVELS: readonly LevelDefinition[] = [
     enemySpawns: STAGE_1_ENEMY_SPAWNS,
     maxActiveEnemies: 7,
     enemyWave: makeWave(28, 7),
+    initialPickups: STAGE_1_INITIAL_PICKUPS,
   },
   {
     id: 'stage-2',
@@ -374,6 +407,7 @@ export const LEVELS: readonly LevelDefinition[] = [
     enemySpawns: STAGE_2_ENEMY_SPAWNS,
     maxActiveEnemies: 8,
     enemyWave: makeWave(35, 6),
+    initialPickups: STAGE_2_INITIAL_PICKUPS,
   },
 ];
 

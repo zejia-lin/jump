@@ -1,4 +1,8 @@
-import type { SecondaryWeaponType } from '../types.ts';
+import type { MineKind, SecondaryWeaponType } from '../types.ts';
+
+export function isMineWeapon(type: SecondaryWeaponType): type is MineKind {
+  return type === 'MINE_NORMAL' || type === 'MINE_HEAVY' || type === 'MINE_SUPER';
+}
 
 export interface PrimaryWeaponLevelConfig {
   level: number;
