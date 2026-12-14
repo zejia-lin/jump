@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "build:static": "node scripts/build.mjs",
+    "build:html": "node scripts/build.mjs --single-file",
     "serve": "node scripts/serve.mjs",
     "android:sync": "node scripts/build.mjs --sync-android"
   },

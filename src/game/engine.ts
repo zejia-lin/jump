@@ -1,4 +1,5 @@
 import { sfx } from './audio';
+import { ENABLE_LAN_COOP } from './buildFlags';
 import {
   confirmFeedMonster,
   findLockTarget,
@@ -962,6 +963,7 @@ export class GameEngine {
           this.ui.activeSaveSlot = pickDefaultSlotForNewRun(this.ui.saveSlots);
           this.setScreen('CHAR_SELECT');
         } else if (id === 'title:lan') {
+          if (!ENABLE_LAN_COOP) break;
           sfx.uiConfirm();
           this.openLanLobby();
         } else if (id === 'title:saves') {

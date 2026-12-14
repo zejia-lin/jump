@@ -1,3 +1,4 @@
+import { ENABLE_LAN_COOP } from '../buildFlags';
 import { DIFFICULTY_LABEL, getBiomePalette, MAP_COMPLEXITY_LABEL } from '../data/biomes';
 import { CHARACTERS, getCharacter, getEffectiveCharacterStats } from '../data/characters';
 import { ACHIEVEMENTS, getMutatorDef, MUTATORS } from '../data/meta';
@@ -1752,10 +1753,10 @@ function renderTitleScreen(
     const priH = recentSave ? (tiny ? 46 : 52) : tiny ? 48 : 54;
     const subPriH = tiny ? 36 : 40;
     const secH = tiny ? 34 : 38;
+    const hasSubPriRow = recentSave !== null || ENABLE_LAN_COOP;
     const totalRightH =
       priH +
-      gapY +
-      subPriH +
+      (hasSubPriRow ? gapY + subPriH : 0) +
       gapY +
       secH +
       gapY +
@@ -1791,13 +1792,14 @@ function renderTitleScreen(
       ctx.fillText(contSub, rightX + rightW / 2, curY + priH * 0.74, rightW - 22);
       curY += priH + gapY;
 
+      const newW = ENABLE_LAN_COOP ? halfW : rightW;
       const newHov = ui.hoveredId === 'title:start';
-      pushRect(ui, { id: 'title:start', x: rightX, y: curY, w: halfW, h: subPriH });
+      pushRect(ui, { id: 'title:start', x: rightX, y: curY, w: newW, h: subPriH });
       drawPanel(
         ctx,
         rightX,
         curY,
-        halfW,
+        newW,
         subPriH,
         subPriH / 2,
         newHov ? '#ffd166' : 'rgba(20, 12, 36, 0.9)',
@@ -1807,16 +1809,18 @@ function renderTitleScreen(
       );
       ctx.font = `900 ${tiny ? 13 : 14.5}px ${FONT_SANS}`;
       ctx.fillStyle = newHov ? '#140c24' : '#ffeaa7';
-      ctx.fillText('新的冒险', rightX + halfW / 2, curY + subPriH / 2 + 0.5, halfW - 14);
+      ctx.fillText('新的冒险', rightX + newW / 2, curY + subPriH / 2 + 0.5, newW - 14);
 
-      drawSecBtn(
-        rightX + halfW + pairGap,
-        curY,
-        rightW - halfW - pairGap,
-        subPriH,
-        lanBtn,
-        tiny ? 11.5 : 13
-      );
+      if (ENABLE_LAN_COOP) {
+        drawSecBtn(
+          rightX + halfW + pairGap,
+          curY,
+          rightW - halfW - pairGap,
+          subPriH,
+          lanBtn,
+          tiny ? 11.5 : 13
+        );
+      }
       curY += subPriH + gapY;
     } else {
       const startHov = ui.hoveredId === 'title:start';
@@ -1840,8 +1844,10 @@ function renderTitleScreen(
       ctx.fillText('开始冒险', rightX + rightW / 2, curY + priH / 2 + 0.5, rightW - 20);
       curY += priH + gapY;
 
-      drawSecBtn(rightX, curY, rightW, subPriH, lanBtn, tiny ? 12.5 : 14);
-      curY += subPriH + gapY;
+      if (ENABLE_LAN_COOP) {
+        drawSecBtn(rightX, curY, rightW, subPriH, lanBtn, tiny ? 12.5 : 14);
+        curY += subPriH + gapY;
+      }
     }
 
     // Two-column compact rows: (存档槽 + 新手引导) & (通关记录 + 星海图鉴)
@@ -1911,8 +1917,9 @@ function renderTitleScreen(
     const priH = recentSave ? 49 : 50;
     const subPriH = 40;
     const secH = 38;
+    const hasSubPriRow = recentSave !== null || ENABLE_LAN_COOP;
     const buttonsTotalH =
-      priH + gapY + subPriH + gapY + secH + gapY + secH;
+      priH + (hasSubPriRow ? gapY + subPriH : 0) + gapY + secH + gapY + secH;
     const buttonsTop = height - 16 - buttonsTotalH;
 
     const selRowH = 27;
@@ -1972,13 +1979,14 @@ function renderTitleScreen(
       ctx.fillText(contSub, cx, curY + priH * 0.74, innerW - 24);
       curY += priH + gapY;
 
+      const newW = ENABLE_LAN_COOP ? halfW : innerW;
       const newHov = ui.hoveredId === 'title:start';
-      pushRect(ui, { id: 'title:start', x: padX, y: curY, w: halfW, h: subPriH });
+      pushRect(ui, { id: 'title:start', x: padX, y: curY, w: newW, h: subPriH });
       drawPanel(
         ctx,
         padX,
         curY,
-        halfW,
+        newW,
         subPriH,
         subPriH / 2,
         newHov ? '#ffd166' : 'rgba(20, 12, 36, 0.9)',
@@ -1988,16 +1996,18 @@ function renderTitleScreen(
       );
       ctx.font = `900 14.5px ${FONT_SANS}`;
       ctx.fillStyle = newHov ? '#140c24' : '#ffeaa7';
-      ctx.fillText('新的冒险', padX + halfW / 2, curY + subPriH / 2 + 0.5, halfW - 14);
+      ctx.fillText('新的冒险', padX + newW / 2, curY + subPriH / 2 + 0.5, newW - 14);
 
-      drawSecBtn(
-        padX + halfW + pairGap,
-        curY,
-        innerW - halfW - pairGap,
-        subPriH,
-        lanBtn,
-        13
-      );
+      if (ENABLE_LAN_COOP) {
+        drawSecBtn(
+          padX + halfW + pairGap,
+          curY,
+          innerW - halfW - pairGap,
+          subPriH,
+          lanBtn,
+          13
+        );
+      }
       curY += subPriH + gapY;
     } else {
       const startHov = ui.hoveredId === 'title:start';
@@ -2021,8 +2031,10 @@ function renderTitleScreen(
       ctx.fillText('开始冒险', cx, curY + priH / 2 + 0.5);
       curY += priH + gapY;
 
-      drawSecBtn(padX, curY, innerW, subPriH, lanBtn, 14);
-      curY += subPriH + gapY;
+      if (ENABLE_LAN_COOP) {
+        drawSecBtn(padX, curY, innerW, subPriH, lanBtn, 14);
+        curY += subPriH + gapY;
+      }
     }
 
     drawSecBtn(padX, curY, halfW, secH, secondaryBtns[0], 12.5);
@@ -2091,13 +2103,9 @@ function renderTitleScreen(
     return;
   }
 
-  const desktopSecBtns = [
-    lanBtn,
-    secondaryBtns[1],
-    secondaryBtns[0],
-    secondaryBtns[2],
-    secondaryBtns[3],
-  ];
+  const desktopSecBtns = ENABLE_LAN_COOP
+    ? [lanBtn, secondaryBtns[1], secondaryBtns[0], secondaryBtns[2], secondaryBtns[3]]
+    : [secondaryBtns[1], secondaryBtns[0], secondaryBtns[2], secondaryBtns[3]];
   const secH = 38;
   const secGap = 12;
   const secBtnW = Math.min(156, Math.floor((width - 64 - secGap * (desktopSecBtns.length - 1)) / desktopSecBtns.length));

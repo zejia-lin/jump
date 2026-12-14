@@ -22,6 +22,9 @@ jobs:
       - name: Build web assets & sync to Android WebView
         run: node scripts/build.mjs --sync-android
 
+      - name: Build standalone single-file HTML (solo mode)
+        run: node scripts/build.mjs --single-file
+
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
@@ -41,4 +44,11 @@ jobs:
         with:
           name: fed-rogue-android-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload standalone single-file HTML artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fed-rogue-single-html
+          path: dist-single/fed-rogue.html
           if-no-files-found: error
