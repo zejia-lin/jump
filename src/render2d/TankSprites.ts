@@ -7,89 +7,119 @@ import type {
 } from '../core/types';
 
 interface TankPalette {
-  bodyDark: string;
-  bodyMid: string;
-  bodyLight: string;
-  turretMid: string;
+  armorLight: string;
+  armorMid: string;
+  armorDark: string;
   turretLight: string;
-  barrel: string;
+  turretMid: string;
+  turretDark: string;
+  barrelLight: string;
+  barrelDark: string;
+  trim: string;
   accent: string;
 }
 
+/** 1P: Desert Gold / Olive-Amber Elite Tank */
 const PALETTE_1P: TankPalette = {
-  bodyDark: '#854d0e',
-  bodyMid: '#d97706',
-  bodyLight: '#fbbf24',
-  turretMid: '#f59e0b',
-  turretLight: '#fef08a',
-  barrel: '#fde047',
-  accent: '#fffbeb',
+  armorLight: '#e6c064',
+  armorMid: '#b5842a',
+  armorDark: '#634614',
+  turretLight: '#f0cf7b',
+  turretMid: '#c79535',
+  turretDark: '#735218',
+  barrelLight: '#d9c48d',
+  barrelDark: '#5b4c28',
+  trim: '#3a3322',
+  accent: '#fff3c4',
 };
 
+/** 2P: Woodland Emerald / Tactical Teal Elite Tank */
 const PALETTE_2P: TankPalette = {
-  bodyDark: '#065f46',
-  bodyMid: '#059669',
-  bodyLight: '#34d399',
-  turretMid: '#10b981',
-  turretLight: '#a7f3d0',
-  barrel: '#6ee7b7',
-  accent: '#ecfdf5',
+  armorLight: '#72c7a4',
+  armorMid: '#318061',
+  armorDark: '#174433',
+  turretLight: '#8bd6b6',
+  turretMid: '#3d9471',
+  turretDark: '#1d543f',
+  barrelLight: '#a6c9bc',
+  barrelDark: '#264a3d',
+  trim: '#1c2b25',
+  accent: '#d8fff0',
 };
 
+/** Refined military-grade palettes for all 6 enemy classes */
 const ENEMY_PALETTES: Record<EnemyType, TankPalette> = {
   STANDARD: {
-    bodyDark: '#334155',
-    bodyMid: '#64748b',
-    bodyLight: '#cbd5e1',
-    turretMid: '#94a3b8',
-    turretLight: '#e2e8f0',
-    barrel: '#cbd5e1',
-    accent: '#ef4444',
+    armorLight: '#a4afb9',
+    armorMid: '#68727d',
+    armorDark: '#363d45',
+    turretLight: '#b8c2cc',
+    turretMid: '#788390',
+    turretDark: '#414952',
+    barrelLight: '#c2cbd4',
+    barrelDark: '#3d454e',
+    trim: '#24292f',
+    accent: '#d64545',
   },
   RAPID: {
-    bodyDark: '#7c2d12',
-    bodyMid: '#ea580c',
-    bodyLight: '#fb923c',
-    turretMid: '#f97316',
-    turretLight: '#fed7aa',
-    barrel: '#fdba74',
-    accent: '#fef08a',
+    armorLight: '#dcc185',
+    armorMid: '#a68242',
+    armorDark: '#5c441c',
+    turretLight: '#e8d09a',
+    turretMid: '#b8924d',
+    turretDark: '#6b5022',
+    barrelLight: '#cbb992',
+    barrelDark: '#4a3d24',
+    trim: '#332a1a',
+    accent: '#f2b84b',
   },
   FLAME: {
-    bodyDark: '#450a0a',
-    bodyMid: '#b91c1c',
-    bodyLight: '#ef4444',
-    turretMid: '#dc2626',
-    turretLight: '#fca5a5',
-    barrel: '#f97316',
-    accent: '#fde047',
+    armorLight: '#c45b52',
+    armorMid: '#85312b',
+    armorDark: '#451816',
+    turretLight: '#d46d63',
+    turretMid: '#963a33',
+    turretDark: '#541e1b',
+    barrelLight: '#a3958e',
+    barrelDark: '#3b322e',
+    trim: '#241a1a',
+    accent: '#f28c38',
   },
   DEMOLITION: {
-    bodyDark: '#4c0519',
-    bodyMid: '#9f1239',
-    bodyLight: '#f43f5e',
-    turretMid: '#be123c',
-    turretLight: '#fda4af',
-    barrel: '#e2e8f0',
-    accent: '#fbbf24',
+    armorLight: '#899978',
+    armorMid: '#556347',
+    armorDark: '#2c3624',
+    turretLight: '#9aab88',
+    turretMid: '#637353',
+    turretDark: '#36422b',
+    barrelLight: '#9aa4ad',
+    barrelDark: '#384047',
+    trim: '#20261c',
+    accent: '#d98c2b',
   },
   ARMOR_PIERCING: {
-    bodyDark: '#172554',
-    bodyMid: '#1d4ed8',
-    bodyLight: '#60a5fa',
-    turretMid: '#2563eb',
-    turretLight: '#bfdbfe',
-    barrel: '#93c5fd',
-    accent: '#38bdf8',
+    armorLight: '#82a4c7',
+    armorMid: '#46678a',
+    armorDark: '#22364d',
+    turretLight: '#96b7d9',
+    turretMid: '#53779e',
+    turretDark: '#2a425e',
+    barrelLight: '#b9cde0',
+    barrelDark: '#2c4157',
+    trim: '#192433',
+    accent: '#63c5f2',
   },
   MINELAYER: {
-    bodyDark: '#3b0764',
-    bodyMid: '#6d28d9',
-    bodyLight: '#a78bfa',
-    turretMid: '#7c3aed',
-    turretLight: '#ddd6fe',
-    barrel: '#c4b5fd',
-    accent: '#facc15',
+    armorLight: '#8c90a6',
+    armorMid: '#565a6e',
+    armorDark: '#2d303d',
+    turretLight: '#9da1b8',
+    turretMid: '#656a80',
+    turretDark: '#383b4a',
+    barrelLight: '#b4b8c7',
+    barrelDark: '#3c3f4d',
+    trim: '#1f2129',
+    accent: '#e3b838',
   },
 };
 
@@ -113,12 +143,33 @@ function getTankPalette(tank: TankState): TankPalette {
   return ENEMY_PALETTES[tank.enemyType ?? 'STANDARD'];
 }
 
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 /**
- * Procedural Canvas 2D renderer for player & enemy tanks with:
- * - 4-direction rotation & animated treads
- * - Distinct 1P (gold/amber), 2P (emerald/teal), and 6 enemy silhouettes
- * - Visual attachments for all 4 GDD equipment types
- * - Shield layer ring & invulnerability flashing halo
+ * High-detail 64x64-precision vector/gradient Canvas 2D military tank renderer.
+ * Features directional SE ground shadows, segmented treads & road wheels,
+ * sloped metallic hull armor, beveled turrets, muzzle brakes, all 4 GDD equipment
+ * attachments, glowing shield rings, and invulnerability forcefields.
  */
 export function drawTank(
   ctx: CanvasRenderingContext2D,
@@ -129,10 +180,11 @@ export function drawTank(
 
   const cx = tank.x + tank.width * 0.5;
   const cy = tank.y + tank.height * 0.5;
-  const scale = tank.width / 32;
+  const scale = tank.width / 64; // Draw in crisp 64x64 local precision space
   const palette = getTankPalette(tank);
+  const rot = directionToAngle(tank.direction);
 
-  // Camouflage gear deep stealth inside dense forest (unless recently fired)
+  // Camouflage stealth translucency inside dense forest (unless recently fired)
   const isCamoStealth =
     tank.equipment === 'CAMOUFLAGE' &&
     tank.inForest &&
@@ -140,34 +192,34 @@ export function drawTank(
 
   ctx.save();
   if (isCamoStealth) {
-    ctx.globalAlpha = tank.team === 'PLAYER' ? 0.42 : 0.22;
+    ctx.globalAlpha = tank.team === 'PLAYER' ? 0.44 : 0.22;
   }
 
-  ctx.translate(Math.round(cx), Math.round(cy));
+  ctx.translate(cx, cy);
   ctx.scale(scale, scale);
 
-  // Subtle ground drop shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-  ctx.fillRect(-13, -12, 27, 27);
-
+  // 1. Directional Southeast ground shadow (unrotated world light offset!)
   ctx.save();
-  ctx.rotate(directionToAngle(tank.direction));
+  ctx.translate(4.5, 5.5);
+  ctx.rotate(rot);
+  const shW = tank.equipment === 'AMPHIBIOUS' ? 66 : 56;
+  ctx.fillStyle = 'rgba(8, 10, 8, 0.44)';
+  traceRoundedRect(ctx, -shW * 0.5, -27, shW, 55, 6);
+  ctx.fill();
+  ctx.restore();
 
-  // 1. Optional Amphibious side pontoons (behind/flanking treads)
+  // 2. Oriented vehicle chassis, tracks, turret, and equipment
+  ctx.save();
+  ctx.rotate(rot);
+
   if (tank.equipment === 'AMPHIBIOUS') {
     drawAmphibiousPontoons(ctx);
   }
 
-  // 2. Animated treads (left & right tracks)
   drawTreads(ctx, tank.treadFrame, tank.equipment === 'SNOW_TREADS', tank.sliding);
-
-  // 3. Hull body
   drawHull(ctx, tank, palette);
-
-  // 4. Turret & weapon barrel
   drawTurretAndBarrel(ctx, tank, palette);
 
-  // 5. Equipment attachments mounted over hull/front
   if (tank.equipment === 'CAMOUFLAGE') {
     drawCamouflageNetting(ctx);
   }
@@ -178,14 +230,14 @@ export function drawTank(
     drawFrontalArmorPlate(ctx);
   }
 
-  ctx.restore(); // undo rotation for upright overlays
+  ctx.restore();
 
-  // 6. Shield outer energy ring (layers 1..3)
+  // 3. Shield outer energy ring (layers 1..3)
   if (tank.shield > 0) {
     drawShieldRing(ctx, tank.shield, tank.maxShield, timeSec);
   }
 
-  // 7. Invulnerability flashing halo
+  // 4. Invulnerability flashing hexagonal energy halo
   if (tank.invulnerableTimer > 0) {
     drawInvulnerabilityHalo(ctx, tank.invulnerableTimer, timeSec);
   }
@@ -199,41 +251,60 @@ function drawTreads(
   hasSnowTreads: boolean,
   sliding: boolean,
 ): void {
-  const trackOuterX = 14;
-  const trackW = 6;
+  const outer = 28;
+  const trackW = 11.5;
 
-  // Track base casing (left: -14..-8, right: +8..+14)
-  ctx.fillStyle = '#1e242c';
-  ctx.fillRect(-trackOuterX, -14, trackW, 28);
-  ctx.fillRect(trackOuterX - trackW, -14, trackW, 28);
+  for (const side of [-1, 1]) {
+    const tx = side < 0 ? -outer : outer - trackW;
 
-  // Metallic track rim
-  ctx.fillStyle = '#3c4654';
-  ctx.fillRect(-trackOuterX + 1, -13, trackW - 2, 26);
-  ctx.fillRect(trackOuterX - trackW + 1, -13, trackW - 2, 26);
+    // Armored track casing
+    ctx.fillStyle = '#1b1f24';
+    traceRoundedRect(ctx, tx, -27, trackW, 54, 3);
+    ctx.fill();
 
-  // Animated tread cleats scrolling by treadFrame
-  const phase = ((Math.floor(treadFrame * 2) % 4) + 4) % 4;
-  ctx.fillStyle = hasSnowTreads ? '#cbd5e1' : '#11161c';
-  for (let y = -13 + phase; y < 13; y += 4) {
-    ctx.fillRect(-trackOuterX, y, trackW, 2);
-    ctx.fillRect(trackOuterX - trackW, y, trackW, 2);
-  }
+    // Inner metallic track bed
+    const bedGrad = ctx.createLinearGradient(tx, 0, tx + trackW, 0);
+    bedGrad.addColorStop(0, '#38404a');
+    bedGrad.addColorStop(0.5, '#272d34');
+    bedGrad.addColorStop(1, '#181c21');
+    ctx.fillStyle = bedGrad;
+    ctx.fillRect(tx + 1.2, -25.5, trackW - 2.4, 51);
 
-  // Snow/Mine treads: spiked outer grip teeth on both sides
-  if (hasSnowTreads) {
-    ctx.fillStyle = '#f8fafc';
-    for (let y = -12 + phase; y < 12; y += 4) {
-      ctx.fillRect(-trackOuterX - 2, y, 2, 2);
-      ctx.fillRect(trackOuterX, y, 2, 2);
+    // Subtle road wheel hubs peeking under track guide
+    ctx.fillStyle = '#47515c';
+    for (const wy of [-18, -6, 6, 18]) {
+      ctx.fillRect(tx + 3.2, wy - 2, trackW - 6.4, 4);
     }
+
+    // Animated interlocking steel track pads / cleats
+    const phase = ((treadFrame * 5.5) % 6 + 6) % 6;
+    for (let y = -25 + phase; y < 25; y += 6) {
+      ctx.fillStyle = hasSnowTreads ? '#a8b4c0' : '#4a535e';
+      ctx.fillRect(tx + 0.8, y, trackW - 1.6, 2.2);
+      ctx.fillStyle = '#111418';
+      ctx.fillRect(tx + 0.8, y + 2.2, trackW - 1.6, 1.4);
+
+      // Snow/mine treads: forged metallic outer ice-grip cleats
+      if (hasSnowTreads) {
+        ctx.fillStyle = '#dce4ec';
+        const spikeX = side < 0 ? tx - 2.6 : tx + trackW;
+        ctx.fillRect(spikeX, y, 2.6, 2.4);
+      }
+    }
+
+    // Front & rear armored track fenders
+    ctx.fillStyle = '#2d343c';
+    ctx.fillRect(tx - 0.5, -27.5, trackW + 1, 3.2);
+    ctx.fillRect(tx - 0.5, 24.3, trackW + 1, 3.2);
+    ctx.fillStyle = 'rgba(210, 222, 235, 0.28)';
+    ctx.fillRect(tx, -27, trackW, 1.2);
   }
 
-  // Subtle ice slip trail behind treads when sliding on snow
+  // Subtle ice-skid trails behind treads when sliding on snow
   if (sliding) {
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.55)';
-    ctx.fillRect(-13, 14, 4, 3);
-    ctx.fillRect(9, 14, 4, 3);
+    ctx.fillStyle = 'rgba(210, 234, 250, 0.55)';
+    ctx.fillRect(-26, 28, 8, 5);
+    ctx.fillRect(18, 28, 8, 5);
   }
 }
 
@@ -242,57 +313,107 @@ function drawHull(
   tank: TankState,
   palette: TankPalette,
 ): void {
-  const isHeavy = tank.enemyType === 'DEMOLITION' || tank.enemyType === 'ARMOR_PIERCING';
-  const hullW = isHeavy ? 20 : 18;
-  const halfW = hullW / 2;
+  const isHeavy =
+    tank.enemyType === 'DEMOLITION' || tank.enemyType === 'ARMOR_PIERCING';
+  const hullW = isHeavy ? 40 : 36;
+  const hw = hullW * 0.5;
 
-  // Main chassis shadow & mid plate
-  ctx.fillStyle = palette.bodyDark;
-  ctx.fillRect(-halfW, -13, hullW, 26);
+  // Outer hull beveled base
+  const hullGrad = ctx.createLinearGradient(-hw, -25, hw, 25);
+  hullGrad.addColorStop(0, palette.armorLight);
+  hullGrad.addColorStop(0.42, palette.armorMid);
+  hullGrad.addColorStop(1, palette.armorDark);
 
-  ctx.fillStyle = palette.bodyMid;
-  ctx.fillRect(-halfW + 1, -12, hullW - 2, 24);
+  ctx.fillStyle = hullGrad;
+  traceRoundedRect(ctx, -hw, -25, hullW, 50, 4);
+  ctx.fill();
 
-  // Top beveled armor highlight
-  ctx.fillStyle = palette.bodyLight;
-  ctx.fillRect(-halfW + 2, -11, hullW - 4, 4);
-  ctx.fillRect(-halfW + 1, -12, 2, 22);
+  // Crisp hull perimeter armor seam
+  ctx.strokeStyle = palette.trim;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
 
-  // Rear engine deck & exhaust vents
-  ctx.fillStyle = '#181d25';
-  ctx.fillRect(-6, 7, 12, 4);
-  ctx.fillStyle = palette.bodyDark;
-  ctx.fillRect(-5, 8, 2, 2);
-  ctx.fillRect(-1, 8, 2, 2);
-  ctx.fillRect(3, 8, 2, 2);
+  // Sloped upper glacis armor plate (front)
+  const glacisGrad = ctx.createLinearGradient(0, -24, 0, -12);
+  glacisGrad.addColorStop(0, palette.armorLight);
+  glacisGrad.addColorStop(1, palette.armorMid);
+  ctx.fillStyle = glacisGrad;
+  ctx.beginPath();
+  ctx.moveTo(-hw + 3, -23.5);
+  ctx.lineTo(hw - 3, -23.5);
+  ctx.lineTo(hw - 5, -13);
+  ctx.lineTo(-hw + 5, -13);
+  ctx.closePath();
+  ctx.fill();
 
-  // Front glacis / headlights or visor slit
-  ctx.fillStyle = palette.accent;
-  if (tank.team === 'PLAYER') {
-    // Headlights on front corners
-    ctx.fillRect(-7, -12, 3, 2);
-    ctx.fillRect(4, -12, 3, 2);
-  } else {
-    // Enemy glowing front sensor bar
-    ctx.fillRect(-4, -11, 8, 2);
+  // Central deck top highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(-hw + 3, -22.5);
+  ctx.lineTo(hw - 3, -22.5);
+  ctx.stroke();
+
+  // Armored rear engine louvers & exhaust deck
+  ctx.fillStyle = palette.trim;
+  traceRoundedRect(ctx, -13, 12, 26, 10, 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#121519';
+  for (let ly = 13.8; ly <= 19.8; ly += 2.8) {
+    ctx.fillRect(-11, ly, 10, 1.5);
+    ctx.fillRect(1, ly, 10, 1.5);
   }
 
-  // Special rear fittings for specialized enemy variants
+  // Twin subtle exhaust pipes at rear skirt
+  ctx.fillStyle = '#383e46';
+  ctx.fillRect(-10, 23.5, 4, 3);
+  ctx.fillRect(6, 23.5, 4, 3);
+
+  // Front headlights (Players) or armored optical sensor slit (Enemies)
+  if (tank.team === 'PLAYER') {
+    for (const lx of [-13, 9]) {
+      ctx.fillStyle = '#252a30';
+      ctx.fillRect(lx, -24.5, 4.5, 3);
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(lx + 0.7, -24.2, 3.1, 1.8);
+    }
+  } else {
+    ctx.fillStyle = '#1b1f24';
+    ctx.fillRect(-9, -22.5, 18, 3.5);
+    ctx.fillStyle = palette.accent;
+    ctx.fillRect(-7, -21.7, 14, 1.8);
+  }
+
+  // Class-specific hull hardware
   if (tank.enemyType === 'FLAME') {
-    // Twin pressurized flame fuel canisters
-    ctx.fillStyle = '#f97316';
-    ctx.fillRect(-7, 6, 4, 6);
-    ctx.fillRect(3, 6, 4, 6);
-    ctx.fillStyle = '#fef08a';
-    ctx.fillRect(-6, 7, 2, 4);
-    ctx.fillRect(4, 7, 2, 4);
+    // Twin pressurized napalm fuel canisters on rear deck
+    for (const cx of [-13, 6]) {
+      const cg = ctx.createLinearGradient(cx, 10, cx + 7, 10);
+      cg.addColorStop(0, '#f28c38');
+      cg.addColorStop(0.5, '#b83c24');
+      cg.addColorStop(1, '#5e1a12');
+      ctx.fillStyle = cg;
+      traceRoundedRect(ctx, cx, 10, 7, 13, 3);
+      ctx.fill();
+      ctx.fillStyle = '#e2d8ce';
+      ctx.fillRect(cx + 1, 13, 5, 1.5);
+      ctx.fillRect(cx + 1, 18, 5, 1.5);
+    }
   } else if (tank.enemyType === 'MINELAYER') {
-    // Rear mine rack indicator
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(-5, 9, 10, 3);
-    ctx.fillStyle = '#1e1b4b';
-    ctx.fillRect(-3, 10, 2, 1);
-    ctx.fillRect(1, 10, 2, 1);
+    // Yellow/black industrial hazard stripe rear mine chute
+    ctx.fillStyle = '#e3b838';
+    ctx.fillRect(-14, 19, 28, 5);
+    ctx.fillStyle = '#1d1f26';
+    for (let sx = -12; sx <= 10; sx += 6) {
+      ctx.beginPath();
+      ctx.moveTo(sx, 19);
+      ctx.lineTo(sx + 3, 19);
+      ctx.lineTo(sx + 1, 24);
+      ctx.lineTo(sx - 2, 24);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 }
 
@@ -301,181 +422,316 @@ function drawTurretAndBarrel(
   tank: TankState,
   palette: TankPalette,
 ): void {
-  // Barrel geometry tailored to tank class and primaryLevel
-  const lvl = tank.team === 'PLAYER' ? Math.max(0, Math.min(3, tank.primaryLevel)) : 0;
+  const lvl =
+    tank.team === 'PLAYER' ? Math.max(0, Math.min(3, tank.primaryLevel)) : 0;
 
+  // Barrel drop shadow onto glacis
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  ctx.fillRect(-2, -31, 6, 20);
+
+  // Class-specific barrels with cylindrical metallic gradients & muzzle brakes
   if (tank.enemyType === 'RAPID') {
-    // Twin rapid-fire machine gun barrels
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-4, -16, 3, 12);
-    ctx.fillRect(1, -16, 3, 12);
-    ctx.fillStyle = palette.barrel;
-    ctx.fillRect(-3, -16, 2, 11);
-    ctx.fillRect(1, -16, 2, 11);
+    // Twin rapid autocannons
+    for (const bx of [-5.5, 2.5]) {
+      const bg = ctx.createLinearGradient(bx, 0, bx + 3.2, 0);
+      bg.addColorStop(0, palette.barrelDark);
+      bg.addColorStop(0.45, palette.barrelLight);
+      bg.addColorStop(1, palette.barrelDark);
+      ctx.fillStyle = bg;
+      ctx.fillRect(bx, -32, 3.2, 22);
+      ctx.fillStyle = '#252930';
+      ctx.fillRect(bx - 0.5, -33, 4.2, 3);
+    }
   } else if (tank.enemyType === 'DEMOLITION') {
-    // Short wide demolition howitzer cannon
-    ctx.fillStyle = '#1f2937';
-    ctx.fillRect(-4, -15, 8, 12);
-    ctx.fillStyle = palette.barrel;
-    ctx.fillRect(-3, -15, 6, 11);
-    ctx.fillStyle = '#f43f5e';
-    ctx.fillRect(-4, -16, 8, 3);
+    // Wide heavy siege mortar barrel with amber band
+    const bg = ctx.createLinearGradient(-6, 0, 6, 0);
+    bg.addColorStop(0, '#2a3036');
+    bg.addColorStop(0.4, palette.barrelLight);
+    bg.addColorStop(1, '#252a30');
+    ctx.fillStyle = bg;
+    ctx.fillRect(-5.5, -30, 11, 20);
+    ctx.fillStyle = '#d98c2b';
+    ctx.fillRect(-5.8, -26, 11.6, 3.5);
+    ctx.fillStyle = '#181c20';
+    ctx.fillRect(-6.5, -32, 13, 3.5);
   } else if (tank.enemyType === 'ARMOR_PIERCING') {
-    // Long slim high-velocity AP rail cannon
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-2, -18, 4, 16);
-    ctx.fillStyle = palette.barrel;
-    ctx.fillRect(-1, -18, 2, 15);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(-3, -14, 6, 2);
+    // Extra-long high-velocity AP rail cannon with bore evacuator
+    const bg = ctx.createLinearGradient(-3, 0, 3, 0);
+    bg.addColorStop(0, palette.barrelDark);
+    bg.addColorStop(0.45, '#d6e6f5');
+    bg.addColorStop(1, palette.barrelDark);
+    ctx.fillStyle = bg;
+    ctx.fillRect(-2.8, -36, 5.6, 27);
+    // Bore evacuator & cyan rail collar
+    ctx.fillStyle = '#38577a';
+    ctx.fillRect(-4.5, -24, 9, 5);
+    ctx.fillStyle = '#63c5f2';
+    ctx.fillRect(-3.8, -31, 7.6, 2.2);
   } else if (tank.enemyType === 'FLAME') {
-    // Wide flamethrower projector nozzle
-    ctx.fillStyle = '#27272a';
-    ctx.fillRect(-3, -16, 6, 12);
-    ctx.fillStyle = palette.barrel;
-    ctx.fillRect(-2, -15, 4, 10);
-    ctx.fillStyle = '#fde047';
-    ctx.fillRect(-3, -17, 6, 2);
+    // Heavy flame projector tube + igniter nozzle
+    const bg = ctx.createLinearGradient(-4.5, 0, 4.5, 0);
+    bg.addColorStop(0, '#2b2422');
+    bg.addColorStop(0.45, '#b5a69e');
+    bg.addColorStop(1, '#2b2422');
+    ctx.fillStyle = bg;
+    ctx.fillRect(-4.2, -31, 8.4, 21);
+    ctx.fillStyle = '#f28c38';
+    ctx.fillRect(-5.2, -33, 10.4, 4);
+    ctx.fillStyle = '#3a2a24';
+    ctx.fillRect(-3.2, -33.5, 6.4, 1.6);
   } else {
-    // Standard / Player main cannon scaling with primaryLevel (Lv 0..3)
-    const barrelLen = 14 + lvl; // 14..17
-    const barrelW = 4;
-    ctx.fillStyle = '#1e242c';
-    ctx.fillRect(-barrelW / 2 - 1, -barrelLen - 1, barrelW + 2, barrelLen);
-    ctx.fillStyle = palette.barrel;
-    ctx.fillRect(-barrelW / 2, -barrelLen, barrelW, barrelLen - 1);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-1, -barrelLen, 1, barrelLen - 3);
+    // Main battle cannon (scales cleanly with player primaryLevel 0..3)
+    const barrelLen = 28 + lvl * 2.2; // 28..34.6
+    const bw = 6.2;
+    const bg = ctx.createLinearGradient(-bw * 0.5, 0, bw * 0.5, 0);
+    bg.addColorStop(0, palette.barrelDark);
+    bg.addColorStop(0.38, palette.barrelLight);
+    bg.addColorStop(0.62, '#ffffff');
+    bg.addColorStop(1, palette.barrelDark);
+    ctx.fillStyle = bg;
+    ctx.fillRect(-bw * 0.5, -barrelLen, bw, barrelLen - 7);
 
-    // Muzzle brake at Lv 2+ and dual gold stripes at Lv 3
-    if (lvl >= 2) {
-      ctx.fillStyle = palette.bodyDark;
-      ctx.fillRect(-3, -barrelLen - 1, 6, 3);
-      ctx.fillStyle = palette.turretLight;
-      ctx.fillRect(-2, -barrelLen - 1, 4, 2);
-    }
+    // Bore evacuator mid-barrel
+    ctx.fillStyle = palette.turretDark;
+    traceRoundedRect(ctx, -4.4, -barrelLen * 0.68, 8.8, 5.5, 1.5);
+    ctx.fill();
+
+    // Machined muzzle brake (grows more authoritative at Lv2 / Lv3)
+    const brakeW = lvl >= 2 ? 10 : 8.4;
+    const brakeH = lvl >= 2 ? 5.2 : 3.8;
+    ctx.fillStyle = '#252a30';
+    traceRoundedRect(ctx, -brakeW * 0.5, -barrelLen - 1.5, brakeW, brakeH, 1.2);
+    ctx.fill();
+    ctx.fillStyle = palette.barrelLight;
+    ctx.fillRect(-brakeW * 0.5 + 1, -barrelLen - 0.5, brakeW - 2, 1.4);
     if (lvl >= 3) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-3, -barrelLen + 3, 6, 1);
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(-3.6, -barrelLen + 5.5, 7.2, 1.6);
     }
   }
 
-  // Octagonal turret base
-  ctx.fillStyle = palette.bodyDark;
-  ctx.fillRect(-7, -6, 14, 12);
-  ctx.fillRect(-6, -7, 12, 14);
+  // Turret shadow onto hull deck
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+  traceTurretPolygon(ctx, 2, 2.5, 15.5, 15);
+  ctx.fill();
 
-  ctx.fillStyle = palette.turretMid;
-  ctx.fillRect(-6, -5, 12, 10);
-  ctx.fillRect(-5, -6, 10, 12);
+  // Sculpted polygonal beveled turret
+  const tGrad = ctx.createLinearGradient(-14, -14, 14, 14);
+  tGrad.addColorStop(0, palette.turretLight);
+  tGrad.addColorStop(0.48, palette.turretMid);
+  tGrad.addColorStop(1, palette.turretDark);
+  ctx.fillStyle = tGrad;
+  traceTurretPolygon(ctx, 0, 0, 15, 14.5);
+  ctx.fill();
 
-  // Turret top bevel & hatch
-  ctx.fillStyle = palette.turretLight;
-  ctx.fillRect(-4, -4, 8, 6);
+  ctx.strokeStyle = palette.trim;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 
-  ctx.fillStyle = palette.bodyDark;
-  ctx.fillRect(-3, -1, 6, 5);
+  // Turret upper bevel plate
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 1.1;
+  traceTurretPolygon(ctx, -0.5, -0.5, 11.8, 11.2);
+  ctx.stroke();
+
+  // Commander circular cupola hatch
+  ctx.fillStyle = palette.turretDark;
+  ctx.beginPath();
+  ctx.arc(0, 1.5, 6.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  const hatchGrad = ctx.createRadialGradient(-1.5, 0, 0.8, 0, 1.5, 5.4);
+  hatchGrad.addColorStop(0, palette.turretLight);
+  hatchGrad.addColorStop(1, palette.turretDark);
+  ctx.fillStyle = hatchGrad;
+  ctx.beginPath();
+  ctx.arc(0, 1.5, 5.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = palette.trim;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Hatch hinge & tactical emblem chevron pips for player Lv 1..3
   ctx.fillStyle = palette.accent;
-  ctx.fillRect(-2, 0, 4, 3);
-
-  // Small chevron badge on turret for player primary level
+  ctx.fillRect(-2.4, 0.8, 4.8, 1.6);
   if (tank.team === 'PLAYER' && lvl > 0) {
-    ctx.fillStyle = '#ffffff';
     for (let i = 0; i < lvl; i++) {
-      ctx.fillRect(-4 + i * 3, 4, 2, 1);
+      ctx.fillRect(-6 + i * 5, 9.2, 3.2, 1.8);
     }
   }
 }
 
-/** Equipment 1: Amphibious Gear — blue & silver buoyant side pontoons. */
+function traceTurretPolygon(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  rx: number,
+  ry: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(ox - rx * 0.56, oy - ry);
+  ctx.lineTo(ox + rx * 0.56, oy - ry);
+  ctx.lineTo(ox + rx, oy - ry * 0.35);
+  ctx.lineTo(ox + rx * 0.9, oy + ry * 0.72);
+  ctx.lineTo(ox + rx * 0.52, oy + ry);
+  ctx.lineTo(ox - rx * 0.52, oy + ry);
+  ctx.lineTo(ox - rx * 0.9, oy + ry * 0.72);
+  ctx.lineTo(ox - rx, oy - ry * 0.35);
+  ctx.closePath();
+}
+
+/** Equipment 1: Amphibious Gear — streamlined naval flotation pontoons on both flanks. */
 function drawAmphibiousPontoons(ctx: CanvasRenderingContext2D): void {
-  // Outer blue flotation pontoons flanking both tracks
-  ctx.fillStyle = '#0369a1';
-  ctx.fillRect(-17, -12, 4, 24);
-  ctx.fillRect(13, -12, 4, 24);
+  for (const side of [-1, 1]) {
+    const px = side < 0 ? -34 : 26.5;
+    const pw = 7.5;
 
-  // Bright cyan buoyant top ridge
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(-16, -11, 2, 22);
-  ctx.fillRect(14, -11, 2, 22);
+    const pGrad = ctx.createLinearGradient(px, 0, px + pw, 0);
+    pGrad.addColorStop(0, '#1d5478');
+    pGrad.addColorStop(0.45, '#59b1db');
+    pGrad.addColorStop(1, '#183d59');
+    ctx.fillStyle = pGrad;
 
-  // Tapered silver pontoon nose/tail caps & straps
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(-16, -13, 3, 2);
-  ctx.fillRect(13, -13, 3, 2);
-  ctx.fillRect(-16, 11, 3, 2);
-  ctx.fillRect(13, 11, 3, 2);
-  ctx.fillRect(-17, -4, 4, 2);
-  ctx.fillRect(13, -4, 4, 2);
-  ctx.fillRect(-17, 4, 4, 2);
-  ctx.fillRect(13, 4, 4, 2);
+    // Streamlined tapered pontoon cylinder
+    ctx.beginPath();
+    ctx.moveTo(px + pw * 0.5, -28);
+    ctx.lineTo(px + pw, -22);
+    ctx.lineTo(px + pw, 22);
+    ctx.lineTo(px + pw * 0.5, 27);
+    ctx.lineTo(px, 22);
+    ctx.lineTo(px, -22);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#10283b';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Steel mounting straps
+    ctx.fillStyle = '#c4cfd9';
+    ctx.fillRect(px, -11, pw, 2.5);
+    ctx.fillRect(px, 8.5, pw, 2.5);
+  }
 }
 
-/** Equipment 2: Snow & Mine Treads — angled metallic front snowplow / mine-safe bar. */
+/** Equipment 2: Snow & Mine Treads — angled front V-plow / mine-safe bar on struts. */
 function drawSnowMinePlow(ctx: CanvasRenderingContext2D): void {
-  // V-shaped mine/snow deflector bar at front nose
-  ctx.fillStyle = '#475569';
-  ctx.fillRect(-13, -16, 26, 3);
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(-12, -16, 24, 1);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(-10, -15, 4, 1);
-  ctx.fillRect(6, -15, 4, 1);
-  // Support struts
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(-9, -14, 2, 2);
-  ctx.fillRect(7, -14, 2, 2);
+  // Twin hydraulic mounting struts
+  ctx.fillStyle = '#4e5863';
+  ctx.fillRect(-15, -28, 3.5, 6);
+  ctx.fillRect(11.5, -28, 3.5, 6);
+
+  // Angled steel V-deflector plow blade
+  const plowGrad = ctx.createLinearGradient(0, -33, 0, -26);
+  plowGrad.addColorStop(0, '#d8e2eb');
+  plowGrad.addColorStop(0.55, '#8694a3');
+  plowGrad.addColorStop(1, '#3d4650');
+  ctx.fillStyle = plowGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, -33.5);
+  ctx.lineTo(25, -29);
+  ctx.lineTo(24, -25.5);
+  ctx.lineTo(0, -29.5);
+  ctx.lineTo(-24, -25.5);
+  ctx.lineTo(-25, -29);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#1f252b';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Tactile ice-blue steel edge accent
+  ctx.strokeStyle = '#a9d6f0';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(-23, -29);
+  ctx.lineTo(0, -33);
+  ctx.lineTo(23, -29);
+  ctx.stroke();
 }
 
-/** Equipment 3: Frontal Armor — thick beveled armored shield plate on the facing bow. */
+/** Equipment 3: Frontal Armor — heavy sloped ERA reactive-armor shield on facing bow. */
 function drawFrontalArmorPlate(ctx: CanvasRenderingContext2D): void {
-  // Heavy dark-steel backing plate spanning front arc
-  ctx.fillStyle = '#1e293b';
-  ctx.fillRect(-13, -16, 26, 5);
+  // Heavy sloped armored shield bar spanning the tank's front arc
+  const plateGrad = ctx.createLinearGradient(0, -33, 0, -22);
+  plateGrad.addColorStop(0, '#d9e2ec');
+  plateGrad.addColorStop(0.35, '#8a96a3');
+  plateGrad.addColorStop(1, '#38414b');
 
-  // Sloped titanium armor face
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(-12, -15, 24, 3);
+  ctx.fillStyle = plateGrad;
+  ctx.beginPath();
+  ctx.moveTo(-24, -31.5);
+  ctx.lineTo(24, -31.5);
+  ctx.lineTo(26, -24.5);
+  ctx.lineTo(21, -22);
+  ctx.lineTo(-21, -22);
+  ctx.lineTo(-26, -24.5);
+  ctx.closePath();
+  ctx.fill();
 
-  // Bright specular top edge so frontal direction pops immediately
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(-11, -16, 22, 2);
+  ctx.strokeStyle = '#1a2026';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 
-  // Reinforced yellow-gold armor rivets
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(-11, -14, 2, 2);
-  ctx.fillRect(-1, -14, 2, 2);
-  ctx.fillRect(9, -14, 2, 2);
+  // Reactive armor ERA block dividers
+  ctx.strokeStyle = '#2d353e';
+  ctx.lineWidth = 1.3;
+  for (const dx of [-12, 0, 12]) {
+    ctx.beginPath();
+    ctx.moveTo(dx, -31);
+    ctx.lineTo(dx, -22.5);
+    ctx.stroke();
+  }
+
+  // Brass-amber armored locking bolts
+  ctx.fillStyle = '#e0b443';
+  for (const bx of [-18, -6, 6, 18]) {
+    ctx.beginPath();
+    ctx.arc(bx, -26.8, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-/** Equipment 4: Camouflage Gear — dappled green/earth camo netting & leaf sprigs. */
+/** Equipment 4: Camouflage Gear — organic woodland netting & foliage sprigs. */
 function drawCamouflageNetting(ctx: CanvasRenderingContext2D): void {
   const patches: Array<[number, number, number, number, string]> = [
-    [-9, -10, 5, 4, '#14532d'],
-    [4, -9, 5, 5, '#166534'],
-    [-7, 2, 6, 5, '#3f6212'],
-    [3, 3, 6, 5, '#14532d'],
-    [-4, -5, 4, 4, '#4d7c0f'],
-    [1, -3, 4, 4, '#713f12'],
-    [-8, -3, 3, 3, '#15803d'],
-    [6, -2, 3, 4, '#365314'],
-    [-2, 5, 5, 3, '#713f12'],
+    [-15, -18, 11, 8, 'rgba(34, 68, 36, 0.88)'],
+    [5, -17, 11, 9, 'rgba(54, 88, 42, 0.86)'],
+    [-14, 5, 13, 10, 'rgba(66, 78, 38, 0.85)'],
+    [4, 6, 12, 9, 'rgba(30, 60, 32, 0.88)'],
+    [-7, -7, 9, 8, 'rgba(92, 74, 42, 0.78)'],
+    [2, -5, 8, 8, 'rgba(42, 78, 38, 0.82)'],
   ];
 
-  for (const [px, py, pw, ph, color] of patches) {
-    ctx.fillStyle = color;
-    ctx.fillRect(px, py, pw, ph);
+  for (const [x, y, rx, ry, col] of patches) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(x + rx * 0.5, y + ry * 0.5, rx * 0.58, ry * 0.52, 0.3, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Crisp bright leaf tips
-  ctx.fillStyle = '#84cc16';
-  ctx.fillRect(-8, -9, 2, 1);
-  ctx.fillRect(6, -8, 2, 1);
-  ctx.fillRect(-5, 3, 2, 1);
-  ctx.fillRect(5, 5, 2, 1);
+  // Fine dark tactical camouflage netting crisscross
+  ctx.strokeStyle = 'rgba(20, 34, 18, 0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-14, -14);
+  ctx.lineTo(14, 14);
+  ctx.moveTo(14, -14);
+  ctx.lineTo(-14, 14);
+  ctx.stroke();
+
+  // Sunlit olive leaf highlights
+  ctx.fillStyle = 'rgba(136, 178, 92, 0.72)';
+  ctx.beginPath();
+  ctx.arc(-10, -14, 2.2, 0, Math.PI * 2);
+  ctx.arc(11, -12, 2.1, 0, Math.PI * 2);
+  ctx.arc(-9, 10, 2.3, 0, Math.PI * 2);
+  ctx.arc(10, 9, 2.0, 0, Math.PI * 2);
+  ctx.fill();
 }
 
-/** Outer segmented cyan energy ring showing active shield layers (1..3). */
+/** Clean luminous cyan energy shield ring showing 1..3 active shield layers. */
 function drawShieldRing(
   ctx: CanvasRenderingContext2D,
   shield: number,
@@ -484,156 +740,176 @@ function drawShieldRing(
 ): void {
   const layers = Math.max(1, Math.min(3, shield));
   const cap = Math.max(layers, maxShield, 3);
-  const pulse = 0.72 + 0.28 * Math.sin(timeSec * 6.5);
-  const baseRadius = 17.5;
-  const spin = timeSec * 1.4;
+  const pulse = 0.74 + 0.26 * Math.sin(timeSec * 5.8);
+  const r = 35;
+  const spin = timeSec * 1.25;
 
   ctx.save();
-  // Subtle translucent energy bubble fill
+
+  // Soft translucent azure shield aura
+  const aura = ctx.createRadialGradient(0, 0, r * 0.65, 0, 0, r + 5);
+  aura.addColorStop(0, 'rgba(56, 189, 248, 0)');
+  aura.addColorStop(0.78, `rgba(56, 189, 248, ${(0.12 + 0.05 * layers).toFixed(2)})`);
+  aura.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  ctx.fillStyle = aura;
   ctx.beginPath();
-  ctx.arc(0, 0, baseRadius, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(56, 189, 248, ${(0.08 + 0.04 * layers).toFixed(2)})`;
+  ctx.arc(0, 0, r + 5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Segmented arc per shield layer so count is immediately readable
-  const segmentSpan = (Math.PI * 2) / cap;
-  const gap = 0.26;
+  const span = (Math.PI * 2) / cap;
+  const gap = 0.24;
 
   for (let i = 0; i < cap; i++) {
-    const start = spin + i * segmentSpan + gap * 0.5;
-    const end = spin + (i + 1) * segmentSpan - gap * 0.5;
+    const start = spin + i * span + gap * 0.5;
+    const end = spin + (i + 1) * span - gap * 0.5;
     ctx.beginPath();
-    ctx.arc(0, 0, baseRadius, start, end);
+    ctx.arc(0, 0, r, start, end);
     if (i < layers) {
-      ctx.strokeStyle = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = `rgba(110, 214, 255, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = 3.6;
+      ctx.lineCap = 'round';
     } else {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.6;
     }
-    ctx.stroke();
-  }
-
-  // Extra inner crisp ring when shield >= 2
-  if (layers >= 2) {
-    ctx.beginPath();
-    ctx.arc(0, 0, baseRadius - 2.2, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(186, 230, 253, ${(0.3 + 0.15 * layers).toFixed(2)})`;
-    ctx.lineWidth = 1;
     ctx.stroke();
   }
 
   ctx.restore();
 }
 
-/** Flashing golden-white invulnerability halo (spawn protection or helmet pickup). */
+/** Crisp rotating golden-white hexagonal energy field for spawn/helmet invulnerability. */
 function drawInvulnerabilityHalo(
   ctx: CanvasRenderingContext2D,
   remainingSec: number,
   timeSec: number,
 ): void {
-  // Flash faster during final 1 second as warning
-  const freq = remainingSec < 1.0 ? 22 : 12;
+  const freq = remainingSec < 1.0 ? 20 : 10;
   const blink = Math.sin(timeSec * freq) >= 0;
-  const r = 19.5;
-  const rot = timeSec * 4.5;
+  const r = 38;
+  const rot = timeSec * 3.4;
 
   ctx.save();
-  ctx.strokeStyle = blink ? '#fef08a' : '#ffffff';
-  ctx.lineWidth = blink ? 2 : 1.4;
-
-  // Rotating 8-point energy octagon
+  ctx.strokeStyle = blink ? 'rgba(255, 243, 176, 0.92)' : 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = blink ? 3 : 2;
   ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = rot + (i * Math.PI) / 4;
-    const rad = i % 2 === 0 ? r : r - 2.5;
-    const px = Math.cos(a) * rad;
-    const py = Math.sin(a) * rad;
+  for (let i = 0; i < 6; i++) {
+    const a = rot + (i * Math.PI) / 3;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
     if (i === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }
   ctx.closePath();
   ctx.stroke();
 
-  // Four orbiting star glints
-  ctx.fillStyle = blink ? '#ffffff' : '#fde047';
-  for (let i = 0; i < 4; i++) {
-    const a = -rot * 1.2 + (i * Math.PI) / 2;
-    const gx = Math.round(Math.cos(a) * (r + 1));
-    const gy = Math.round(Math.sin(a) * (r + 1));
-    ctx.fillRect(gx - 1, gy - 1, 3, 3);
+  // Subtle corner nodes
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < 6; i++) {
+    const a = rot + (i * Math.PI) / 3;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2.2, 0, Math.PI * 2);
+    ctx.fill();
   }
-
   ctx.restore();
 }
 
-/** Crisp procedural projectile rendering for primary and all secondary weapon shells. */
+/** Sleek aerodynamic military projectile rendering with glowing tracer streaks. */
 export function drawProjectile(
   ctx: CanvasRenderingContext2D,
   proj: ProjectileState,
   timeSec: number,
 ): void {
   ctx.save();
-  ctx.translate(Math.round(proj.x), Math.round(proj.y));
+  ctx.translate(proj.x, proj.y);
   ctx.rotate(directionToAngle(proj.direction));
 
   switch (proj.kind) {
     case 'MACHINE_GUN': {
-      // Fast golden tracer dart
-      ctx.fillStyle = 'rgba(253, 224, 71, 0.5)';
-      ctx.fillRect(-1, 1, 2, 6);
-      ctx.fillStyle = '#fef9c3';
-      ctx.fillRect(-1, -4, 2, 6);
+      const tail = ctx.createLinearGradient(0, -4, 0, 8);
+      tail.addColorStop(0, '#fffbeb');
+      tail.addColorStop(0.5, '#f5c542');
+      tail.addColorStop(1, 'rgba(245, 197, 66, 0)');
+      ctx.fillStyle = tail;
+      ctx.fillRect(-1.2, -4, 2.4, 12);
       break;
     }
     case 'AP_SHELL': {
-      // Piercing electric-cyan armor-piercing bolt
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
-      ctx.fillRect(-2, 1, 4, 7);
-      ctx.fillStyle = '#0ea5e9';
-      ctx.fillRect(-2, -5, 4, 8);
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillRect(-1, -7, 2, 8);
+      const tail = ctx.createLinearGradient(0, -7, 0, 10);
+      tail.addColorStop(0, '#ffffff');
+      tail.addColorStop(0.4, '#38bdf8');
+      tail.addColorStop(1, 'rgba(14, 165, 233, 0)');
+      ctx.fillStyle = tail;
+      ctx.beginPath();
+      ctx.moveTo(0, -7.5);
+      ctx.lineTo(2.4, -1);
+      ctx.lineTo(1.5, 10);
+      ctx.lineTo(-1.5, 10);
+      ctx.lineTo(-2.4, -1);
+      ctx.closePath();
+      ctx.fill();
       break;
     }
     case 'HE_SHELL': {
-      // Heavy crimson-orange explosive warhead
-      ctx.fillStyle = 'rgba(249, 115, 22, 0.55)';
-      ctx.fillRect(-2, 2, 4, 5);
+      const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, 7);
+      glow.addColorStop(0, 'rgba(255, 190, 90, 0.8)');
+      glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = '#dc2626';
-      ctx.fillRect(-3, -4, 6, 7);
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-2, -6, 4, 3);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-1, -5, 2, 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(3.2, -1);
+      ctx.lineTo(2.6, 5);
+      ctx.lineTo(-2.6, 5);
+      ctx.lineTo(-3.2, -1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, -2.5, 1.5, 0, Math.PI * 2);
+      ctx.fill();
       break;
     }
     case 'FLAME_SHELL': {
-      // Flickering incendiary fireball
-      const flicker = Math.sin(timeSec * 36) > 0 ? 1 : 0;
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.75)';
-      ctx.fillRect(-4 - flicker, -4, 8 + flicker * 2, 9);
-      ctx.fillStyle = '#f97316';
-      ctx.fillRect(-3, -4, 6, 7);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(-2, -3, 4, 4);
+      const flick = 0.85 + 0.25 * Math.sin(timeSec * 36);
+      const grad = ctx.createRadialGradient(0, 0, 0.5, 0, 0, 6.5 * flick);
+      grad.addColorStop(0, '#fffbeb');
+      grad.addColorStop(0.4, '#f97316');
+      grad.addColorStop(0.8, 'rgba(220, 38, 38, 0.65)');
+      grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5 * flick, 0, Math.PI * 2);
+      ctx.fill();
       break;
     }
     case 'PRIMARY':
     default: {
-      // Classic crisp pixel shell (golden-white for players, amber-red for enemies)
       const isPlayer = proj.ownerTeam === 'PLAYER';
-      ctx.fillStyle = isPlayer ? 'rgba(251, 191, 36, 0.45)' : 'rgba(248, 113, 113, 0.45)';
-      ctx.fillRect(-2, 2, 4, 4);
+      // Glowing tracer tail
+      const tail = ctx.createLinearGradient(0, -5, 0, 9);
+      tail.addColorStop(0, isPlayer ? '#fff8d6' : '#ffd8d8');
+      tail.addColorStop(0.35, isPlayer ? '#f0b940' : '#e04f4f');
+      tail.addColorStop(1, isPlayer ? 'rgba(240, 185, 64, 0)' : 'rgba(224, 79, 79, 0)');
+      ctx.fillStyle = tail;
+      ctx.beginPath();
+      ctx.moveTo(0, -5.5);
+      ctx.lineTo(2.4, -1);
+      ctx.lineTo(1.8, 9);
+      ctx.lineTo(-1.8, 9);
+      ctx.lineTo(-2.4, -1);
+      ctx.closePath();
+      ctx.fill();
 
-      ctx.fillStyle = isPlayer ? '#f59e0b' : '#ef4444';
-      ctx.fillRect(-2, -3, 4, 6);
-
-      ctx.fillStyle = isPlayer ? '#fef9c3' : '#fecaca';
-      ctx.fillRect(-1, -5, 2, 6);
-
+      // Hot pointed shell tip
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-1, -4, 2, 2);
+      ctx.beginPath();
+      ctx.ellipse(0, -2.5, 1.4, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
       break;
     }
   }
@@ -641,10 +917,9 @@ export function drawProjectile(
   ctx.restore();
 }
 
-/** Helper export so other modules can reference equipment display colors if needed. */
 export const EQUIPMENT_COLORS: Record<EquipmentType, string> = {
-  AMPHIBIOUS: '#38bdf8',
-  SNOW_TREADS: '#e2e8f0',
-  FRONTAL_ARMOR: '#facc15',
-  CAMOUFLAGE: '#4ade80',
+  AMPHIBIOUS: '#59b1db',
+  SNOW_TREADS: '#cbd5e1',
+  FRONTAL_ARMOR: '#e0b443',
+  CAMOUFLAGE: '#568d49',
 };

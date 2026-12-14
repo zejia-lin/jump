@@ -70,6 +70,7 @@ export class HudView {
   private readonly unsubscribeBindings: () => void;
   private lastEnemyMatrixKey = '';
   private lastSignature: Record<PlayerId, string> = { 1: '', 2: '' };
+  private lastMode: '1P' | '2P' = '1P';
 
   constructor(
     container: HTMLElement,
@@ -81,7 +82,7 @@ export class HudView {
     this.options = options;
 
     this.shell = document.createElement('div');
-    this.shell.className = 't2004-shell';
+    this.shell.className = 't2004-shell is-mode-1p';
 
     // Top command bar
     const topBar = document.createElement('header');
@@ -204,6 +205,12 @@ export class HudView {
     const modeText = snapshot.mode === '2P' ? '2P CO-OP' : '1P SOLO';
     if (this.modeBadge.textContent !== modeText) {
       this.modeBadge.textContent = modeText;
+    }
+
+    if (this.lastMode !== snapshot.mode) {
+      this.lastMode = snapshot.mode;
+      this.shell.classList.toggle('is-mode-2p', snapshot.mode === '2P');
+      this.shell.classList.toggle('is-mode-1p', snapshot.mode !== '2P');
     }
 
     const totalRemaining = snapshot.remainingEnemySpawns + snapshot.enemiesAlive;

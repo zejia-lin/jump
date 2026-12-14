@@ -1,15 +1,44 @@
 import type { Direction, GameEvent } from '../core/types';
 
-interface Particle {
+interface DebrisParticle {
   x: number;
   y: number;
   vx: number;
   vy: number;
   size: number;
+  rot: number;
+  vrot: number;
   color: string;
   age: number;
   lifetime: number;
   drag: number;
+}
+
+interface SparkStreak {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  length: number;
+  width: number;
+  color: string;
+  age: number;
+  lifetime: number;
+  drag: number;
+}
+
+interface SmokePuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  startRadius: number;
+  endRadius: number;
+  color: string;
+  maxAlpha: number;
+  age: number;
+  lifetime: number;
+  delay: number;
 }
 
 interface RingEffect {
@@ -52,12 +81,15 @@ interface SpawnStar {
 }
 
 /**
- * Crisp 2D particle and arcade effect system driven directly by Core GameEvent[].
- * Handles muzzle flashes, brick/steel/energy impact sparks, shield ripples,
- * tank & base explosions, spawn teleport stars, and subtle impact screen shake.
+ * Upgraded HD 2D military particle & combat effects engine driven by Core GameEvent[].
+ * Features multi-stage explosions (white core -> fiery orange shockwave -> dark smoke),
+ * directional spark showers on steel/energy ricochets, tumbling brick chunks,
+ * muzzle flash + gunsmoke puffs, glowing shield rings, and tactical spawn flares.
  */
 export class Effects2D {
-  private particles: Particle[] = [];
+  private debris: DebrisParticle[] = [];
+  private sparks: SparkStreak[] = [];
+  private smoke: SmokePuff[] = [];
   private rings: RingEffect[] = [];
   private muzzleFlashes: MuzzleFlash[] = [];
   private explosions: ExplosionCore[] = [];
@@ -65,10 +97,12 @@ export class Effects2D {
   private shakeTimer = 0;
   private shakeIntensity = 0;
   private baseAlertTimer = 0;
-  private seed = 1337;
+  private seed = 2004;
 
   clear(): void {
-    this.particles = [];
+    this.debris = [];
+    this.sparks = [];
+    this.smoke = [];
     this.rings = [];
     this.muzzleFlashes = [];
     this.explosions = [];
@@ -78,7 +112,6 @@ export class Effects2D {
     this.baseAlertTimer = 0;
   }
 
-  /** Fast deterministic PRNG for crisp consistent particle sprays. */
   private rand(): number {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
     return this.seed / 4294967296;
@@ -94,8 +127,8 @@ export class Effects2D {
     }
     const mag = this.shakeIntensity * Math.min(1, this.shakeTimer * 4);
     return {
-      x: Math.round((this.rand() * 2 - 1) * mag),
-      y: Math.round((this.rand() * 2 - 1) * mag),
+      x: (this.rand() * 2 - 1) * mag,
+      y: (this.rand() * 2 - 1) * mag,
     };
   }
 
@@ -103,10 +136,19 @@ export class Effects2D {
     for (const ev of events) {
       switch (ev.type) {
         case 'TANK_FIRED':
-          this.spawnMuzzleFlash(ev.x, ev.y, ev.direction, ev.kind === 'AP_SHELL' ? '#38bdf8' : '#fde047');
+          this.spawnMuzzleFlash(
+            ev.x,
+            ev.y,
+            ev.direction,
+            ev.kind === 'AP_SHELL' ? '#38bdf8' : '#fde047',
+          );
           break;
         case 'TANK_SPAWNED':
-          this.spawnTeleportStar(ev.x, ev.y, ev.team === 'PLAYER' ? '#fef08a' : '#f87171');
+          this.spawnTeleportFlare(
+            ev.x,
+            ev.y,
+            ev.team === 'PLAYER' ? '#f6d876' : '#f87171',
+          );
           break;
         case 'TANK_SHIELD_HIT':
           this.spawnShieldHit(ev.x, ev.y);
@@ -115,24 +157,24 @@ export class Effects2D {
           this.spawnTankExplosion(ev.x, ev.y);
           break;
         case 'TILE_DAMAGED':
-          this.spawnBrickSparks(ev.x, ev.y, false);
+          this.spawnBrickImpact(ev.x, ev.y, false);
           break;
         case 'TILE_DESTROYED':
-          this.spawnBrickSparks(ev.x, ev.y, true);
+          this.spawnBrickImpact(ev.x, ev.y, true);
           break;
         case 'BULLET_BOUNCED':
-          this.spawnBounceSparks(ev.x, ev.y, ev.tileType === 'ENERGY_WALL');
+          this.spawnRicochetSparks(ev.x, ev.y, ev.tileType === 'ENERGY_WALL');
           break;
         case 'BULLET_CANCELLED':
           this.spawnBulletCancel(ev.x, ev.y);
           break;
         case 'BASE_UNDER_ATTACK':
-          this.baseAlertTimer = Math.max(this.baseAlertTimer, 1.4);
+          this.baseAlertTimer = Math.max(this.baseAlertTimer, 1.5);
           this.rings.push({
             x: ev.x,
             y: ev.y,
-            startRadius: 10,
-            endRadius: 42,
+            startRadius: 12,
+            endRadius: 46,
             color: '#ef4444',
             lineWidth: 2.5,
             age: 0,
@@ -160,11 +202,11 @@ export class Effects2D {
       this.baseAlertTimer = Math.max(0, this.baseAlertTimer - clampedDt);
     }
 
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const p = this.debris[i];
       p.age += clampedDt;
       if (p.age >= p.lifetime) {
-        this.particles.splice(i, 1);
+        this.debris.splice(i, 1);
         continue;
       }
       const damp = Math.max(0, 1 - p.drag * clampedDt);
@@ -172,6 +214,38 @@ export class Effects2D {
       p.vy *= damp;
       p.x += p.vx * clampedDt;
       p.y += p.vy * clampedDt;
+      p.rot += p.vrot * clampedDt;
+    }
+
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const s = this.sparks[i];
+      s.age += clampedDt;
+      if (s.age >= s.lifetime) {
+        this.sparks.splice(i, 1);
+        continue;
+      }
+      const damp = Math.max(0, 1 - s.drag * clampedDt);
+      s.vx *= damp;
+      s.vy *= damp;
+      s.x += s.vx * clampedDt;
+      s.y += s.vy * clampedDt;
+    }
+
+    for (let i = this.smoke.length - 1; i >= 0; i--) {
+      const sm = this.smoke[i];
+      if (sm.delay > 0) {
+        sm.delay -= clampedDt;
+        continue;
+      }
+      sm.age += clampedDt;
+      if (sm.age >= sm.lifetime) {
+        this.smoke.splice(i, 1);
+        continue;
+      }
+      sm.x += sm.vx * clampedDt;
+      sm.y += sm.vy * clampedDt;
+      sm.vx *= Math.max(0, 1 - 1.6 * clampedDt);
+      sm.vy *= Math.max(0, 1 - 1.6 * clampedDt);
     }
 
     for (let i = this.rings.length - 1; i >= 0; i--) {
@@ -207,66 +281,95 @@ export class Effects2D {
     }
 
     for (let i = this.spawnStars.length - 1; i >= 0; i--) {
-      const s = this.spawnStars[i];
-      s.age += clampedDt;
-      if (s.age >= s.lifetime) {
+      const st = this.spawnStars[i];
+      st.age += clampedDt;
+      if (st.age >= st.lifetime) {
         this.spawnStars.splice(i, 1);
       }
     }
   }
 
   render(ctx: CanvasRenderingContext2D): void {
-    // 1. Spawn teleport stars
+    // 1. Expanding dark smoke & dust clouds (under fiery cores)
+    for (const sm of this.smoke) {
+      if (sm.delay > 0) continue;
+      const t = sm.age / sm.lifetime;
+      const eased = 1 - (1 - t) * (1 - t);
+      const r = sm.startRadius + (sm.endRadius - sm.startRadius) * eased;
+      const alpha = sm.maxAlpha * Math.sin(Math.min(1, t * 2.5) * Math.PI * 0.5) * (1 - t);
+
+      if (alpha <= 0.01) continue;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const grad = ctx.createRadialGradient(sm.x, sm.y, r * 0.12, sm.x, sm.y, r);
+      grad.addColorStop(0, sm.color);
+      grad.addColorStop(0.65, sm.color);
+      grad.addColorStop(1, 'rgba(20, 20, 18, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(sm.x, sm.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Spawn teleport flares
     for (const s of this.spawnStars) {
       const t = s.age / s.lifetime;
       const pulse = Math.abs(Math.sin(t * Math.PI * 3));
-      const arm = Math.round(5 + pulse * 12);
-      const thick = Math.max(2, Math.round(2 + pulse * 2));
-      const alpha = Math.max(0, 1 - t * 0.65);
+      const arm = 7 + pulse * 11;
+      const alpha = Math.max(0, 1 - t * 0.72);
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(Math.round(s.x), Math.round(s.y));
+      ctx.translate(s.x, s.y);
 
-      // Outer 4-point classic star
-      ctx.fillStyle = s.color;
-      ctx.fillRect(-arm, -Math.floor(thick / 2), arm * 2, thick);
-      ctx.fillRect(-Math.floor(thick / 2), -arm, thick, arm * 2);
+      const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, arm * 1.1);
+      glow.addColorStop(0, '#ffffff');
+      glow.addColorStop(0.35, s.color);
+      glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, arm * 1.1, 0, Math.PI * 2);
+      ctx.fill();
 
-      // Diagonal short rays
-      const diag = Math.round(arm * 0.55);
+      // Sharp 4-point tactical beacon flare
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-diag, -diag, 3, 3);
-      ctx.fillRect(diag - 3, -diag, 3, 3);
-      ctx.fillRect(-diag, diag - 3, 3, 3);
-      ctx.fillRect(diag - 3, diag - 3, 3, 3);
-
-      // Center core
-      ctx.fillRect(-3, -3, 6, 6);
+      ctx.beginPath();
+      ctx.moveTo(0, -arm);
+      ctx.lineTo(2.4, -2.4);
+      ctx.lineTo(arm, 0);
+      ctx.lineTo(2.4, 2.4);
+      ctx.lineTo(0, arm);
+      ctx.lineTo(-2.4, 2.4);
+      ctx.lineTo(-arm, 0);
+      ctx.lineTo(-2.4, -2.4);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
     }
 
-    // 2. Muzzle flashes
+    // 3. Muzzle flashes (directional blast cone)
     for (const m of this.muzzleFlashes) {
       const t = m.age / m.lifetime;
-      const scale = 1 - t * 0.4;
+      const scale = 1 - t * 0.35;
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - t);
-      ctx.translate(Math.round(m.x), Math.round(m.y));
+      ctx.translate(m.x, m.y);
       ctx.rotate(this.dirToAngle(m.direction));
 
-      const w = Math.max(2, Math.round(8 * scale));
-      const h = Math.max(3, Math.round(10 * scale));
-      ctx.fillStyle = '#f97316';
-      ctx.fillRect(-Math.floor(w / 2), -h, w, h);
-      ctx.fillStyle = m.color;
-      ctx.fillRect(-Math.floor(w / 3), -Math.round(h * 0.8), Math.max(2, Math.round(w * 0.66)), Math.round(h * 0.75));
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-2, -4, 4, 4);
+      const grad = ctx.createRadialGradient(0, -4 * scale, 1, 0, -5 * scale, 11 * scale);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.38, m.color);
+      grad.addColorStop(0.75, 'rgba(249, 115, 22, 0.55)');
+      grad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(0, -5 * scale, 5.5 * scale, 10.5 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
-    // 3. Expanding shockwave / shield rings
+    // 4. Shockwave & shield impact rings
     for (const r of this.rings) {
       if (r.delay > 0) continue;
       const t = r.age / r.lifetime;
@@ -276,54 +379,76 @@ export class Effects2D {
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - t);
       ctx.strokeStyle = r.color;
-      ctx.lineWidth = Math.max(1, r.lineWidth * (1 - t * 0.5));
+      ctx.lineWidth = Math.max(0.8, r.lineWidth * (1 - t * 0.55));
       ctx.beginPath();
-      ctx.arc(Math.round(r.x), Math.round(r.y), radius, 0, Math.PI * 2);
+      ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 4. Pixelated explosion fireballs
+    // 5. Multi-stage explosion fireballs (white core -> fiery orange -> crimson outer)
     for (const e of this.explosions) {
       if (e.delay > 0) continue;
       const t = e.age / e.lifetime;
-      const radius = e.maxRadius * (t < 0.35 ? t / 0.35 : 1 - (t - 0.35) * 0.45);
-      const cx = Math.round(e.x);
-      const cy = Math.round(e.y);
+      const growth = t < 0.28 ? t / 0.28 : 1 - (t - 0.28) * 0.32;
+      const radius = Math.max(2, e.maxRadius * growth);
 
       ctx.save();
-      ctx.globalAlpha = Math.max(0, 1 - t * 0.92);
+      ctx.globalAlpha = Math.max(0, 1 - t * t);
 
-      // Outer crimson/orange starburst blocks
-      const rOuter = Math.max(2, Math.round(radius));
-      ctx.fillStyle = t < 0.5 ? '#ef4444' : '#7f1d1d';
-      ctx.fillRect(cx - rOuter, cy - Math.round(rOuter * 0.65), rOuter * 2, Math.round(rOuter * 1.3));
-      ctx.fillRect(cx - Math.round(rOuter * 0.65), cy - rOuter, Math.round(rOuter * 1.3), rOuter * 2);
-
-      // Mid orange fire layer
-      const rMid = Math.max(2, Math.round(radius * 0.72));
-      ctx.fillStyle = e.isBase ? '#f59e0b' : '#f97316';
-      ctx.fillRect(cx - rMid, cy - rMid, rMid * 2, rMid * 2);
-
-      // Inner bright yellow-white flash core
-      if (t < 0.65) {
-        const rInner = Math.max(2, Math.round(radius * 0.44 * (1 - t * 0.7)));
-        ctx.fillStyle = t < 0.25 ? '#ffffff' : '#fef08a';
-        ctx.fillRect(cx - rInner, cy - rInner, rInner * 2, rInner * 2);
+      const fire = ctx.createRadialGradient(e.x, e.y, radius * 0.06, e.x, e.y, radius);
+      if (t < 0.28) {
+        fire.addColorStop(0, '#ffffff');
+        fire.addColorStop(0.35, '#fef08a');
+        fire.addColorStop(0.72, '#f97316');
+        fire.addColorStop(1, 'rgba(185, 28, 28, 0)');
+      } else {
+        fire.addColorStop(0, '#fde047');
+        fire.addColorStop(0.4, '#ea580c');
+        fire.addColorStop(0.76, '#991b1b');
+        fire.addColorStop(1, 'rgba(69, 10, 10, 0)');
       }
+
+      ctx.fillStyle = fire;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, radius, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
-    // 5. Crisp pixel sparks & rubble particles
-    for (const p of this.particles) {
+    // 6. Tumbling brick chunks & shrapnel debris
+    for (const p of this.debris) {
       const t = p.age / p.lifetime;
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - t * t);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
       ctx.fillStyle = p.color;
-      const sz = Math.max(1, Math.round(p.size * (1 - t * 0.35)));
-      ctx.fillRect(Math.round(p.x - sz * 0.5), Math.round(p.y - sz * 0.5), sz, sz);
+      const sz = p.size * (1 - t * 0.25);
+      ctx.fillRect(-sz * 0.5, -sz * 0.4, sz, sz * 0.8);
       ctx.restore();
     }
+
+    // 7. Directional luminous metallic spark streaks
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const s of this.sparks) {
+      const t = s.age / s.lifetime;
+      const speed = Math.hypot(s.vx, s.vy);
+      if (speed < 1) continue;
+      const nx = s.vx / speed;
+      const ny = s.vy / speed;
+      const len = s.length * (1 - t * 0.5);
+
+      ctx.globalAlpha = Math.max(0, 1 - t);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width * (1 - t * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x - nx * len, s.y - ny * len);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private dirToAngle(dir: Direction): number {
@@ -339,50 +464,78 @@ export class Effects2D {
     }
   }
 
-  private spawnMuzzleFlash(x: number, y: number, direction: Direction, color: string): void {
+  private spawnMuzzleFlash(
+    x: number,
+    y: number,
+    direction: Direction,
+    color: string,
+  ): void {
     this.muzzleFlashes.push({
       x,
       y,
       direction,
       age: 0,
-      lifetime: 0.09,
+      lifetime: 0.095,
       color,
     });
-    // Tiny puff of 3 hot sparks
+
+    const baseAngle = this.dirToAngle(direction) - Math.PI / 2;
+
+    // Subtle puff of pale gunsmoke drifting forward
+    for (let i = 0; i < 2; i++) {
+      const a = baseAngle + (this.rand() - 0.5) * 0.5;
+      const spd = 16 + this.rand() * 20;
+      this.smoke.push({
+        x: x + Math.cos(baseAngle) * 3,
+        y: y + Math.sin(baseAngle) * 3,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        startRadius: 2.5,
+        endRadius: 8 + this.rand() * 3,
+        color: '#b8b6ad',
+        maxAlpha: 0.36,
+        age: 0,
+        lifetime: 0.28 + this.rand() * 0.12,
+        delay: 0.02,
+      });
+    }
+
+    // 3 snappy directional barrel sparks
     for (let i = 0; i < 3; i++) {
-      const angle = this.dirToAngle(direction) - Math.PI / 2 + (this.rand() - 0.5) * 0.9;
-      const speed = 35 + this.rand() * 45;
-      this.particles.push({
+      const a = baseAngle + (this.rand() - 0.5) * 0.7;
+      const spd = 55 + this.rand() * 55;
+      this.sparks.push({
         x,
         y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        size: 2,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        length: 5 + this.rand() * 3,
+        width: 1.4,
         color: i === 0 ? '#ffffff' : color,
         age: 0,
-        lifetime: 0.14 + this.rand() * 0.08,
+        lifetime: 0.12 + this.rand() * 0.06,
         drag: 5,
       });
     }
   }
 
-  private spawnTeleportStar(x: number, y: number, color: string): void {
+  private spawnTeleportFlare(x: number, y: number, color: string): void {
     this.spawnStars.push({
       x,
       y,
       age: 0,
-      lifetime: 0.6,
+      lifetime: 0.58,
       color,
     });
     this.rings.push({
       x,
       y,
-      startRadius: 18,
-      endRadius: 4,
+      startRadius: 20,
+      endRadius: 5,
       color,
-      lineWidth: 2,
+      lineWidth: 2.2,
       age: 0,
-      lifetime: 0.35,
+      lifetime: 0.36,
       delay: 0,
     });
   }
@@ -392,72 +545,118 @@ export class Effects2D {
       x,
       y,
       startRadius: 12,
-      endRadius: 28,
+      endRadius: 30,
       color: '#38bdf8',
-      lineWidth: 3,
+      lineWidth: 3.2,
       age: 0,
-      lifetime: 0.28,
+      lifetime: 0.3,
       delay: 0,
     });
+    this.rings.push({
+      x,
+      y,
+      startRadius: 9,
+      endRadius: 24,
+      color: '#e0f2fe',
+      lineWidth: 1.6,
+      age: 0,
+      lifetime: 0.24,
+      delay: 0.03,
+    });
+
     for (let i = 0; i < 10; i++) {
-      const a = (Math.PI * 2 * i) / 10 + this.rand() * 0.3;
-      const spd = 45 + this.rand() * 65;
-      this.particles.push({
+      const a = (Math.PI * 2 * i) / 10 + (this.rand() - 0.5) * 0.3;
+      const spd = 60 + this.rand() * 75;
+      this.sparks.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 3,
+        length: 7 + this.rand() * 4,
+        width: 1.6,
         color: i % 2 === 0 ? '#e0f2fe' : '#38bdf8',
         age: 0,
-        lifetime: 0.22 + this.rand() * 0.12,
+        lifetime: 0.22 + this.rand() * 0.1,
         drag: 4,
       });
     }
   }
 
-  private spawnBrickSparks(x: number, y: number, destroyed: boolean): void {
-    const count = destroyed ? 11 : 7;
-    const palette = destroyed
-      ? ['#d86239', '#b94824', '#8b8075', '#fbbf24']
-      : ['#fbbf24', '#d86239', '#a8553a', '#e2b5a2'];
+  private spawnBrickImpact(x: number, y: number, destroyed: boolean): void {
+    // Brick dust puff
+    this.smoke.push({
+      x,
+      y,
+      vx: (this.rand() - 0.5) * 14,
+      vy: (this.rand() - 0.5) * 14,
+      startRadius: destroyed ? 4 : 3,
+      endRadius: destroyed ? 13 : 9,
+      color: '#8c6954',
+      maxAlpha: destroyed ? 0.5 : 0.34,
+      age: 0,
+      lifetime: destroyed ? 0.38 : 0.26,
+      delay: 0,
+    });
 
     if (destroyed) {
       this.explosions.push({
         x,
         y,
-        maxRadius: 9,
+        maxRadius: 10,
         age: 0,
-        lifetime: 0.18,
+        lifetime: 0.19,
         delay: 0,
         isBase: false,
       });
     }
 
-    for (let i = 0; i < count; i++) {
+    // Tumbling terracotta brick chunks
+    const chunks = destroyed ? 10 : 6;
+    const palette = ['#b8502e', '#8e371d', '#6e5c50', '#d4744c'];
+    for (let i = 0; i < chunks; i++) {
       const a = this.rand() * Math.PI * 2;
-      const spd = (destroyed ? 40 : 28) + this.rand() * 70;
-      this.particles.push({
+      const spd = (destroyed ? 38 : 26) + this.rand() * 68;
+      this.debris.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: destroyed ? 3 + Math.floor(this.rand() * 2) : 2.5,
+        size: destroyed ? 2.6 + this.rand() * 2.2 : 2 + this.rand() * 1.4,
+        rot: this.rand() * Math.PI,
+        vrot: (this.rand() - 0.5) * 14,
         color: palette[i % palette.length],
         age: 0,
-        lifetime: 0.2 + this.rand() * 0.18,
-        drag: 4.5,
+        lifetime: 0.24 + this.rand() * 0.2,
+        drag: 4.2,
+      });
+    }
+
+    // Small hot orange impact sparks
+    for (let i = 0; i < 4; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const spd = 65 + this.rand() * 65;
+      this.sparks.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        length: 5,
+        width: 1.3,
+        color: '#fde047',
+        age: 0,
+        lifetime: 0.14 + this.rand() * 0.08,
+        drag: 5,
       });
     }
   }
 
-  private spawnBounceSparks(x: number, y: number, isEnergy: boolean): void {
+  private spawnRicochetSparks(x: number, y: number, isEnergy: boolean): void {
     this.rings.push({
       x,
       y,
       startRadius: 2,
-      endRadius: isEnergy ? 14 : 10,
-      color: isEnergy ? '#22d3ee' : '#e2e8f0',
+      endRadius: isEnergy ? 15 : 10,
+      color: isEnergy ? '#38bdf8' : '#fef08a',
       lineWidth: 2,
       age: 0,
       lifetime: 0.2,
@@ -465,22 +664,24 @@ export class Effects2D {
     });
 
     const colors = isEnergy
-      ? ['#ecfeff', '#22d3ee', '#a78bfa']
-      : ['#ffffff', '#fef08a', '#cbd5e1'];
+      ? ['#ffffff', '#7dd3fc', '#0ea5e9']
+      : ['#ffffff', '#fef08a', '#f59e0b'];
 
-    for (let i = 0; i < 9; i++) {
+    // Crisp metallic ricochet spark shower
+    for (let i = 0; i < 11; i++) {
       const a = this.rand() * Math.PI * 2;
-      const spd = 55 + this.rand() * 85;
-      this.particles.push({
+      const spd = 70 + this.rand() * 110;
+      this.sparks.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 2.5,
+        length: 6 + this.rand() * 5,
+        width: 1.5,
         color: colors[i % colors.length],
         age: 0,
         lifetime: 0.16 + this.rand() * 0.12,
-        drag: 5,
+        drag: 4.5,
       });
     }
   }
@@ -490,48 +691,51 @@ export class Effects2D {
       x,
       y,
       startRadius: 2,
-      endRadius: 9,
+      endRadius: 10,
       color: '#fde047',
-      lineWidth: 2,
+      lineWidth: 1.8,
       age: 0,
       lifetime: 0.16,
       delay: 0,
     });
     for (let i = 0; i < 6; i++) {
       const a = this.rand() * Math.PI * 2;
-      const spd = 35 + this.rand() * 55;
-      this.particles.push({
+      const spd = 45 + this.rand() * 65;
+      this.sparks.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 2,
-        color: i % 2 === 0 ? '#ffffff' : '#f97316',
+        length: 5,
+        width: 1.4,
+        color: i % 2 === 0 ? '#ffffff' : '#fb923c',
         age: 0,
-        lifetime: 0.15 + this.rand() * 0.08,
+        lifetime: 0.14 + this.rand() * 0.08,
         drag: 5,
       });
     }
   }
 
   private spawnTankExplosion(x: number, y: number): void {
-    this.shakeTimer = Math.max(this.shakeTimer, 0.2);
-    this.shakeIntensity = Math.max(this.shakeIntensity, 3.5);
+    this.shakeTimer = Math.max(this.shakeTimer, 0.22);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 3.2);
 
+    // Stage 1 & 2: Blinding white core -> fiery orange blast
     this.explosions.push({
       x,
       y,
-      maxRadius: 20,
+      maxRadius: 24,
       age: 0,
-      lifetime: 0.42,
+      lifetime: 0.44,
       delay: 0,
       isBase: false,
     });
+
     this.rings.push({
       x,
       y,
       startRadius: 6,
-      endRadius: 34,
+      endRadius: 38,
       color: '#fb923c',
       lineWidth: 3,
       age: 0,
@@ -539,19 +743,58 @@ export class Effects2D {
       delay: 0,
     });
 
-    const colors = ['#ffffff', '#fef08a', '#f97316', '#ef4444', '#475569'];
-    for (let i = 0; i < 20; i++) {
+    // Stage 3: Expanding dark military smoke puffs
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI * 2 * i) / 6 + this.rand() * 0.5;
+      const spd = 12 + this.rand() * 24;
+      this.smoke.push({
+        x: x + Math.cos(a) * 5,
+        y: y + Math.sin(a) * 5,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 6,
+        startRadius: 5,
+        endRadius: 16 + this.rand() * 8,
+        color: i % 2 === 0 ? '#242220' : '#3a3531',
+        maxAlpha: 0.62,
+        age: 0,
+        lifetime: 0.65 + this.rand() * 0.32,
+        delay: 0.08 + this.rand() * 0.08,
+      });
+    }
+
+    // Hot flying shrapnel & sparks
+    for (let i = 0; i < 14; i++) {
       const a = this.rand() * Math.PI * 2;
-      const spd = 35 + this.rand() * 110;
-      this.particles.push({
+      const spd = 65 + this.rand() * 125;
+      this.sparks.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: i < 12 ? 3.5 : 4.5,
-        color: colors[i % colors.length],
+        length: 7 + this.rand() * 6,
+        width: 1.7,
+        color: i < 5 ? '#ffffff' : i < 10 ? '#fde047' : '#f97316',
         age: 0,
-        lifetime: 0.32 + this.rand() * 0.28,
+        lifetime: 0.24 + this.rand() * 0.2,
+        drag: 3.4,
+      });
+    }
+
+    const metalColors = ['#47505a', '#2b3138', '#9a4626', '#6b7280'];
+    for (let i = 0; i < 10; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const spd = 35 + this.rand() * 85;
+      this.debris.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 2.5 + this.rand() * 2.5,
+        rot: this.rand() * Math.PI,
+        vrot: (this.rand() - 0.5) * 16,
+        color: metalColors[i % metalColors.length],
+        age: 0,
+        lifetime: 0.35 + this.rand() * 0.3,
         drag: 3.2,
       });
     }
@@ -559,15 +802,14 @@ export class Effects2D {
 
   private spawnBaseExplosion(x: number, y: number): void {
     this.shakeTimer = Math.max(this.shakeTimer, 0.55);
-    this.shakeIntensity = Math.max(this.shakeIntensity, 8.5);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 7.5);
     this.baseAlertTimer = 0;
 
-    // Staggered multi-wave headquarters blast
     const bursts: Array<[number, number, number, number]> = [
-      [0, 0, 34, 0],
-      [-10, -8, 22, 0.08],
-      [11, 6, 24, 0.14],
-      [-6, 10, 20, 0.2],
+      [0, 0, 38, 0],
+      [-12, -9, 24, 0.09],
+      [13, 7, 26, 0.16],
+      [-7, 11, 22, 0.23],
     ];
     for (const [ox, oy, rad, delay] of bursts) {
       this.explosions.push({
@@ -585,18 +827,18 @@ export class Effects2D {
       x,
       y,
       startRadius: 8,
-      endRadius: 64,
+      endRadius: 72,
       color: '#fde047',
       lineWidth: 4,
       age: 0,
-      lifetime: 0.55,
+      lifetime: 0.58,
       delay: 0,
     });
     this.rings.push({
       x,
       y,
       startRadius: 6,
-      endRadius: 48,
+      endRadius: 54,
       color: '#ef4444',
       lineWidth: 3,
       age: 0,
@@ -604,19 +846,58 @@ export class Effects2D {
       delay: 0.1,
     });
 
-    const colors = ['#ffffff', '#fef08a', '#f59e0b', '#ef4444', '#92400e', '#57534e'];
-    for (let i = 0; i < 42; i++) {
+    // Billowing dark smoke plumes
+    for (let i = 0; i < 12; i++) {
       const a = this.rand() * Math.PI * 2;
-      const spd = 45 + this.rand() * 165;
-      this.particles.push({
+      const spd = 14 + this.rand() * 34;
+      this.smoke.push({
+        x: x + (this.rand() - 0.5) * 18,
+        y: y + (this.rand() - 0.5) * 18,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 8,
+        startRadius: 7,
+        endRadius: 24 + this.rand() * 12,
+        color: i % 2 === 0 ? '#1d1a18' : '#36302b',
+        maxAlpha: 0.72,
+        age: 0,
+        lifetime: 0.85 + this.rand() * 0.45,
+        delay: 0.08 + this.rand() * 0.2,
+      });
+    }
+
+    // Gold/stone rubble & intense spark shower
+    for (let i = 0; i < 24; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const spd = 70 + this.rand() * 165;
+      this.sparks.push({
+        x: x + (this.rand() - 0.5) * 10,
+        y: y + (this.rand() - 0.5) * 10,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        length: 8 + this.rand() * 7,
+        width: 1.9,
+        color: i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? '#fde047' : '#f97316',
+        age: 0,
+        lifetime: 0.3 + this.rand() * 0.28,
+        drag: 2.6,
+      });
+    }
+
+    const rubble = ['#d9a432', '#926722', '#4a433d', '#2b2624', '#8f2230'];
+    for (let i = 0; i < 18; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const spd = 40 + this.rand() * 120;
+      this.debris.push({
         x: x + (this.rand() - 0.5) * 14,
         y: y + (this.rand() - 0.5) * 14,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 3 + Math.floor(this.rand() * 3),
-        color: colors[i % colors.length],
+        size: 3 + this.rand() * 3.5,
+        rot: this.rand() * Math.PI,
+        vrot: (this.rand() - 0.5) * 14,
+        color: rubble[i % rubble.length],
         age: 0,
-        lifetime: 0.45 + this.rand() * 0.45,
+        lifetime: 0.45 + this.rand() * 0.4,
         drag: 2.4,
       });
     }

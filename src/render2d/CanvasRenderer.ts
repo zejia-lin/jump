@@ -1,33 +1,41 @@
-import type { GameEvent, GameSnapshot, IRenderer } from '../core/types';
+import type { GameEvent, GameSnapshot, IRenderer, TileType } from '../core/types';
 import { Effects2D } from './Effects2D';
 import { drawProjectile, drawTank } from './TankSprites';
 import {
-  drawBaseEagle,
-  drawBurningOverlay,
-  drawEnergyWall,
-  drawForestCanopy,
-  drawGroundTile,
-  drawNormalBrick,
-  drawReinforcedBrick,
-  drawRiverTile,
-  drawScorchedForest,
-  drawSnowTile,
-  drawSteelWall,
+  TileTextureAtlas,
+  drawBaseEagleHD,
+  drawBurningOverlayHD,
+  drawEnergyWallHD,
+  drawRiverHD,
+  drawSnowHD,
 } from './TileSprites';
 
+function isElevatedWall(type: TileType): boolean {
+  return (
+    type === 'BRICK' ||
+    type === 'REINFORCED_BRICK' ||
+    type === 'STEEL' ||
+    type === 'ENERGY_WALL'
+  );
+}
+
 /**
- * HTML5 Canvas 2D renderer implementing Core's IRenderer interface.
- * Render pass order (strictly honors GDD canopy occlusion):
- *   1. Ground / River / Snow / Scorched Forest
- *   2. Brick / Reinforced Brick (3 crack stages) / Steel / Energy Wall + Base Eagle
- *   3. Player & Enemy Tanks + Projectiles
- *   4. Dense Forest Canopy (OVER tanks!) + Burning overlay
- *   5. 2D Particles & Effects (muzzle flash, sparks, explosions, spawn stars)
+ * High-resolution HTML5 Canvas 2D military renderer implementing Core's IRenderer.
+ * Uses pre-baked 64x64 HD offscreen textures with smooth high-quality Retina scaling,
+ * 2.5D southeast directional wall shadows, neighbor-aware riverbanks, and strict
+ * canopy-over-tanks pass ordering:
+ *   1. Ground Earth / Snow / Scorched Forest / Neighbor-aware River / Forest Undergrowth Shadow
+ *   2. 2.5D Directional SE Drop Shadows from elevated walls & Eagle HQ
+ *   3. Solid Walls (Brick, 3-stage Reinforced Brick, Brushed Steel, Pulsing Energy) & Eagle HQ
+ *   4. High-Detail Military Tanks & Projectiles
+ *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Burning overlay
+ *   6. Multi-stage 2D Military Effects (explosions, smoke, ricochet sparks, muzzle flashes)
  */
 export class CanvasRenderer implements IRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly effects = new Effects2D();
+  private atlas: TileTextureAtlas | null = null;
 
   private cssWidth = 0;
   private cssHeight = 0;
@@ -43,13 +51,26 @@ export class CanvasRenderer implements IRenderer {
       throw new Error('Failed to acquire 2D rendering context');
     }
     this.ctx = context;
-    this.ctx.imageSmoothingEnabled = false;
+    this.configureSmoothing();
+  }
+
+  private configureSmoothing(): void {
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'high';
+  }
+
+  private getAtlas(): TileTextureAtlas {
+    if (!this.atlas) {
+      this.atlas = new TileTextureAtlas();
+    }
+    return this.atlas;
   }
 
   resize(width: number, height: number): void {
     const safeW = Math.max(1, Math.floor(width));
     const safeH = Math.max(1, Math.floor(height));
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 1;
+    const dpr =
+      typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 1;
 
     if (safeW === this.cssWidth && safeH === this.cssHeight && dpr === this.dpr) {
       return;
@@ -63,7 +84,7 @@ export class CanvasRenderer implements IRenderer {
     this.canvas.height = Math.max(1, Math.round(safeH * dpr));
     this.canvas.style.width = `${safeW}px`;
     this.canvas.style.height = `${safeH}px`;
-    this.ctx.imageSmoothingEnabled = false;
+    this.configureSmoothing();
   }
 
   resetEffects(): void {
@@ -72,10 +93,12 @@ export class CanvasRenderer implements IRenderer {
 
   dispose(): void {
     this.effects.clear();
+    this.atlas = null;
   }
 
   render(snapshot: GameSnapshot, events: readonly GameEvent[], dt: number): void {
     const map = snapshot.map;
+    const atlas = this.getAtlas();
 
     // Auto-initialize backing store if resize() hasn't been called yet
     if (this.cssWidth <= 0 || this.cssHeight <= 0) {
@@ -86,14 +109,13 @@ export class CanvasRenderer implements IRenderer {
       );
     }
 
-    // Detect fresh game or level transition to clear stale particles
+    // Clear stale combat particles on restart or stage transition
     if (snapshot.tick < this.lastTick || snapshot.levelId !== this.lastLevelId) {
       this.effects.clear();
     }
     this.lastTick = snapshot.tick;
     this.lastLevelId = snapshot.levelId;
 
-    // Advance visual animation clock (paused freezes gameplay effects, menu still animates tiles)
     const visualDt = Math.min(Math.max(dt, 0), 0.1);
     if (snapshot.status !== 'PAUSED') {
       this.animTime += visualDt;
@@ -108,16 +130,15 @@ export class CanvasRenderer implements IRenderer {
     const cssW = this.cssWidth;
     const cssH = this.cssHeight;
 
-    // Reset transform to crisp DPR-scaled CSS space
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
+    this.configureSmoothing();
 
-    // Clear full canvas with dark tactical frame backdrop
-    ctx.fillStyle = '#090c12';
+    // Cohesive dark olive-charcoal matte backing matching military command console
+    ctx.fillStyle = '#0e110e';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Compute aspect-preserving scale centered inside canvas with 6px frame margin
-    const pad = 6;
+    // Fill available viewport maximally with minimal 2px machined frame margin
+    const pad = 2;
     const availW = Math.max(32, cssW - pad * 2);
     const availH = Math.max(32, cssH - pad * 2);
     const scale = Math.min(availW / map.width, availH / map.height);
@@ -125,18 +146,18 @@ export class CanvasRenderer implements IRenderer {
     const drawH = map.height * scale;
 
     const shake = this.effects.getScreenShakeOffset();
-    const offsetX = Math.floor((cssW - drawW) * 0.5) + shake.x;
-    const offsetY = Math.floor((cssH - drawH) * 0.5) + shake.y;
+    const offsetX = (cssW - drawW) * 0.5 + shake.x;
+    const offsetY = (cssH - drawH) * 0.5 + shake.y;
 
-    // Outer metallic battlefield bezel
-    ctx.fillStyle = '#242c3b';
-    ctx.fillRect(offsetX - 3, offsetY - 3, Math.ceil(drawW) + 6, Math.ceil(drawH) + 6);
-    ctx.fillStyle = '#0f131a';
-    ctx.fillRect(offsetX - 1, offsetY - 1, Math.ceil(drawW) + 2, Math.ceil(drawH) + 2);
+    // Sleek machined gunmetal border around the battlefield
+    ctx.fillStyle = '#384036';
+    ctx.fillRect(offsetX - 2, offsetY - 2, drawW + 4, drawH + 4);
+    ctx.fillStyle = '#181c17';
+    ctx.fillRect(offsetX - 1, offsetY - 1, drawW + 2, drawH + 2);
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(offsetX, offsetY, Math.ceil(drawW), Math.ceil(drawH));
+    ctx.rect(offsetX, offsetY, drawW, drawH);
     ctx.clip();
 
     ctx.translate(offsetX, offsetY);
@@ -147,10 +168,16 @@ export class CanvasRenderer implements IRenderer {
     const rows = map.rows;
     const cells = map.cells;
     const t = this.animTime;
+    const overhang = cellSize * 0.25; // Matches 96x96 canopy sprite over 64x64 cell
 
     // =========================================================================
-    // PASS 1: Ground, River, Snow, Scorched Forest
+    // PASS 1: Terrain Ground (Earth, Snow, Scorched Forest, Neighbor-aware River)
     // =========================================================================
+    // Seamless compacted-earth base underfill prevents sub-pixel hairlines at fractional scales
+    ctx.fillStyle = '#2d3129';
+    ctx.fillRect(0, 0, map.width, map.height);
+
+    const bleed = 0.35;
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
       const rowOffset = row * cols;
@@ -158,25 +185,108 @@ export class CanvasRenderer implements IRenderer {
         const cell = cells[rowOffset + col];
         const x = col * cellSize;
 
-        switch (cell.type) {
-          case 'RIVER':
-            drawRiverTile(ctx, x, y, cellSize, t, col, row);
-            break;
-          case 'SNOW':
-            drawSnowTile(ctx, x, y, cellSize, t, col, row);
-            break;
-          case 'SCORCHED_FOREST':
-            drawScorchedForest(ctx, x, y, cellSize, col, row);
-            break;
-          default:
-            drawGroundTile(ctx, x, y, cellSize, col, row);
-            break;
+        if (cell.type === 'RIVER') {
+          const top = row > 0 && cells[(row - 1) * cols + col].type === 'RIVER';
+          const bottom =
+            row < rows - 1 && cells[(row + 1) * cols + col].type === 'RIVER';
+          const left = col > 0 && cells[rowOffset + col - 1].type === 'RIVER';
+          const right =
+            col < cols - 1 && cells[rowOffset + col + 1].type === 'RIVER';
+          drawRiverHD(ctx, atlas, x, y, cellSize, t, col, row, {
+            top,
+            right,
+            bottom,
+            left,
+          });
+        } else if (cell.type === 'SNOW') {
+          drawSnowHD(ctx, atlas, x, y, cellSize + bleed, t, col, row);
+        } else {
+          // Base compacted military earth under empty, walls, forest, scorched, and HQ
+          ctx.drawImage(
+            atlas.getGround(col, row),
+            x,
+            y,
+            cellSize + bleed,
+            cellSize + bleed,
+          );
+          if (cell.type === 'SCORCHED_FOREST') {
+            ctx.drawImage(atlas.getScorched(col, row), x, y, cellSize, cellSize);
+          }
+        }
+      }
+    }
+
+    // Soft dappled woodland undergrowth shadows beneath forest canopies
+    for (let row = 0; row < rows; row++) {
+      const y = row * cellSize;
+      const rowOffset = row * cols;
+      for (let col = 0; col < cols; col++) {
+        if (cells[rowOffset + col].type === 'FOREST') {
+          ctx.drawImage(
+            atlas.getForestShadow(col, row),
+            col * cellSize - overhang,
+            y - overhang,
+            cellSize + overhang * 2,
+            cellSize + overhang * 2,
+          );
         }
       }
     }
 
     // =========================================================================
-    // PASS 2: Solid Walls (Brick, Reinforced Brick, Steel, Energy) & Base Eagle
+    // PASS 2: 2.5D Directional Southeast Drop Shadows from Walls & Eagle HQ
+    // =========================================================================
+    const shadowDx = 3.2;
+    const shadowDy = 3.8;
+
+    // Soft outer penumbra
+    ctx.fillStyle = 'rgba(7, 10, 7, 0.2)';
+    for (let row = 0; row < rows; row++) {
+      const y = row * cellSize;
+      const rowOffset = row * cols;
+      for (let col = 0; col < cols; col++) {
+        if (isElevatedWall(cells[rowOffset + col].type)) {
+          ctx.fillRect(
+            col * cellSize + shadowDx + 1,
+            y + shadowDy + 1,
+            cellSize,
+            cellSize,
+          );
+        }
+      }
+    }
+
+    // Core crisp directional shadow
+    ctx.fillStyle = 'rgba(6, 9, 6, 0.34)';
+    for (let row = 0; row < rows; row++) {
+      const y = row * cellSize;
+      const rowOffset = row * cols;
+      for (let col = 0; col < cols; col++) {
+        if (isElevatedWall(cells[rowOffset + col].type)) {
+          ctx.fillRect(
+            col * cellSize + shadowDx,
+            y + shadowDy,
+            cellSize,
+            cellSize,
+          );
+        }
+      }
+    }
+
+    // Eagle HQ elevated drop shadow
+    const base = snapshot.base;
+    if (base.alive) {
+      ctx.fillStyle = 'rgba(6, 9, 6, 0.42)';
+      ctx.fillRect(
+        base.x + shadowDx + 0.5,
+        base.y + shadowDy + 0.5,
+        base.width,
+        base.height,
+      );
+    }
+
+    // =========================================================================
+    // PASS 3: Solid Walls (Brick, 3-Stage Reinforced, Steel, Energy) & Eagle HQ
     // =========================================================================
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
@@ -187,16 +297,22 @@ export class CanvasRenderer implements IRenderer {
 
         switch (cell.type) {
           case 'BRICK':
-            drawNormalBrick(ctx, x, y, cellSize, col, row);
+            ctx.drawImage(atlas.getBrick(col, row), x, y, cellSize, cellSize);
             break;
           case 'REINFORCED_BRICK':
-            drawReinforcedBrick(ctx, x, y, cellSize, col, row, cell.hp);
+            ctx.drawImage(
+              atlas.getReinforcedBrick(col, row, cell.hp),
+              x,
+              y,
+              cellSize,
+              cellSize,
+            );
             break;
           case 'STEEL':
-            drawSteelWall(ctx, x, y, cellSize);
+            ctx.drawImage(atlas.getSteel(col, row), x, y, cellSize, cellSize);
             break;
           case 'ENERGY_WALL':
-            drawEnergyWall(ctx, x, y, cellSize, t, col, row);
+            drawEnergyWallHD(ctx, atlas, x, y, cellSize, t, col, row);
             break;
           default:
             break;
@@ -204,10 +320,9 @@ export class CanvasRenderer implements IRenderer {
       }
     }
 
-    // Unified 32x32 Eagle Base emblem
-    const base = snapshot.base;
-    drawBaseEagle(
+    drawBaseEagleHD(
       ctx,
+      atlas,
       base.x,
       base.y,
       base.width,
@@ -217,7 +332,7 @@ export class CanvasRenderer implements IRenderer {
     );
 
     // =========================================================================
-    // PASS 3: Tanks (Players & Enemies) & Projectiles
+    // PASS 4: High-Detail Military Tanks & Projectiles
     // =========================================================================
     for (const enemy of snapshot.enemies) {
       if (enemy.alive) {
@@ -236,7 +351,7 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 4: Dense Forest Canopy (DRAWN OVER TANKS!) + Burning Fire Overlay
+    // PASS 5: Overhanging Dense Forest Canopy (DRAWN OVER TANKS!) + Fire Overlay
     // =========================================================================
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
@@ -246,16 +361,22 @@ export class CanvasRenderer implements IRenderer {
         const x = col * cellSize;
 
         if (cell.type === 'FOREST') {
-          drawForestCanopy(ctx, x, y, cellSize, col, row, t);
+          ctx.drawImage(
+            atlas.getForestCanopy(col, row),
+            x - overhang,
+            y - overhang,
+            cellSize + overhang * 2,
+            cellSize + overhang * 2,
+          );
         }
         if (cell.burning) {
-          drawBurningOverlay(ctx, x, y, cellSize, t, col, row);
+          drawBurningOverlayHD(ctx, x, y, cellSize, t, col, row);
         }
       }
     }
 
     // =========================================================================
-    // PASS 5: 2D Particles, Muzzle Flashes, Explosions & Spawn Stars
+    // PASS 6: Multi-Stage Military Particles, Explosions, Smoke & Ricochets
     // =========================================================================
     this.effects.render(ctx);
 

@@ -46,7 +46,7 @@ function makeTestLevel(overrides: Partial<LevelDefinition> = {}): LevelDefinitio
   };
 }
 
-test('Built-in M1 levels showcase all 7 terrains and valid geometry', () => {
+test('Built-in M1 levels are 48x34 widescreen, showcase all 7 terrains, and have aligned unobstructed spawns', () => {
   assert.ok(LEVELS.length >= 2, 'Expected at least 2 starter levels');
 
   const requiredTerrains: TileType[] = [
@@ -61,6 +61,17 @@ test('Built-in M1 levels showcase all 7 terrains and valid geometry', () => {
   ];
 
   for (const level of LEVELS) {
+    assert.equal(level.cols, 48, `Level ${level.id} must be 48 half-tiles wide`);
+    assert.equal(level.rows, 34, `Level ${level.id} must be 34 half-tiles tall`);
+    assert.equal(level.grid.length, 34);
+    for (let r = 0; r < level.grid.length; r++) {
+      assert.equal(level.grid[r].length, 48, `Level ${level.id} row ${r} must be 48 chars`);
+    }
+
+    assert.equal(level.baseGrid.col % 2, 0, `Level ${level.id} base col must be even`);
+    assert.equal(level.baseGrid.row % 2, 0, `Level ${level.id} base row must be even`);
+    assert.ok(level.enemySpawns.length >= 4, `Level ${level.id} should have at least 4 enemy spawns`);
+
     const map = TileMap.fromLevel(level);
     const snapshot = map.toSnapshot();
     const present = new Set(snapshot.cells.map((c) => c.type));
@@ -72,21 +83,49 @@ test('Built-in M1 levels showcase all 7 terrains and valid geometry', () => {
       );
     }
 
-    // Verify all player and enemy spawn footprints (2x2 half-tiles) are passable
-    for (const pid of [1, 2] as const) {
-      const sp = level.playerSpawns[pid];
+    // Verify Eagle HQ 2x2 cells and brick enclosure (top, left, right)
+    for (let dr = 0; dr < 2; dr++) {
+      for (let dc = 0; dc < 2; dc++) {
+        assert.equal(
+          map.getCell(level.baseGrid.col + dc, level.baseGrid.row + dr)?.type,
+          'BASE_EAGLE',
+        );
+      }
+    }
+    for (let dc = -1; dc <= 2; dc++) {
       assert.equal(
-        map.canTankOccupy(sp.col * HALF_TILE_SIZE, sp.row * HALF_TILE_SIZE, 32, 32, null),
-        true,
-        `Level ${level.id} player ${pid} spawn must be unobstructed`,
+        map.getCell(level.baseGrid.col + dc, level.baseGrid.row - 1)?.type,
+        'BRICK',
+        `Level ${level.id} base top wall missing at dc=${dc}`,
       );
     }
-    for (const sp of level.enemySpawns) {
+    assert.equal(map.getCell(level.baseGrid.col - 1, level.baseGrid.row)?.type, 'BRICK');
+    assert.equal(map.getCell(level.baseGrid.col + 2, level.baseGrid.row)?.type, 'BRICK');
+
+    // Verify all player and enemy spawn footprints (2x2 half-tiles) are on even coords, unobstructed, and have an open exit
+    const checkSpawn = (label: string, sp: { col: number; row: number }) => {
+      assert.equal(sp.col % 2, 0, `${label} col must be even`);
+      assert.equal(sp.row % 2, 0, `${label} row must be even`);
+      const x = sp.col * HALF_TILE_SIZE;
+      const y = sp.row * HALF_TILE_SIZE;
       assert.equal(
-        map.canTankOccupy(sp.col * HALF_TILE_SIZE, sp.row * HALF_TILE_SIZE, 32, 32, null),
+        map.canTankOccupy(x, y, 32, 32, null),
         true,
-        `Level ${level.id} enemy spawn (${sp.col},${sp.row}) must be unobstructed`,
+        `${label} must be unobstructed`,
       );
+      const hasExit =
+        map.canTankOccupy(x + HALF_TILE_SIZE, y, 32, 32, null) ||
+        map.canTankOccupy(x - HALF_TILE_SIZE, y, 32, 32, null) ||
+        map.canTankOccupy(x, y + HALF_TILE_SIZE, 32, 32, null) ||
+        map.canTankOccupy(x, y - HALF_TILE_SIZE, 32, 32, null);
+      assert.equal(hasExit, true, `${label} must have at least one unobstructed exit`);
+    };
+
+    for (const pid of [1, 2] as const) {
+      checkSpawn(`Level ${level.id} player ${pid} spawn`, level.playerSpawns[pid]);
+    }
+    for (const [i, sp] of level.enemySpawns.entries()) {
+      checkSpawn(`Level ${level.id} enemy spawn #${i} (${sp.col},${sp.row})`, sp);
     }
   }
 });
