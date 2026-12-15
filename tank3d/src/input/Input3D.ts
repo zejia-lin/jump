@@ -53,7 +53,7 @@ function clamp(val: number, min: number, max: number): number {
  * - Mouse wheel: smooth 0.25 zoom steps between 0 and 1
  * - Shift: sniper zoom
  * - P / Esc (and pointerlock exit): clean pause toggle
- * - Keys 1-4 & 5-0 on stage-00: instant test weapon & 3D equipment switcher
+ * - Keys 1-5 & 6-0/- on stage-00: instant test weapon (incl. MINE) & 3D equipment switcher
  */
 export class Input3D {
   private readonly viewport: HTMLElement;
@@ -384,21 +384,24 @@ export class Input3D {
         this.callbacks.onTestSecondaryWeapon?.('FLAME_SHELL');
         break;
       case 'Digit5':
-        this.callbacks.onTestEquipment?.('AMPHIBIOUS');
+        this.callbacks.onTestSecondaryWeapon?.('MINE');
         break;
       case 'Digit6':
-        this.callbacks.onTestEquipment?.('SNOW_TREADS');
+        this.callbacks.onTestEquipment?.('AMPHIBIOUS');
         break;
       case 'Digit7':
-        this.callbacks.onTestEquipment?.('FRONTAL_ARMOR');
+        this.callbacks.onTestEquipment?.('SNOW_TREADS');
         break;
       case 'Digit8':
-        this.callbacks.onTestEquipment?.('CAMOUFLAGE');
+        this.callbacks.onTestEquipment?.('FRONTAL_ARMOR');
         break;
       case 'Digit9':
-        this.callbacks.onTestEquipment?.('RAINBOW_FRAME');
+        this.callbacks.onTestEquipment?.('CAMOUFLAGE');
         break;
       case 'Digit0':
+        this.callbacks.onTestEquipment?.('RAINBOW_FRAME');
+        break;
+      case 'Minus':
         this.callbacks.onTestEquipment?.(null);
         break;
     }

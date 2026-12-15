@@ -10,12 +10,11 @@ import type {
   CellSnapshot3D,
   Snapshot3D,
 } from '../sim/types.ts';
-import { createGroundTexture, type TerrainTextureSet } from './GroundTextures3D.ts';
-
-interface SubVoxelSlotRef {
-  kind: 'BRICK' | 'REINFORCED_BRICK';
-  baseSlot: number;
-}
+import {
+  createGroundTexture,
+  disposeGroundTextureCache,
+  type TerrainTextureSet,
+} from './GroundTextures3D.ts';
 
 interface ForestEntry {
   cellKey: number;
@@ -28,6 +27,7 @@ interface ForestEntry {
 }
 
 const FOREST_FADE_RADIUS = 7.5;
+const DYNAMIC_WALL_RESERVE = 64;
 const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 
 function cellHash(col: number, row: number, salt: number): number {
@@ -119,18 +119,29 @@ export class TerrainMeshPool {
   private forestCanopyFadeHigh: THREE.InstancedMesh | null = null;
   private forestStumpMesh: THREE.InstancedMesh | null = null;
 
-  // Slot lookup maps for O(1) incremental dirtyCell updates
-  private subVoxelSlots = new Map<number, SubVoxelSlotRef>();
+  // Slot lookup maps for O(1) incremental dirtyCell updates (supports SHOVEL REINFORCED_BRICK <-> STEEL)
+  private brickSlots = new Map<number, number>();
+  private reinforcedSlots = new Map<number, number>();
   private steelSlots = new Map<number, number>();
   private energySlots = new Map<number, number>();
   private forestSlots = new Map<number, number>();
   private forestEntries: ForestEntry[] = [];
+
+  private brickCapacity = 0;
+  private nextBrickBaseSlot = 0;
+  private reinforcedCapacity = 0;
+  private nextReinforcedBaseSlot = 0;
+  private steelCapacity = 0;
+  private nextSteelSlot = 0;
 
   // Base Eagle monument
   private baseGroup = new THREE.Group();
   private baseIntactGroup = new THREE.Group();
   private baseRuinGroup = new THREE.Group();
   private baseAuraMesh!: THREE.Mesh;
+  private baseFortifiedGroup = new THREE.Group();
+  private baseFortifiedRimMat!: THREE.MeshBasicMaterial;
+  private baseFortifiedRingMat!: THREE.MeshBasicMaterial;
   private baseEagleWingsGroup = new THREE.Group();
 
   // Reusable scratch transforms
@@ -280,8 +291,8 @@ export class TerrainMeshPool {
     // Update near-camera & near-player forest canopy transparency
     this.updateForestProximityFade(playerX, playerZ, cameraX, cameraZ);
 
-    // Sync Base Eagle HQ state
-    this.syncBaseEagle(snapshot.base);
+    // Sync Base Eagle HQ state (including SHOVEL fortification golden shield rim)
+    this.syncBaseEagle(snapshot.base, snapshot.baseFortifiedTimer);
   }
 
   private clearLevelMeshes(): void {
@@ -307,11 +318,19 @@ export class TerrainMeshPool {
     this.forestCanopyFadeHigh = null;
     this.forestStumpMesh = null;
 
-    this.subVoxelSlots.clear();
+    this.brickSlots.clear();
+    this.reinforcedSlots.clear();
     this.steelSlots.clear();
     this.energySlots.clear();
     this.forestSlots.clear();
     this.forestEntries = [];
+
+    this.brickCapacity = 0;
+    this.nextBrickBaseSlot = 0;
+    this.reinforcedCapacity = 0;
+    this.nextReinforcedBaseSlot = 0;
+    this.steelCapacity = 0;
+    this.nextSteelSlot = 0;
   }
 
   private rebuildLevel(snapshot: Snapshot3D): void {
@@ -360,89 +379,108 @@ export class TerrainMeshPool {
       }
     }
 
-    // 1. BRICK (8 sub-voxels per cell)
-    if (brickCells.length > 0) {
-      this.brickMesh = new THREE.InstancedMesh(
-        this.subVoxelGeom,
-        this.brickMat,
-        brickCells.length * 8,
-      );
-      this.brickMesh.castShadow = true;
-      this.brickMesh.receiveShadow = true;
-      this.brickMesh.frustumCulled = false;
-      this.levelGroup.add(this.brickMesh);
+    // 1. BRICK (8 sub-voxels per cell + spare dynamic slots)
+    const brickTotalSlots = (brickCells.length + 32) * 8;
+    this.brickCapacity = brickTotalSlots;
+    this.nextBrickBaseSlot = brickCells.length * 8;
+    this.brickMesh = new THREE.InstancedMesh(
+      this.subVoxelGeom,
+      this.brickMat,
+      brickTotalSlots,
+    );
+    this.brickMesh.castShadow = true;
+    this.brickMesh.receiveShadow = true;
+    this.brickMesh.frustumCulled = false;
+    this.levelGroup.add(this.brickMesh);
+    this.levelDisposables.push(this.brickMesh);
 
-      for (let i = 0; i < brickCells.length; i++) {
-        const cell = brickCells[i];
-        const key = cell.row * this.cols + cell.col;
-        const baseSlot = i * 8;
-        this.subVoxelSlots.set(key, { kind: 'BRICK', baseSlot });
-        this.writeSubVoxelCell(this.brickMesh, baseSlot, cell, 'BRICK');
-      }
-      this.brickMesh.instanceMatrix.needsUpdate = true;
-      if (this.brickMesh.instanceColor) {
-        this.brickMesh.instanceColor.needsUpdate = true;
-      }
+    this.tmpColor.setRGB(1, 1, 1);
+    for (let i = 0; i < brickTotalSlots; i++) {
+      this.brickMesh.setMatrixAt(i, ZERO_MATRIX);
+      this.brickMesh.setColorAt(i, this.tmpColor);
+    }
+    for (let i = 0; i < brickCells.length; i++) {
+      const cell = brickCells[i];
+      const key = cell.row * this.cols + cell.col;
+      const baseSlot = i * 8;
+      this.brickSlots.set(key, baseSlot);
+      this.writeSubVoxelCell(this.brickMesh, baseSlot, cell, 'BRICK');
+    }
+    this.brickMesh.instanceMatrix.needsUpdate = true;
+    if (this.brickMesh.instanceColor) {
+      this.brickMesh.instanceColor.needsUpdate = true;
     }
 
-    // 2. REINFORCED_BRICK (8 sub-voxels per cell)
-    if (reinforcedCells.length > 0) {
-      this.reinforcedBrickMesh = new THREE.InstancedMesh(
-        this.subVoxelGeom,
-        this.reinforcedBrickMat,
-        reinforcedCells.length * 8,
-      );
-      this.reinforcedBrickMesh.castShadow = true;
-      this.reinforcedBrickMesh.receiveShadow = true;
-      this.reinforcedBrickMesh.frustumCulled = false;
-      this.levelGroup.add(this.reinforcedBrickMesh);
+    // 2. REINFORCED_BRICK (8 sub-voxels per cell + spare dynamic slots for SHOVEL transitions)
+    const reinfTotalSlots = (reinforcedCells.length + DYNAMIC_WALL_RESERVE) * 8;
+    this.reinforcedCapacity = reinfTotalSlots;
+    this.nextReinforcedBaseSlot = reinforcedCells.length * 8;
+    this.reinforcedBrickMesh = new THREE.InstancedMesh(
+      this.subVoxelGeom,
+      this.reinforcedBrickMat,
+      reinfTotalSlots,
+    );
+    this.reinforcedBrickMesh.castShadow = true;
+    this.reinforcedBrickMesh.receiveShadow = true;
+    this.reinforcedBrickMesh.frustumCulled = false;
+    this.levelGroup.add(this.reinforcedBrickMesh);
+    this.levelDisposables.push(this.reinforcedBrickMesh);
 
-      for (let i = 0; i < reinforcedCells.length; i++) {
-        const cell = reinforcedCells[i];
-        const key = cell.row * this.cols + cell.col;
-        const baseSlot = i * 8;
-        this.subVoxelSlots.set(key, { kind: 'REINFORCED_BRICK', baseSlot });
-        this.writeSubVoxelCell(
-          this.reinforcedBrickMesh,
-          baseSlot,
-          cell,
-          'REINFORCED_BRICK',
-        );
-      }
-      this.reinforcedBrickMesh.instanceMatrix.needsUpdate = true;
-      if (this.reinforcedBrickMesh.instanceColor) {
-        this.reinforcedBrickMesh.instanceColor.needsUpdate = true;
-      }
+    this.tmpColor.setRGB(1, 1, 1);
+    for (let i = 0; i < reinfTotalSlots; i++) {
+      this.reinforcedBrickMesh.setMatrixAt(i, ZERO_MATRIX);
+      this.reinforcedBrickMesh.setColorAt(i, this.tmpColor);
+    }
+    for (let i = 0; i < reinforcedCells.length; i++) {
+      const cell = reinforcedCells[i];
+      const key = cell.row * this.cols + cell.col;
+      const baseSlot = i * 8;
+      this.reinforcedSlots.set(key, baseSlot);
+      this.writeSubVoxelCell(
+        this.reinforcedBrickMesh,
+        baseSlot,
+        cell,
+        'REINFORCED_BRICK',
+      );
+    }
+    this.reinforcedBrickMesh.instanceMatrix.needsUpdate = true;
+    if (this.reinforcedBrickMesh.instanceColor) {
+      this.reinforcedBrickMesh.instanceColor.needsUpdate = true;
     }
 
-    // 3. STEEL
-    if (steelCells.length > 0) {
-      this.steelMesh = new THREE.InstancedMesh(
-        this.steelGeom,
-        this.steelMat,
-        steelCells.length,
-      );
-      this.steelMesh.castShadow = true;
-      this.steelMesh.receiveShadow = true;
-      this.steelMesh.frustumCulled = false;
-      this.levelGroup.add(this.steelMesh);
+    // 3. STEEL (initial cells + spare dynamic slots for SHOVEL HQ fortification)
+    const steelTotalSlots = steelCells.length + DYNAMIC_WALL_RESERVE;
+    this.steelCapacity = steelTotalSlots;
+    this.nextSteelSlot = steelCells.length;
+    this.steelMesh = new THREE.InstancedMesh(
+      this.steelGeom,
+      this.steelMat,
+      steelTotalSlots,
+    );
+    this.steelMesh.castShadow = true;
+    this.steelMesh.receiveShadow = true;
+    this.steelMesh.frustumCulled = false;
+    this.levelGroup.add(this.steelMesh);
+    this.levelDisposables.push(this.steelMesh);
 
-      for (let i = 0; i < steelCells.length; i++) {
-        const cell = steelCells[i];
-        const key = cell.row * this.cols + cell.col;
-        this.steelSlots.set(key, i);
-        this.dummyObj.position.set(
-          (cell.col + 0.5) * CELL_SIZE,
-          WALL_HEIGHT * 0.5,
-          (cell.row + 0.5) * CELL_SIZE,
-        );
-        this.dummyObj.rotation.set(0, 0, 0);
-        this.dummyObj.scale.set(1, 1, 1);
-        this.dummyObj.updateMatrix();
-        this.steelMesh.setMatrixAt(i, this.dummyObj.matrix);
-      }
-      this.steelMesh.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < steelTotalSlots; i++) {
+      this.steelMesh.setMatrixAt(i, ZERO_MATRIX);
     }
+    for (let i = 0; i < steelCells.length; i++) {
+      const cell = steelCells[i];
+      const key = cell.row * this.cols + cell.col;
+      this.steelSlots.set(key, i);
+      this.dummyObj.position.set(
+        (cell.col + 0.5) * CELL_SIZE,
+        WALL_HEIGHT * 0.5,
+        (cell.row + 0.5) * CELL_SIZE,
+      );
+      this.dummyObj.rotation.set(0, 0, 0);
+      this.dummyObj.scale.set(1, 1, 1);
+      this.dummyObj.updateMatrix();
+      this.steelMesh.setMatrixAt(i, this.dummyObj.matrix);
+    }
+    this.steelMesh.instanceMatrix.needsUpdate = true;
 
     // 4. ENERGY_WALL (dark plinth + glowing purple-blue crystal pillar)
     if (energyCells.length > 0) {
@@ -636,8 +674,8 @@ export class TerrainMeshPool {
       }
     }
 
+    // GroundTextures3D caches & disposes the previous stage's ground texture on stage switch
     const groundTex = createGroundTexture(snapshot.groundStyle, this.maxAnisotropy);
-    this.levelDisposables.push(groundTex);
 
     const groundPositions: number[] = [];
     const groundNormals: number[] = [];
@@ -1047,15 +1085,45 @@ export class TerrainMeshPool {
     for (const cell of cells) {
       const key = cell.row * this.cols + cell.col;
 
-      const subRef = this.subVoxelSlots.get(key);
-      if (subRef) {
-        if (subRef.kind === 'BRICK' && this.brickMesh) {
-          this.writeSubVoxelCell(this.brickMesh, subRef.baseSlot, cell, 'BRICK');
+      // 1. BRICK pool sync (update existing or dynamically allocate if cell became BRICK)
+      if (this.brickMesh) {
+        let brickBase = this.brickSlots.get(key);
+        if (brickBase !== undefined) {
+          this.writeSubVoxelCell(this.brickMesh, brickBase, cell, 'BRICK');
           brickDirty = true;
-        } else if (subRef.kind === 'REINFORCED_BRICK' && this.reinforcedBrickMesh) {
+        } else if (
+          cell.type === 'BRICK' &&
+          this.nextBrickBaseSlot + 8 <= this.brickCapacity
+        ) {
+          brickBase = this.nextBrickBaseSlot;
+          this.nextBrickBaseSlot += 8;
+          this.brickSlots.set(key, brickBase);
+          this.writeSubVoxelCell(this.brickMesh, brickBase, cell, 'BRICK');
+          brickDirty = true;
+        }
+      }
+
+      // 2. REINFORCED_BRICK pool sync (handles SHOVEL STEEL -> REINFORCED_BRICK & vice versa)
+      if (this.reinforcedBrickMesh) {
+        let reinfBase = this.reinforcedSlots.get(key);
+        if (reinfBase !== undefined) {
           this.writeSubVoxelCell(
             this.reinforcedBrickMesh,
-            subRef.baseSlot,
+            reinfBase,
+            cell,
+            'REINFORCED_BRICK',
+          );
+          reinfDirty = true;
+        } else if (
+          cell.type === 'REINFORCED_BRICK' &&
+          this.nextReinforcedBaseSlot + 8 <= this.reinforcedCapacity
+        ) {
+          reinfBase = this.nextReinforcedBaseSlot;
+          this.nextReinforcedBaseSlot += 8;
+          this.reinforcedSlots.set(key, reinfBase);
+          this.writeSubVoxelCell(
+            this.reinforcedBrickMesh,
+            reinfBase,
             cell,
             'REINFORCED_BRICK',
           );
@@ -1063,22 +1131,29 @@ export class TerrainMeshPool {
         }
       }
 
-      const steelSlot = this.steelSlots.get(key);
-      if (steelSlot !== undefined && this.steelMesh) {
-        if (cell.type !== 'STEEL') {
-          this.steelMesh.setMatrixAt(steelSlot, ZERO_MATRIX);
-        } else {
-          this.dummyObj.position.set(
-            (cell.col + 0.5) * CELL_SIZE,
-            WALL_HEIGHT * 0.5,
-            (cell.row + 0.5) * CELL_SIZE,
-          );
-          this.dummyObj.rotation.set(0, 0, 0);
-          this.dummyObj.scale.set(1, 1, 1);
-          this.dummyObj.updateMatrix();
-          this.steelMesh.setMatrixAt(steelSlot, this.dummyObj.matrix);
+      // 3. STEEL pool sync (handles SHOVEL REINFORCED_BRICK/EMPTY -> STEEL & expiry back)
+      if (this.steelMesh) {
+        let steelSlot = this.steelSlots.get(key);
+        if (steelSlot === undefined && cell.type === 'STEEL' && this.nextSteelSlot < this.steelCapacity) {
+          steelSlot = this.nextSteelSlot++;
+          this.steelSlots.set(key, steelSlot);
         }
-        steelDirty = true;
+        if (steelSlot !== undefined) {
+          if (cell.type !== 'STEEL') {
+            this.steelMesh.setMatrixAt(steelSlot, ZERO_MATRIX);
+          } else {
+            this.dummyObj.position.set(
+              (cell.col + 0.5) * CELL_SIZE,
+              WALL_HEIGHT * 0.5,
+              (cell.row + 0.5) * CELL_SIZE,
+            );
+            this.dummyObj.rotation.set(0, 0, 0);
+            this.dummyObj.scale.set(1, 1, 1);
+            this.dummyObj.updateMatrix();
+            this.steelMesh.setMatrixAt(steelSlot, this.dummyObj.matrix);
+          }
+          steelDirty = true;
+        }
       }
 
       const energySlot = this.energySlots.get(key);
@@ -1324,6 +1399,46 @@ export class TerrainMeshPool {
     this.baseAuraMesh.position.y = 0.08;
     this.baseAuraMesh.visible = false;
 
+    // SHOVEL fortification pulsing golden shield rim around Golden Eagle monument
+    this.baseFortifiedGroup = new THREE.Group();
+    this.baseFortifiedRimMat = new THREE.MeshBasicMaterial({
+      color: '#ffd43b',
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.baseFortifiedRingMat = new THREE.MeshBasicMaterial({
+      color: '#ffe875',
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const fortWallMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.08, 2.18, 0.72, 8, 1, true),
+      this.baseFortifiedRimMat,
+    );
+    fortWallMesh.position.y = 0.42;
+
+    const fortUpperRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.08, 0.055, 8, 8),
+      this.baseFortifiedRingMat,
+    );
+    fortUpperRing.rotation.x = Math.PI / 2;
+    fortUpperRing.position.y = 0.78;
+
+    const fortLowerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.18, 0.06, 8, 8),
+      this.baseFortifiedRingMat,
+    );
+    fortLowerRing.rotation.x = Math.PI / 2;
+    fortLowerRing.position.y = 0.09;
+
+    this.baseFortifiedGroup.add(fortWallMesh, fortUpperRing, fortLowerRing);
+    this.baseFortifiedGroup.visible = false;
+
     this.baseIntactGroup.add(
       basePlinth,
       midPlinth,
@@ -1334,6 +1449,7 @@ export class TerrainMeshPool {
       beak,
       this.baseEagleWingsGroup,
       this.baseAuraMesh,
+      this.baseFortifiedGroup,
     );
 
     // Destroyed charred ruin state
@@ -1355,7 +1471,7 @@ export class TerrainMeshPool {
     this.baseGroup.add(this.baseIntactGroup, this.baseRuinGroup);
   }
 
-  private syncBaseEagle(base: BaseEagleSnapshot3D): void {
+  private syncBaseEagle(base: BaseEagleSnapshot3D, baseFortifiedTimer: number): void {
     this.baseGroup.position.set(base.x, 0, base.z);
     this.baseIntactGroup.visible = base.alive;
     this.baseRuinGroup.visible = !base.alive;
@@ -1371,11 +1487,24 @@ export class TerrainMeshPool {
         const pulse = 1 + Math.sin(this.animTime * 10) * 0.08;
         this.baseAuraMesh.scale.set(pulse, pulse, 1);
       }
+
+      const fortified = baseFortifiedTimer > 0;
+      this.baseFortifiedGroup.visible = fortified;
+      if (fortified) {
+        const pulseFreq = baseFortifiedTimer < 3.0 ? 14 : 4.2;
+        const pulse = 0.5 + 0.5 * Math.sin(this.animTime * pulseFreq);
+        const s = 0.99 + pulse * 0.035;
+        this.baseFortifiedGroup.scale.set(s, 1, s);
+        this.baseFortifiedGroup.rotation.y = this.animTime * 0.48;
+        this.baseFortifiedRimMat.opacity = 0.16 + pulse * 0.18;
+        this.baseFortifiedRingMat.opacity = 0.55 + pulse * 0.38;
+      }
     }
   }
 
   dispose(): void {
     this.clearLevelMeshes();
+    disposeGroundTextureCache();
 
     this.subVoxelGeom.dispose();
     this.steelGeom.dispose();

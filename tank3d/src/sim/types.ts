@@ -46,6 +46,36 @@ export type ProjectileKind3D =
   | 'HE_SHELL'
   | 'FLAME_SHELL';
 
+export type PowerupKind3D =
+  | 'UPGRADE_PRIMARY'
+  | 'UPGRADE_SPEED'
+  | 'ARMOR_UP'
+  | 'SUPER_STAR'
+  | 'AMMO_CRATE'
+  | 'HELMET'
+  | 'SHOVEL'
+  | 'GOLDEN_EAGLE'
+  | 'SPIDER_WEB'
+  | 'GRENADE'
+  | 'EXTRA_LIFE'
+  | 'FIRE_EXTINGUISHER'
+  | 'MINE_SWEEPER'
+  | 'SCORE_200'
+  | 'SCORE_500'
+  | 'SCORE_1000'
+  | 'SCORE_2000';
+
+export type PickupKind3D =
+  | 'AP_SHELL'
+  | 'HE_SHELL'
+  | 'FLAME_SHELL'
+  | 'MINE'
+  | EquipmentType3D
+  | PowerupKind3D;
+
+export type PickupCategory3D = 'WEAPON' | 'EQUIPMENT' | 'POWERUP';
+export type PickupRarity3D = 'T1' | 'T2' | 'T3' | 'T4';
+
 export type DrivingMode3D = 'CAMERA_RELATIVE' | 'TANK_STEER';
 export type CameraViewMode3D = 'CHASE' | 'FIRST_PERSON';
 
@@ -88,19 +118,28 @@ export interface EnemyWaveEntry3D {
   equipment: EquipmentType3D | null;
 }
 
+export interface InitialPickup3D {
+  kind: PickupKind3D;
+  col: number;
+  row: number;
+  ttl?: number | null;
+}
+
 export interface GroundStyle3D {
   id: string;
   label: string;
   baseColor: string;
   accentColor: string;
   detailColor: string;
-  pattern: 'training_concrete' | 'fortress_slate' | 'venetian_stone' | 'desert_sand';
+  pattern: string;
+  seed?: number;
 }
 
 export interface LevelDefinition3D {
   id: string;
   name: string;
   subtitle: string;
+  chapter: number;
   cols: number;
   rows: number;
   grid: readonly string[];
@@ -109,6 +148,7 @@ export interface LevelDefinition3D {
   enemySpawns: readonly GridPoint3D[];
   maxActiveEnemies: number;
   enemyWave: readonly EnemyWaveEntry3D[];
+  initialPickups?: readonly InitialPickup3D[];
   groundStyle: GroundStyle3D;
 }
 
@@ -150,6 +190,8 @@ export interface TankSnapshot3D {
   webbedTimer: number;
   recoil: number;
   primaryLevel: number;
+  speedLevel: number;
+  launching: boolean;
   primaryCooldown: number;
   primaryCooldownMax: number;
   secondaryType: SecondaryWeaponType3D;
@@ -197,6 +239,27 @@ export interface FireZoneSnapshot3D {
   intensity: number;
 }
 
+export interface MineSnapshot3D {
+  id: string;
+  ownerId: string;
+  ownerTeam: TankTeam;
+  x: number;
+  z: number;
+  revealed: boolean;
+  armed: boolean;
+}
+
+export interface PickupSnapshot3D {
+  id: string;
+  kind: PickupKind3D;
+  category: PickupCategory3D;
+  rarity: PickupRarity3D;
+  x: number;
+  z: number;
+  ttl: number | null;
+  maxTtl: number | null;
+}
+
 export interface Snapshot3D {
   tick: number;
   timeSec: number;
@@ -218,8 +281,12 @@ export interface Snapshot3D {
   player: TankSnapshot3D;
   enemies: readonly TankSnapshot3D[];
   projectiles: readonly ProjectileSnapshot3D[];
+  mines: readonly MineSnapshot3D[];
+  pickups: readonly PickupSnapshot3D[];
   base: BaseEagleSnapshot3D;
   fireZones: readonly FireZoneSnapshot3D[];
+  spiderWebTimer: number;
+  baseFortifiedTimer: number;
   remainingEnemySpawns: number;
   enemiesAlive: number;
   totalEnemies: number;
@@ -301,11 +368,78 @@ export type Event3D =
     }
   | {
       type: 'EXPLOSION';
-      kind: 'HE_SHELL' | 'FLAME_IMPACT' | 'TANK' | 'BASE';
+      kind: 'HE_SHELL' | 'FLAME_IMPACT' | 'TANK' | 'BASE' | 'MINE' | 'GRENADE';
       x: number;
       y: number;
       z: number;
       radius: number;
+    }
+  | {
+      type: 'MINE_PLACED';
+      mineId: string;
+      ownerTeam: TankTeam;
+      x: number;
+      z: number;
+    }
+  | {
+      type: 'MINE_DETECTED';
+      mineId: string;
+      x: number;
+      z: number;
+    }
+  | {
+      type: 'MINE_DETONATED';
+      mineId: string;
+      x: number;
+      z: number;
+    }
+  | {
+      type: 'TANK_LAUNCHED';
+      tankId: string;
+      fromX: number;
+      fromZ: number;
+      toX: number;
+      toZ: number;
+    }
+  | {
+      type: 'TANK_SLOWED';
+      tankId: string;
+      x: number;
+      z: number;
+    }
+  | {
+      type: 'PICKUP_COLLECTED';
+      kind: PickupKind3D;
+      category: PickupCategory3D;
+      rarity: PickupRarity3D;
+      byTeam: TankTeam;
+      x: number;
+      z: number;
+    }
+  | {
+      type: 'EQUIPMENT_DROPPED';
+      equipment: EquipmentType3D;
+      x: number;
+      z: number;
+    }
+  | {
+      type: 'SPIDER_WEB_CAST';
+      durationSec: number;
+    }
+  | {
+      type: 'FIRE_EXTINGUISHED';
+    }
+  | {
+      type: 'MINE_SWEEPER_ACTIVATED';
+      clearedCount: number;
+    }
+  | {
+      type: 'BASE_FORTIFIED';
+      durationSec: number;
+    }
+  | {
+      type: 'BASE_LIFE_GAINED';
+      lives: number;
     }
   | {
       type: 'BASE_UNDER_ATTACK';

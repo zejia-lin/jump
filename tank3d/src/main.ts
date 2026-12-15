@@ -12,6 +12,59 @@ import { GameSim3D } from './sim/GameSim3D.ts';
 import { LEVELS_3D } from './sim/levels.ts';
 import type { Event3D, GameStatus3D } from './sim/types.ts';
 
+const PROGRESS_STORAGE_KEY = 'tank3d_progress_v1';
+
+interface ProgressState3D {
+  clearedLevelIds: Set<string>;
+  bestScore: number;
+}
+
+function loadProgress(): ProgressState3D {
+  const defaults: ProgressState3D = {
+    clearedLevelIds: new Set<string>(),
+    bestScore: 0,
+  };
+  try {
+    const raw = localStorage.getItem(PROGRESS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as {
+      clearedLevelIds?: unknown;
+      bestScore?: unknown;
+    };
+    const cleared = new Set<string>();
+    if (Array.isArray(parsed.clearedLevelIds)) {
+      for (const item of parsed.clearedLevelIds) {
+        if (typeof item === 'string' && item.length > 0) {
+          cleared.add(item);
+        }
+      }
+    }
+    const bestScore =
+      typeof parsed.bestScore === 'number' &&
+      Number.isFinite(parsed.bestScore) &&
+      parsed.bestScore > 0
+        ? Math.floor(parsed.bestScore)
+        : 0;
+    return { clearedLevelIds: cleared, bestScore };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveProgress(progress: ProgressState3D): void {
+  try {
+    localStorage.setItem(
+      PROGRESS_STORAGE_KEY,
+      JSON.stringify({
+        clearedLevelIds: [...progress.clearedLevelIds],
+        bestScore: progress.bestScore,
+      }),
+    );
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
 function bootstrap(): void {
   const viewportEl = document.getElementById('viewport-3d');
   const hudRootEl = document.getElementById('hud-root');
@@ -27,6 +80,9 @@ function bootstrap(): void {
   const crosshair = new CrosshairView(hudRootEl);
   const threat = new ThreatIndicator(hudRootEl);
   const radar = new RadarMinimap(hudRootEl);
+
+  const progress = loadProgress();
+  let progressRevision = 1;
 
   let selectedMenuStageIndex = 0;
   let currentLevelId = levels[0]?.id ?? 'stage-00';
@@ -92,6 +148,7 @@ function bootstrap(): void {
       previewStageInMenu(idx);
     },
     onStartStage: (idx) => {
+      overlay.resetTransientUi();
       startStage(idx);
     },
     onResume: () => {
@@ -101,6 +158,7 @@ function bootstrap(): void {
       }
     },
     onRestart: () => {
+      overlay.resetTransientUi();
       sim.restartLevel();
       accumulator = 0;
       threat.reset();
@@ -110,6 +168,7 @@ function bootstrap(): void {
       input.requestPointerLock();
     },
     onNextStage: () => {
+      overlay.resetTransientUi();
       if (sim.nextLevel()) {
         selectedMenuStageIndex = Math.min(
           levels.length - 1,
@@ -128,6 +187,7 @@ function bootstrap(): void {
       }
     },
     onReturnToMenu: () => {
+      overlay.resetTransientUi();
       input.releasePointerLock();
       threat.reset();
       previewStageInMenu(selectedMenuStageIndex);
@@ -198,6 +258,31 @@ function bootstrap(): void {
     const snapshot = sim.getSnapshot();
     currentLevelId = snapshot.levelId;
 
+    // Persist cleared stages & bestScore in localStorage
+    let progressChanged = false;
+    if (snapshot.score > progress.bestScore) {
+      progress.bestScore = snapshot.score;
+      progressChanged = true;
+    }
+    for (let i = 0; i < frameEvents.length; i++) {
+      const ev = frameEvents[i];
+      if (ev.type === 'STAGE_CLEAR' && !progress.clearedLevelIds.has(ev.levelId)) {
+        progress.clearedLevelIds.add(ev.levelId);
+        progressChanged = true;
+      }
+    }
+    if (
+      snapshot.status === 'STAGE_CLEAR' &&
+      !progress.clearedLevelIds.has(snapshot.levelId)
+    ) {
+      progress.clearedLevelIds.add(snapshot.levelId);
+      progressChanged = true;
+    }
+    if (progressChanged) {
+      progressRevision++;
+      saveProgress(progress);
+    }
+
     // Release pointer lock cleanly whenever leaving PLAYING (e.g. STAGE_CLEAR / GAME_OVER)
     if (snapshot.status !== lastStatus) {
       if (lastStatus === 'PLAYING' && snapshot.status !== 'PLAYING') {
@@ -255,6 +340,8 @@ function bootstrap(): void {
     const settings = input.getSettings();
     overlay.update({
       snapshot,
+      events: frameEvents,
+      dt,
       pointerLocked: inputCam.pointerLocked,
       currentZoom: renderInfo.currentZoom,
       sniperZoom: activeSniperZoom,
@@ -263,6 +350,9 @@ function bootstrap(): void {
       muted: sound.isMuted(),
       selectedMenuStageIndex,
       hasNextLevel: snapshot.levelIndex + 1 < levels.length,
+      clearedLevelIds: progress.clearedLevelIds,
+      bestScore: progress.bestScore,
+      progressRevision,
     });
   };
 

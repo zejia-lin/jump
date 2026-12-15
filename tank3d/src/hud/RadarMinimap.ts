@@ -1,7 +1,9 @@
 import { yawToForward } from '../sim/constants.ts';
 import type {
   CellSnapshot3D,
+  GroundStyle3D,
   LevelDefinition3D,
+  PickupSnapshot3D,
   Snapshot3D,
   TileType3D,
 } from '../sim/types.ts';
@@ -44,18 +46,36 @@ function charToTileType(ch: string): TileType3D {
   }
 }
 
-function getGroundRadarColor(pattern: LevelDefinition3D['groundStyle']['pattern']): string {
-  switch (pattern) {
-    case 'venetian_stone':
-      return '#403d34';
-    case 'desert_sand':
-      return '#473e2f';
-    case 'fortress_slate':
-      return '#333632';
-    case 'training_concrete':
-    default:
-      return '#383831';
+function getGroundRadarColor(groundStyle: GroundStyle3D): string {
+  const hex = groundStyle.baseColor;
+  if (hex && hex.startsWith('#') && hex.length === 7) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      const dr = Math.max(18, Math.min(82, Math.round(r * 0.28)));
+      const dg = Math.max(20, Math.min(84, Math.round(g * 0.29)));
+      const db = Math.max(18, Math.min(86, Math.round(b * 0.28)));
+      return `rgb(${dr}, ${dg}, ${db})`;
+    }
   }
+  return '#363a33';
+}
+
+function getPickupRadarColor(pickup: PickupSnapshot3D): { fill: string; glow: string } {
+  if (pickup.kind === 'RAINBOW_FRAME' || pickup.rarity === 'T4') {
+    return { fill: '#ffd748', glow: 'rgba(255, 215, 72, 0.55)' };
+  }
+  if (pickup.category === 'WEAPON') {
+    return { fill: '#43dcff', glow: 'rgba(67, 220, 255, 0.48)' };
+  }
+  if (pickup.category === 'EQUIPMENT' || pickup.rarity === 'T3') {
+    return { fill: '#c87cff', glow: 'rgba(200, 124, 255, 0.5)' };
+  }
+  if (pickup.rarity === 'T2') {
+    return { fill: '#5cb8ff', glow: 'rgba(92, 184, 255, 0.46)' };
+  }
+  return { fill: '#4eff96', glow: 'rgba(78, 255, 150, 0.46)' };
 }
 
 /**
@@ -64,10 +84,12 @@ function getGroundRadarColor(pattern: LevelDefinition3D['groundStyle']['pattern'
 export function renderLevelThumbnail(
   canvas: HTMLCanvasElement,
   level: LevelDefinition3D,
+  width?: number,
+  height?: number,
 ): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = canvas.clientWidth || 192;
-  const h = canvas.clientHeight || 126;
+  const w = width ?? (canvas.clientWidth || 192);
+  const h = height ?? (canvas.clientHeight || 126);
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
 
@@ -77,7 +99,7 @@ export function renderLevelThumbnail(
   ctx.save();
   ctx.scale(dpr, dpr);
 
-  const ground = getGroundRadarColor(level.groundStyle.pattern);
+  const ground = getGroundRadarColor(level.groundStyle);
   ctx.fillStyle = ground;
   ctx.fillRect(0, 0, w, h);
 
@@ -250,12 +272,95 @@ export class RadarMinimap {
       }
     }
 
-    // 2. Golden Eagle HQ marker (pulsing gold emblem)
+    // 1b. Active Pickups (crisp colored glowing diamonds by category/rarity)
+    if (snapshot.pickups.length > 0) {
+      const pickupPulse = 0.65 + 0.35 * Math.sin(snapshot.timeSec * 6.4);
+      for (const p of snapshot.pickups) {
+        const px = p.x * sx;
+        const py = p.z * sz;
+        const { fill, glow } = getPickupRadarColor(p);
+
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.4 + pickupPulse * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        const r = p.rarity === 'T4' ? 3.1 : 2.5;
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.moveTo(px, py - r);
+        ctx.lineTo(px + r, py);
+        ctx.lineTo(px, py + r);
+        ctx.lineTo(px - r, py);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(8, 12, 14, 0.78)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    }
+
+    // 1c. Mines (player amber dots + pulsing red warning dots for revealed enemy mines)
+    if (snapshot.mines.length > 0) {
+      const warnPulse = 0.5 + 0.5 * Math.sin(snapshot.timeSec * 11.5);
+      for (const m of snapshot.mines) {
+        const mx = m.x * sx;
+        const my = m.z * sz;
+        if (m.ownerTeam === 'PLAYER') {
+          ctx.fillStyle = m.armed
+            ? 'rgba(247, 192, 68, 0.88)'
+            : 'rgba(247, 192, 68, 0.45)';
+          ctx.beginPath();
+          ctx.arc(mx, my, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(46, 28, 0, 0.75)';
+          ctx.lineWidth = 0.7;
+          ctx.stroke();
+        } else if (m.revealed) {
+          ctx.strokeStyle = `rgba(255, 62, 62, ${(0.35 + warnPulse * 0.65).toFixed(2)})`;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(mx, my, 3.0 + warnPulse * 2.2, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = warnPulse > 0.45 ? '#ff3a3a' : '#ff8c52';
+          ctx.beginPath();
+          ctx.arc(mx, my, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#330202';
+          ctx.lineWidth = 0.7;
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 2. Golden Eagle HQ marker (pulsing gold emblem + cyan-steel border when fortified)
     {
       const bx = snapshot.base.x * sx;
       const by = snapshot.base.z * sz;
       const pulse = 0.5 + 0.5 * Math.sin(snapshot.timeSec * 5.2);
       if (snapshot.base.alive) {
+        if (snapshot.baseFortifiedTimer > 0) {
+          const fortPulse = 0.5 + 0.5 * Math.sin(snapshot.timeSec * 8.0);
+          const halfBox = 7.4 + fortPulse * 1.1;
+          ctx.strokeStyle = `rgba(92, 240, 255, ${(0.55 + fortPulse * 0.45).toFixed(2)})`;
+          ctx.lineWidth = 2.0;
+          ctx.strokeRect(
+            bx - halfBox,
+            by - halfBox,
+            halfBox * 2,
+            halfBox * 2,
+          );
+          ctx.strokeStyle = 'rgba(210, 244, 255, 0.85)';
+          ctx.lineWidth = 0.85;
+          ctx.strokeRect(
+            bx - halfBox + 1.5,
+            by - halfBox + 1.5,
+            (halfBox - 1.5) * 2,
+            (halfBox - 1.5) * 2,
+          );
+        }
+
         ctx.strokeStyle = `rgba(255, 214, 72, ${(0.35 + pulse * 0.45).toFixed(2)})`;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
@@ -359,7 +464,7 @@ export class RadarMinimap {
     const tCtx = this.terrainCtx;
     tCtx.save();
     tCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    tCtx.fillStyle = getGroundRadarColor(snapshot.groundStyle.pattern);
+    tCtx.fillStyle = getGroundRadarColor(snapshot.groundStyle);
     tCtx.fillRect(0, 0, RADAR_WIDTH, RADAR_HEIGHT);
 
     const cw = RADAR_WIDTH / Math.max(1, snapshot.cols);
@@ -378,7 +483,7 @@ export class RadarMinimap {
     dirtyCells: readonly CellSnapshot3D[],
   ): void {
     const tCtx = this.terrainCtx;
-    const groundColor = getGroundRadarColor(snapshot.groundStyle.pattern);
+    const groundColor = getGroundRadarColor(snapshot.groundStyle);
     const cw = RADAR_WIDTH / Math.max(1, snapshot.cols);
     const ch = RADAR_HEIGHT / Math.max(1, snapshot.rows);
 
@@ -411,7 +516,7 @@ export class RadarMinimap {
 
     if (cell.type === 'BRICK' || cell.type === 'REINFORCED_BRICK') {
       if (cell.subMask === 0) {
-        tCtx.fillStyle = getGroundRadarColor(snapshot.groundStyle.pattern);
+        tCtx.fillStyle = getGroundRadarColor(snapshot.groundStyle);
         tCtx.fillRect(x, y, cw + 0.2, ch + 0.2);
         return;
       }

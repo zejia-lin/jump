@@ -1,10 +1,13 @@
 import {
+  MINE_LAUNCH_DURATION,
+  MINE_LAUNCH_PEAK_Y,
   NORMAL_ACCEL_FACTOR,
   PLAYER_PITCH_MAX,
   PLAYER_PITCH_MIN,
   PLAYER_REVERSE_FACTOR,
   RAINBOW_SPEED_MULTIPLIER,
   SNOW_ACCEL_FACTOR,
+  SPEED_LEVEL_MULTIPLIERS,
   forwardToYaw,
   normalizeAngle,
   rotateToward,
@@ -20,17 +23,59 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 export function computeTankMaxSpeed(tank: TankState3D): number {
-  let speed = tank.baseSpeed;
+  if (tank.webbedTimer > 0) {
+    return 0;
+  }
+  const speedIdx = clamp(Math.floor(tank.speedLevel), 0, SPEED_LEVEL_MULTIPLIERS.length - 1);
+  let speed = tank.baseSpeed * SPEED_LEVEL_MULTIPLIERS[speedIdx];
   if (tank.equipment === 'RAINBOW_FRAME') {
     speed *= RAINBOW_SPEED_MULTIPLIER;
   }
   if (tank.slowedTimer > 0) {
     speed *= 0.55;
   }
-  if (tank.webbedTimer > 0) {
-    speed *= 0.35;
-  }
   return speed;
+}
+
+export function stepLaunchArcs(
+  tanks: readonly TankState3D[],
+  dt: number,
+  map: VoxelMap3D,
+): void {
+  for (let i = 0; i < tanks.length; i++) {
+    const tank = tanks[i];
+    if (!tank.alive || !tank.launching) {
+      continue;
+    }
+
+    const duration = tank.launchDuration > 0 ? tank.launchDuration : MINE_LAUNCH_DURATION;
+    tank.launchTimer += dt;
+    const t = Math.min(1, tank.launchTimer / duration);
+
+    tank.x = tank.launchFromX + (tank.launchToX - tank.launchFromX) * t;
+    tank.z = tank.launchFromZ + (tank.launchToZ - tank.launchFromZ) * t;
+    tank.y = 4 * MINE_LAUNCH_PEAK_Y * t * (1 - t);
+    tank.vx = 0;
+    tank.vz = 0;
+    tank.moving = true;
+
+    if (t >= 1) {
+      tank.y = 0;
+      tank.launching = false;
+      tank.launchTimer = 0;
+      const res = map.resolveCircleCollision(
+        tank.launchToX,
+        tank.launchToZ,
+        tank.radius,
+        tank.equipment === 'AMPHIBIOUS',
+      );
+      tank.x = res.x;
+      tank.z = res.z;
+      tank.inForest = map.isPointInForest(tank.x, tank.z);
+      tank.onSnow = map.isPointOnSnow(tank.x, tank.z);
+      tank.moving = false;
+    }
+  }
 }
 
 export function integrateTankMotion(
@@ -99,6 +144,15 @@ export function stepPlayerMovement3D(
     return;
   }
 
+  // Independent 360-degree turret tracking & barrel pitch clamping
+  player.turretYaw = rotateToward(player.turretYaw, intent.aimYaw, player.turretTurnRate * dt);
+  player.barrelPitch = clamp(intent.aimPitch, PLAYER_PITCH_MIN, PLAYER_PITCH_MAX);
+
+  // Launching tanks skip normal movement & ground collision until landing
+  if (player.launching) {
+    return;
+  }
+
   const moveForward = clamp(intent.moveForward, -1, 1);
   const moveRight = clamp(intent.moveRight, -1, 1);
   const maxSpeed = computeTankMaxSpeed(player);
@@ -138,10 +192,6 @@ export function stepPlayerMovement3D(
     }
   }
 
-  // Independent 360-degree turret tracking & barrel pitch clamping
-  player.turretYaw = rotateToward(player.turretYaw, intent.aimYaw, player.turretTurnRate * dt);
-  player.barrelPitch = clamp(intent.aimPitch, PLAYER_PITCH_MIN, PLAYER_PITCH_MAX);
-
   integrateTankMotion(player, targetVx, targetVz, dt, map, steeringInPlace);
 }
 
@@ -149,10 +199,10 @@ export function resolveTankPairCollisions3D(tanks: readonly TankState3D[], map: 
   const n = tanks.length;
   for (let i = 0; i < n; i++) {
     const a = tanks[i];
-    if (!a.alive) continue;
+    if (!a.alive || a.launching) continue;
     for (let j = i + 1; j < n; j++) {
       const b = tanks[j];
-      if (!b.alive) continue;
+      if (!b.alive || b.launching) continue;
 
       let dx = b.x - a.x;
       let dz = b.z - a.z;

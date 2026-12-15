@@ -77,8 +77,14 @@ function drawTiledSpeckle(
 }
 
 function parseHexRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
+  let clean = hex.replace('#', '').trim();
+  if (clean.length === 3) {
+    clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+  }
   const num = parseInt(clean, 16);
+  if (Number.isNaN(num)) {
+    return [212, 202, 180];
+  }
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
@@ -89,176 +95,878 @@ function rgbStr(r: number, g: number, b: number, a = 1): string {
   return a < 1 ? `rgba(${cr},${cg},${cb},${a})` : `rgb(${cr},${cg},${cb})`;
 }
 
-function shadeHex(hex: string, delta: number): string {
+function shadeHex(hex: string, delta: number, alpha = 1): string {
   const [r, g, b] = parseHexRgb(hex);
-  return rgbStr(r + delta, g + delta, b + delta);
+  return rgbStr(r + delta, g + delta, b + delta, alpha);
+}
+
+function mixHex(hexA: string, hexB: string, t: number, alpha = 1): string {
+  const [r1, g1, b1] = parseHexRgb(hexA);
+  const [r2, g2, b2] = parseHexRgb(hexB);
+  return rgbStr(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t, alpha);
+}
+
+function hashString(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function drawWrappedCircle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  fill: string,
+  stroke?: string,
+  lineWidth = 1.5,
+): void {
+  for (let ox = -TEX_SIZE; ox <= TEX_SIZE; ox += TEX_SIZE) {
+    const px = x + ox;
+    if (px < -r - 4 || px > TEX_SIZE + r + 4) continue;
+    for (let oy = -TEX_SIZE; oy <= TEX_SIZE; oy += TEX_SIZE) {
+      const py = y + oy;
+      if (py < -r - 4 || py > TEX_SIZE + r + 4) continue;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+function drawWrappedLine(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): void {
+  for (let ox = -TEX_SIZE; ox <= TEX_SIZE; ox += TEX_SIZE) {
+    for (let oy = -TEX_SIZE; oy <= TEX_SIZE; oy += TEX_SIZE) {
+      const ax = x0 + ox;
+      const ay = y0 + oy;
+      const bx = x1 + ox;
+      const by = y1 + oy;
+      if (
+        Math.max(ax, bx) < -8 ||
+        Math.min(ax, bx) > TEX_SIZE + 8 ||
+        Math.max(ay, by) < -8 ||
+        Math.min(ay, by) > TEX_SIZE + 8
+      ) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+  }
+}
+
+type GroundFamily = 'snow' | 'sand' | 'metal' | 'organic' | 'stone' | 'concrete';
+
+function classifyGroundFamily(pattern: string): GroundFamily {
+  const p = pattern.toLowerCase();
+  if (/(snow|ice|frost|glacier|tundra|frozen)/.test(p)) {
+    return 'snow';
+  }
+  if (/(sand|dune|desert|limestone|ochre|strata|salt|zen|coral|arena)/.test(p)) {
+    return 'sand';
+  }
+  if (/(metal|steel|deck|grate|circuit|quantum|diamond|industrial|iron|faraday|mesh|hull|starship|carrier)/.test(p)) {
+    return 'metal';
+  }
+  if (/(grass|moss|forest|jungle|mud|earth|clay|pine|bamboo|autumn|savanna|laterite|volcanic|meadow|soil|trench|leaves|leaf)/.test(p)) {
+    return 'organic';
+  }
+  if (/(stone|venetian|cobble|paver|paving|marble|brick|slate|tile|granite|masonry|temple|jade|ashlar|pebble|shingle|gravel|obsidian|classic|hex)/.test(p)) {
+    return 'stone';
+  }
+  return 'concrete';
+}
+
+function drawFrostSnowGround(
+  ctx: CanvasRenderingContext2D,
+  style: GroundStyle3D,
+  rng: () => number,
+): void {
+  const p = style.pattern.toLowerCase();
+  const [br, bg, bb] = parseHexRgb(style.baseColor);
+  const [ar, ag, ab] = parseHexRgb(style.accentColor);
+
+  const imgData = ctx.createImageData(TEX_SIZE, TEX_SIZE);
+  const data = imgData.data;
+  const freqA = 2 + Math.floor(rng() * 3);
+  const freqB = 3 + Math.floor(rng() * 3);
+  const phase = rng() * Math.PI * 2;
+
+  for (let y = 0; y < TEX_SIZE; y++) {
+    const ny = (y / TEX_SIZE) * Math.PI * 2;
+    for (let x = 0; x < TEX_SIZE; x++) {
+      const nx = (x / TEX_SIZE) * Math.PI * 2;
+      const drift =
+        0.5 +
+        0.3 * Math.sin(nx * freqA + phase + Math.cos(ny * 2) * 0.9) +
+        0.2 * Math.cos(ny * freqB - nx * 2 + phase * 0.5);
+      const t = Math.max(0, Math.min(1, drift));
+      const idx = (y * TEX_SIZE + x) * 4;
+      data[idx] = Math.min(255, Math.round(br * (1 - t * 0.55) + ar * (t * 0.55) + 8));
+      data[idx + 1] = Math.min(255, Math.round(bg * (1 - t * 0.55) + ag * (t * 0.55) + 10));
+      data[idx + 2] = Math.min(255, Math.round(bb * (1 - t * 0.55) + ab * (t * 0.55) + 14));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  if (p.includes('tile') || p.includes('slate')) {
+    const rows = p.includes('tile') ? 4 : 8;
+    const cols = 4;
+    const rh = TEX_SIZE / rows;
+    const cw = TEX_SIZE / cols;
+    for (let r = 0; r < rows; r++) {
+      const shift = p.includes('slate') ? (r % 2) * (cw * 0.5) : 0;
+      for (let c = -1; c <= cols; c++) {
+        const x = c * cw + shift;
+        const y = r * rh;
+        const delta = (rng() - 0.5) * 16;
+        ctx.fillStyle = shadeHex(rng() > 0.4 ? style.baseColor : style.accentColor, delta, 0.55);
+        ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
+
+        ctx.strokeStyle = 'rgba(240, 250, 255, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 3, y + 3, cw - 6, rh - 6);
+
+        ctx.strokeStyle = shadeHex(style.detailColor, 18, 0.45);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, cw, rh);
+      }
+    }
+  }
+
+  // Crisp glacial ice fracture veins
+  ctx.strokeStyle = 'rgba(245, 252, 255, 0.55)';
+  ctx.lineWidth = 1.6;
+  const crackCount = 12 + Math.floor(rng() * 8);
+  for (let i = 0; i < crackCount; i++) {
+    let cx = rng() * TEX_SIZE;
+    let cy = rng() * TEX_SIZE;
+    let ang = rng() * Math.PI * 2;
+    for (let s = 0; s < 4; s++) {
+      const len = 18 + rng() * 34;
+      const nx = cx + Math.cos(ang) * len;
+      const ny = cy + Math.sin(ang) * len;
+      drawWrappedLine(ctx, cx, cy, nx, ny);
+      cx = nx;
+      cy = ny;
+      ang += (rng() - 0.5) * 0.9;
+    }
+  }
+
+  drawTiledSpeckle(ctx, rng, 1100, 'rgba(255,255,255,0.65)', 'rgba(135,175,205,0.22)', 2.1);
+}
+
+function drawDesertSandGround(
+  ctx: CanvasRenderingContext2D,
+  style: GroundStyle3D,
+  rng: () => number,
+): void {
+  const p = style.pattern.toLowerCase();
+  const [br, bg, bb] = parseHexRgb(style.baseColor);
+  const [ar, ag, ab] = parseHexRgb(style.accentColor);
+  const [dr, dg, db] = parseHexRgb(style.detailColor);
+  const imgData = ctx.createImageData(TEX_SIZE, TEX_SIZE);
+  const data = imgData.data;
+
+  const isStrata = p.includes('strata') || p.includes('sandstone') || p.includes('canyon');
+  const isDiagonal = p.includes('diagonal');
+  const isZen = p.includes('zen');
+  const isSalt = p.includes('salt');
+
+  const rippleFreq = isZen ? 18 : isStrata ? 6 : 7 + Math.floor(rng() * 5);
+  const crossFreq = isDiagonal ? 4 : 2 + Math.floor(rng() * 3);
+  const phase = rng() * Math.PI * 2;
+
+  for (let y = 0; y < TEX_SIZE; y++) {
+    const ny = (y / TEX_SIZE) * Math.PI * 2;
+    for (let x = 0; x < TEX_SIZE; x++) {
+      const nx = (x / TEX_SIZE) * Math.PI * 2;
+      let wave: number;
+      if (isZen) {
+        wave = 0.5 + 0.44 * Math.sin(ny * rippleFreq + Math.sin(nx * 2 + phase) * 1.4);
+      } else if (isStrata) {
+        const axis = isDiagonal ? ny * 4 + nx * 4 : ny * rippleFreq;
+        wave =
+          0.5 +
+          0.32 * Math.sin(axis + Math.sin(nx * crossFreq + phase) * 0.9) +
+          0.18 * Math.sin(axis * 2.5 - nx * 2);
+      } else if (isSalt) {
+        wave = 0.5 + 0.2 * Math.sin(nx * 3 + ny * 2 + phase) + 0.12 * Math.cos(ny * 5 - nx * 3);
+      } else {
+        wave =
+          0.5 +
+          0.35 * Math.sin(ny * rippleFreq + Math.sin(nx * crossFreq + phase) * 1.15) +
+          0.15 * Math.sin(ny * rippleFreq * 2 - nx * 2 + phase);
+      }
+      const grain = (rng() - 0.5) * (isSalt ? 10 : 15);
+      const idx = (y * TEX_SIZE + x) * 4;
+      const mixT = Math.max(0, Math.min(1, wave * 0.58));
+      const detailT = isStrata ? Math.max(0, Math.sin(ny * 12 + phase)) * 0.14 : 0;
+      data[idx] = Math.max(0, Math.min(255, br * (1 - mixT) + ar * mixT - (br - dr) * detailT + grain));
+      data[idx + 1] = Math.max(0, Math.min(255, bg * (1 - mixT) + ag * mixT - (bg - dg) * detailT + grain));
+      data[idx + 2] = Math.max(0, Math.min(255, bb * (1 - mixT) + ab * mixT - (bb - db) * detailT + grain));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  if (isSalt) {
+    // Polygonal salt-crust tile seams
+    const grid = 4;
+    const step = TEX_SIZE / grid;
+    ctx.strokeStyle = shadeHex(style.detailColor, 35, 0.36);
+    ctx.lineWidth = 2.2;
+    for (let r = 0; r < grid; r++) {
+      for (let c = 0; c < grid; c++) {
+        const cx = (c + 0.5) * step;
+        const cy = (r + 0.5) * step;
+        const rad = step * 0.54;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + (r % 2) * 0.2;
+          const vx = cx + Math.cos(a) * rad;
+          const vy = cy + Math.sin(a) * rad;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  } else if (p.includes('mosaic')) {
+    // Sunlit inlaid sandstone mosaic medallions
+    const cells = 4;
+    const step = TEX_SIZE / cells;
+    for (let r = 0; r < cells; r++) {
+      for (let c = 0; c < cells; c++) {
+        const x = c * step;
+        const y = r * step;
+        ctx.strokeStyle = shadeHex(style.detailColor, 12, 0.42);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 6, y + 6, step - 12, step - 12);
+        ctx.fillStyle = shadeHex(style.accentColor, 10, 0.32);
+        ctx.beginPath();
+        ctx.moveTo(x + step * 0.5, y + 16);
+        ctx.lineTo(x + step - 16, y + step * 0.5);
+        ctx.lineTo(x + step * 0.5, y + step - 16);
+        ctx.lineTo(x + 16, y + step * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  } else if (p.includes('arena') || p.includes('limestone')) {
+    // Subtle sunlit arena limestone block joints peeking through sand
+    const step = TEX_SIZE / 4;
+    ctx.strokeStyle = shadeHex(style.detailColor, 20, 0.25);
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * step, 0);
+      ctx.lineTo(i * step, TEX_SIZE);
+      ctx.moveTo(0, i * step);
+      ctx.lineTo(TEX_SIZE, i * step);
+      ctx.stroke();
+    }
+  }
+
+  drawTiledSpeckle(
+    ctx,
+    rng,
+    isZen ? 1100 : 950,
+    'rgba(255,252,238,0.28)',
+    shadeHex(style.detailColor, -10, 0.24),
+    isZen ? 2.2 : 2.6,
+  );
+}
+
+function drawMetalDeckGround(
+  ctx: CanvasRenderingContext2D,
+  style: GroundStyle3D,
+  rng: () => number,
+): void {
+  const p = style.pattern.toLowerCase();
+
+  // Brushed bright metallic base
+  ctx.fillStyle = style.baseColor;
+  ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+  // Subtle brushed metal micro-streaks
+  for (let i = 0; i < 420; i++) {
+    const y = rng() * TEX_SIZE;
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.10)' : shadeHex(style.detailColor, -20, 0.12);
+    ctx.fillRect(0, y, TEX_SIZE, 1 + rng() * 1.8);
+  }
+
+  if (p.includes('grate') || p.includes('mesh') || p.includes('faraday')) {
+    // Industrial steel grating over recessed shadow subfloor
+    const cell = p.includes('faraday') ? 32 : 42.6666667;
+    const count = Math.round(TEX_SIZE / cell);
+    const step = TEX_SIZE / count;
+    ctx.fillStyle = shadeHex(style.detailColor, -35, 0.52);
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        const x = c * step;
+        const y = r * step;
+        ctx.fillStyle = shadeHex(style.baseColor, (rng() - 0.5) * 10);
+        ctx.fillRect(x, y, step, 5);
+        ctx.fillRect(x, y, 5, step);
+
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(x, y, step, 2);
+        ctx.fillRect(x, y, 2, step);
+      }
+    }
+
+    // Major bolted structural frame every 256px
+    ctx.strokeStyle = style.accentColor;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, TEX_SIZE - 8, TEX_SIZE - 8);
+    ctx.beginPath();
+    ctx.moveTo(TEX_SIZE / 2, 0);
+    ctx.lineTo(TEX_SIZE / 2, TEX_SIZE);
+    ctx.moveTo(0, TEX_SIZE / 2);
+    ctx.lineTo(TEX_SIZE, TEX_SIZE / 2);
+    ctx.stroke();
+  } else if (p.includes('diamond')) {
+    // Raised industrial diamond tread plate
+    const panels = 2;
+    const pStep = TEX_SIZE / panels;
+    for (let py = 0; py < panels; py++) {
+      for (let px = 0; px < panels; px++) {
+        ctx.fillStyle = shadeHex(style.baseColor, (rng() - 0.5) * 10);
+        ctx.fillRect(px * pStep, py * pStep, pStep, pStep);
+      }
+    }
+
+    const cells = 16;
+    const step = TEX_SIZE / cells;
+    for (let r = 0; r < cells; r++) {
+      for (let c = 0; c < cells; c++) {
+        const cx = (c + 0.5) * step;
+        const cy = (r + 0.5) * step;
+        const angle = (r + c) % 2 === 0 ? Math.PI / 4 : -Math.PI / 4;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+        ctx.fillStyle = shadeHex(style.detailColor, -20, 0.36);
+        ctx.fillRect(-7, -1.5, 16, 4.5);
+        ctx.fillStyle = 'rgba(255,255,255,0.42)';
+        ctx.fillRect(-8, -2.5, 16, 3.8);
+        ctx.restore();
+      }
+    }
+
+    ctx.strokeStyle = shadeHex(style.detailColor, -15, 0.65);
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, TEX_SIZE - 4, TEX_SIZE - 4);
+  } else {
+    // Riveted armored deck panels (carrier_deck / starship_hull / circuit_grid / industrial_plate)
+    const cols = p.includes('carrier') ? 2 : 4;
+    const rows = p.includes('starship') ? 2 : 4;
+    const cw = TEX_SIZE / cols;
+    const rh = TEX_SIZE / rows;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = c * cw;
+        const y = r * rh;
+        const delta = (rng() - 0.5) * 14;
+        ctx.fillStyle = rng() > 0.3 ? shadeHex(style.baseColor, delta) : shadeHex(style.accentColor, delta);
+        ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
+
+        // Specular bevel highlight
+        ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 5, y + 5, cw - 10, rh - 10);
+
+        // Corner rivets
+        const inset = 14;
+        const rivets: [number, number][] = [
+          [x + inset, y + inset],
+          [x + cw - inset, y + inset],
+          [x + inset, y + rh - inset],
+          [x + cw - inset, y + rh - inset],
+        ];
+        for (const [rx, ry] of rivets) {
+          ctx.fillStyle = shadeHex(style.detailColor, -25, 0.6);
+          ctx.beginPath();
+          ctx.arc(rx + 1, ry + 1, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(245,250,255,0.68)';
+          ctx.beginPath();
+          ctx.arc(rx, ry, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Panel seam grooves
+    ctx.strokeStyle = shadeHex(style.detailColor, -25, 0.72);
+    ctx.lineWidth = 3.5;
+    for (let c = 0; c <= cols; c++) {
+      ctx.beginPath();
+      ctx.moveTo(c * cw, 0);
+      ctx.lineTo(c * cw, TEX_SIZE);
+      ctx.stroke();
+    }
+    for (let r = 0; r <= rows; r++) {
+      ctx.beginPath();
+      ctx.moveTo(0, r * rh);
+      ctx.lineTo(TEX_SIZE, r * rh);
+      ctx.stroke();
+    }
+
+    if (p.includes('circuit') || p.includes('quantum')) {
+      // Crisp geometric circuit traces & terminal pads
+      ctx.strokeStyle = mixHex(style.accentColor, '#4de2ff', 0.45, 0.55);
+      ctx.lineWidth = 2.5;
+      const step = TEX_SIZE / 8;
+      for (let i = 0; i < 14; i++) {
+        const sx = Math.floor(rng() * 8) * step + step * 0.5;
+        const sy = Math.floor(rng() * 8) * step + step * 0.5;
+        const lenX = (Math.floor(rng() * 3) - 1) * step;
+        const lenY = (Math.floor(rng() * 3) - 1) * step;
+        const mx = sx + lenX;
+        const my = sy;
+        const ex = mx;
+        const ey = sy + lenY;
+        drawWrappedLine(ctx, sx, sy, mx, my);
+        drawWrappedLine(ctx, mx, my, ex, ey);
+        drawWrappedCircle(ctx, sx, sy, 4.2, 'rgba(255,255,255,0.75)', shadeHex(style.detailColor, -10), 1.5);
+        drawWrappedCircle(ctx, ex, ey, 3.6, mixHex(style.accentColor, '#38bdf8', 0.55));
+      }
+    } else if (p.includes('carrier')) {
+      // Subtle sunlit flight-deck painted lane dashes
+      ctx.fillStyle = 'rgba(255, 240, 175, 0.45)';
+      ctx.fillRect(TEX_SIZE * 0.5 - 6, 24, 12, 92);
+      ctx.fillRect(TEX_SIZE * 0.5 - 6, 168, 12, 92);
+      ctx.fillRect(TEX_SIZE * 0.5 - 6, 312, 12, 92);
+    }
+  }
+
+  drawTiledSpeckle(ctx, rng, 650, 'rgba(255,255,255,0.16)', 'rgba(40,48,58,0.16)', 1.8);
+}
+
+function drawOrganicEarthGround(
+  ctx: CanvasRenderingContext2D,
+  style: GroundStyle3D,
+  rng: () => number,
+): void {
+  const p = style.pattern.toLowerCase();
+  const [br, bg, bb] = parseHexRgb(style.baseColor);
+  const [ar, ag, ab] = parseHexRgb(style.accentColor);
+
+  // Seamless periodic multi-octave organic soil/turf base
+  const imgData = ctx.createImageData(TEX_SIZE, TEX_SIZE);
+  const data = imgData.data;
+  const phaseA = rng() * Math.PI * 2;
+  const phaseB = rng() * Math.PI * 2;
+
+  for (let y = 0; y < TEX_SIZE; y++) {
+    const ny = (y / TEX_SIZE) * Math.PI * 2;
+    for (let x = 0; x < TEX_SIZE; x++) {
+      const nx = (x / TEX_SIZE) * Math.PI * 2;
+      const n1 = Math.sin(nx * 2 + phaseA) * Math.cos(ny * 2 + phaseB);
+      const n2 = Math.sin(nx * 4 - ny * 3 + phaseB) * 0.5;
+      const n3 = Math.cos(nx * 7 + ny * 6 + phaseA) * 0.25;
+      const t = Math.max(0, Math.min(1, 0.5 + (n1 + n2 + n3) * 0.28));
+      const grain = (rng() - 0.5) * 16;
+      const idx = (y * TEX_SIZE + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, br * (1 - t * 0.65) + ar * (t * 0.65) + grain));
+      data[idx + 1] = Math.max(0, Math.min(255, bg * (1 - t * 0.65) + ag * (t * 0.65) + grain));
+      data[idx + 2] = Math.max(0, Math.min(255, bb * (1 - t * 0.65) + ab * (t * 0.65) + grain));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  if (p.includes('pine') || p.includes('bamboo') || p.includes('grass') || p.includes('savanna')) {
+    // Organic fine blades / needles / bamboo stalks scattered seamlessly
+    const bladeCount = p.includes('pine') ? 950 : 750;
+    for (let i = 0; i < bladeCount; i++) {
+      const x = rng() * TEX_SIZE;
+      const y = rng() * TEX_SIZE;
+      const len = p.includes('bamboo') ? 10 + rng() * 14 : 6 + rng() * 9;
+      const ang = rng() * Math.PI * 2;
+      ctx.strokeStyle =
+        rng() > 0.45
+          ? shadeHex(style.accentColor, 18, 0.46)
+          : shadeHex(style.detailColor, -8, 0.42);
+      ctx.lineWidth = p.includes('bamboo') ? 2.1 : 1.4;
+      drawWrappedLine(ctx, x, y, x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    }
+  } else if (p.includes('autumn') || p.includes('leaf') || p.includes('leaves')) {
+    // Warm sunlit fallen autumn leaves scattered seamlessly
+    const leafColors = [
+      mixHex(style.baseColor, '#d97724', 0.45, 0.65),
+      mixHex(style.accentColor, '#e6a832', 0.5, 0.65),
+      mixHex(style.detailColor, '#b84a28', 0.45, 0.55),
+    ];
+    for (let i = 0; i < 240; i++) {
+      const x = rng() * TEX_SIZE;
+      const y = rng() * TEX_SIZE;
+      const r = 3.5 + rng() * 5.2;
+      drawWrappedCircle(ctx, x, y, r, leafColors[i % leafColors.length]);
+    }
+  } else if (p.includes('laterite') || p.includes('volcanic') || p.includes('mud') || p.includes('trench')) {
+    // Cracked packed earth / volcanic crust fissures & pebbles
+    ctx.strokeStyle = shadeHex(style.detailColor, -28, 0.44);
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < 22; i++) {
+      let cx = rng() * TEX_SIZE;
+      let cy = rng() * TEX_SIZE;
+      let ang = rng() * Math.PI * 2;
+      for (let s = 0; s < 3; s++) {
+        const len = 18 + rng() * 28;
+        const nx = cx + Math.cos(ang) * len;
+        const ny = cy + Math.sin(ang) * len;
+        drawWrappedLine(ctx, cx, cy, nx, ny);
+        cx = nx;
+        cy = ny;
+        ang += (rng() - 0.5) * 1.1;
+      }
+    }
+    for (let i = 0; i < 90; i++) {
+      drawWrappedCircle(
+        ctx,
+        rng() * TEX_SIZE,
+        rng() * TEX_SIZE,
+        2 + rng() * 4.5,
+        shadeHex(style.detailColor, (rng() - 0.5) * 28, 0.42),
+      );
+    }
+  } else {
+    // Soft mossy patches & sunlit soil tufts
+    for (let i = 0; i < 65; i++) {
+      drawWrappedCircle(
+        ctx,
+        rng() * TEX_SIZE,
+        rng() * TEX_SIZE,
+        8 + rng() * 18,
+        rng() > 0.5
+          ? shadeHex(style.accentColor, 14, 0.24)
+          : shadeHex(style.detailColor, 6, 0.18),
+      );
+    }
+  }
+
+  drawTiledSpeckle(ctx, rng, 1500, 'rgba(255,252,238,0.18)', shadeHex(style.detailColor, -24, 0.2), 2.3);
+}
+
+function drawStonePaversGround(
+  ctx: CanvasRenderingContext2D,
+  style: GroundStyle3D,
+  rng: () => number,
+): void {
+  const p = style.pattern.toLowerCase();
+
+  ctx.fillStyle = style.detailColor;
+  ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+  if (p.includes('hex')) {
+    // Seamless interlocking hexagonal stone cobbles
+    const cols = 8;
+    const rows = 8;
+    const dx = TEX_SIZE / cols;
+    const dy = TEX_SIZE / rows;
+    const rx = dx * 0.54;
+    const ry = dy * 0.62;
+
+    for (let r = -1; r <= rows + 1; r++) {
+      const shiftX = (Math.abs(r) % 2) * (dx * 0.5);
+      for (let c = -1; c <= cols + 1; c++) {
+        const cx = c * dx + shiftX;
+        const cy = r * dy;
+        const tone = (rng() - 0.5) * 18;
+        ctx.fillStyle = rng() > 0.45 ? shadeHex(style.baseColor, tone) : shadeHex(style.accentColor, tone);
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + Math.PI / 6;
+          const vx = cx + Math.cos(a) * rx * 0.92;
+          const vy = cy + Math.sin(a) * ry * 0.92;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,252,240,0.34)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+    }
+  } else if (p.includes('marble') || p.includes('jade')) {
+    // Polished marble / emerald jade checker flagstones with mineral veining
+    const count = p.includes('checker') ? 8 : 4;
+    const step = TEX_SIZE / count;
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        const x = c * step;
+        const y = r * step;
+        const alt = (r + c) % 2 === 0;
+        const tone = (rng() - 0.5) * 12;
+        ctx.fillStyle = alt ? shadeHex(style.baseColor, tone) : shadeHex(style.accentColor, tone);
+        ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 5, y + 5, step - 10, step - 10);
+      }
+    }
+
+    // Delicate diagonal marble veins
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 16; i++) {
+      let cx = rng() * TEX_SIZE;
+      let cy = rng() * TEX_SIZE;
+      let ang = 0.65 + (rng() - 0.5) * 0.5;
+      for (let s = 0; s < 5; s++) {
+        const len = 24 + rng() * 28;
+        const nx = cx + Math.cos(ang) * len;
+        const ny = cy + Math.sin(ang) * len;
+        drawWrappedLine(ctx, cx, cy, nx, ny);
+        cx = nx;
+        cy = ny;
+        ang += (rng() - 0.5) * 0.6;
+      }
+    }
+  } else if (p.includes('herringbone')) {
+    // Classic interlocking herringbone brick pavers
+    const unit = 32;
+    const cols = TEX_SIZE / unit;
+    for (let r = -2; r < cols + 2; r++) {
+      for (let c = -2; c < cols + 2; c++) {
+        const x = c * unit;
+        const y = r * unit;
+        const horiz = (r + c) % 2 === 0;
+        const tone = (rng() - 0.5) * 18;
+        ctx.fillStyle = rng() > 0.4 ? shadeHex(style.baseColor, tone) : shadeHex(style.accentColor, tone);
+        const w = horiz ? unit * 2 - 3 : unit - 3;
+        const h = horiz ? unit - 3 : unit * 2 - 3;
+        ctx.fillRect(x + 1.5, y + 1.5, w, h);
+        ctx.fillStyle = 'rgba(255,250,238,0.24)';
+        ctx.fillRect(x + 1.5, y + 1.5, w, 3);
+      }
+    }
+  } else if (p.includes('pebble') || p.includes('shingle') || p.includes('gravel') || p.includes('cobblestone')) {
+    // Packed rounded cobblestones / river pebbles
+    ctx.fillStyle = shadeHex(style.detailColor, 18);
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+    const count = p.includes('cobblestone') ? 160 : 280;
+    for (let i = 0; i < count; i++) {
+      const x = rng() * TEX_SIZE;
+      const y = rng() * TEX_SIZE;
+      const r = p.includes('cobblestone') ? 12 + rng() * 10 : 6 + rng() * 8;
+      const tone = (rng() - 0.5) * 26;
+      const fill = rng() > 0.45 ? shadeHex(style.baseColor, tone) : shadeHex(style.accentColor, tone);
+      drawWrappedCircle(ctx, x, y, r, fill, shadeHex(style.detailColor, -18, 0.55), 1.6);
+      drawWrappedCircle(ctx, x - r * 0.25, y - r * 0.25, r * 0.36, 'rgba(255,255,248,0.22)');
+    }
+  } else if (p.includes('temple')) {
+    // Carved ancient temple stone slabs with inlaid fret borders
+    const slabs = 4;
+    const step = TEX_SIZE / slabs;
+    for (let r = 0; r < slabs; r++) {
+      for (let c = 0; c < slabs; c++) {
+        const x = c * step;
+        const y = r * step;
+        const tone = (rng() - 0.5) * 14;
+        ctx.fillStyle = shadeHex(style.baseColor, tone);
+        ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+        ctx.strokeStyle = shadeHex(style.detailColor, 6, 0.55);
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(x + 10, y + 10, step - 20, step - 20);
+        ctx.strokeStyle = 'rgba(255,250,235,0.34)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x + 18, y + 18, step - 36, step - 36);
+      }
+    }
+  } else {
+    // Beveled running-bond stone flagstones (venetian / ashlar / slate / granite / great_wall / classic)
+    const isVenetian = p.includes('venetian') || p.includes('classic');
+    const rows = isVenetian ? 8 : 6 + (Math.floor(rng() * 2) * 2);
+    const cols = isVenetian ? 8 : 4;
+    const rowH = TEX_SIZE / rows;
+    const colW = TEX_SIZE / cols;
+
+    for (let r = 0; r < rows; r++) {
+      const offsetX = (r % 2) * (colW * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const x = c * colW + offsetX;
+        const y = r * rowH;
+        const tone = (rng() - 0.5) * 20;
+        ctx.fillStyle =
+          rng() > 0.38 ? shadeHex(style.baseColor, tone) : shadeHex(style.accentColor, tone);
+        ctx.fillRect(x + 2.5, y + 2.5, colW - 5, rowH - 5);
+
+        // Sunlit top-left chamfer
+        ctx.fillStyle = 'rgba(255,253,242,0.26)';
+        ctx.fillRect(x + 2.5, y + 2.5, colW - 5, 3);
+        ctx.fillRect(x + 2.5, y + 2.5, 3, rowH - 5);
+
+        // Shadowed bottom-right lip
+        ctx.fillStyle = 'rgba(65,58,46,0.22)';
+        ctx.fillRect(x + 2.5, y + rowH - 5.5, colW - 5, 3);
+        ctx.fillRect(x + colW - 5.5, y + 2.5, 3, rowH - 5);
+      }
+    }
+  }
+
+  drawTiledSpeckle(ctx, rng, 1550, 'rgba(255,253,244,0.18)', 'rgba(65,58,46,0.15)', 2.2);
+}
+
+function drawTacticalConcreteGround(
+  ctx: CanvasRenderingContext2D,
+  style: GroundStyle3D,
+  rng: () => number,
+): void {
+  const p = style.pattern.toLowerCase();
+  const isRunway = p.includes('runway') || p.includes('highway') || p.includes('sniper');
+  const cols = isRunway ? 2 : 4;
+  const rows = 4;
+  const stepX = TEX_SIZE / cols;
+  const stepY = TEX_SIZE / rows;
+
+  for (let sy = 0; sy < rows; sy++) {
+    for (let sx = 0; sx < cols; sx++) {
+      const delta = (rng() - 0.5) * 14;
+      ctx.fillStyle = rng() > 0.25 ? shadeHex(style.baseColor, delta) : shadeHex(style.accentColor, delta);
+      ctx.fillRect(sx * stepX, sy * stepY, stepX, stepY);
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx * stepX + 2, sy * stepY + 2, stepX - 4, stepY - 4);
+    }
+  }
+
+  // Expansion joint grooves
+  ctx.strokeStyle = style.detailColor;
+  ctx.lineWidth = 3;
+  for (let c = 0; c <= cols; c++) {
+    ctx.beginPath();
+    ctx.moveTo(c * stepX, 0);
+    ctx.lineTo(c * stepX, TEX_SIZE);
+    ctx.stroke();
+  }
+  for (let r = 0; r <= rows; r++) {
+    ctx.beginPath();
+    ctx.moveTo(0, r * stepY);
+    ctx.lineTo(TEX_SIZE, r * stepY);
+    ctx.stroke();
+  }
+
+  if (isRunway) {
+    // Crisp tactical lane dashes
+    ctx.fillStyle = 'rgba(255, 246, 200, 0.42)';
+    for (let r = 0; r < 4; r++) {
+      ctx.fillRect(TEX_SIZE * 0.5 - 5, r * stepY + 22, 10, stepY - 44);
+    }
+  } else {
+    // Subtle corner stencil ticks
+    ctx.fillStyle = shadeHex(style.detailColor, -10, 0.34);
+    for (let sy = 0; sy < rows; sy++) {
+      for (let sx = 0; sx < cols; sx++) {
+        const cx = sx * stepX + 12;
+        const cy = sy * stepY + 12;
+        ctx.fillRect(cx, cy, 9, 2);
+        ctx.fillRect(cx, cy, 2, 9);
+      }
+    }
+  }
+
+  drawTiledSpeckle(ctx, rng, 1750, 'rgba(255,252,242,0.16)', 'rgba(80,74,62,0.14)', 2.2);
+}
+
+let cachedGroundKey: string | null = null;
+let cachedGroundTexture: THREE.CanvasTexture | null = null;
+
+/**
+ * Disposes the currently cached stage ground texture to free GPU memory on teardown.
+ */
+export function disposeGroundTextureCache(): void {
+  if (cachedGroundTexture) {
+    cachedGroundTexture.dispose();
+    cachedGroundTexture = null;
+    cachedGroundKey = null;
+  }
 }
 
 /**
- * Generates a seamless 512x512 procedural ground texture tailored to the stage's GroundStyle3D.
+ * Generates (or returns cached) seamless 512x512 procedural daylight ground texture
+ * for ANY of the 51 unique GroundStyle3D themes. Automatically disposes the previous
+ * stage's ground texture on stage switch so GPU memory never leaks.
  */
 export function createGroundTexture(
   style: GroundStyle3D,
   maxAnisotropy: number,
 ): THREE.CanvasTexture {
+  const key = `${style.id}|${style.pattern}|${style.baseColor}|${style.accentColor}|${style.detailColor}|${style.seed ?? 0}`;
+  if (cachedGroundTexture && cachedGroundKey === key) {
+    return cachedGroundTexture;
+  }
+
+  if (cachedGroundTexture) {
+    cachedGroundTexture.dispose();
+    cachedGroundTexture = null;
+    cachedGroundKey = null;
+  }
+
   const [canvas, ctx] = createCanvas();
-  const rng = mulberry32(
-    style.pattern.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 1337),
-  );
+  const baseSeed = style.seed !== undefined ? style.seed : hashString(style.pattern);
+  const combinedSeed = (baseSeed ^ hashString(`${style.id}:${style.pattern}`)) >>> 0;
+  const rng = mulberry32(combinedSeed);
 
   ctx.fillStyle = style.baseColor;
   ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
-  switch (style.pattern) {
-    case 'training_concrete': {
-      // Crisp 4x4 poured concrete slabs with expansion joints & subtle trowel grain
-      const slabs = 4;
-      const step = TEX_SIZE / slabs;
-      for (let sy = 0; sy < slabs; sy++) {
-        for (let sx = 0; sx < slabs; sx++) {
-          const delta = (rng() - 0.5) * 14;
-          ctx.fillStyle = shadeHex(style.baseColor, delta);
-          ctx.fillRect(sx * step, sy * step, step, step);
-
-          // Subtle bevel highlight inside slab
-          ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(sx * step + 2, sy * step + 2, step - 4, step - 4);
-        }
-      }
-
-      // Expansion joint grooves
-      ctx.strokeStyle = style.detailColor;
-      ctx.lineWidth = 3;
-      for (let i = 0; i <= slabs; i++) {
-        const p = i * step;
-        ctx.beginPath();
-        ctx.moveTo(p, 0);
-        ctx.lineTo(p, TEX_SIZE);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(0, p);
-        ctx.lineTo(TEX_SIZE, p);
-        ctx.stroke();
-      }
-
-      // Subtle concrete aggregate & stencil alignment ticks
-      drawTiledSpeckle(ctx, rng, 1800, 'rgba(255,252,242,0.14)', 'rgba(85,78,65,0.12)', 2.2);
-      ctx.fillStyle = 'rgba(130, 120, 100, 0.28)';
-      for (let i = 0; i < slabs; i++) {
-        for (let j = 0; j < slabs; j++) {
-          const cx = i * step + 12;
-          const cy = j * step + 12;
-          ctx.fillRect(cx, cy, 8, 2);
-          ctx.fillRect(cx, cy, 2, 8);
-        }
-      }
+  const family = classifyGroundFamily(style.pattern);
+  switch (family) {
+    case 'snow':
+      drawFrostSnowGround(ctx, style, rng);
       break;
-    }
-
-    case 'fortress_slate': {
-      // Running-bond fortified slate blocks with crisp chamfered seams
-      const rows = 8;
-      const cols = 4;
-      const rowH = TEX_SIZE / rows;
-      const colW = TEX_SIZE / cols;
-
-      for (let r = 0; r < rows; r++) {
-        const offsetX = (r % 2) * (colW * 0.5);
-        for (let c = -1; c <= cols; c++) {
-          const x = c * colW + offsetX;
-          const y = r * rowH;
-          const tone = (rng() - 0.5) * 18;
-          ctx.fillStyle = rng() > 0.35 ? shadeHex(style.baseColor, tone) : shadeHex(style.accentColor, tone);
-          ctx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
-
-          // Top-left sunlit stone chamfer
-          ctx.fillStyle = 'rgba(255,252,240,0.20)';
-          ctx.fillRect(x + 2, y + 2, colW - 4, 3);
-          ctx.fillRect(x + 2, y + 2, 3, rowH - 4);
-
-          // Bottom-right shadowed edge
-          ctx.fillStyle = 'rgba(65,58,46,0.22)';
-          ctx.fillRect(x + 2, y + rowH - 5, colW - 4, 3);
-          ctx.fillRect(x + colW - 5, y + 2, 3, rowH - 4);
-        }
-      }
-
-      // Mortar lines
-      ctx.fillStyle = style.detailColor;
-      for (let r = 0; r < rows; r++) {
-        ctx.fillRect(0, r * rowH - 1.5, TEX_SIZE, 3);
-      }
-
-      drawTiledSpeckle(ctx, rng, 1500, 'rgba(255,255,255,0.12)', 'rgba(60,54,44,0.14)', 2.4);
+    case 'sand':
+      drawDesertSandGround(ctx, style, rng);
       break;
-    }
-
-    case 'venetian_stone': {
-      // Sun-washed Mediterranean limestone flagstones in warm alternating blocks
-      const rows = 8;
-      const cols = 8;
-      const tileW = TEX_SIZE / cols;
-      const tileH = TEX_SIZE / rows;
-
-      ctx.fillStyle = style.detailColor;
-      ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-
-      for (let r = 0; r < rows; r++) {
-        const shift = (r % 2) * (tileW * 0.5);
-        for (let c = -1; c <= cols; c++) {
-          const x = c * tileW + shift;
-          const y = r * tileH;
-          const delta = (rng() - 0.5) * 20;
-          const pick = rng();
-          ctx.fillStyle =
-            pick > 0.65
-              ? shadeHex(style.accentColor, delta)
-              : shadeHex(style.baseColor, delta);
-          ctx.fillRect(x + 2.5, y + 2.5, tileW - 5, tileH - 5);
-
-          // Sun-bleached rim
-          ctx.strokeStyle = 'rgba(255,253,245,0.34)';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x + 4, y + 4, tileW - 8, tileH - 8);
-        }
-      }
-
-      drawTiledSpeckle(ctx, rng, 1600, 'rgba(255,252,240,0.2)', 'rgba(115,102,78,0.12)', 2.0);
+    case 'metal':
+      drawMetalDeckGround(ctx, style, rng);
       break;
-    }
-
-    case 'desert_sand': {
-      // Warm sunlit wind-rippled desert sand with subtle sandstone grit
-      const [br, bg, bb] = parseHexRgb(style.baseColor);
-      const [ar, ag, ab] = parseHexRgb(style.accentColor);
-      const imgData = ctx.createImageData(TEX_SIZE, TEX_SIZE);
-      const data = imgData.data;
-
-      for (let y = 0; y < TEX_SIZE; y++) {
-        const ny = (y / TEX_SIZE) * Math.PI * 2;
-        for (let x = 0; x < TEX_SIZE; x++) {
-          const nx = (x / TEX_SIZE) * Math.PI * 2;
-          const ripple =
-            0.5 +
-            0.35 * Math.sin(ny * 8 + Math.sin(nx * 2) * 1.1) +
-            0.15 * Math.sin(ny * 16 - nx * 2);
-          const grain = (rng() - 0.5) * 14;
-          const idx = (y * TEX_SIZE + x) * 4;
-          data[idx] = Math.max(0, Math.min(255, br * (1 - ripple * 0.45) + ar * (ripple * 0.45) + grain));
-          data[idx + 1] = Math.max(0, Math.min(255, bg * (1 - ripple * 0.45) + ag * (ripple * 0.45) + grain));
-          data[idx + 2] = Math.max(0, Math.min(255, bb * (1 - ripple * 0.45) + ab * (ripple * 0.45) + grain));
-          data[idx + 3] = 255;
-        }
-      }
-      ctx.putImageData(imgData, 0, 0);
-      drawTiledSpeckle(ctx, rng, 700, 'rgba(255,250,235,0.25)', 'rgba(135,105,68,0.2)', 2.5);
+    case 'organic':
+      drawOrganicEarthGround(ctx, style, rng);
       break;
-    }
+    case 'stone':
+      drawStonePaversGround(ctx, style, rng);
+      break;
+    case 'concrete':
+    default:
+      drawTacticalConcreteGround(ctx, style, rng);
+      break;
   }
 
-  return finalizeTexture(canvas, maxAnisotropy, 1, 1);
+  const tex = finalizeTexture(canvas, maxAnisotropy, 1, 1);
+  cachedGroundKey = key;
+  cachedGroundTexture = tex;
+  return tex;
 }
 
 function createBrickTexture(maxAnisotropy: number): THREE.CanvasTexture {

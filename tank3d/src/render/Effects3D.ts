@@ -4,9 +4,19 @@ import type {
   FireZoneSnapshot3D,
   ProjectileKind3D,
   ProjectileSnapshot3D,
+  TankSnapshot3D,
   TileType3D,
 } from '../sim/types.ts';
+import { getPickupAccentHex } from './PickupsAndMines3D.ts';
 import type { SceneManager } from './SceneManager.ts';
+
+export interface EffectsEventContext {
+  playerX: number;
+  playerZ: number;
+  baseX: number;
+  baseZ: number;
+  fireZones: readonly FireZoneSnapshot3D[];
+}
 
 interface DebrisParticle {
   active: boolean;
@@ -41,6 +51,32 @@ interface SparkParticle {
   color: THREE.Color;
 }
 
+interface SmokeParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  startScale: number;
+  endScale: number;
+  age: number;
+  maxAge: number;
+  color: THREE.Color;
+}
+
+interface WaveRingEffect {
+  active: boolean;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  duration: number;
+  startRadius: number;
+  endRadius: number;
+  baseOpacity: number;
+}
+
 interface ExplosionEffect {
   active: boolean;
   group: THREE.Group;
@@ -66,9 +102,11 @@ interface ProjectileVisual {
   kind: ProjectileKind3D;
 }
 
-const MAX_DEBRIS = 200;
-const MAX_SPARKS = 160;
-const MAX_EXPLOSIONS = 18;
+const MAX_DEBRIS = 220;
+const MAX_SPARKS = 200;
+const MAX_SMOKE = 120;
+const MAX_WAVE_RINGS = 12;
+const MAX_EXPLOSIONS = 20;
 const MAX_SPAWN_BEAMS = 12;
 const MAX_FIRE_PLUMES = 180;
 
@@ -129,6 +167,21 @@ export class Effects3D {
   private readonly sparkMesh: THREE.InstancedMesh;
   private readonly sparkPool: SparkParticle[] = [];
   private sparkCursor = 0;
+
+  // Pooled InstancedMesh: rising dark smoke puffs & cool mist puffs
+  private readonly smokeGeom: THREE.DodecahedronGeometry;
+  private readonly smokeMat: THREE.MeshBasicMaterial;
+  private readonly smokeMesh: THREE.InstancedMesh;
+  private readonly smokePool: SmokeParticle[] = [];
+  private smokeCursor = 0;
+  private slowedSmokeTimer = 0;
+
+  // Pooled expanding ground wave rings (spider web, launch shockwave, mist, radar, pickup)
+  private readonly waveRingGeom: THREE.RingGeometry;
+  private readonly waveRingPool: WaveRingEffect[] = [];
+
+  // Cached recent fire zone positions for FIRE_EXTINGUISHED mist burst
+  private recentFireZones: Array<{ x: number; z: number }> = [];
 
   // Pooled InstancedMesh: animated rising 3D flame plumes for fireZones
   private readonly flamePlumeGeom: THREE.ConeGeometry;
@@ -268,6 +321,64 @@ export class Effects3D {
       this.sparkMesh.setColorAt(i, this.tmpColor.setHex(0xffdd66));
     }
 
+    // Smoke & mist puffs pool
+    this.smokeGeom = new THREE.DodecahedronGeometry(0.32, 1);
+    this.smokeMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    });
+    this.smokeMesh = new THREE.InstancedMesh(this.smokeGeom, this.smokeMat, MAX_SMOKE);
+    this.smokeMesh.frustumCulled = false;
+    this.group.add(this.smokeMesh);
+
+    for (let i = 0; i < MAX_SMOKE; i++) {
+      this.smokePool.push({
+        active: false,
+        x: 0,
+        y: -10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        startScale: 0.5,
+        endScale: 1.5,
+        age: 0,
+        maxAge: 1,
+        color: new THREE.Color(0x3a3e44),
+      });
+      this.smokeMesh.setMatrixAt(i, ZERO_MATRIX);
+      this.smokeMesh.setColorAt(i, this.tmpColor.setHex(0x3a3e44));
+    }
+
+    // Expanding ground wave rings pool
+    this.waveRingGeom = new THREE.RingGeometry(0.84, 1.0, 36);
+    this.waveRingGeom.rotateX(-Math.PI / 2);
+    for (let i = 0; i < MAX_WAVE_RINGS; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.8,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.waveRingGeom, mat);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.waveRingPool.push({
+        active: false,
+        mesh,
+        mat,
+        age: 0,
+        duration: 0.6,
+        startRadius: 0.6,
+        endRadius: 6,
+        baseOpacity: 0.8,
+      });
+    }
+
     // Fire zone rising 3D flame plumes pool
     this.flamePlumeGeom = new THREE.ConeGeometry(0.28, 1.05, 6);
     this.flamePlumeMat = new THREE.MeshBasicMaterial({
@@ -386,7 +497,11 @@ export class Effects3D {
     }
   }
 
-  processEvents(events: readonly Event3D[], sceneManager: SceneManager): void {
+  processEvents(
+    events: readonly Event3D[],
+    sceneManager: SceneManager,
+    ctx: EffectsEventContext,
+  ): void {
     for (const ev of events) {
       switch (ev.type) {
         case 'TANK_FIRED': {
@@ -433,15 +548,115 @@ export class Effects3D {
           this.spawnExplosion(ev.x, ev.y, ev.z, 2.7, 0.62);
           this.spawnDebrisBurst(ev.x, ev.y + 0.4, ev.z, 0x454b54, 14, 9.2);
           this.spawnSparkBurst(ev.x, ev.y + 0.5, ev.z, 0xffb338, 18, 13.5);
+          this.spawnSmokeBurst(ev.x, ev.y + 0.4, ev.z, 0x2f333a, 6, 3.2, 0.55, 1.85, 0.95);
           sceneManager.spawnFlashLight(ev.x, ev.y + 1.0, ev.z, 0xff771c, 16, 18, 0.42);
           break;
         }
 
         case 'EXPLOSION': {
           const rad = Math.max(1.5, ev.radius);
-          this.spawnExplosion(ev.x, ev.y, ev.z, rad, ev.kind === 'BASE' ? 0.9 : 0.58);
-          this.spawnSparkBurst(ev.x, ev.y + 0.3, ev.z, 0xffc147, 14, 12.0);
-          sceneManager.spawnFlashLight(ev.x, ev.y + 1.0, ev.z, 0xff7c24, 14, 16, 0.38);
+          const isMineOrGrenade = ev.kind === 'MINE' || ev.kind === 'GRENADE';
+          this.spawnExplosion(
+            ev.x,
+            ev.y,
+            ev.z,
+            isMineOrGrenade ? Math.max(2.9, rad) : rad,
+            ev.kind === 'BASE' ? 0.9 : isMineOrGrenade ? 0.68 : 0.58,
+          );
+          if (isMineOrGrenade) {
+            // Dramatic upward dirt & dark-metal shrapnel + shockwave ring
+            this.spawnDebrisBurst(ev.x, ev.y + 0.25, ev.z, 0x7c6449, 10, 9.8, 1.55);
+            this.spawnDebrisBurst(ev.x, ev.y + 0.3, ev.z, 0x454d58, 8, 10.6, 1.45);
+            this.spawnSmokeBurst(ev.x, ev.y + 0.35, ev.z, 0x3b3835, 7, 3.8, 0.5, 1.9, 0.95);
+            this.spawnWaveRing(
+              ev.x,
+              ev.z,
+              ev.kind === 'GRENADE' ? 0xffd166 : 0xff8a2b,
+              0.5,
+              Math.max(4.6, rad * 1.45),
+              0.52,
+              0.92,
+            );
+            this.spawnSparkBurst(ev.x, ev.y + 0.35, ev.z, 0xffcc52, 22, 14.5);
+            sceneManager.spawnFlashLight(ev.x, ev.y + 1.2, ev.z, 0xff8224, 18, 20, 0.46);
+          } else {
+            this.spawnSparkBurst(ev.x, ev.y + 0.3, ev.z, 0xffc147, 14, 12.0);
+            sceneManager.spawnFlashLight(ev.x, ev.y + 1.0, ev.z, 0xff7c24, 14, 16, 0.38);
+          }
+          break;
+        }
+
+        case 'MINE_DETONATED': {
+          this.spawnExplosion(ev.x, 0.45, ev.z, 3.1, 0.68);
+          this.spawnWaveRing(ev.x, ev.z, 0xff922b, 0.55, 5.2, 0.52, 0.92);
+          // Upward blasted dirt & metal shrapnel fountain
+          this.spawnDebrisBurst(ev.x, 0.25, ev.z, 0x7a6248, 12, 10.2, 1.65);
+          this.spawnDebrisBurst(ev.x, 0.3, ev.z, 0x424a54, 10, 11.2, 1.5);
+          this.spawnSmokeBurst(ev.x, 0.35, ev.z, 0x3a3633, 8, 4.2, 0.55, 2.0, 1.05);
+          this.spawnSparkBurst(ev.x, 0.4, ev.z, 0xffc447, 20, 14.0);
+          sceneManager.spawnFlashLight(ev.x, 1.2, ev.z, 0xff7b1c, 18, 19, 0.45);
+          break;
+        }
+
+        case 'TANK_LAUNCHED': {
+          // Upward shockwave ring & smoke puff at takeoff (fromX, fromZ)
+          this.spawnWaveRing(ev.fromX, ev.fromZ, 0xffb84d, 0.6, 4.2, 0.5, 0.9);
+          this.spawnSmokeBurst(ev.fromX, 0.3, ev.fromZ, 0x4a4642, 9, 4.4, 0.52, 1.9, 0.95);
+          this.spawnVerticalSparkBurst(ev.fromX, 0.25, ev.fromZ, 0xffc857, 16, 11.5);
+          sceneManager.spawnFlashLight(ev.fromX, 1.0, ev.fromZ, 0xff9f38, 11, 14, 0.3);
+          break;
+        }
+
+        case 'TANK_SLOWED': {
+          this.spawnSmokeBurst(ev.x, 0.45, ev.z, 0x2b2826, 7, 2.8, 0.4, 1.35, 0.9);
+          this.spawnSparkBurst(ev.x, 0.4, ev.z, 0xff9124, 10, 7.5);
+          break;
+        }
+
+        case 'PICKUP_COLLECTED': {
+          const accentHex = getPickupAccentHex(ev.category, ev.rarity);
+          this.spawnVerticalSparkBurst(ev.x, 0.55, ev.z, accentHex, 24, 11.0);
+          this.spawnVerticalSparkBurst(ev.x, 0.65, ev.z, 0xffffff, 8, 9.0);
+          this.spawnWaveRing(ev.x, ev.z, accentHex, 0.45, 2.8, 0.44, 0.85);
+          sceneManager.spawnFlashLight(ev.x, 1.3, ev.z, accentHex, 9, 11, 0.32);
+          break;
+        }
+
+        case 'SPIDER_WEB_CAST': {
+          // Cool expanding silver-white wave ring across the battlefield
+          this.spawnWaveRing(ctx.playerX, ctx.playerZ, 0xe8f6ff, 0.9, 28.0, 1.15, 0.92);
+          this.spawnWaveRing(ctx.playerX, ctx.playerZ, 0xbbe6ff, 0.5, 18.0, 0.82, 0.72);
+          this.spawnVerticalSparkBurst(ctx.playerX, 0.8, ctx.playerZ, 0xeef8ff, 22, 10.5);
+          sceneManager.spawnFlashLight(ctx.playerX, 2.2, ctx.playerZ, 0xdff4ff, 14, 22, 0.55);
+          break;
+        }
+
+        case 'FIRE_EXTINGUISHED': {
+          // Brief cool cyan-white mist burst at fire zones & player
+          const targets =
+            ctx.fireZones.length > 0 ? ctx.fireZones : this.recentFireZones;
+          const maxZones = Math.min(targets.length, 10);
+          for (let i = 0; i < maxZones; i++) {
+            const z = targets[i];
+            this.spawnSmokeBurst(z.x, 0.4, z.z, 0xb8f6ff, 5, 3.2, 0.48, 1.75, 0.85);
+            this.spawnVerticalSparkBurst(z.x, 0.45, z.z, 0x7ef2ff, 6, 7.2);
+          }
+          this.spawnWaveRing(ctx.playerX, ctx.playerZ, 0x7ef2ff, 0.8, 16.0, 0.72, 0.8);
+          this.spawnSmokeBurst(ctx.playerX, 0.7, ctx.playerZ, 0xd8fbff, 8, 3.8, 0.5, 1.8, 0.8);
+          sceneManager.spawnFlashLight(ctx.playerX, 1.8, ctx.playerZ, 0x7ef2ff, 11, 18, 0.4);
+          break;
+        }
+
+        case 'MINE_SWEEPER_ACTIVATED': {
+          this.spawnWaveRing(ctx.playerX, ctx.playerZ, 0x34d399, 0.8, 22.0, 0.85, 0.85);
+          sceneManager.spawnFlashLight(ctx.playerX, 1.6, ctx.playerZ, 0x34d399, 9, 15, 0.35);
+          break;
+        }
+
+        case 'BASE_FORTIFIED': {
+          this.spawnWaveRing(ctx.baseX, ctx.baseZ, 0xffd43b, 1.0, 7.2, 0.75, 0.9);
+          this.spawnVerticalSparkBurst(ctx.baseX, 0.8, ctx.baseZ, 0xffe478, 18, 9.5);
+          sceneManager.spawnFlashLight(ctx.baseX, 2.2, ctx.baseZ, 0xffd43b, 12, 16, 0.48);
           break;
         }
 
@@ -469,14 +684,43 @@ export class Effects3D {
   sync(
     projectiles: readonly ProjectileSnapshot3D[],
     fireZones: readonly FireZoneSnapshot3D[],
+    tanks: readonly TankSnapshot3D[],
     dt: number,
   ): void {
     const safeDt = Math.min(Math.max(dt, 0.0001), 0.1);
     this.clock += safeDt;
 
+    if (fireZones.length > 0) {
+      this.recentFireZones = fireZones.map((z) => ({ x: z.x, z: z.z }));
+    }
+
+    // Periodic rising dark smoke puffs from slowed/damaged tank tracks
+    this.slowedSmokeTimer += safeDt;
+    if (this.slowedSmokeTimer >= 0.16) {
+      this.slowedSmokeTimer = 0;
+      for (const tank of tanks) {
+        if (!tank.alive || tank.slowedTimer <= 0) continue;
+        const ox = (Math.random() - 0.5) * 1.1;
+        const oz = (Math.random() - 0.5) * 1.1;
+        this.spawnSmokeBurst(
+          tank.x + ox,
+          tank.y + 0.45,
+          tank.z + oz,
+          0x2d2b29,
+          1,
+          1.4,
+          0.32,
+          1.15,
+          0.85,
+        );
+      }
+    }
+
     this.syncProjectiles(projectiles);
     this.updateDebris(safeDt);
     this.updateSparks(safeDt);
+    this.updateSmoke(safeDt);
+    this.updateWaveRings(safeDt);
     this.updateExplosions(safeDt);
     this.updateSpawnBeams(safeDt);
     this.updateFireZones(fireZones);
@@ -564,6 +808,7 @@ export class Effects3D {
     colorHex: number,
     count: number,
     speed: number,
+    verticalBoost = 1.0,
   ): void {
     for (let i = 0; i < count; i++) {
       const p = this.debrisPool[this.debrisCursor];
@@ -576,7 +821,7 @@ export class Effects3D {
       p.y = Math.max(0.2, y + (Math.random() - 0.5) * 0.35);
       p.z = z + (Math.random() - 0.5) * 0.35;
       p.vx = Math.cos(angle) * horiz;
-      p.vy = 2.6 + Math.random() * speed * 0.72;
+      p.vy = (2.6 + Math.random() * speed * 0.72) * verticalBoost;
       p.vz = Math.sin(angle) * horiz;
       p.rx = Math.random() * Math.PI;
       p.ry = Math.random() * Math.PI;
@@ -589,6 +834,93 @@ export class Effects3D {
       p.maxAge = 0.75 + Math.random() * 0.65;
       p.color.setHex(colorHex).offsetHSL(0, 0, (Math.random() - 0.5) * 0.1);
     }
+  }
+
+  private spawnVerticalSparkBurst(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    count: number,
+    speed: number,
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const s = this.sparkPool[this.sparkCursor];
+      this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
+
+      const theta = Math.random() * Math.PI * 2;
+      const horiz = (0.12 + Math.random() * 0.38) * speed;
+      s.active = true;
+      s.x = x + (Math.random() - 0.5) * 0.45;
+      s.y = Math.max(0.2, y + Math.random() * 0.35);
+      s.z = z + (Math.random() - 0.5) * 0.45;
+      s.vx = Math.cos(theta) * horiz;
+      s.vy = (0.55 + Math.random() * 0.65) * speed;
+      s.vz = Math.sin(theta) * horiz;
+      s.age = 0;
+      s.maxAge = 0.38 + Math.random() * 0.32;
+      s.color.setHex(colorHex);
+    }
+  }
+
+  private spawnSmokeBurst(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    count: number,
+    riseSpeed: number,
+    startScale: number,
+    endScale: number,
+    maxAge: number,
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const p = this.smokePool[this.smokeCursor];
+      this.smokeCursor = (this.smokeCursor + 1) % MAX_SMOKE;
+
+      const angle = Math.random() * Math.PI * 2;
+      const spread = (0.3 + Math.random() * 1.1) * (riseSpeed * 0.45);
+      p.active = true;
+      p.x = x + (Math.random() - 0.5) * 0.45;
+      p.y = Math.max(0.18, y + (Math.random() - 0.5) * 0.2);
+      p.z = z + (Math.random() - 0.5) * 0.45;
+      p.vx = Math.cos(angle) * spread;
+      p.vy = riseSpeed * (0.65 + Math.random() * 0.55);
+      p.vz = Math.sin(angle) * spread;
+      p.startScale = startScale * (0.85 + Math.random() * 0.3);
+      p.endScale = endScale * (0.85 + Math.random() * 0.35);
+      p.age = 0;
+      p.maxAge = maxAge * (0.78 + Math.random() * 0.42);
+      p.color.setHex(colorHex).offsetHSL(0, 0, (Math.random() - 0.5) * 0.08);
+    }
+  }
+
+  private spawnWaveRing(
+    x: number,
+    z: number,
+    colorHex: number,
+    startRadius: number,
+    endRadius: number,
+    duration: number,
+    baseOpacity: number,
+  ): void {
+    let slot = this.waveRingPool.find((r) => !r.active);
+    if (!slot) {
+      slot = this.waveRingPool.reduce((oldest, cur) =>
+        cur.age / cur.duration > oldest.age / oldest.duration ? cur : oldest,
+      );
+    }
+    slot.active = true;
+    slot.age = 0;
+    slot.duration = duration;
+    slot.startRadius = startRadius;
+    slot.endRadius = endRadius;
+    slot.baseOpacity = baseOpacity;
+    slot.mat.color.setHex(colorHex);
+    slot.mat.opacity = baseOpacity;
+    slot.mesh.position.set(x, 0.12, z);
+    slot.mesh.scale.set(startRadius, startRadius, 1);
+    slot.mesh.visible = true;
   }
 
   private spawnSparkBurst(
@@ -856,6 +1188,66 @@ export class Effects3D {
     }
   }
 
+  private updateSmoke(dt: number): void {
+    let anyDirty = false;
+
+    for (let i = 0; i < MAX_SMOKE; i++) {
+      const p = this.smokePool[i];
+      if (!p.active) continue;
+      anyDirty = true;
+
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.active = false;
+        this.smokeMesh.setMatrixAt(i, ZERO_MATRIX);
+        continue;
+      }
+
+      const drag = Math.max(0, 1 - dt * 2.2);
+      p.vx *= drag;
+      p.vz *= drag;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+
+      const t = p.age / p.maxAge;
+      const fadeShrink = t > 0.65 ? Math.max(0.01, 1 - (t - 0.65) / 0.35) : 1;
+      const scale = (p.startScale + (p.endScale - p.startScale) * t) * fadeShrink;
+
+      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.rotation.set(t * 2.1 + i, t * 1.7 + i * 0.5, 0);
+      this.dummy.scale.set(scale, scale, scale);
+      this.dummy.updateMatrix();
+      this.smokeMesh.setMatrixAt(i, this.dummy.matrix);
+      this.smokeMesh.setColorAt(i, p.color);
+    }
+
+    if (anyDirty) {
+      this.smokeMesh.instanceMatrix.needsUpdate = true;
+      if (this.smokeMesh.instanceColor) {
+        this.smokeMesh.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
+  private updateWaveRings(dt: number): void {
+    for (const ring of this.waveRingPool) {
+      if (!ring.active) continue;
+      ring.age += dt;
+      if (ring.age >= ring.duration) {
+        ring.active = false;
+        ring.mesh.visible = false;
+        continue;
+      }
+
+      const t = ring.age / ring.duration;
+      const easeOut = 1 - (1 - t) * (1 - t);
+      const radius = ring.startRadius + (ring.endRadius - ring.startRadius) * easeOut;
+      ring.mesh.scale.set(radius, radius, 1);
+      ring.mat.opacity = ring.baseOpacity * (1 - t);
+    }
+  }
+
   dispose(): void {
     this.primaryCoreGeom.dispose();
     this.primaryGlowGeom.dispose();
@@ -879,8 +1271,15 @@ export class Effects3D {
     this.debrisMat.dispose();
     this.sparkGeom.dispose();
     this.sparkMat.dispose();
+    this.smokeGeom.dispose();
+    this.smokeMat.dispose();
     this.flamePlumeGeom.dispose();
     this.flamePlumeMat.dispose();
+
+    this.waveRingGeom.dispose();
+    for (const ring of this.waveRingPool) {
+      ring.mat.dispose();
+    }
 
     this.expSphereGeom.dispose();
     this.expRingGeom.dispose();

@@ -4,9 +4,16 @@ import { describe, it } from 'node:test';
 import {
   BASE_START_LIVES,
   CELL_SIZE,
+  ENEMY_MAX_MINES,
   FIXED_DT,
   HALF_WALL_HEIGHT,
+  HELMET_DURATION,
+  MINE_ARM_DELAY,
+  MINE_LAUNCH_DURATION,
+  MINE_MAX_AMMO,
   PLAYER_HULL_TURN_RATE,
+  SHOVEL_DURATION,
+  SPIDER_WEB_DURATION,
   SUB_ALL_8,
   SUB_LOWER_MASK,
   SUB_UPPER_MASK,
@@ -17,7 +24,8 @@ import {
 } from '../constants.ts';
 import { GameSim3D } from '../GameSim3D.ts';
 import { LEVELS_3D } from '../levels.ts';
-import type { LevelDefinition3D, PlayerIntent3D } from '../types.ts';
+import type { LevelDefinition3D, PickupKind3D, PlayerIntent3D } from '../types.ts';
+import { FlowField3D } from '../world/FlowField3D.ts';
 import { VoxelMap3D } from '../world/VoxelMap3D.ts';
 
 function idleIntent(overrides: Partial<PlayerIntent3D> = {}): PlayerIntent3D {
@@ -44,6 +52,7 @@ function makeCustomLevel(
     id: 'test-level',
     name: 'Test Arena',
     subtitle: 'Unit test arena',
+    chapter: 1,
     cols,
     rows,
     grid: gridRows,
@@ -66,13 +75,17 @@ function gridToStrings(grid: string[][]): string[] {
 }
 
 describe('Tank3D Pure Simulation & Physics', () => {
-  it('loads all 4 levels cleanly with valid spawns and initial voxel HP', () => {
-    assert.equal(LEVELS_3D.length, 4);
+  it('loads all 51 levels (stage-00..stage-50) cleanly with valid spawns, initial voxel HP, and 26 stage-00 showcase pickups', () => {
+    assert.equal(LEVELS_3D.length, 51);
+    assert.equal(LEVELS_3D[0].id, 'stage-00');
+    assert.equal(LEVELS_3D[50].id, 'stage-50');
+
+    let waterStageCount = 0;
     for (let i = 0; i < LEVELS_3D.length; i++) {
       const level = LEVELS_3D[i];
       const map = new VoxelMap3D(level);
-      assert.equal(map.cols, 64);
-      assert.equal(map.rows, 42);
+      assert.equal(map.cols, 64, `cols mismatch on ${level.id}`);
+      assert.equal(map.rows, 42, `rows mismatch on ${level.id}`);
 
       // Player spawn unobstructed
       const px = (level.playerSpawn.col + 1) * CELL_SIZE;
@@ -86,7 +99,9 @@ describe('Tank3D Pure Simulation & Physics', () => {
       // Check brick / reinforced brick initial sub-voxel masks & HP
       let brickChecked = false;
       let reinforcedChecked = false;
+      let hasRiver = false;
       for (const cell of map.toAllCellSnapshots()) {
+        if (cell.type === 'RIVER') hasRiver = true;
         if (cell.type === 'BRICK' && !brickChecked) {
           assert.equal(cell.subMask, SUB_ALL_8);
           assert.deepEqual(cell.subHp, [1, 1, 1, 1, 1, 1, 1, 1]);
@@ -102,18 +117,34 @@ describe('Tank3D Pure Simulation & Physics', () => {
           reinforcedChecked = true;
         }
       }
+      if (hasRiver) waterStageCount += 1;
       assert.equal(reinforcedChecked, true, `expected reinforced brick on ${level.id}`);
+    }
+    assert.ok(waterStageCount >= 5, `expected multiple water stages, got ${waterStageCount}`);
 
-      // Sim starts and spawns enemies cleanly
+    // Stage 00 spawns all 26 unique persistent pickups
+    const sim0 = new GameSim3D(LEVELS_3D);
+    assert.equal(sim0.getStatus(), 'MENU');
+    sim0.startLevel(0);
+    assert.equal(sim0.getStatus(), 'PLAYING');
+    const snap0 = sim0.getSnapshot();
+    assert.equal(snap0.pickups.length, 26, 'stage-00 must spawn all 26 pickups');
+    const uniqueKinds = new Set<PickupKind3D>(snap0.pickups.map((p) => p.kind));
+    assert.equal(uniqueKinds.size, 26, 'all 26 stage-00 pickups must be unique kinds');
+    assert.ok(
+      snap0.pickups.every((p) => p.ttl === null),
+      'stage-00 showcase pickups must persist forever (ttl === null)',
+    );
+
+    // Sample across chapters: sim starts and spawns enemies cleanly
+    for (const idx of [0, 1, 10, 25, 40, 50]) {
       const sim = new GameSim3D(LEVELS_3D);
-      assert.equal(sim.getStatus(), 'MENU');
-      sim.startLevel(i);
-      assert.equal(sim.getStatus(), 'PLAYING');
+      sim.startLevel(idx);
       for (let t = 0; t < 40; t++) {
         sim.stepFixed(idleIntent());
       }
       const snap = sim.getSnapshot();
-      assert.ok(snap.enemiesAlive >= 1, `expected enemy spawn on ${level.id}`);
+      assert.ok(snap.enemiesAlive >= 1, `expected enemy spawn on ${LEVELS_3D[idx].id}`);
       assert.equal(snap.base.lives, BASE_START_LIVES);
     }
   });
@@ -346,10 +377,13 @@ describe('Tank3D Pure Simulation & Physics', () => {
     const g = makeBlankGrid(20, 20);
     for (let c = 0; c < 20; c++) {
       g[0][c] = 'S';
-    }
-    for (let c = 7; c <= 12; c++) {
       g[10][c] = 'S'; // Steel wall between player and enemy
       g[8][c] = 'B'; // Brick behind steel
+    }
+    // Keep enemy inside the central firing lane for deterministic AP pierce verification
+    for (let r = 1; r <= 10; r++) {
+      g[r][8] = 'S';
+      g[r][11] = 'S';
     }
     const apLevel = makeCustomLevel(gridToStrings(g), {
       playerSpawn: { col: 9, row: 14 },
@@ -404,11 +438,11 @@ describe('Tank3D Pure Simulation & Physics', () => {
     gHe[9][9] = 'E';
     const heLevel = makeCustomLevel(gridToStrings(gHe), {
       playerSpawn: { col: 9, row: 14 },
-      enemySpawns: [{ col: 9, row: 6 }],
+      enemySpawns: [{ col: 9, row: 7 }],
       baseGrid: { col: 2, row: 18 },
       enemyWave: [
         {
-          enemyType: 'ARMOR_PIERCING',
+          enemyType: 'STANDARD',
           shield: 5,
           colorVariant: 0,
           isElite: false,
@@ -423,20 +457,25 @@ describe('Tank3D Pure Simulation & Physics', () => {
     // Wait for enemy invuln (0.8s = 48 ticks) to expire
     for (let t = 0; t < 55; t++) simHe.stepFixed(idleIntent());
 
-    const heEnemy = simHe.getSnapshot().enemies[0];
     const hePlayer = simHe.getSnapshot().player;
-    const heYaw = forwardToYaw(heEnemy.x - hePlayer.x, heEnemy.z - hePlayer.z);
+    const brickX = (10 + 0.5) * CELL_SIZE;
+    const brickZ = (9 + 0.5) * CELL_SIZE;
+    const heYaw = forwardToYaw(brickX - hePlayer.x, brickZ - hePlayer.z);
+    let sawTankSlowed = false;
     for (let t = 0; t < 40; t++) {
       simHe.stepFixed(idleIntent({ aimYaw: heYaw, fireSecondary: t === 5 }));
+      if (simHe.consumeEvents().some((e) => e.type === 'TANK_SLOWED')) {
+        sawTankSlowed = true;
+      }
     }
     const snapHe = simHe.getSnapshot();
     assert.equal(snapHe.cells.find((c) => c.col === 11 && c.row === 9)!.type, 'STEEL');
     assert.equal(snapHe.cells.find((c) => c.col === 9 && c.row === 9)!.type, 'ENERGY_WALL');
     assert.equal(snapHe.cells.find((c) => c.col === 10 && c.row === 9)!.type, 'EMPTY');
-    if (snapHe.enemies[0]) {
-      assert.ok(snapHe.enemies[0].shield <= 2, 'HE splash should deal 3-4 dmg');
-      assert.ok(snapHe.enemies[0].slowedTimer > 0, 'HE should slow surviving target');
-    }
+    assert.ok(snapHe.enemies[0], 'Expected surviving enemy');
+    assert.ok(snapHe.enemies[0].shield <= 2, 'HE splash should deal 3-4 dmg');
+    assert.ok(snapHe.enemies[0].slowedTimer > 0, 'HE should slow surviving target');
+    assert.equal(sawTankSlowed, true, 'HE slow should emit TANK_SLOWED');
 
     // 3. FLAME_SHELL ignites FOREST (3.5s burn -> scorched) and creates fireZones
     const gFl = makeBlankGrid(20, 20);
@@ -651,5 +690,621 @@ describe('Tank3D Pure Simulation & Physics', () => {
     // Verify SUB_UPPER_MASK & HALF_WALL_HEIGHT sanity
     assert.equal(SUB_LOWER_MASK | SUB_UPPER_MASK, SUB_ALL_8);
     assert.equal(HALF_WALL_HEIGHT, 1.2);
+  });
+
+  it('supports concealed 3D mines: placement, detection, SNOW_TREADS immunity, HE clearing, wall preservation, and 3D parabolic launch', () => {
+    // 1. Player MINE placement (50 ammo), arm delay, enemy trigger, NO wall breakage, and 3D launch arc
+    const g = makeBlankGrid(24, 24);
+    for (let c = 0; c < 24; c++) g[0][c] = 'S';
+    // Put brick right beside mine lane to verify mines break NO walls
+    g[10][8] = 'B';
+    const mineLevel = makeCustomLevel(gridToStrings(g), {
+      playerSpawn: { col: 10, row: 16 },
+      enemySpawns: [{ col: 10, row: 4 }],
+      baseGrid: { col: 10, row: 21 },
+      enemyWave: [
+        { enemyType: 'STANDARD', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+        { enemyType: 'STANDARD', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+        { enemyType: 'STANDARD', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+        { enemyType: 'STANDARD', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+        { enemyType: 'STANDARD', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+        { enemyType: 'STANDARD', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+      ],
+      maxActiveEnemies: 6,
+    });
+    const sim = new GameSim3D([mineLevel]);
+    sim.startLevel(0);
+    sim.setTestSecondaryWeapon('MINE');
+    assert.equal(sim.getSnapshot().player.secondaryMaxAmmo, MINE_MAX_AMMO);
+
+    // Lay a cluster of mines along the enemy's approach lane from north to south
+    let placedCount = 0;
+    let sawDetonated = false;
+    let sawLaunched = false;
+    let sawMidAirY = false;
+    let sawLandedAfterLaunch = false;
+    const launchedIds = new Set<string>();
+
+    const observeTick = () => {
+      const evs = sim.consumeEvents();
+      for (const e of evs) {
+        if (e.type === 'MINE_PLACED') placedCount += 1;
+        if (e.type === 'MINE_DETONATED') sawDetonated = true;
+        if (e.type === 'TANK_LAUNCHED') {
+          sawLaunched = true;
+          launchedIds.add(e.tankId);
+        }
+      }
+      const snap = sim.getSnapshot();
+      for (const en of snap.enemies) {
+        if (en.launching && en.y > 1.0) {
+          sawMidAirY = true;
+        }
+        if (launchedIds.has(en.id) && !en.launching && en.y === 0) {
+          sawLandedAfterLaunch = true;
+        }
+      }
+    };
+
+    for (let step = 0; step < 5; step++) {
+      for (let t = 0; t < 20; t++) {
+        sim.stepFixed(idleIntent({ moveForward: 1, fireSecondary: t === 10 }));
+        observeTick();
+      }
+      for (let t = 0; t < 25; t++) {
+        sim.stepFixed(idleIntent());
+        observeTick();
+      }
+    }
+    assert.ok(placedCount >= 4, `Expected multiple player mines laid, got ${placedCount}`);
+
+    // Move player aside and observe enemies stepping on mines -> detonation & 3D parabolic launch (y > 0)
+    for (let t = 0; t < 650; t++) {
+      sim.stepFixed(idleIntent({ moveRight: t < 40 ? 1 : 0 }));
+      observeTick();
+      if (sawDetonated && sawLaunched && sawMidAirY && sawLandedAfterLaunch) {
+        break;
+      }
+    }
+    assert.equal(sawDetonated, true, 'Expected enemy to trigger player mine');
+    assert.equal(sawLaunched, true, 'Expected 35% 3D launch across multiple mine hits');
+    assert.equal(sawMidAirY, true, 'Expected launching tank to reach y > 1.0m mid-arc');
+    assert.equal(sawLandedAfterLaunch, true, 'Expected launched tank to land back at y === 0');
+    // Verify brick wall next to mine lane was NOT broken by mine blasts
+    const brickCell = sim.getSnapshot().cells.find((c) => c.col === 8 && c.row === 10)!;
+    assert.equal(brickCell.type, 'BRICK');
+    assert.equal(brickCell.subMask, SUB_ALL_8);
+    assert.ok(MINE_ARM_DELAY > 0 && MINE_LAUNCH_DURATION > 0);
+
+    // 2. Concealed ENEMY MINELAYER mine: detection, SNOW_TREADS immunity, and HE_SHELL clearing
+    const g2 = makeBlankGrid(24, 24);
+    for (let c = 0; c < 24; c++) g2[0][c] = 'S';
+    const minelayerLevel = makeCustomLevel(gridToStrings(g2), {
+      playerSpawn: { col: 10, row: 20 },
+      enemySpawns: [{ col: 10, row: 6 }],
+      baseGrid: { col: 2, row: 21 },
+      enemyWave: [
+        { enemyType: 'MINELAYER', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+      ],
+    });
+    const sim2 = new GameSim3D([minelayerLevel]);
+    sim2.startLevel(0);
+    sim2.setTestEquipment('SNOW_TREADS');
+
+    // Step until MINELAYER spawns and drops a concealed mine (far from player initially)
+    let mineX = 0;
+    let mineZ = 0;
+    let foundConcealedMine = false;
+    for (let t = 0; t < 260; t++) {
+      sim2.stepFixed(idleIntent());
+      const snap = sim2.getSnapshot();
+      const enemyMine = snap.mines.find((m) => m.ownerTeam === 'ENEMY');
+      if (enemyMine) {
+        foundConcealedMine = true;
+        assert.equal(enemyMine.revealed, false, 'Enemy mine far from player must start concealed');
+        mineX = enemyMine.x;
+        mineZ = enemyMine.z;
+        break;
+      }
+    }
+    assert.equal(foundConcealedMine, true, 'MINELAYER should place a concealed mine');
+    assert.ok(sim2.getSnapshot().mines.length <= ENEMY_MAX_MINES);
+
+    // Wait for mine to arm, then drive player WITH SNOW_TREADS right onto the mine:
+    // must emit MINE_DETECTED when within 7.2m, and must NOT detonate!
+    let sawDetected = false;
+    let detonatedOnSnowTreads = false;
+    for (let t = 0; t < 260; t++) {
+      const p = sim2.getSnapshot().player;
+      const dx = mineX - p.x;
+      const dz = mineZ - p.z;
+      const dist = Math.hypot(dx, dz);
+      const yaw = dist > 0.2 ? forwardToYaw(dx, dz) : 0;
+      sim2.stepFixed(
+        idleIntent({
+          cameraYaw: yaw,
+          moveForward: dist > 0.2 ? 1 : 0,
+        }),
+      );
+      const evs = sim2.consumeEvents();
+      if (evs.some((e) => e.type === 'MINE_DETECTED')) sawDetected = true;
+      if (evs.some((e) => e.type === 'MINE_DETONATED')) detonatedOnSnowTreads = true;
+      if (dist <= 0.5 && t > 60) break;
+    }
+    assert.equal(sawDetected, true, 'Player approaching concealed enemy mine must trigger MINE_DETECTED');
+    assert.equal(detonatedOnSnowTreads, false, 'SNOW_TREADS must be completely immune to mines');
+    assert.equal(
+      sim2.getSnapshot().mines.some((m) => m.ownerTeam === 'ENEMY' && m.revealed),
+      true,
+      'Detected mine must remain revealed and intact under SNOW_TREADS',
+    );
+
+    // Back away and shoot HE_SHELL onto the enemy mine -> clears it AND emits MINE_DETONATED!
+    for (let t = 0; t < 45; t++) {
+      sim2.stepFixed(idleIntent({ cameraYaw: Math.PI, moveForward: 1 }));
+    }
+    sim2.setTestSecondaryWeapon('HE_SHELL');
+    const pBack = sim2.getSnapshot().player;
+    const yawToMine = forwardToYaw(mineX - pBack.x, mineZ - pBack.z);
+    let clearedByHe = false;
+    for (let t = 0; t < 75; t++) {
+      sim2.stepFixed(idleIntent({ aimYaw: yawToMine, aimPitch: -0.14, fireSecondary: t === 12 }));
+      const evs = sim2.consumeEvents();
+      if (evs.some((e) => e.type === 'MINE_DETONATED')) {
+        clearedByHe = true;
+        break;
+      }
+    }
+    assert.equal(clearedByHe, true, 'HE_SHELL splash must clear/detonate enemy mines');
+  });
+
+  it('handles classic powerups: SHOVEL steel HQ + expiry restore, SPIDER_WEB freezing newly spawned enemies, GRENADE, FIRE_EXTINGUISHER, MINE_SWEEPER, SUPER_STAR, AMMO_CRATE, GOLDEN_EAGLE, UPGRADE_SPEED', () => {
+    // 1. SHOVEL fortifies 8-cell HQ ring to STEEL and restores to 3HP REINFORCED_BRICK after SHOVEL_DURATION
+    const gShovel = makeBlankGrid(20, 20);
+    for (let c = 0; c < 20; c++) gShovel[0][c] = 'S';
+    // 2x2 base at (10, 18) with damaged brick enclosure
+    gShovel[18][10] = 'Q';
+    gShovel[18][11] = 'Q';
+    gShovel[19][10] = 'Q';
+    gShovel[19][11] = 'Q';
+    gShovel[17][9] = 'B';
+    gShovel[17][10] = 'B';
+    gShovel[17][11] = 'B';
+    gShovel[17][12] = 'B';
+    gShovel[18][9] = 'B';
+    gShovel[18][12] = 'B';
+    gShovel[19][9] = 'B';
+    gShovel[19][12] = 'B';
+
+    const shovelLevel = makeCustomLevel(gridToStrings(gShovel), {
+      playerSpawn: { col: 5, row: 17 },
+      baseGrid: { col: 10, row: 18 },
+      initialPickups: [
+        { kind: 'SHOVEL', col: 5, row: 17, ttl: null },
+        { kind: 'GOLDEN_EAGLE', col: 5, row: 15, ttl: null },
+        { kind: 'SUPER_STAR', col: 5, row: 13, ttl: null },
+        { kind: 'HELMET', col: 5, row: 11, ttl: null },
+        { kind: 'EXTRA_LIFE', col: 5, row: 9, ttl: null },
+        { kind: 'SCORE_2000', col: 5, row: 7, ttl: null },
+      ],
+    });
+    const simSh = new GameSim3D([shovelLevel]);
+    simSh.startLevel(0);
+    simSh.stepFixed(idleIntent());
+    const evsShovel = simSh.consumeEvents();
+    assert.ok(evsShovel.some((e) => e.type === 'BASE_FORTIFIED'), 'Expected BASE_FORTIFIED');
+    const snapFort = simSh.getSnapshot();
+    assert.ok(snapFort.baseFortifiedTimer > SHOVEL_DURATION - 0.5);
+
+    const ringCoords: Array<[number, number]> = [
+      [9, 17],
+      [10, 17],
+      [11, 17],
+      [12, 17],
+      [9, 18],
+      [12, 18],
+      [9, 19],
+      [12, 19],
+    ];
+    for (const [c, r] of ringCoords) {
+      assert.equal(
+        snapFort.cells.find((cell) => cell.col === c && cell.row === r)!.type,
+        'STEEL',
+        `HQ ring (${c},${r}) must be STEEL while fortified`,
+      );
+    }
+
+    // Drive north to collect GOLDEN_EAGLE, SUPER_STAR, HELMET, EXTRA_LIFE, SCORE_2000
+    let sawBaseLifeGained = false;
+    for (let t = 0; t < 160; t++) {
+      simSh.stepFixed(idleIntent({ moveForward: 1 }));
+      if (simSh.consumeEvents().some((e) => e.type === 'BASE_LIFE_GAINED')) {
+        sawBaseLifeGained = true;
+      }
+    }
+    const snapPowered = simSh.getSnapshot();
+    assert.equal(sawBaseLifeGained, true, 'Expected BASE_LIFE_GAINED from GOLDEN_EAGLE');
+    assert.equal(snapPowered.base.lives, BASE_START_LIVES + 1);
+    assert.ok(snapPowered.player.primaryLevel >= 1, 'SUPER_STAR must upgrade primaryLevel');
+    assert.ok(snapPowered.player.speedLevel >= 1, 'SUPER_STAR must upgrade speedLevel');
+    assert.ok(snapPowered.player.shield >= 3, 'SUPER_STAR must boost shield');
+    assert.ok(snapPowered.player.invulnerableTimer > HELMET_DURATION - 4, 'HELMET must grant invuln');
+    assert.ok(snapPowered.player.lives >= 4, 'EXTRA_LIFE must grant +1 life');
+    assert.ok(snapPowered.score >= 2000, 'SCORE_2000 must add 2000 score');
+
+    // Step past SHOVEL_DURATION -> all 8 ring cells restore to full 3HP REINFORCED_BRICK!
+    const revBeforeExpire = simSh.getSnapshot().mapRevision;
+    for (let t = 0; t < Math.ceil(SHOVEL_DURATION * 60) + 10; t++) {
+      simSh.stepFixed(idleIntent());
+    }
+    const snapRestored = simSh.getSnapshot();
+    assert.equal(snapRestored.baseFortifiedTimer, 0);
+    assert.ok(snapRestored.mapRevision > revBeforeExpire);
+    for (const [c, r] of ringCoords) {
+      const cell = snapRestored.cells.find((cl) => cl.col === c && cl.row === r)!;
+      assert.equal(cell.type, 'REINFORCED_BRICK', `HQ ring (${c},${r}) must restore to REINFORCED_BRICK`);
+      assert.equal(cell.hp, 24);
+      assert.equal(cell.subMask, SUB_ALL_8);
+    }
+
+    // 2. SPIDER_WEB freezes existing AND newly spawned enemies + GRENADE kills all alive enemies
+    const gWeb = makeBlankGrid(24, 24);
+    for (let c = 0; c < 24; c++) gWeb[0][c] = 'S';
+    const webLevel = makeCustomLevel(gridToStrings(gWeb), {
+      playerSpawn: { col: 10, row: 18 },
+      baseGrid: { col: 10, row: 21 },
+      enemySpawns: [{ col: 10, row: 3 }],
+      maxActiveEnemies: 4,
+      enemyWave: [
+        { enemyType: 'RAPID', shield: 2, colorVariant: 0, isElite: false, equipment: null },
+        { enemyType: 'RAPID', shield: 2, colorVariant: 0, isElite: false, equipment: null },
+        { enemyType: 'RAPID', shield: 2, colorVariant: 0, isElite: false, equipment: null },
+      ],
+      initialPickups: [
+        { kind: 'SPIDER_WEB', col: 10, row: 16, ttl: null },
+        { kind: 'GRENADE', col: 10, row: 12, ttl: null },
+      ],
+    });
+    const simWeb = new GameSim3D([webLevel]);
+    simWeb.startLevel(0);
+    // Let 1st enemy spawn before picking up SPIDER_WEB
+    for (let t = 0; t < 25; t++) simWeb.stepFixed(idleIntent());
+    assert.equal(simWeb.getSnapshot().enemiesAlive, 1);
+
+    // Drive north onto SPIDER_WEB
+    let sawWebCast = false;
+    for (let t = 0; t < 35; t++) {
+      simWeb.stepFixed(idleIntent({ moveForward: 1 }));
+      if (simWeb.consumeEvents().some((e) => e.type === 'SPIDER_WEB_CAST')) {
+        sawWebCast = true;
+        break;
+      }
+    }
+    assert.equal(sawWebCast, true, 'Expected SPIDER_WEB_CAST');
+    assert.ok(simWeb.getSnapshot().spiderWebTimer > SPIDER_WEB_DURATION - 1);
+
+    // Wait for 2nd enemy to spawn WHILE SPIDER_WEB is active
+    for (let t = 0; t < 180; t++) {
+      simWeb.stepFixed(idleIntent());
+      if (simWeb.getSnapshot().enemiesAlive >= 2) break;
+    }
+    const snapTwoEnemies = simWeb.getSnapshot();
+    assert.ok(snapTwoEnemies.enemiesAlive >= 2, '2nd enemy should spawn while SPIDER_WEB is active');
+    const secondEnemy = snapTwoEnemies.enemies[1];
+    assert.ok(secondEnemy.webbedTimer > 2.0, 'Newly spawned enemy must inherit spiderWebTimer!');
+    const posBefore = { x: secondEnemy.x, z: secondEnemy.z };
+    for (let t = 0; t < 40; t++) simWeb.stepFixed(idleIntent());
+    const secondAfter = simWeb.getSnapshot().enemies.find((e) => e.id === secondEnemy.id)!;
+    assert.equal(secondAfter.x, posBefore.x, 'Webbed enemy must not move');
+    assert.equal(secondAfter.z, posBefore.z, 'Webbed enemy must not move');
+
+    // Now drive north onto GRENADE -> kills all alive enemies with EXPLOSION(GRENADE)
+    let sawGrenadeExplosion = false;
+    for (let t = 0; t < 90; t++) {
+      simWeb.stepFixed(idleIntent({ moveForward: 1 }));
+      const evs = simWeb.consumeEvents();
+      if (evs.some((e) => e.type === 'EXPLOSION' && e.kind === 'GRENADE')) {
+        sawGrenadeExplosion = true;
+        break;
+      }
+    }
+    assert.equal(sawGrenadeExplosion, true, 'Expected EXPLOSION(GRENADE)');
+    assert.equal(simWeb.getSnapshot().enemiesAlive, 0, 'GRENADE must kill all alive enemies');
+
+    // 3. FIRE_EXTINGUISHER, MINE_SWEEPER, AMMO_CRATE, and UPGRADE_SPEED
+    const gUtil = makeBlankGrid(24, 24);
+    for (let c = 0; c < 24; c++) gUtil[0][c] = 'S';
+    // Keep minelayer patrolling in north pen so it doesn't body-block the flame shot
+    for (let c = 0; c < 24; c++) gUtil[10][c] = 'S';
+    gUtil[14][11] = 'F';
+    gUtil[13][11] = 'S';
+    const utilLevel = makeCustomLevel(gridToStrings(gUtil), {
+      playerSpawn: { col: 10, row: 18 },
+      baseGrid: { col: 2, row: 21 },
+      enemySpawns: [{ col: 16, row: 4 }],
+      enemyWave: [
+        { enemyType: 'MINELAYER', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+      ],
+      initialPickups: [
+        { kind: 'FIRE_EXTINGUISHER', col: 10, row: 16, ttl: null },
+        { kind: 'MINE_SWEEPER', col: 12, row: 16, ttl: null },
+        { kind: 'AMMO_CRATE', col: 14, row: 16, ttl: null },
+        { kind: 'UPGRADE_SPEED', col: 16, row: 16, ttl: null },
+      ],
+    });
+    const simU = new GameSim3D([utilLevel]);
+    simU.startLevel(0);
+    simU.setTestSecondaryWeapon('FLAME_SHELL');
+
+    // Wait for MINELAYER to drop an enemy mine AND shoot FLAME_SHELL to ignite forest + create fireZone
+    for (let t = 0; t < 260; t++) {
+      simU.stepFixed(idleIntent({ aimYaw: 0, fireSecondary: t === 200 }));
+      if (
+        t > 220 &&
+        simU.getSnapshot().mines.some((m) => m.ownerTeam === 'ENEMY') &&
+        simU.getSnapshot().fireZones.length > 0
+      ) {
+        break;
+      }
+    }
+    const snapBeforeUtil = simU.getSnapshot();
+    assert.ok(snapBeforeUtil.fireZones.length >= 1, 'Expected active fireZone');
+    assert.equal(
+      snapBeforeUtil.cells.find((c) => c.col === 11 && c.row === 14)!.burning,
+      true,
+      'Expected burning forest cell',
+    );
+    assert.ok(
+      snapBeforeUtil.mines.some((m) => m.ownerTeam === 'ENEMY'),
+      'Expected active enemy mine',
+    );
+    assert.ok(snapBeforeUtil.player.secondaryAmmo < snapBeforeUtil.player.secondaryMaxAmmo);
+
+    // Collect FIRE_EXTINGUISHER (north), then drive east to collect MINE_SWEEPER, AMMO_CRATE, UPGRADE_SPEED
+    let sawFireExt = false;
+    let sawMineSweeper = false;
+    let sweptCount = 0;
+    for (let t = 0; t < 40; t++) {
+      simU.stepFixed(idleIntent({ moveForward: 1 }));
+      for (const e of simU.consumeEvents()) {
+        if (e.type === 'FIRE_EXTINGUISHED') sawFireExt = true;
+      }
+      if (sawFireExt) break;
+    }
+    assert.equal(sawFireExt, true, 'Expected FIRE_EXTINGUISHED');
+    assert.equal(simU.getSnapshot().fireZones.length, 0, 'fireZones must be cleared');
+    assert.equal(
+      simU.getSnapshot().cells.find((c) => c.col === 11 && c.row === 14)!.burning,
+      false,
+      'Burning forest must be extinguished',
+    );
+
+    const speedBeforeUpgrade = simU.getSnapshot().player.speedLevel;
+    for (let t = 0; t < 130; t++) {
+      simU.stepFixed(idleIntent({ moveRight: 1 }));
+      for (const e of simU.consumeEvents()) {
+        if (e.type === 'MINE_SWEEPER_ACTIVATED') {
+          sawMineSweeper = true;
+          sweptCount = e.clearedCount;
+        }
+      }
+    }
+    const snapAfterUtil = simU.getSnapshot();
+    assert.equal(sawMineSweeper, true, 'Expected MINE_SWEEPER_ACTIVATED');
+    assert.ok(sweptCount >= 1, `Expected clearedCount >= 1, got ${sweptCount}`);
+    assert.equal(
+      snapAfterUtil.mines.some((m) => m.ownerTeam === 'ENEMY'),
+      false,
+      'MINE_SWEEPER must clear all enemy mines',
+    );
+    assert.equal(snapAfterUtil.player.secondaryType, 'FLAME_SHELL');
+    assert.equal(
+      snapAfterUtil.player.secondaryAmmo,
+      snapAfterUtil.player.secondaryMaxAmmo,
+      'AMMO_CRATE must refill retained secondary weapon to max',
+    );
+    assert.equal(snapAfterUtil.player.speedLevel, speedBeforeUpgrade + 1);
+  });
+
+  it('supports symmetric enemy equipment pickup, equipment drop/respawn rules (shield >= 1 vs shield === 0), elite guaranteed drops, and player respawn penalty', () => {
+    // 1. Enemy walks onto equipment crate, equips it; taking a hit with shield >= 1 pops & respawns it!
+    const g = makeBlankGrid(24, 24);
+    for (let c = 0; c < 24; c++) g[0][c] = 'S';
+    const eqLevel = makeCustomLevel(gridToStrings(g), {
+      playerSpawn: { col: 10, row: 18 },
+      baseGrid: { col: 10, row: 21 },
+      enemySpawns: [{ col: 10, row: 4 }],
+      enemyWave: [
+        { enemyType: 'STANDARD', shield: 2, colorVariant: 0, isElite: true, equipment: null },
+      ],
+      initialPickups: [{ kind: 'AMPHIBIOUS', col: 10, row: 7, ttl: null }],
+    });
+    const sim = new GameSim3D([eqLevel]);
+    sim.startLevel(0);
+
+    // Wait for enemy to spawn and drive south onto AMPHIBIOUS crate
+    let enemyPickedEquip = false;
+    for (let t = 0; t < 160; t++) {
+      sim.stepFixed(idleIntent());
+      const evs = sim.consumeEvents();
+      if (
+        evs.some(
+          (e) => e.type === 'PICKUP_COLLECTED' && e.byTeam === 'ENEMY' && e.kind === 'AMPHIBIOUS',
+        )
+      ) {
+        enemyPickedEquip = true;
+        break;
+      }
+    }
+    assert.equal(enemyPickedEquip, true, 'Enemy must be able to pick up equipment crates symmetrically');
+    assert.equal(sim.getSnapshot().enemies[0].equipment, 'AMPHIBIOUS');
+    assert.equal(sim.getSnapshot().pickups.length, 0);
+
+    // Shoot enemy once while shield === 2 (>= 1): must pop AMPHIBIOUS, respawn it on map (ttl: null), and absorb hit!
+    let sawEquipDropped = false;
+    for (let t = 0; t < 50; t++) {
+      const snap = sim.getSnapshot();
+      const e = snap.enemies[0];
+      const aim = forwardToYaw(e.x - snap.player.x, e.z - snap.player.z);
+      sim.stepFixed(idleIntent({ aimYaw: aim, firePrimary: t === 6 }));
+      if (
+        sim.consumeEvents().some(
+          (ev) => ev.type === 'EQUIPMENT_DROPPED' && ev.equipment === 'AMPHIBIOUS',
+        )
+      ) {
+        sawEquipDropped = true;
+        break;
+      }
+    }
+    assert.equal(sawEquipDropped, true, 'Hit on shield >= 1 tank with equipment must emit EQUIPMENT_DROPPED');
+    const snapAfterPop = sim.getSnapshot();
+    assert.equal(snapAfterPop.enemies[0].equipment, null);
+    assert.equal(snapAfterPop.enemies[0].shield, 2, 'Popping equipment must absorb the hit');
+    assert.equal(
+      snapAfterPop.pickups.some((p) => p.kind === 'AMPHIBIOUS' && p.ttl === null),
+      true,
+      'Dropped equipment must respawn randomly on map with ttl === null',
+    );
+
+    // Kill the elite enemy completely -> elite ALWAYS spawns a drop!
+    const pickupsBeforeEliteKill = snapAfterPop.pickups.length;
+    for (let t = 0; t < 240; t++) {
+      const snap = sim.getSnapshot();
+      const e = snap.enemies[0];
+      if (!e) break;
+      const aim = forwardToYaw(e.x - snap.player.x, e.z - snap.player.z);
+      sim.stepFixed(idleIntent({ aimYaw: aim, firePrimary: true }));
+    }
+    assert.equal(sim.getSnapshot().enemiesAlive, 0);
+    assert.ok(
+      sim.getSnapshot().pickups.length > pickupsBeforeEliteKill,
+      'Killing an isElite enemy must always spawn a pickup drop',
+    );
+
+    // 2. shield === 0 enemy with equipment dies with ZERO equipment drop
+    const zeroLevel = makeCustomLevel(gridToStrings(g), {
+      playerSpawn: { col: 10, row: 14 },
+      baseGrid: { col: 2, row: 21 },
+      enemySpawns: [{ col: 10, row: 6 }],
+      enemyWave: [
+        { enemyType: 'STANDARD', shield: 0, colorVariant: 0, isElite: false, equipment: 'RAINBOW_FRAME' },
+      ],
+    });
+    const simZ = new GameSim3D([zeroLevel]);
+    simZ.startLevel(0);
+    for (let t = 0; t < 75; t++) simZ.stepFixed(idleIntent());
+    let sawDropOnZero = false;
+    for (let t = 0; t < 50; t++) {
+      const snap = simZ.getSnapshot();
+      const e = snap.enemies[0];
+      if (!e) break;
+      const aim = forwardToYaw(e.x - snap.player.x, e.z - snap.player.z);
+      simZ.stepFixed(idleIntent({ aimYaw: aim, firePrimary: t === 5 }));
+      if (simZ.consumeEvents().some((ev) => ev.type === 'EQUIPMENT_DROPPED')) {
+        sawDropOnZero = true;
+      }
+    }
+    assert.equal(simZ.getSnapshot().enemiesAlive, 0);
+    assert.equal(sawDropOnZero, false, 'shield === 0 tank must die with ZERO equipment drop');
+
+    // 3. Player respawn penalty: primaryLevel-1, speedLevel-1, secondaryAmmo = floor(ammo/2) retaining type
+    const respawnLevel = makeCustomLevel(gridToStrings(g), {
+      playerSpawn: { col: 10, row: 14 },
+      baseGrid: { col: 2, row: 21 },
+      enemySpawns: [{ col: 10, row: 6 }],
+      enemyWave: [
+        { enemyType: 'ARMOR_PIERCING', shield: 5, colorVariant: 0, isElite: false, equipment: null },
+      ],
+      initialPickups: [
+        { kind: 'SUPER_STAR', col: 10, row: 14, ttl: null },
+        { kind: 'SUPER_STAR', col: 10, row: 14, ttl: null },
+        { kind: 'HE_SHELL', col: 10, row: 14, ttl: null },
+      ],
+    });
+    const simR = new GameSim3D([respawnLevel]);
+    simR.startLevel(0);
+    simR.stepFixed(idleIntent());
+    const beforeDeath = simR.getSnapshot().player;
+    assert.equal(beforeDeath.primaryLevel, 2);
+    assert.equal(beforeDeath.speedLevel, 2);
+    assert.equal(beforeDeath.secondaryType, 'HE_SHELL');
+    const ammoBefore = beforeDeath.secondaryAmmo;
+
+    // Wait out player spawn invuln (3s = 180 ticks) and let AP enemy 1-shot player, then wait for respawn
+    let sawPlayerKilled = false;
+    let sawPlayerRespawned = false;
+    for (let t = 0; t < 700; t++) {
+      simR.stepFixed(idleIntent());
+      for (const e of simR.consumeEvents()) {
+        if (e.type === 'TANK_DESTROYED' && e.team === 'PLAYER') sawPlayerKilled = true;
+        if (e.type === 'TANK_SPAWNED' && e.team === 'PLAYER' && sawPlayerKilled) {
+          sawPlayerRespawned = true;
+        }
+      }
+      if (sawPlayerRespawned) break;
+    }
+    assert.equal(sawPlayerKilled, true, 'Expected AP enemy to kill player');
+    assert.equal(sawPlayerRespawned, true, 'Expected player to respawn');
+    const afterRespawn = simR.getSnapshot().player;
+    assert.equal(afterRespawn.primaryLevel, 1, 'primaryLevel must drop by 1 on respawn');
+    assert.equal(afterRespawn.speedLevel, 1, 'speedLevel must drop by 1 on respawn');
+    assert.equal(afterRespawn.secondaryType, 'HE_SHELL', 'secondaryType must be retained');
+    assert.equal(afterRespawn.secondaryAmmo, Math.floor(ammoBefore / 2), 'secondaryAmmo must be halved');
+  });
+
+  it('routes dynamically with FlowField3D around water obstacles and reroutes through newly blasted brick gaps', () => {
+    // 1. Water barrier across row 10 with bridge ONLY on east side (cols 17..18)
+    const g = makeBlankGrid(20, 20);
+    for (let c = 0; c < 17; c++) {
+      g[10][c] = 'W';
+    }
+    const map = new VoxelMap3D(makeCustomLevel(gridToStrings(g)));
+    const flow = new FlowField3D(map, 5, 16);
+
+    const startX = (5 + 0.5) * CELL_SIZE;
+    const startZ = (6 + 0.5) * CELL_SIZE;
+
+    // Non-amphibious must route EAST (+dx) toward the bridge around the river
+    const landDir = flow.sampleDirection(startX, startZ, false);
+    assert.ok(landDir !== null);
+    assert.ok(landDir.dx > 0.3, `Land tank should steer East around river, got dx=${landDir.dx}`);
+
+    // Amphibious routes straight SOUTH (+dz) across the river
+    const amphDir = flow.sampleDirection(startX, startZ, true);
+    assert.ok(amphDir !== null);
+    assert.ok(amphDir.dz > 0.7, `Amphibious tank should steer South across river, got dz=${amphDir.dz}`);
+
+    // 2. Brick wall across row 10 (cols 0..16), open detour at cols 17..18
+    const gBrick = makeBlankGrid(20, 20);
+    for (let c = 0; c < 17; c++) {
+      gBrick[10][c] = 'B';
+    }
+    const mapB = new VoxelMap3D(makeCustomLevel(gridToStrings(gBrick)));
+    const flowB = new FlowField3D(mapB, 5, 16);
+
+    // Before blasting: open detour East is cheaper than smashing through brick (cost 40)
+    const beforeBlast = flowB.sampleDirection(startX, startZ, false);
+    assert.ok(beforeBlast !== null);
+    assert.ok(
+      beforeBlast.dx > 0.3,
+      `Before blasting brick wall, should prefer open corridor East, got dx=${beforeBlast.dx}`,
+    );
+    const revBefore = mapB.mapRevision;
+
+    // Blast a gap directly at (col 5, row 10)
+    for (let s = 0; s < 8; s++) {
+      mapB.damageSubVoxel(5, 10, s, 1, false);
+    }
+    assert.ok(mapB.mapRevision > revBefore, 'Blasting brick must increment mapRevision');
+    assert.equal(mapB.getCell(5, 10)!.type, 'EMPTY');
+
+    // Immediately after blasting: FlowField3D invalidates cache and reroutes straight SOUTH through the gap!
+    const afterBlast = flowB.sampleDirection(startX, startZ, false);
+    assert.ok(afterBlast !== null);
+    assert.ok(
+      afterBlast.dz > 0.7,
+      `After blasting brick gap, should reroute straight South, got dx=${afterBlast.dx}, dz=${afterBlast.dz}`,
+    );
+    assert.equal(flowB.getCachedRevision(), mapB.mapRevision);
   });
 });
