@@ -1,4 +1,5 @@
 import './styles.css';
+import { SoundEngine } from './audio/SoundEngine.ts';
 import {
   FIXED_DT,
   GameEngine,
@@ -24,9 +25,10 @@ function bootstrap(): void {
   const engine = new GameEngine({ autoStart: false });
   const levels = engine.getLevels();
 
-  // 2. Keybindings persistence + IME-safe InputManager
+  // 2. Keybindings persistence + IME-safe InputManager + Web Audio SoundEngine
   const keyBindings = new KeyBindingsManager();
   const inputManager = new InputManager(keyBindings);
+  const soundEngine = new SoundEngine();
 
   // 3. UI Shell, HUD, and Overlays
   let keyBindingsModal: KeyBindingsModal;
@@ -53,6 +55,8 @@ function bootstrap(): void {
   const hudView = new HudView(appRoot, keyBindings, {
     onPauseClick: togglePause,
     onKeySettingsClick: openKeySettings,
+    onToggleMuteClick: () => soundEngine.toggleMute(),
+    initialMuted: soundEngine.isMuted(),
   });
 
   // 4. 2D Procedural Canvas Renderer mounted inside HUD center stage
@@ -83,7 +87,15 @@ function bootstrap(): void {
   // 5. Overlays mounted into HudView overlay layer (KeyBindingsModal last so it stays on top)
   const overlayHost = hudView.getOverlayHost();
 
+  const blurActiveButton = (): void => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+  };
+
   const startStage = (mode: GameMode, levelIndex: number): void => {
+    blurActiveButton();
     canvasRenderer.resetEffects();
     inputManager.clearState();
     engine.startGame(mode, levelIndex);
@@ -99,16 +111,19 @@ function bootstrap(): void {
 
   const pauseAndResultOverlay = new PauseAndResultOverlay(overlayHost, {
     onResume: () => {
+      blurActiveButton();
       engine.resume();
       inputManager.clearState();
     },
     onOpenKeySettings: openKeySettings,
     onRestart: () => {
+      blurActiveButton();
       canvasRenderer.resetEffects();
       inputManager.clearState();
       engine.restartLevel();
     },
     onNextStage: () => {
+      blurActiveButton();
       canvasRenderer.resetEffects();
       inputManager.clearState();
       if (!engine.nextLevel()) {
@@ -159,6 +174,7 @@ function bootstrap(): void {
     const events = engine.consumeEvents();
     const snapshot = engine.getSnapshot();
 
+    soundEngine.playEvents(events);
     renderer.render(snapshot, events, frameDt);
     hudView.update(snapshot, events);
 
@@ -184,6 +200,7 @@ function bootstrap(): void {
     resizeObserver?.disconnect();
     window.removeEventListener('resize', syncCanvasSize);
     renderer.dispose?.();
+    soundEngine.dispose();
     inputManager.destroy();
     keyBindingsModal.destroy();
     pauseAndResultOverlay.destroy();

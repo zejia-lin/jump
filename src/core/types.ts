@@ -43,7 +43,8 @@ export type EquipmentType =
   | 'AMPHIBIOUS'
   | 'SNOW_TREADS'
   | 'FRONTAL_ARMOR'
-  | 'CAMOUFLAGE';
+  | 'CAMOUFLAGE'
+  | 'RAINBOW_FRAME';
 
 export type SecondaryWeaponType =
   | 'MACHINE_GUN'

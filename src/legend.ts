@@ -168,7 +168,7 @@ const root = document.getElementById('root')!;
 const header = el('div', 'header');
 header.append(
   el('h1', '', '《坦克大战 2004》正版三色浮雕宝物 · 战车 · 地形 & HUD 全图鉴'),
-  el('div', 'sub', '正版风格规范：红=武器/弹药 · 黄=自身升级/4件装备 · 银白=战术道具/加分宝物（半透明无底色纯剪影浮雕）'),
+  el('div', 'sub', '正版风格规范：红=武器/弹药 · 黄=自身升级/5件装备 · 银白=战术道具/加分宝物（半透明无底色纯剪影浮雕）'),
 );
 root.append(header);
 
@@ -295,11 +295,11 @@ secProj.append(projGrid);
 root.append(secProj);
 
 // ============================================================================
-// 3. YELLOW FAMILY — SELF UPGRADES (4, BRACKET) + 4 EQUIPMENT (SOLID FRAME)
+// 3. YELLOW FAMILY — SELF UPGRADES (4, BRACKET) + 5 EQUIPMENT (SOLID FRAME)
 // ============================================================================
 const secYellow = el('div', 'section');
-secYellow.append(el('div', 'sec-title sec-yellow', '三、🟡 黄色系：自身强化升级（左 4 断角细框）+ 4 件通用装备（右 4 连续细框 · 额外1层装备盾）'));
-const yellowGrid = el('div', 'grid grid-8');
+secYellow.append(el('div', 'sec-title sec-yellow', '三、🟡 黄色系：自身强化升级（左 4 断角细框）+ 5 件通用装备（右 5 连续细框 · 有护甲时额外1层装备盾）'));
+const yellowGrid = el('div', 'grid grid-9');
 
 const YELLOW_ITEMS: Array<{
   kind: PickupKind;
@@ -313,10 +313,11 @@ const YELLOW_ITEMS: Array<{
   { kind: 'UPGRADE_SPEED', category: 'POWERUP', name: '加快移速射速', tagClass: 't-r1', tag: 'T1 升级', desc: '>>> 三连箭头；移动与射速等级 +1 (Lv0~3)' },
   { kind: 'UPGRADE_PRIMARY', category: 'POWERUP', name: '火力与发弹数', tagClass: 't-r1', tag: 'T1 升级', desc: '三发竖排炮弹；主炮等级 +1 (Lv2起双发)' },
   { kind: 'SUPER_STAR', category: 'POWERUP', name: '全能金星 ★', tagClass: 't-r3', tag: 'T3 稀有', desc: '立体五角星；同时 防甲+1 & 移速+1 & 火力+1' },
-  { kind: 'AMPHIBIOUS', category: 'EQUIPMENT', name: '渡水装', tagClass: 't-eq', tag: '装备·波浪', desc: '三道水波纹；自由驶过河流并开火捡宝' },
-  { kind: 'SNOW_TREADS', category: 'EQUIPMENT', name: '雪地防滑装', tagClass: 't-eq', tag: '装备·雪花', desc: '六角结晶雪花；免雪地打滑且踩雷无事' },
-  { kind: 'FRONTAL_ARMOR', category: 'EQUIPMENT', name: '正前方盔甲', tagClass: 't-eq', tag: '装备·弯刀', desc: '月亮形弯刀；正面弹开主炮/机枪不脱落' },
+  { kind: 'AMPHIBIOUS', category: 'EQUIPMENT', name: '渡水装', tagClass: 't-eq', tag: '装备·蓝框', desc: '三道水波纹；坦克周身发光蓝框，自由渡河作战' },
+  { kind: 'SNOW_TREADS', category: 'EQUIPMENT', name: '雪地防滑装', tagClass: 't-eq', tag: '装备·白翼', desc: '六角雪花；车体两侧白色羽翼，免雪滑且踩雷无事' },
+  { kind: 'FRONTAL_ARMOR', category: 'EQUIPMENT', name: '正前方盔甲', tagClass: 't-eq', tag: '装备·金月', desc: '月亮形弯刀；车头弯月金盾，有护甲时正面弹开主炮/机枪' },
   { kind: 'CAMOUFLAGE', category: 'EQUIPMENT', name: '迷彩装', tagClass: 't-eq', tag: '装备·松树', desc: '三层针叶松树；密林深度隐身，烧林失效' },
+  { kind: 'RAINBOW_FRAME', category: 'EQUIPMENT', name: '彩框', tagClass: 't-eq', tag: '装备·彩框', desc: '流光棱彩双框；移速+25%、主炮射速/弹速大幅强化' },
 ];
 
 for (const item of YELLOW_ITEMS) {

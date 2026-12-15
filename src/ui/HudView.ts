@@ -21,6 +21,7 @@ import {
   miniLifeTankSvg,
   pauseActionSvg,
   secondaryWeaponSvg,
+  soundActionSvg,
   speedChevronsSvg,
   spiderWebSvg,
   stageFlagSvg,
@@ -30,6 +31,8 @@ import {
 export interface HudViewOptions {
   onPauseClick?: () => void;
   onKeySettingsClick?: () => void;
+  onToggleMuteClick?: () => boolean;
+  initialMuted?: boolean;
 }
 
 interface PlayerHudRefs {
@@ -74,6 +77,7 @@ export class HudView {
   private readonly spiderWebNum: HTMLSpanElement;
   private readonly mineRevealItem: HTMLDivElement;
   private readonly mineRevealNum: HTMLSpanElement;
+  private readonly soundBtn: HTMLButtonElement;
   private readonly pauseBtn: HTMLButtonElement;
   private readonly playerHuds: Record<PlayerId, PlayerHudRefs>;
 
@@ -176,6 +180,19 @@ export class HudView {
     const topControls = document.createElement('div');
     topControls.className = 't2004-top-controls-inline';
 
+    this.soundBtn = document.createElement('button');
+    this.soundBtn.type = 'button';
+    this.soundBtn.className = 't2004-icon-action-btn';
+    this.soundBtn.title = options.initialMuted ? 'Unmute Sound' : 'Mute Sound';
+    this.soundBtn.setAttribute('aria-label', 'Toggle Sound');
+    this.soundBtn.innerHTML = soundActionSvg(Boolean(options.initialMuted));
+    this.soundBtn.addEventListener('click', () => {
+      const nowMuted = this.options.onToggleMuteClick?.() ?? false;
+      this.soundBtn.innerHTML = soundActionSvg(nowMuted);
+      this.soundBtn.title = nowMuted ? 'Unmute Sound' : 'Mute Sound';
+      this.soundBtn.blur();
+    });
+
     const keysBtn = document.createElement('button');
     keysBtn.type = 'button';
     keysBtn.className = 't2004-icon-action-btn';
@@ -196,7 +213,7 @@ export class HudView {
       this.options.onPauseClick?.();
     });
 
-    topControls.append(keysBtn, this.pauseBtn);
+    topControls.append(this.soundBtn, keysBtn, this.pauseBtn);
 
     topCenter.append(
       stageItem,

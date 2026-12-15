@@ -1667,22 +1667,26 @@ export class Effects2D {
     const primaryRing =
       kind === 'GOLDEN_EAGLE'
         ? '#facc15'
-        : category === 'EQUIPMENT'
-          ? '#10b981'
-          : category === 'POWERUP'
-            ? '#38bdf8'
-            : '#facc15';
+        : kind === 'RAINBOW_FRAME'
+          ? '#f472b6'
+          : category === 'EQUIPMENT'
+            ? '#10b981'
+            : category === 'POWERUP'
+              ? '#38bdf8'
+              : '#facc15';
 
     const accent =
-      kind === 'AP_SHELL' || kind === 'ARMOR_UP' || kind === 'AMPHIBIOUS'
+      kind === 'RAINBOW_FRAME'
         ? '#38bdf8'
-        : kind === 'HE_SHELL' || kind === 'FLAME_SHELL' || kind === 'GRENADE' || kind === 'FIRE_EXTINGUISHER'
-          ? '#f97316'
-          : kind === 'MINE' || kind === 'MINE_SWEEPER' || kind === 'CAMOUFLAGE' || kind === 'UPGRADE_SPEED'
-            ? '#10b981'
-            : kind === 'SPIDER_WEB'
-              ? '#e2e8f0'
-              : '#facc15';
+        : kind === 'AP_SHELL' || kind === 'ARMOR_UP' || kind === 'AMPHIBIOUS'
+          ? '#38bdf8'
+          : kind === 'HE_SHELL' || kind === 'FLAME_SHELL' || kind === 'GRENADE' || kind === 'FIRE_EXTINGUISHER'
+            ? '#f97316'
+            : kind === 'MINE' || kind === 'MINE_SWEEPER' || kind === 'CAMOUFLAGE' || kind === 'UPGRADE_SPEED'
+              ? '#10b981'
+              : kind === 'SPIDER_WEB'
+                ? '#e2e8f0'
+                : '#facc15';
 
     this.rings.push({
       x,

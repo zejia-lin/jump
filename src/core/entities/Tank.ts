@@ -5,6 +5,7 @@ import {
   PLAYER_INITIAL_LIVES,
   PLAYER_INITIAL_SHIELD,
   PLAYER_MAX_SHIELD,
+  RAINBOW_SPEED_MULTIPLIER,
   SPAWN_INVULNERABLE_DURATION,
   SPEED_LEVEL_MULTIPLIERS,
   TANK_SIZE,
@@ -164,7 +165,9 @@ export class Tank {
       Math.min(SPEED_LEVEL_MULTIPLIERS.length - 1, Math.floor(this.speedLevel)),
     );
     const slowFactor = this.slowedTimer > 0 ? HE_SLOW_SPEED_MULTIPLIER : 1.0;
-    return base * SPEED_LEVEL_MULTIPLIERS[clampedLevel] * slowFactor;
+    const rainbowFactor =
+      this.equipment === 'RAINBOW_FRAME' ? RAINBOW_SPEED_MULTIPLIER : 1.0;
+    return base * SPEED_LEVEL_MULTIPLIERS[clampedLevel] * slowFactor * rainbowFactor;
   }
 
   getCenter(): { x: number; y: number } {
@@ -239,11 +242,15 @@ export class Tank {
   /**
    * GDD v1.3 3-layer protection model (symmetric for BOTH players and enemies):
    * 1. Invulnerability blocks ALL damage (including AP_SHELL).
-   * 2. AP_SHELL (`instantKill: true`) bypasses BOTH equipment shield AND all 5 armor bars for a 1-hit kill,
-   *    detaching any worn equipment so caller re-spawns it on the map.
-   * 3. Any worn equipment acts as 1 outer shield layer: absorbs the hit, pops off, leaves `shield` untouched!
-   * 4. Armor bars (`shield`, 0.5 step precision up to 5) absorb damage next.
-   * 5. At `shield === 0`, tank hull is destroyed in 1 hit.
+   * 2. At `shield <= 0`: worn equipment CANNOT absorb attacks — tank is destroyed immediately
+   *    with ZERO equipment drop (prevents 0-armor grunts from flooding the map with gear).
+   * 3. When `shield > 0`:
+   *    - AP_SHELL (`instantKill: true`) bypasses BOTH equipment shield AND all 5 armor bars for a 1-hit kill,
+   *      detaching any worn equipment so caller re-spawns it on the map.
+   *    - Weakened AP_SHELL (`bypassEquipment: true`) bypasses equipment (detaching it) and strips `shield`.
+   *    - Normal / HE / Flame / Fire / Mine hits: any worn equipment acts as 1 outer shield layer,
+   *      absorbs the hit, pops off (re-spawning on the map), and leaves `shield` untouched!
+   *    - Otherwise armor bars (`shield`, 0.5 step precision up to 5) absorb damage.
    */
   applyDamage(
     damage: number,
@@ -251,6 +258,21 @@ export class Tank {
   ): TankDamageResult {
     if (!this.alive || this.invulnerableTimer > 0) {
       return { outcome: 'IMMUNE', droppedEquipment: null };
+    }
+
+    // Rule: 0-armor tank cannot block attacks with equipment and drops NO equipment on death.
+    if (this.shield <= 0) {
+      this.equipment = null;
+      this.shield = 0;
+      this.alive = false;
+      this.moving = false;
+      this.sliding = false;
+      this.slideRemainingPx = 0;
+      this.slideDirection = null;
+      this.fireDamageTimer = 0;
+      this.webbedTimer = 0;
+      this.slowedTimer = 0;
+      return { outcome: 'DESTROYED', droppedEquipment: null };
     }
 
     if (opts?.instantKill) {
@@ -271,23 +293,12 @@ export class Tank {
     if (opts?.bypassEquipment) {
       const dropped = this.equipment;
       this.equipment = null;
-      if (this.shield > 0) {
-        const effectiveDamage = Math.max(0.5, damage);
-        this.shield = Math.max(
-          0,
-          Math.round((this.shield - effectiveDamage) * 2) / 2,
-        );
-        return { outcome: 'SHIELD_HIT', droppedEquipment: dropped };
-      }
-      this.alive = false;
-      this.moving = false;
-      this.sliding = false;
-      this.slideRemainingPx = 0;
-      this.slideDirection = null;
-      this.fireDamageTimer = 0;
-      this.webbedTimer = 0;
-      this.slowedTimer = 0;
-      return { outcome: 'DESTROYED', droppedEquipment: dropped };
+      const effectiveDamage = Math.max(0.5, damage);
+      this.shield = Math.max(
+        0,
+        Math.round((this.shield - effectiveDamage) * 2) / 2,
+      );
+      return { outcome: 'SHIELD_HIT', droppedEquipment: dropped };
     }
 
     if (this.equipment !== null) {
@@ -296,25 +307,12 @@ export class Tank {
       return { outcome: 'EQUIPMENT_DROPPED', droppedEquipment: dropped };
     }
 
-    if (this.shield > 0) {
-      const effectiveDamage = Math.max(0.5, damage);
-      this.shield = Math.max(
-        0,
-        Math.round((this.shield - effectiveDamage) * 2) / 2,
-      );
-      return { outcome: 'SHIELD_HIT', droppedEquipment: null };
-    }
-
-    // Body is 1-hit fatal when shield === 0 and no equipment/invulnerability.
-    this.alive = false;
-    this.moving = false;
-    this.sliding = false;
-    this.slideRemainingPx = 0;
-    this.slideDirection = null;
-    this.fireDamageTimer = 0;
-    this.webbedTimer = 0;
-    this.slowedTimer = 0;
-    return { outcome: 'DESTROYED', droppedEquipment: null };
+    const effectiveDamage = Math.max(0.5, damage);
+    this.shield = Math.max(
+      0,
+      Math.round((this.shield - effectiveDamage) * 2) / 2,
+    );
+    return { outcome: 'SHIELD_HIT', droppedEquipment: null };
   }
 
   /**

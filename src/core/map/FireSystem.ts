@@ -372,7 +372,7 @@ export class FireSystem {
       }
     }
 
-    // 5. Dual-team continuous fire damage (GDD v1.3: damages BOTH PLAYER and ENEMY tanks; equipment acts as 1 shield)
+    // 5. Dual-team continuous fire damage (GDD v1.3: damages BOTH PLAYER and ENEMY tanks; equipment acts as 1 shield when shield > 0)
     for (const tank of tanks) {
       if (!tank.alive) {
         tank.fireDamageTimer = 0;

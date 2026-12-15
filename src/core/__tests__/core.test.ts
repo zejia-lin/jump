@@ -83,7 +83,7 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
       );
     }
 
-    // Verify Eagle HQ 2x2 cells and brick enclosure (top, left, right)
+    // Verify Eagle HQ 2x2 cells, grey reinforced enclosure (top, left, right), and reinforced top cap (R S S R)
     for (let dr = 0; dr < 2; dr++) {
       for (let dc = 0; dc < 2; dc++) {
         assert.equal(
@@ -95,12 +95,16 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
     for (let dc = -1; dc <= 2; dc++) {
       assert.equal(
         map.getCell(level.baseGrid.col + dc, level.baseGrid.row - 1)?.type,
-        'BRICK',
-        `Level ${level.id} base top wall missing at dc=${dc}`,
+        'REINFORCED_BRICK',
+        `Level ${level.id} base inner top wall must be REINFORCED_BRICK at dc=${dc}`,
       );
     }
-    assert.equal(map.getCell(level.baseGrid.col - 1, level.baseGrid.row)?.type, 'BRICK');
-    assert.equal(map.getCell(level.baseGrid.col + 2, level.baseGrid.row)?.type, 'BRICK');
+    assert.equal(map.getCell(level.baseGrid.col - 1, level.baseGrid.row)?.type, 'REINFORCED_BRICK');
+    assert.equal(map.getCell(level.baseGrid.col + 2, level.baseGrid.row)?.type, 'REINFORCED_BRICK');
+    assert.equal(map.getCell(level.baseGrid.col - 1, level.baseGrid.row - 2)?.type, 'REINFORCED_BRICK');
+    assert.equal(map.getCell(level.baseGrid.col, level.baseGrid.row - 2)?.type, 'STEEL');
+    assert.equal(map.getCell(level.baseGrid.col + 1, level.baseGrid.row - 2)?.type, 'STEEL');
+    assert.equal(map.getCell(level.baseGrid.col + 2, level.baseGrid.row - 2)?.type, 'REINFORCED_BRICK');
 
     // Verify all player and enemy spawn footprints (2x2 half-tiles) are on even coords, unobstructed, and have an open exit
     const checkSpawn = (label: string, sp: { col: number; row: number }) => {
@@ -198,10 +202,10 @@ test('GDD v1.3 weapon config invariants: primary never breaks steel & 5 secondar
   for (const cfg of PRIMARY_WEAPON_LEVELS) {
     assert.equal(cfg.canBreakSteel, false);
   }
-  assert.equal(PRIMARY_WEAPON_LEVELS[0].maxActiveBullets, 1);
-  assert.equal(PRIMARY_WEAPON_LEVELS[1].maxActiveBullets, 1);
-  assert.equal(PRIMARY_WEAPON_LEVELS[2].maxActiveBullets, 2);
-  assert.equal(PRIMARY_WEAPON_LEVELS[3].maxActiveBullets, 2);
+  assert.equal(PRIMARY_WEAPON_LEVELS[0].maxActiveBullets, 3);
+  assert.equal(PRIMARY_WEAPON_LEVELS[1].maxActiveBullets, 4);
+  assert.equal(PRIMARY_WEAPON_LEVELS[2].maxActiveBullets, 5);
+  assert.equal(PRIMARY_WEAPON_LEVELS[3].maxActiveBullets, 6);
 
   assert.equal(SECONDARY_WEAPON_CONFIGS.MACHINE_GUN.maxAmmo, 250);
   assert.equal(SECONDARY_WEAPON_CONFIGS.MACHINE_GUN.damage, 0.5);
@@ -441,7 +445,7 @@ test('Terrain rules: Snow causes inertia slide on key release, eliminated by SNO
   assert.equal(gripped.x, gripReleaseX, 'Tank with SNOW_TREADS must not slide');
 });
 
-test('Primary weapon Lv0..Lv3 single vs double shot & bullet-vs-bullet cancel', () => {
+test('Primary weapon Lv0..Lv3 progressive continuous fire & NO mid-air bullet cancellation', () => {
   const combat = new CombatSystem();
   const events = new EventQueue();
   const map = TileMap.fromGrid(Array.from({ length: 12 }, () => '.'.repeat(12)));
@@ -458,28 +462,31 @@ test('Primary weapon Lv0..Lv3 single vs double shot & bullet-vs-bullet cancel', 
   });
 
   const projectiles: Projectile[] = [];
-  assert.ok(combat.tryFirePrimary(p1, projectiles, events));
+  for (let i = 0; i < 3; i++) {
+    p1.fireCooldown = 0;
+    assert.ok(combat.tryFirePrimary(p1, projectiles, events), `Lv0 allows bullet #${i + 1}`);
+  }
   p1.fireCooldown = 0;
   assert.equal(
     combat.tryFirePrimary(p1, projectiles, events),
     null,
-    'Lv0 primary allows only 1 active bullet',
+    'Lv0 primary caps at 3 active bullets',
   );
 
-  // Upgrade to Lv2 -> allows 2 active bullets simultaneously
+  // Upgrade to Lv2 -> allows up to 5 active bullets simultaneously
   p1.primaryLevel = 2;
-  assert.ok(
-    combat.tryFirePrimary(p1, projectiles, events),
-    'Lv2 primary allows 2nd simultaneous bullet',
-  );
+  for (let i = 0; i < 2; i++) {
+    p1.fireCooldown = 0;
+    assert.ok(combat.tryFirePrimary(p1, projectiles, events));
+  }
   p1.fireCooldown = 0;
   assert.equal(
     combat.tryFirePrimary(p1, projectiles, events),
     null,
-    'Lv2 primary caps at 2 active bullets',
+    'Lv2 primary caps at 5 active bullets',
   );
 
-  // Bullet-vs-bullet cancellation between player and enemy
+  // M4 rule: opposing bullets pass cleanly past each other (NO mid-air cancellation)
   const duelProjectiles: Projectile[] = [
     new Projectile({
       id: 'pb',
@@ -515,10 +522,11 @@ test('Primary weapon Lv0..Lv3 single vs double shot & bullet-vs-bullet cancel', 
       friendlyFireBullets: false,
     });
   }
-  assert.equal(duelProjectiles.length, 0, 'Opposing bullets should cancel each other');
-  assert.ok(
+  assert.equal(duelProjectiles.length, 2, 'Opposing bullets must NOT cancel each other mid-air');
+  assert.equal(
     events.consume().some((e) => e.type === 'BULLET_CANCELLED'),
-    'Should emit BULLET_CANCELLED',
+    false,
+    'No BULLET_CANCELLED emitted when opposing shells pass each other',
   );
 });
 
@@ -700,12 +708,14 @@ test('Multi-life Base Eagle loses lives with 3s grace invuln and triggers GAME_O
   assert.ok(base.invulnerableTimer > 0);
   assert.equal(engine.getStatus(), 'PLAYING');
   assert.ok(engine.consumeEvents().some((e) => e.type === 'BASE_LIFE_LOST' && e.remainingLives === 2));
-  // LIFE_LOST also repairs the protective brick enclosure around the Eagle!
-  assert.equal(engine.getTileMap().getCell(7, 13)?.type, 'BRICK');
+  // LIFE_LOST also repairs the protective grey reinforced brick enclosure around the Eagle!
+  assert.equal(engine.getTileMap().getCell(7, 13)?.type, 'REINFORCED_BRICK');
 
-  // Reduce to final life, clear grace invuln & top brick -> fatal hit triggers GAME_OVER
+  // Reduce to final life, clear grace invuln & top defense -> fatal hit triggers GAME_OVER
   base.lives = 1;
   base.invulnerableTimer = 0;
+  engine.getTileMap().setCell(7, 12, 'EMPTY');
+  engine.getTileMap().setCell(8, 12, 'EMPTY');
   engine.getTileMap().setCell(7, 13, 'EMPTY');
   engine.getTileMap().setCell(8, 13, 'EMPTY');
   p1.fireCooldown = 0;

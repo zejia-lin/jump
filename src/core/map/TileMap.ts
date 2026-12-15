@@ -38,6 +38,10 @@ export interface ProjectileCellHitOptions {
   direction?: Direction;
   hitX?: number;
   hitY?: number;
+  /** Lateral half-width perpendicular to travel axis for fine-grained sub-brick carving. */
+  lateralHalf?: number;
+  /** When true (e.g. centered PRIMARY shot across a solid 2-cell wall seam), chips the full front half-slice. */
+  fullFrontSlice?: boolean;
 }
 
 function getDirectionalSlices(direction: Direction | undefined): {
@@ -433,9 +437,62 @@ export class TileMap {
             opts?.hitY,
           );
           nextMask = currentMask & ~bit;
+        } else if (
+          !opts?.fullFrontSlice &&
+          opts?.hitX !== undefined &&
+          opts?.hitY !== undefined
+        ) {
+          // Fine-grained lateral sub-brick carving:
+          // Check front strip first along the bullet's lateral lane; if that lane in `front`
+          // was ALREADY cleared (e.g. BL gone, TL still ahead!), continue straight into `back`
+          // along the SAME lateral lane instead of jumping sideways to an untouched side!
+          const lateralHalf = opts.lateralHalf ?? 7.0;
+          const isVertical =
+            opts.direction === 'UP' ||
+            opts.direction === 'DOWN' ||
+            opts.direction === undefined;
+          const cellOrigin = isVertical
+            ? col * HALF_TILE_SIZE
+            : row * HALF_TILE_SIZE;
+          const hitCoord = isVertical ? opts.hitX : opts.hitY;
+          const spanMin = hitCoord - lateralHalf;
+          const spanMax = hitCoord + lateralHalf;
+          const qSize = HALF_TILE_SIZE * 0.5;
+
+          const collectOverlapped = (stripMask: number): number => {
+            let bits = 0;
+            for (let q = 0; q < 4; q++) {
+              const bit = 1 << q;
+              if ((currentMask & stripMask & bit) === 0) continue;
+              const qIndex = isVertical ? (q & 1) : ((q >> 1) & 1);
+              const qMin = cellOrigin + qIndex * qSize;
+              const qMax = qMin + qSize;
+              const overlap = Math.min(spanMax, qMax) - Math.max(spanMin, qMin);
+              if (overlap >= 2.2) {
+                bits |= bit;
+              }
+            }
+            return bits;
+          };
+
+          let chipBits = collectOverlapped(front);
+          if (chipBits === 0) {
+            chipBits = collectOverlapped(back);
+          }
+          if (chipBits === 0) {
+            chipBits = pickSingleSubQuadrant(
+              currentMask,
+              currentMask,
+              col,
+              row,
+              opts.hitX,
+              opts.hitY,
+            );
+          }
+          nextMask = currentMask & ~chipBits;
         } else {
-          // Authentic Tank 2004 chipping: PRIMARY chips the impacted 16x8 / 8x16 half-slice first,
-          // leaving a jagged half-brick standing that still blocks tanks until shot again!
+          // Centered tank shot across solid 2-cell seam (or unit test without hitX/hitY):
+          // chips the impacted 16x8 / 8x16 front slice first, leaving back slice standing!
           if ((currentMask & front) !== 0) {
             nextMask = currentMask & ~front;
           } else {
@@ -634,7 +691,21 @@ export class TileMap {
     return coords.filter((p) => this.inBounds(p.col, p.row));
   }
 
-  /** Repairs missing/damaged base enclosure cells back to BRICK (preserving STEEL if fortified). */
+  /** Second top-armor roof layer above the Eagle HQ: [R, S, S, R] at row = baseRow - 2. */
+  getBaseTopCapCells(
+    baseCol: number,
+    baseRow: number,
+  ): Array<{ col: number; row: number; defaultType: TileType }> {
+    const coords: Array<{ col: number; row: number; defaultType: TileType }> = [
+      { col: baseCol - 1, row: baseRow - 2, defaultType: 'REINFORCED_BRICK' },
+      { col: baseCol, row: baseRow - 2, defaultType: 'STEEL' },
+      { col: baseCol + 1, row: baseRow - 2, defaultType: 'STEEL' },
+      { col: baseCol + 2, row: baseRow - 2, defaultType: 'REINFORCED_BRICK' },
+    ];
+    return coords.filter((p) => this.inBounds(p.col, p.row));
+  }
+
+  /** Repairs missing/damaged base enclosure back to 3HP REINFORCED_BRICK + reinforced top roof cap. */
   repairBaseEnclosure(baseCol: number, baseRow: number): void {
     for (const { col, row } of this.getBaseEnclosureCells(baseCol, baseRow)) {
       const cell = this.getCell(col, row);
@@ -644,12 +715,19 @@ export class TileMap {
         cell.type !== 'ENERGY_WALL' &&
         cell.type !== 'BASE_EAGLE'
       ) {
-        this.setCell(col, row, 'BRICK');
+        this.setCell(col, row, 'REINFORCED_BRICK');
+      }
+    }
+    for (const { col, row, defaultType } of this.getBaseTopCapCells(baseCol, baseRow)) {
+      const cell = this.getCell(col, row);
+      if (!cell) continue;
+      if (cell.type !== 'ENERGY_WALL' && cell.type !== 'BASE_EAGLE' && cell.type !== 'STEEL') {
+        this.setCell(col, row, defaultType);
       }
     }
   }
 
-  /** Fortifies base enclosure cells to STEEL (SHOVEL powerup). */
+  /** Fortifies base enclosure + top roof cap to STEEL (SHOVEL / Golden Eagle Shield powerup). */
   fortifyBaseEnclosure(baseCol: number, baseRow: number): void {
     for (const { col, row } of this.getBaseEnclosureCells(baseCol, baseRow)) {
       const cell = this.getCell(col, row);
@@ -658,14 +736,27 @@ export class TileMap {
         this.setCell(col, row, 'STEEL');
       }
     }
+    for (const { col, row } of this.getBaseTopCapCells(baseCol, baseRow)) {
+      const cell = this.getCell(col, row);
+      if (!cell) continue;
+      if (cell.type !== 'ENERGY_WALL' && cell.type !== 'BASE_EAGLE') {
+        this.setCell(col, row, 'STEEL');
+      }
+    }
   }
 
-  /** Reverts STEEL base enclosure cells back to BRICK when SHOVEL timer expires. */
+  /** Reverts temporary SHOVEL STEEL enclosure back to 3HP REINFORCED_BRICK while preserving top-center steel roof plates. */
   unfortifyBaseEnclosure(baseCol: number, baseRow: number): void {
     for (const { col, row } of this.getBaseEnclosureCells(baseCol, baseRow)) {
       const cell = this.getCell(col, row);
       if (cell && cell.type === 'STEEL') {
-        this.setCell(col, row, 'BRICK');
+        this.setCell(col, row, 'REINFORCED_BRICK');
+      }
+    }
+    for (const { col, row, defaultType } of this.getBaseTopCapCells(baseCol, baseRow)) {
+      const cell = this.getCell(col, row);
+      if (cell && cell.type === 'STEEL' && defaultType !== 'STEEL') {
+        this.setCell(col, row, defaultType);
       }
     }
   }

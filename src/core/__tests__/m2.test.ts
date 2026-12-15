@@ -53,7 +53,7 @@ function makeArenaLevel(
   };
 }
 
-test('Stage 1 Demo Showcase covers all special weapons, 4 equipment, and 12 classic powerups on verified EMPTY cells; Stage 2 is pure combat', () => {
+test('Stage 00 Training Range covers all special weapons, 5 equipment, and classic powerups on verified EMPTY cells; Stage 01 is pure combat', () => {
   const stage1 = LEVELS[0];
   const stage2 = LEVELS[1];
 
@@ -63,11 +63,12 @@ test('Stage 1 Demo Showcase covers all special weapons, 4 equipment, and 12 clas
     'HE_SHELL',
     'FLAME_SHELL',
     'MINE',
-    // 4 equipment crates
+    // 5 equipment crates
     'AMPHIBIOUS',
     'SNOW_TREADS',
     'FRONTAL_ARMOR',
     'CAMOUFLAGE',
+    'RAINBOW_FRAME',
     // 12 classic powerups
     'UPGRADE_PRIMARY',
     'UPGRADE_SPEED',
@@ -304,10 +305,10 @@ test('MACHINE_GUN: 0.5 dmg rapid fire, breaks brick & chips reinforced, never br
   shootMgAtCol(8, 5);
   assert.equal(map.getCell(8, 1)?.type, 'ENERGY_WALL', 'MACHINE_GUN must NEVER break ENERGY_WALL');
 
-  // Intercepts ALL opposing projectiles (PRIMARY, MACHINE_GUN, AP_SHELL, HE_SHELL, FLAME_SHELL)
+  // M4 rule: NO mid-air bullet interception — opposing projectiles pass cleanly past each other!
   const enemyKinds = ['PRIMARY', 'MACHINE_GUN', 'AP_SHELL', 'HE_SHELL', 'FLAME_SHELL'] as const;
   for (const kind of enemyKinds) {
-    const openMap = TileMap.fromGrid(Array.from({ length: 10 }, () => '.'.repeat(10)));
+    const openMap = TileMap.fromGrid(Array.from({ length: 12 }, () => '.'.repeat(12)));
     const fireSystem = new FireSystem();
     const duel: Projectile[] = [
       new Projectile({
@@ -317,7 +318,7 @@ test('MACHINE_GUN: 0.5 dmg rapid fire, breaks brick & chips reinforced, never br
         ownerPlayerId: 1,
         kind: 'MACHINE_GUN',
         x: 64,
-        y: 100,
+        y: 120,
         direction: 'UP',
         speed: 420,
         damage: 0.5,
@@ -340,16 +341,15 @@ test('MACHINE_GUN: 0.5 dmg rapid fire, breaks brick & chips reinforced, never br
       }),
     ];
     events.clear();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 8; i++) {
       combat.stepProjectiles(FIXED_DT, duel, openMap, base, [], events, {
         friendlyFireBullets: false,
         fireSystem,
       });
     }
-    assert.equal(duel.length, 0, `MACHINE_GUN must intercept opposing ${kind}`);
+    assert.equal(duel.length, 2, `Opposing MACHINE_GUN & ${kind} must pass without mid-air cancellation`);
     const evs = events.consume();
-    assert.ok(evs.some((e) => e.type === 'BULLET_CANCELLED'), `Intercepting ${kind} emits BULLET_CANCELLED`);
-    assert.equal(fireSystem.getActiveCount(), 0, 'Intercepted FLAME_SHELL should not ignite');
+    assert.equal(evs.some((e) => e.type === 'BULLET_CANCELLED'), false);
   }
 
   // CANNOT destroy mines (flies right over enemy mine)

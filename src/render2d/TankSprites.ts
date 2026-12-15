@@ -220,7 +220,7 @@ export function drawTank(
   ctx.translate(4.0, 4.6);
   ctx.rotate(rot);
   const shW =
-    tank.equipment === 'AMPHIBIOUS' ? metrics.shadowW + 12 : metrics.shadowW;
+    tank.equipment === 'SNOW_TREADS' ? metrics.shadowW + 14 : metrics.shadowW;
   ctx.fillStyle = 'rgba(24, 30, 38, 0.30)';
   traceRoundedRect(ctx, -shW * 0.5, -metrics.shadowH * 0.5, shW, metrics.shadowH, 8);
   ctx.fill();
@@ -250,10 +250,6 @@ export function drawTank(
   // 2. Oriented HD pre-rendered vehicle sprite + equipment attachments
   ctx.save();
   ctx.rotate(rot);
-
-  if (tank.equipment === 'AMPHIBIOUS') {
-    drawAmphibiousPontoons(ctx, metrics.trackOuter);
-  }
 
   if (hdSprite) {
     // Subtle engine vibration & sliding ice-skid feedback
@@ -344,10 +340,16 @@ export function drawTank(
     drawCamouflageNetting(ctx);
   }
   if (tank.equipment === 'SNOW_TREADS') {
-    drawSnowMinePlow(ctx, metrics.trackOuter);
+    drawSnowWings(ctx, metrics, spriteSpan);
   }
   if (tank.equipment === 'FRONTAL_ARMOR') {
-    drawFrontalArmorPlate(ctx, metrics.trackOuter);
+    drawFrontalArmorCrescent(ctx, metrics, spriteSpan, timeSec);
+  }
+  if (tank.equipment === 'AMPHIBIOUS') {
+    drawAmphibiousBorderFrame(ctx, metrics, spriteSpan, timeSec);
+  }
+  if (tank.equipment === 'RAINBOW_FRAME') {
+    drawRainbowBorderFrame(ctx, metrics, spriteSpan, timeSec);
   }
 
   ctx.restore();
@@ -1602,108 +1604,357 @@ function drawMinelayerEnemy(ctx: CanvasRenderingContext2D, timeSec: number): voi
  * 3. EQUIPMENT ATTACHMENTS (Cel-Shaded, Dynamically Fitted to All 7 Silhouettes)
  * ============================================================================ */
 
-function drawAmphibiousPontoons(
+/** AMPHIBIOUS (渡水装): sleek glowing azure/electric-blue perimeter frame hugging the tank. */
+function drawAmphibiousBorderFrame(
   ctx: CanvasRenderingContext2D,
-  trackOuter: number,
+  metrics: ChassisMetrics,
+  spriteSpan: number,
+  timeSec: number,
 ): void {
-  const pw = 7.4;
-  const offset = Math.min(35, trackOuter + pw - 1);
-  for (const side of [-1, 1]) {
-    const px = side < 0 ? -offset : offset - pw;
+  const hw = Math.max(metrics.trackOuter + 3, spriteSpan * 0.45);
+  const hh = Math.max(metrics.trackLen * 0.5 + 3.5, spriteSpan * 0.47);
+  const r = 9.5;
+  const shimmer = 0.78 + 0.22 * Math.sin(timeSec * 5.2);
 
-    ctx.fillStyle = '#0ea5e9';
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Soft electric-blue outer aquatic glow
+  ctx.save();
+  ctx.shadowColor = `rgba(14, 165, 233, ${(0.82 * shimmer).toFixed(3)})`;
+  ctx.shadowBlur = 8;
+  traceRoundedRect(ctx, -hw, -hh, hw * 2, hh * 2, r);
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+  ctx.lineWidth = 4.8;
+  ctx.stroke();
+  ctx.restore();
+
+  // Crisp deep-navy contrast outline so the blue border pops on rivers, snow, and sand
+  traceRoundedRect(ctx, -hw, -hh, hw * 2, hh * 2, r);
+  ctx.strokeStyle = '#082f49';
+  ctx.lineWidth = 6.8;
+  ctx.stroke();
+
+  // Rich electric azure-cobalt main perimeter frame
+  const grad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+  grad.addColorStop(0, '#38bdf8');
+  grad.addColorStop(0.35, '#0284c7');
+  grad.addColorStop(0.7, '#0ea5e9');
+  grad.addColorStop(1, '#7dd3fc');
+  traceRoundedRect(ctx, -hw, -hh, hw * 2, hh * 2, r);
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 4.0;
+  ctx.stroke();
+
+  // Subtle aqua-white water-energy highlight inner thread
+  traceRoundedRect(ctx, -hw + 1.0, -hh + 1.0, (hw - 1.0) * 2, (hh - 1.0) * 2, Math.max(4, r - 1));
+  ctx.strokeStyle = `rgba(224, 242, 254, ${(0.62 + 0.3 * shimmer).toFixed(3)})`;
+  ctx.lineWidth = 1.45;
+  ctx.stroke();
+
+  // 4 gleaming water-crystal corner beads
+  const cxOff = hw - 2.2;
+  const cyOff = hh - 2.2;
+  const corners: Array<[number, number]> = [
+    [-cxOff, -cyOff],
+    [cxOff, -cyOff],
+    [cxOff, cyOff],
+    [-cxOff, cyOff],
+  ];
+  for (const [px, py] of corners) {
+    ctx.fillStyle = '#e0f2fe';
+    ctx.strokeStyle = '#0369a1';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(px + pw * 0.5, -27);
-    ctx.lineTo(px + pw, -21);
-    ctx.lineTo(px + pw, 21);
-    ctx.lineTo(px + pw * 0.5, 26);
-    ctx.lineTo(px, 21);
-    ctx.lineTo(px, -21);
-    ctx.closePath();
+    ctx.arc(px, py, 2.2, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+  }
 
-    ctx.fillStyle = '#7dd3fc';
-    ctx.fillRect(px + 1.5, -19, 2.5, 38);
+  ctx.restore();
+}
 
+/** SNOW_TREADS (雪地防滑装): crisp symmetrical white feathered aerodynamic wings on left & right flanks. */
+function drawSnowWings(
+  ctx: CanvasRenderingContext2D,
+  metrics: ChassisMetrics,
+  spriteSpan: number,
+): void {
+  const rootX = Math.max(metrics.trackOuter - 4.5, spriteSpan * 0.33);
+  const span = Math.max(13.5, spriteSpan * 0.22);
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  for (const side of [-1, 1]) {
+    const x0 = side * rootX;
+    const wingGrad = ctx.createLinearGradient(x0, -17, side * (rootX + span), 18);
+    wingGrad.addColorStop(0, '#ffffff');
+    wingGrad.addColorStop(0.55, '#f8fafc');
+    wingGrad.addColorStop(1, '#dbeafe');
+
+    const traceWing = () => {
+      ctx.beginPath();
+      // Swept aerodynamic leading edge + 3 distinct feathered stabilizer tips
+      ctx.moveTo(x0, -16);
+      ctx.quadraticCurveTo(
+        side * (rootX + span * 0.65),
+        -15.5,
+        side * (rootX + span),
+        -5.5,
+      );
+      // 1st primary feather tip notch
+      ctx.lineTo(side * (rootX + span * 0.78), -0.5);
+      ctx.lineTo(side * (rootX + span * 0.5), -1.0);
+      // 2nd middle feather tip
+      ctx.lineTo(side * (rootX + span * 0.92), 4.8);
+      ctx.lineTo(side * (rootX + span * 0.68), 8.8);
+      ctx.lineTo(side * (rootX + span * 0.42), 7.6);
+      // 3rd lower trailing feather tip
+      ctx.lineTo(side * (rootX + span * 0.74), 13.8);
+      ctx.lineTo(side * (rootX + span * 0.44), 17.6);
+      ctx.lineTo(x0, 12.5);
+      ctx.closePath();
+    };
+
+    // Bold dark outline first so crisp white wings pop dramatically even on white snow!
+    traceWing();
+    ctx.fillStyle = wingGrad;
+    ctx.fill();
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(px + pw * 0.5, -27);
-    ctx.lineTo(px + pw, -21);
-    ctx.lineTo(px + pw, 21);
-    ctx.lineTo(px + pw * 0.5, 26);
-    ctx.lineTo(px, 21);
-    ctx.lineTo(px, -21);
-    ctx.closePath();
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(px, -10, pw, 2.6);
-    ctx.fillRect(px, 8, pw, 2.6);
-  }
-}
-
-function drawSnowMinePlow(
-  ctx: CanvasRenderingContext2D,
-  trackOuter: number,
-): void {
-  const halfSpan = Math.min(28, trackOuter - 1.5);
-  ctx.fillStyle = '#475569';
-  ctx.fillRect(-halfSpan * 0.6, -29, 3.6, 6);
-  ctx.fillRect(halfSpan * 0.6 - 3.6, -29, 3.6, 6);
-
-  ctx.fillStyle = '#e2e8f0';
-  ctx.beginPath();
-  ctx.moveTo(0, -35);
-  ctx.lineTo(halfSpan, -30);
-  ctx.lineTo(halfSpan - 1, -26.5);
-  ctx.lineTo(0, -30.5);
-  ctx.lineTo(-(halfSpan - 1), -26.5);
-  ctx.lineTo(-halfSpan, -30);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-}
-
-function drawFrontalArmorPlate(
-  ctx: CanvasRenderingContext2D,
-  trackOuter: number,
-): void {
-  const hw = Math.min(26, trackOuter - 2.5);
-  ctx.fillStyle = '#e2e8f0';
-  ctx.beginPath();
-  ctx.moveTo(-hw, -32.5);
-  ctx.lineTo(hw, -32.5);
-  ctx.lineTo(hw + 2, -25.5);
-  ctx.lineTo(hw - 3, -23);
-  ctx.lineTo(-(hw - 3), -23);
-  ctx.lineTo(-(hw + 2), -25.5);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(-hw + 1, -31.5, hw * 2 - 2, 3);
-
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.0;
-  ctx.beginPath();
-  ctx.moveTo(-hw, -32.5);
-  ctx.lineTo(hw, -32.5);
-  ctx.lineTo(hw + 2, -25.5);
-  ctx.lineTo(hw - 3, -23);
-  ctx.lineTo(-(hw - 3), -23);
-  ctx.lineTo(-(hw + 2), -25.5);
-  ctx.closePath();
-  ctx.stroke();
-
-  ctx.fillStyle = '#f59e0b';
-  for (const bx of [-hw * 0.72, -hw * 0.24, hw * 0.24, hw * 0.72]) {
+    // Crisp slate-blue inner feather vein strokes for sculpted aerodynamic readability
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.arc(bx, -27.5, 2.0, 0, Math.PI * 2);
+    ctx.moveTo(side * (rootX + 1.5), -6.5);
+    ctx.lineTo(side * (rootX + span * 0.76), -1.5);
+    ctx.moveTo(side * (rootX + 1.5), 1.5);
+    ctx.lineTo(side * (rootX + span * 0.68), 6.2);
+    ctx.moveTo(side * (rootX + 1.5), 8.2);
+    ctx.lineTo(side * (rootX + span * 0.48), 13.5);
+    ctx.stroke();
+
+    // Pure-white sunlit leading edge specular highlight
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(side * (rootX + 2.0), -13.2);
+    ctx.quadraticCurveTo(
+      side * (rootX + span * 0.56),
+      -12.8,
+      side * (rootX + span * 0.86),
+      -5.4,
+    );
+    ctx.stroke();
+
+    // Compact metallic mount bracket clamping wing to tank side
+    const clampW = 4.2;
+    const clampX = side < 0 ? x0 - clampW * 0.45 : x0 - clampW * 0.55;
+    ctx.fillStyle = '#cbd5e1';
+    traceRoundedRect(ctx, clampX, -7.5, clampW, 15, 1.5);
     ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
   }
+
+  ctx.restore();
+}
+
+/** FRONTAL_ARMOR (正前方盔甲): gleaming golden-yellow curved crescent-moon shield across the tank's nose. */
+function drawFrontalArmorCrescent(
+  ctx: CanvasRenderingContext2D,
+  metrics: ChassisMetrics,
+  spriteSpan: number,
+  timeSec: number,
+): void {
+  const baseY = -Math.max(metrics.trackLen * 0.5 + 1.5, spriteSpan * 0.39);
+  const hw = Math.max(metrics.trackOuter + 4.5, spriteSpan * 0.48);
+  const tipY = baseY + 11.5;
+  const outerCtrlY = baseY - 14.0;
+  const innerCtrlY = baseY + 0.5;
+  const glint = 0.72 + 0.28 * Math.sin(timeSec * 4.5);
+
+  const traceCrescent = () => {
+    ctx.beginPath();
+    ctx.moveTo(-hw, tipY);
+    // Bold convex front arc curving like a golden crescent moon ahead of the tank nose
+    ctx.bezierCurveTo(-hw * 0.58, outerCtrlY, hw * 0.58, outerCtrlY, hw, tipY);
+    // Sweeping concave inner edge hugging the front of the hull back to left horn tip
+    ctx.bezierCurveTo(hw * 0.46, innerCtrlY, -hw * 0.46, innerCtrlY, -hw, tipY);
+    ctx.closePath();
+  };
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Soft warm golden radiance behind the crescent shield
+  ctx.save();
+  ctx.shadowColor = `rgba(250, 204, 21, ${(0.68 * glint).toFixed(3)})`;
+  ctx.shadowBlur = 7;
+  traceCrescent();
+  const goldGrad = ctx.createLinearGradient(0, baseY - 10, 0, tipY);
+  goldGrad.addColorStop(0, '#fef9c3');
+  goldGrad.addColorStop(0.28, '#fde047');
+  goldGrad.addColorStop(0.68, '#facc15');
+  goldGrad.addColorStop(1, '#d97706');
+  ctx.fillStyle = goldGrad;
+  ctx.fill();
+  ctx.restore();
+
+  // Crisp dark bronze-ink contour so the golden moon blade stands out over any terrain
+  traceCrescent();
+  ctx.strokeStyle = '#422006';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Gleaming white-gold metallic specular ridge sweeping along the outer crescent curve
+  ctx.save();
+  traceCrescent();
+  ctx.clip();
+  ctx.beginPath();
+  ctx.moveTo(-hw * 0.76, tipY - 3.6);
+  ctx.bezierCurveTo(
+    -hw * 0.4,
+    outerCtrlY + 3.2,
+    hw * 0.4,
+    outerCtrlY + 3.2,
+    hw * 0.76,
+    tipY - 3.6,
+  );
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.75 * glint).toFixed(3)})`;
+  ctx.lineWidth = 2.3;
+  ctx.stroke();
+  ctx.restore();
+
+  // Subtle central diamond highlight pip at crescent apex
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, baseY - 4.2, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function sampleRoundedRectPerimeter(
+  hw: number,
+  hh: number,
+  radius: number,
+  segmentsPerCorner = 4,
+): Array<[number, number]> {
+  const r = Math.min(radius, hw * 0.5, hh * 0.5);
+  const pts: Array<[number, number]> = [];
+  const pushArc = (cx: number, cy: number, a0: number, a1: number) => {
+    for (let i = 0; i <= segmentsPerCorner; i++) {
+      const a = a0 + ((a1 - a0) * i) / segmentsPerCorner;
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+  };
+  const pushEdge = (x0: number, y0: number, x1: number, y1: number, steps = 4) => {
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      pts.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]);
+    }
+  };
+
+  // Top-left corner -> top edge -> top-right -> right -> bottom-right -> bottom -> bottom-left -> left
+  pushArc(-hw + r, -hh + r, Math.PI, Math.PI * 1.5);
+  pushEdge(-hw + r, -hh, hw - r, -hh);
+  pushArc(hw - r, -hh + r, Math.PI * 1.5, Math.PI * 2);
+  pushEdge(hw, -hh + r, hw, hh - r);
+  pushArc(hw - r, hh - r, 0, Math.PI * 0.5);
+  pushEdge(hw - r, hh, -hw + r, hh);
+  pushArc(-hw + r, hh - r, Math.PI * 0.5, Math.PI);
+  pushEdge(-hw, hh - r, -hw, -hh + r);
+
+  return pts;
+}
+
+/** RAINBOW_FRAME (彩框): vibrant animated prismatic spectrum perimeter frame wrapping around the tank. */
+function drawRainbowBorderFrame(
+  ctx: CanvasRenderingContext2D,
+  metrics: ChassisMetrics,
+  spriteSpan: number,
+  timeSec: number,
+): void {
+  const hw = Math.max(metrics.trackOuter + 3.5, spriteSpan * 0.46);
+  const hh = Math.max(metrics.trackLen * 0.5 + 4.0, spriteSpan * 0.48);
+  const r = 9.5;
+  const hueOffset = (timeSec * 165) % 360;
+  const pts = sampleRoundedRectPerimeter(hw, hh, r, 4);
+  const n = pts.length;
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // 1. Soft cycling prismatic outer halo glow
+  ctx.save();
+  ctx.shadowColor = `hsl(${hueOffset.toFixed(1)}, 98%, 60%)`;
+  ctx.shadowBlur = 9;
+  traceRoundedRect(ctx, -hw, -hh, hw * 2, hh * 2, r);
+  ctx.strokeStyle = `hsla(${((hueOffset + 120) % 360).toFixed(1)}, 96%, 62%, 0.58)`;
+  ctx.lineWidth = 5.4;
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Crisp dark obsidian backing contour so every rainbow hue pops vividly in daylight
+  traceRoundedRect(ctx, -hw, -hh, hw * 2, hh * 2, r);
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = 7.4;
+  ctx.stroke();
+
+  // 3. Smooth cycling 360-degree rainbow spectrum along the entire perimeter!
+  ctx.lineWidth = 4.4;
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[i];
+    const p1 = pts[(i + 1) % n];
+    const hue = (hueOffset + (i / n) * 360) % 360;
+    ctx.strokeStyle = `hsl(${hue.toFixed(1)}, 96%, 58%)`;
+    ctx.beginPath();
+    ctx.moveTo(p0[0], p0[1]);
+    ctx.lineTo(p1[0], p1[1]);
+    ctx.stroke();
+  }
+
+  // 4. Delicate luminous white inner specular shimmer thread
+  traceRoundedRect(ctx, -hw + 1.1, -hh + 1.1, (hw - 1.1) * 2, (hh - 1.1) * 2, Math.max(4, r - 1));
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // 5. Four gleaming prismatic corner diamond stars
+  const cxOff = hw - 2.0;
+  const cyOff = hh - 2.0;
+  const corners: Array<[number, number, number]> = [
+    [-cxOff, -cyOff, 0],
+    [cxOff, -cyOff, 90],
+    [cxOff, cyOff, 180],
+    [-cxOff, cyOff, 270],
+  ];
+  for (const [px, py, shift] of corners) {
+    const ch = (hueOffset + shift) % 360;
+    const pr = 2.7 + 0.5 * Math.sin(timeSec * 8 + shift);
+    ctx.fillStyle = `hsl(${ch.toFixed(1)}, 100%, 78%)`;
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(px, py - pr);
+    ctx.lineTo(px + pr, py);
+    ctx.lineTo(px, py + pr);
+    ctx.lineTo(px - pr, py);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
 }
 
 function drawCamouflageNetting(ctx: CanvasRenderingContext2D): void {
@@ -2361,6 +2612,7 @@ export const EQUIPMENT_COLORS: Record<EquipmentType, string> = {
   SNOW_TREADS: '#64748b',
   FRONTAL_ARMOR: '#d97706',
   CAMOUFLAGE: '#1f7a3e',
+  RAINBOW_FRAME: '#ec4899',
 };
 
 export const ENEMY_CLASS_ORDER: readonly EnemyType[] = [
