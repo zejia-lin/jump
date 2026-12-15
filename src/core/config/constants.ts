@@ -63,7 +63,32 @@ export const FIRE_BURN_DURATION = 3.5;
 export const FIRE_SPREAD_DELAY = 0.55;
 export const FIRE_DAMAGE_TICK = 0.4;
 export const FLAME_MAX_RANGE_PX = 256;
-export const GROUND_FIRE_DURATION = 3.5;
+export const FLAME_AREA_RADIUS_HALF_TILES = 1; // 3x3 half-tile (48x48px) burning zone on impact
+export const GROUND_FIRE_DURATION = 4.0;
+
+// AP_SHELL 5-layer armor pierce & red/grey wall penetration distance
+export const AP_ARMOR_PIERCE_POWER = 5;
+export const AP_WALL_PIERCE_BUDGET = 4; // 1.0/slice red brick (up to 4 half-tiles = 2 full blocks), 1.5/slice grey brick (up to 3 half-tiles)
+export const AP_BRICK_PIERCE_COST = 1.0;
+export const AP_REINFORCED_PIERCE_COST = 1.5;
+
+// Fine-grained 2x2 sub-quadrant bitmask for BRICK & REINFORCED_BRICK (each 16x16 half-tile = four 8x8 sub-bricks)
+export const SUB_TL = 1; // 0b0001
+export const SUB_TR = 2; // 0b0010
+export const SUB_BL = 4; // 0b0100
+export const SUB_BR = 8; // 0b1000
+export const SUB_TOP = SUB_TL | SUB_TR; // 0b0011
+export const SUB_BOTTOM = SUB_BL | SUB_BR; // 0b1100
+export const SUB_LEFT = SUB_TL | SUB_BL; // 0b0101
+export const SUB_RIGHT = SUB_TR | SUB_BR; // 0b1010
+export const SUB_ALL = SUB_TL | SUB_TR | SUB_BL | SUB_BR; // 0b1111 = 15
+
+// HE_SHELL center vs splash armor damage & chassis-damaged slow effect
+export const HE_CENTER_DAMAGE = 4;
+export const HE_SPLASH_DAMAGE = 3;
+export const HE_CENTER_RADIUS_PX = 20;
+export const HE_SLOW_DURATION = 5.0;
+export const HE_SLOW_SPEED_MULTIPLIER = 0.55;
 
 // Concealed Single-Type Mines (GDD v1.3 Section 5.3)
 export const MINE_DETECT_RADIUS_PX = 72;

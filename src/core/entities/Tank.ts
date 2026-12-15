@@ -1,5 +1,6 @@
 import {
   ENEMY_BASE_SPEED,
+  HE_SLOW_SPEED_MULTIPLIER,
   PLAYER_BASE_SPEED,
   PLAYER_INITIAL_LIVES,
   PLAYER_INITIAL_SHIELD,
@@ -78,6 +79,8 @@ export class Tank {
   maxShield: number;
   invulnerableTimer: number;
   webbedTimer = 0;
+  /** Remaining chassis-damaged slow duration inflicted by HE_SHELL (seconds). */
+  slowedTimer = 0;
 
   primaryLevel: number;
   speedLevel: number;
@@ -160,7 +163,8 @@ export class Tank {
       0,
       Math.min(SPEED_LEVEL_MULTIPLIERS.length - 1, Math.floor(this.speedLevel)),
     );
-    return base * SPEED_LEVEL_MULTIPLIERS[clampedLevel];
+    const slowFactor = this.slowedTimer > 0 ? HE_SLOW_SPEED_MULTIPLIER : 1.0;
+    return base * SPEED_LEVEL_MULTIPLIERS[clampedLevel] * slowFactor;
   }
 
   getCenter(): { x: number; y: number } {
@@ -243,7 +247,7 @@ export class Tank {
    */
   applyDamage(
     damage: number,
-    opts?: { instantKill?: boolean },
+    opts?: { instantKill?: boolean; bypassEquipment?: boolean },
   ): TankDamageResult {
     if (!this.alive || this.invulnerableTimer > 0) {
       return { outcome: 'IMMUNE', droppedEquipment: null };
@@ -260,6 +264,29 @@ export class Tank {
       this.slideDirection = null;
       this.fireDamageTimer = 0;
       this.webbedTimer = 0;
+      this.slowedTimer = 0;
+      return { outcome: 'DESTROYED', droppedEquipment: dropped };
+    }
+
+    if (opts?.bypassEquipment) {
+      const dropped = this.equipment;
+      this.equipment = null;
+      if (this.shield > 0) {
+        const effectiveDamage = Math.max(0.5, damage);
+        this.shield = Math.max(
+          0,
+          Math.round((this.shield - effectiveDamage) * 2) / 2,
+        );
+        return { outcome: 'SHIELD_HIT', droppedEquipment: dropped };
+      }
+      this.alive = false;
+      this.moving = false;
+      this.sliding = false;
+      this.slideRemainingPx = 0;
+      this.slideDirection = null;
+      this.fireDamageTimer = 0;
+      this.webbedTimer = 0;
+      this.slowedTimer = 0;
       return { outcome: 'DESTROYED', droppedEquipment: dropped };
     }
 
@@ -286,6 +313,7 @@ export class Tank {
     this.slideDirection = null;
     this.fireDamageTimer = 0;
     this.webbedTimer = 0;
+    this.slowedTimer = 0;
     return { outcome: 'DESTROYED', droppedEquipment: null };
   }
 
@@ -316,6 +344,7 @@ export class Tank {
     this.shield = 0;
     this.invulnerableTimer = SPAWN_INVULNERABLE_DURATION;
     this.webbedTimer = 0;
+    this.slowedTimer = 0;
     this.respawnTimer = 0;
     this.fireCooldown = 0;
     this.secondaryCooldown = 0;
@@ -329,6 +358,9 @@ export class Tank {
     }
     if (this.webbedTimer > 0) {
       this.webbedTimer = Math.max(0, this.webbedTimer - dt);
+    }
+    if (this.slowedTimer > 0) {
+      this.slowedTimer = Math.max(0, this.slowedTimer - dt);
     }
     if (this.fireCooldown > 0) {
       this.fireCooldown = Math.max(0, this.fireCooldown - dt);
@@ -364,6 +396,7 @@ export class Tank {
       maxShield: this.maxShield,
       invulnerableTimer: this.invulnerableTimer,
       webbedTimer: this.webbedTimer,
+      slowedTimer: this.slowedTimer,
       primaryLevel: this.primaryLevel,
       speedLevel: this.speedLevel,
       secondary: this.secondary ? { ...this.secondary } : null,

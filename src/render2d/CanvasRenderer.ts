@@ -38,6 +38,79 @@ function isElevatedWall(type: TileType): boolean {
  *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Hidden-in-Woods Pickup Glints + Active Fire Zones
  *   6. Non-Shaking 2D Military Effects (explosions, warp streaks, HQ guardian waves, web/sonar/foam pulses)
  */
+function drawSubQuadrantWall(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | HTMLCanvasElement,
+  x: number,
+  y: number,
+  cellSize: number,
+  subMask: number,
+  isReinforced: boolean,
+): void {
+  const mask = subMask & 15;
+  if (mask === 0) return;
+  if (mask === 15) {
+    ctx.drawImage(img, x, y, cellSize, cellSize);
+    return;
+  }
+
+  const srcW = img instanceof HTMLImageElement ? img.naturalWidth || img.width : img.width;
+  const srcH = img instanceof HTMLImageElement ? img.naturalHeight || img.height : img.height;
+  const halfSrcW = srcW * 0.5;
+  const halfSrcH = srcH * 0.5;
+  const halfCell = cellSize * 0.5;
+
+  for (let q = 0; q < 4; q++) {
+    if ((mask & (1 << q)) === 0) continue;
+    const qx = q & 1;
+    const qy = (q >> 1) & 1;
+    const dx = x + qx * halfCell;
+    const dy = y + qy * halfCell;
+
+    ctx.drawImage(
+      img,
+      qx * halfSrcW,
+      qy * halfSrcH,
+      halfSrcW,
+      halfSrcH,
+      dx,
+      dy,
+      halfCell,
+      halfCell,
+    );
+
+    // Crisp jagged chipped-mortar fracture line along any exposed broken interior edge
+    ctx.strokeStyle = isReinforced
+      ? 'rgba(30, 41, 59, 0.78)'
+      : 'rgba(92, 28, 16, 0.8)';
+    ctx.lineWidth = 1.1;
+
+    const hNeighbor = q ^ 1;
+    if ((mask & (1 << hNeighbor)) === 0) {
+      const edgeX = qx === 0 ? dx + halfCell - 0.5 : dx + 0.5;
+      const dir = qx === 0 ? -1 : 1;
+      ctx.beginPath();
+      ctx.moveTo(edgeX, dy + 0.4);
+      ctx.lineTo(edgeX + dir * 1.1, dy + halfCell * 0.34);
+      ctx.lineTo(edgeX, dy + halfCell * 0.66);
+      ctx.lineTo(edgeX + dir * 0.9, dy + halfCell - 0.4);
+      ctx.stroke();
+    }
+
+    const vNeighbor = q ^ 2;
+    if ((mask & (1 << vNeighbor)) === 0) {
+      const edgeY = qy === 0 ? dy + halfCell - 0.5 : dy + 0.5;
+      const dir = qy === 0 ? -1 : 1;
+      ctx.beginPath();
+      ctx.moveTo(dx + 0.4, edgeY);
+      ctx.lineTo(dx + halfCell * 0.34, edgeY + dir * 1.1);
+      ctx.lineTo(dx + halfCell * 0.66, edgeY);
+      ctx.lineTo(dx + halfCell - 0.4, edgeY + dir * 0.9);
+      ctx.stroke();
+    }
+  }
+}
+
 export class CanvasRenderer implements IRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -131,6 +204,7 @@ export class CanvasRenderer implements IRenderer {
         this.effects.ingestEvents(events, snapshot);
       }
       this.effects.syncFireZones(snapshot);
+      this.effects.emitProjectileTrails(snapshot, visualDt);
       this.effects.update(visualDt);
     }
 
@@ -272,43 +346,48 @@ export class CanvasRenderer implements IRenderer {
 
     // =========================================================================
     // PASS 2: Soft Cool-Tinted Daylight 2.5D SE Drop Shadows from Walls & Eagle HQ
+    //         Respects exact 4-bit subMask for chipped BRICK / REINFORCED_BRICK!
     // =========================================================================
     const shadowDx = 3.0;
     const shadowDy = 3.6;
+    const halfCell = cellSize * 0.5;
+
+    const fillWallShadows = (dxOff: number, dyOff: number) => {
+      for (let row = 0; row < rows; row++) {
+        const y = row * cellSize;
+        const rowOffset = row * cols;
+        for (let col = 0; col < cols; col++) {
+          const cell = cells[rowOffset + col];
+          if (!isElevatedWall(cell.type)) continue;
+          const x = col * cellSize;
+          const mask =
+            cell.type === 'BRICK' || cell.type === 'REINFORCED_BRICK'
+              ? (cell.subMask ?? 15)
+              : 15;
+          if (mask === 15) {
+            ctx.fillRect(x + dxOff, y + dyOff, cellSize, cellSize);
+          } else {
+            for (let q = 0; q < 4; q++) {
+              if ((mask & (1 << q)) === 0) continue;
+              ctx.fillRect(
+                x + (q & 1) * halfCell + dxOff,
+                y + ((q >> 1) & 1) * halfCell + dyOff,
+                halfCell,
+                halfCell,
+              );
+            }
+          }
+        }
+      }
+    };
 
     // Soft outer penumbra
     ctx.fillStyle = 'rgba(35, 50, 42, 0.1)';
-    for (let row = 0; row < rows; row++) {
-      const y = row * cellSize;
-      const rowOffset = row * cols;
-      for (let col = 0; col < cols; col++) {
-        if (isElevatedWall(cells[rowOffset + col].type)) {
-          ctx.fillRect(
-            col * cellSize + shadowDx + 1,
-            y + shadowDy + 1,
-            cellSize,
-            cellSize,
-          );
-        }
-      }
-    }
+    fillWallShadows(shadowDx + 1, shadowDy + 1);
 
     // Core crisp cool-tinted daylight shadow
     ctx.fillStyle = 'rgba(35, 50, 42, 0.22)';
-    for (let row = 0; row < rows; row++) {
-      const y = row * cellSize;
-      const rowOffset = row * cols;
-      for (let col = 0; col < cols; col++) {
-        if (isElevatedWall(cells[rowOffset + col].type)) {
-          ctx.fillRect(
-            col * cellSize + shadowDx,
-            y + shadowDy,
-            cellSize,
-            cellSize,
-          );
-        }
-      }
-    }
+    fillWallShadows(shadowDx, shadowDy);
 
     // Eagle HQ elevated daylight drop shadow
     const base = snapshot.base;
@@ -323,7 +402,7 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 3: Solid Walls (Brick, 3-Stage Reinforced, Steel, Energy) & Eagle HQ
+    // PASS 3: Solid Walls (Fine-Grained Chipped Brick & Reinforced, Steel, Energy) & Eagle HQ
     // =========================================================================
     const hdBrick = this.assets.get('brick');
     const hdReinforced3 = this.assets.get('reinforced_3');
@@ -340,27 +419,31 @@ export class CanvasRenderer implements IRenderer {
 
         switch (cell.type) {
           case 'BRICK':
-            ctx.drawImage(
+            drawSubQuadrantWall(
+              ctx,
               hdBrick ?? atlas.getBrick(col, row),
               x,
               y,
               cellSize,
-              cellSize,
+              cell.subMask ?? 15,
+              false,
             );
             break;
           case 'REINFORCED_BRICK': {
             const hdReinf =
               cell.hp >= 3
                 ? hdReinforced3
-                : cell.hp === 2
+                : cell.hp > 1
                   ? hdReinforced2
                   : hdReinforced1;
-            ctx.drawImage(
-              hdReinf ?? atlas.getReinforcedBrick(col, row, cell.hp),
+            drawSubQuadrantWall(
+              ctx,
+              hdReinf ?? atlas.getReinforcedBrick(col, row, Math.ceil(cell.hp)),
               x,
               y,
               cellSize,
-              cellSize,
+              cell.subMask ?? 15,
+              true,
             );
             break;
           }

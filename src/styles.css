@@ -173,45 +173,108 @@ body,
   cursor: not-allowed;
 }
 
-/* Bottom-Left (1P) & Bottom-Right (2P) Translucent Icon Clusters */
-.t2004-player-hud {
+/* Top-Left (1P) & Top-Right (2P) Score + Mini-Tank Lives Row (Authentic Tank 2004!) */
+.t2004-player-top-hud {
   position: absolute;
-  bottom: 14px;
+  top: 10px;
   display: flex;
   flex-direction: column;
+  gap: 3px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0.72;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.t2004-player-top-hud.is-p1 {
+  left: 16px;
+  align-items: flex-start;
+}
+
+.t2004-player-top-hud.is-p2 {
+  right: 16px;
+  align-items: flex-end;
+}
+
+.t2004-player-top-hud.is-eliminated {
+  opacity: 0.34;
+  filter: grayscale(0.75);
+}
+
+.t2004-shell.is-mode-1p .t2004-player-top-hud.is-p2,
+.t2004-shell.is-mode-1p .t2004-player-hud.is-p2 {
+  display: none !important;
+}
+
+.t2004-hud-score {
+  font-family: var(--t-font-mono);
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: rgba(255, 252, 232, 0.96);
+  -webkit-text-stroke: 1.1px rgba(20, 30, 39, 0.72);
+  paint-order: stroke fill;
+  text-shadow: 0 1.5px 2.5px rgba(10, 18, 24, 0.55);
+}
+
+.t2004-lives-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.t2004-svg-life-tank {
+  width: 22px;
+  height: 14px;
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(10, 18, 24, 0.55));
+}
+
+.t2004-top-controls-inline {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  margin-left: 8px;
+  pointer-events: auto;
+}
+
+/* Bottom-Left (1P) & Bottom-Right (2P) Authentic 2004 Translucent HUD Clusters */
+.t2004-player-hud {
+  position: absolute;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   background: transparent;
   border: none;
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  opacity: 0.76;
+  opacity: 0.72;
   pointer-events: none;
   transition: opacity 160ms ease;
 }
 
-.t2004-player-hud.t2004-p1 {
+.t2004-player-hud.is-p1 {
   left: 16px;
   align-items: flex-start;
 }
 
-.t2004-player-hud.t2004-p2 {
+.t2004-player-hud.is-p2 {
   right: 16px;
   align-items: flex-end;
 }
 
-.t2004-player-hud.t2004-p2 .t2004-hud-row {
+.t2004-player-hud.is-p2 .t2004-hud-row {
   flex-direction: row-reverse;
 }
 
-.t2004-player-hud.is-dead {
-  opacity: 0.38;
+.t2004-player-hud.is-eliminated {
+  opacity: 0.34;
   filter: grayscale(0.75);
-}
-
-/* Completely hide 2P HUD in 1P mode */
-.t2004-shell.is-mode-1p .t2004-player-hud.t2004-p2 {
-  display: none !important;
 }
 
 .t2004-hud-row {
@@ -219,6 +282,83 @@ body,
   align-items: center;
   gap: 12px;
   background: transparent;
+}
+
+.t2004-hud-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+}
+
+.t2004-armor-group {
+  gap: 4px;
+}
+
+.t2004-armor-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.t2004-svg-heart {
+  width: 21px;
+  height: 21px;
+  display: block;
+  filter: drop-shadow(0 1px 1.8px rgba(10, 18, 24, 0.55));
+}
+
+.t2004-svg-heart.is-invuln {
+  filter:
+    drop-shadow(0 0 4px rgba(253, 224, 71, 0.8))
+    drop-shadow(0 1px 1.8px rgba(10, 18, 24, 0.55));
+}
+
+.t2004-svg-armor-bar {
+  width: 9px;
+  height: 19px;
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(10, 18, 24, 0.55));
+}
+
+.t2004-svg-armor-bar.is-empty {
+  opacity: 0.4;
+}
+
+.t2004-meter-group {
+  gap: 4px;
+}
+
+.t2004-svg-chevrons {
+  width: 24px;
+  height: 16px;
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(10, 18, 24, 0.52));
+}
+
+.t2004-svg-shells {
+  width: 20px;
+  height: 17px;
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(10, 18, 24, 0.52));
+}
+
+.t2004-ramp-wrap {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+}
+
+.t2004-svg-ramp {
+  width: 26px;
+  height: 18px;
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(10, 18, 24, 0.5));
+}
+
+.t2004-hud-num-xs {
+  font-size: 13px;
+  -webkit-text-stroke: 0.9px rgba(20, 30, 39, 0.72);
 }
 
 .t2004-hud-item {

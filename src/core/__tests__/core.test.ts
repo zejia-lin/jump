@@ -212,7 +212,7 @@ test('GDD v1.3 weapon config invariants: primary never breaks steel & 5 secondar
   assert.equal(SECONDARY_WEAPON_CONFIGS.AP_SHELL.canBreakSteel, true);
 
   assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.maxAmmo, 60);
-  assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.damage, 3);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.damage, 4);
   assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.canBreakSteel, false);
 
   assert.equal(SECONDARY_WEAPON_CONFIGS.FLAME_SHELL.maxAmmo, 100);
@@ -266,10 +266,15 @@ test('Terrain rules: 1HP brick, 3HP reinforced brick, steel immune to Lv3 primar
   ];
   const map = TileMap.fromGrid(grid);
 
-  // 1. Normal Brick (1 HP)
+  // 1. Normal Brick: fine-grained sub-quadrant chipping (2 primary shots to clear 16x16 half-tile)
   assert.equal(map.isTankPassableCell(2, 1, null), false);
-  const brickHit = map.applyProjectileHitToCell(2, 1, 'PRIMARY', 1);
-  assert.equal(brickHit.outcome, 'DESTROYED');
+  const brickHit1 = map.applyProjectileHitToCell(2, 1, 'PRIMARY', 1, { direction: 'UP' });
+  assert.equal(brickHit1.outcome, 'DAMAGED');
+  assert.equal(map.getCell(2, 1)?.type, 'BRICK');
+  assert.equal(map.getCell(2, 1)?.subMask, 0b0011, '1st UP hit chips bottom half, leaving top half intact');
+  assert.equal(map.isTankPassableCell(2, 1, null), false, 'Chipped half-brick STILL blocks tank movement!');
+  const brickHit2 = map.applyProjectileHitToCell(2, 1, 'PRIMARY', 1, { direction: 'UP' });
+  assert.equal(brickHit2.outcome, 'DESTROYED');
   assert.equal(map.getCell(2, 1)?.type, 'EMPTY');
 
   // 2. Reinforced Brick (3 HP) takes 3 primary shots

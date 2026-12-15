@@ -34,6 +34,8 @@ export interface TileCell {
   type: TileType;
   hp: number;
   maxHp: number;
+  /** 4-bit 2x2 sub-quadrant bitmask (0b0001 TL, 0b0010 TR, 0b0100 BL, 0b1000 BR; 15 = intact) for fine-grained wall chipping. */
+  subMask?: number;
   burning?: boolean;
 }
 
@@ -54,6 +56,7 @@ export type PowerupType =
   | 'UPGRADE_PRIMARY'
   | 'UPGRADE_SPEED'
   | 'ARMOR_UP'
+  | 'SUPER_STAR'
   | 'AMMO_CRATE'
   | 'HELMET'
   | 'SHOVEL'
@@ -62,7 +65,11 @@ export type PowerupType =
   | 'GRENADE'
   | 'EXTRA_LIFE'
   | 'FIRE_EXTINGUISHER'
-  | 'MINE_SWEEPER';
+  | 'MINE_SWEEPER'
+  | 'SCORE_200'
+  | 'SCORE_500'
+  | 'SCORE_1000'
+  | 'SCORE_2000';
 
 export type PickupCategory = 'WEAPON' | 'POWERUP' | 'EQUIPMENT';
 
@@ -149,6 +156,8 @@ export interface TankState {
   maxShield: number;
   invulnerableTimer: number;
   webbedTimer: number;
+  /** Remaining chassis-damaged slow timer inflicted by HE_SHELL blast (0 = normal speed). */
+  slowedTimer: number;
   primaryLevel: number;
   speedLevel: number;
   secondary: SecondaryWeaponState | null;
@@ -179,6 +188,8 @@ export interface ProjectileState {
   radius: number;
   damage: number;
   powerLevel: number;
+  /** Remaining armor-piercing layers for AP_SHELL (starts at 5, decrements as it skewers targets). */
+  armorPierceRemaining?: number;
 }
 
 export interface BaseState {
@@ -427,6 +438,14 @@ export type GameEvent =
       playerId: PlayerId | null;
       x: number;
       y: number;
+    }
+  | {
+      type: 'TANK_SLOWED';
+      tankId: string;
+      team: TankTeam;
+      x: number;
+      y: number;
+      durationSec: number;
     }
   | {
       type: 'SPIDER_WEB_CAST';

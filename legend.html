@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>坦克大战 2004 — 全部图标与战车图鉴</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        background: #efe8d5;
+        color: #1c2430;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        padding: 20px 24px 28px;
+      }
+      .poster {
+        width: 1560px;
+        margin: 0 auto;
+        background: #faf6eb;
+        border: 3px solid #9c8359;
+        border-radius: 16px;
+        padding: 20px 24px 24px;
+        box-shadow: 0 10px 30px rgba(60, 48, 28, 0.14);
+      }
+      .header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        border-bottom: 2px solid #d9ccb0;
+        padding-bottom: 10px;
+        margin-bottom: 14px;
+      }
+      .header h1 {
+        font-size: 26px;
+        font-weight: 900;
+        color: #1b2533;
+        letter-spacing: 0.5px;
+      }
+      .header .sub {
+        font-size: 13px;
+        font-weight: 600;
+        color: #5b513d;
+      }
+      .section {
+        margin-bottom: 14px;
+      }
+      .section:last-child { margin-bottom: 0; }
+      .sec-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 15px;
+        font-weight: 800;
+        color: #273447;
+        margin-bottom: 8px;
+        padding: 4px 10px;
+        background: linear-gradient(90deg, #e9dfc6, rgba(233, 223, 198, 0));
+        border-left: 4px solid #b45309;
+        border-radius: 4px;
+      }
+      .sec-title.sec-red { border-left-color: #dc2626; background: linear-gradient(90deg, #fee2e2, rgba(254, 226, 226, 0)); }
+      .sec-title.sec-yellow { border-left-color: #ca8a04; background: linear-gradient(90deg, #fef3c7, rgba(254, 243, 199, 0)); }
+      .sec-title.sec-white { border-left-color: #475569; background: linear-gradient(90deg, #e2e8f0, rgba(226, 232, 240, 0)); }
+      .grid {
+        display: grid;
+        gap: 8px;
+      }
+      .grid-9 { grid-template-columns: repeat(9, 1fr); }
+      .grid-8 { grid-template-columns: repeat(8, 1fr); }
+      .grid-7 { grid-template-columns: repeat(7, 1fr); }
+      .grid-6 { grid-template-columns: repeat(6, 1fr); }
+      .grid-5 { grid-template-columns: repeat(5, 1fr); }
+      .grid-4 { grid-template-columns: repeat(4, 1fr); }
+      .grid-10 { grid-template-columns: repeat(10, 1fr); }
+      .row-split {
+        display: grid;
+        grid-template-columns: 1.35fr 1fr;
+        gap: 12px;
+      }
+      .card {
+        background: #fffdf7;
+        border: 1.5px solid #dfd3b6;
+        border-radius: 10px;
+        padding: 8px 8px 7px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        position: relative;
+      }
+      .card-row {
+        flex-direction: row;
+        text-align: left;
+        align-items: center;
+        gap: 9px;
+        padding: 7px 10px;
+      }
+      .visual {
+        width: 74px;
+        height: 74px;
+        border-radius: 8px;
+        background: url('/assets/ground.png') center/cover no-repeat;
+        border: 1.5px solid #cbbd9c;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        flex-shrink: 0;
+        overflow: hidden;
+      }
+      .visual-sm {
+        width: 58px;
+        height: 58px;
+      }
+      .visual-hud {
+        width: 54px;
+        height: 46px;
+        background: linear-gradient(145deg, #d7cca9, #c4b68c);
+      }
+      .visual img.tank {
+        object-fit: contain;
+        filter: drop-shadow(2px 3px 2px rgba(20, 26, 36, 0.35));
+      }
+      .visual img.tile {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .hud-mini {
+        position: absolute;
+        right: 2px;
+        bottom: 2px;
+        width: 22px;
+        height: 22px;
+        background: rgba(255, 253, 245, 0.88);
+        border: 1px solid #8a7b5c;
+        border-radius: 5px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1px;
+      }
+      .hud-mini svg { width: 18px; height: 18px; }
+      .name {
+        font-size: 13px;
+        font-weight: 800;
+        color: #16202e;
+        margin-top: 5px;
+        line-height: 1.2;
+      }
+      .card-row .name { margin-top: 0; }
+      .desc {
+        font-size: 11px;
+        color: #4b5563;
+        line-height: 1.32;
+        margin-top: 3px;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3px;
+        justify-content: center;
+        margin-top: 4px;
+      }
+      .card-row .tags { justify-content: flex-start; }
+      .tag {
+        font-size: 10px;
+        font-weight: 700;
+        padding: 1px 5px;
+        border-radius: 4px;
+        line-height: 1.3;
+      }
+      .t-armor { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+      .t-spd { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+      .t-hero { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+      .t-r1 { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+      .t-r2 { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+      .t-r3 { background: #fae8ff; color: #86198f; border: 1px solid #e879f9; }
+      .t-r4 { background: #fef08a; color: #92400e; border: 1px solid #eab308; }
+      .t-eq { background: #d1fae5; color: #065f46; border: 1px solid #34d399; }
+      .t-wp { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
+      .svg-box svg {
+        width: 30px;
+        height: 30px;
+        display: block;
+      }
+      .svg-pips {
+        display: flex;
+        gap: 2px;
+        align-items: center;
+      }
+      .svg-pips svg {
+        width: 15px;
+        height: 15px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" class="poster"></div>
+    <script type="module" src="/src/legend.ts"></script>
+  </body>
+</html>

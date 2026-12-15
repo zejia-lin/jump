@@ -57,7 +57,7 @@ test('M3.1: 5-armor cap, 0.5 MG precision, AP_SHELL 1-hit kill through 5 armor +
   assert.equal(PLAYER_INITIAL_SHIELD, 3);
   assert.equal(SECONDARY_WEAPON_CONFIGS.MACHINE_GUN.damage, 0.5);
   assert.equal(SECONDARY_WEAPON_CONFIGS.AP_SHELL.instantKill, true);
-  assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.damage, 3);
+  assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.damage, 4);
   assert.equal(SECONDARY_WEAPON_CONFIGS.HE_SHELL.canBreakSteel, false);
 
   const combat = new CombatSystem();
@@ -414,20 +414,20 @@ test('M3.4: Equipment = 1 outer shield (symmetric for players & enemies), pops &
   assert.equal(landedOnNonEmpty, true, 'Random pickups can spawn on non-empty tiles (forest/snow/river/brick/steel)');
 });
 
-test('M3.5: All 12 classic powerups, strict rarity weights (T1 > T2 > T3 > T4, GOLDEN_EAGLE rarest), persistent multi-life Base across nextLevel(), and CAMOUFLAGE AI stealth', () => {
-  // 1. Verify strict rarity weight table (total = 100, T1=54 > T2=28 > T3=15 > T4=3, GOLDEN_EAGLE = 3)
+test('M3.5: All 17 classic powerups (incl. SUPER_STAR & SCORE_200..2000), strict rarity weights (T1 > T2 > T3 > T4, GOLDEN_EAGLE rarest), persistent multi-life Base across nextLevel(), and CAMOUFLAGE AI stealth', () => {
+  // 1. Verify strict rarity weight table (total = 100, T1=56 > T2=27 > T3=15 > T4=2, GOLDEN_EAGLE = 2)
   const tierTotals = { T1: 0, T2: 0, T3: 0, T4: 0 };
   for (const entry of POWERUP_RARITY_TABLE) {
     tierTotals[entry.tier] += entry.weight;
   }
   assert.equal(tierTotals.T1 + tierTotals.T2 + tierTotals.T3 + tierTotals.T4, 100);
-  assert.equal(tierTotals.T1, 54);
-  assert.equal(tierTotals.T2, 28);
+  assert.equal(tierTotals.T1, 56);
+  assert.equal(tierTotals.T2, 27);
   assert.equal(tierTotals.T3, 15);
-  assert.equal(tierTotals.T4, 3);
+  assert.equal(tierTotals.T4, 2);
   assert.ok(tierTotals.T1 > tierTotals.T2 && tierTotals.T2 > tierTotals.T3 && tierTotals.T3 > tierTotals.T4);
   const goldenEntry = POWERUP_RARITY_TABLE.find((e) => e.kind === 'GOLDEN_EAGLE');
-  assert.equal(goldenEntry?.weight, 3, 'GOLDEN_EAGLE must be the rarest ultra-rare drop (weight 3)');
+  assert.equal(goldenEntry?.weight, 2, 'GOLDEN_EAGLE must be the rarest ultra-rare drop (weight 2)');
   assert.equal(rollPowerupKind(0.0), 'AMMO_CRATE');
   assert.equal(rollPowerupKind(0.99), 'GOLDEN_EAGLE');
 
@@ -483,6 +483,21 @@ test('M3.5: All 12 classic powerups, strict rarity weights (T1 > T2 > T3 > T4, G
   assert.equal(p1.primaryLevel, 1);
   collectAtPlayer('UPGRADE_SPEED');
   assert.equal(p1.speedLevel, 1);
+
+  // SUPER_STAR (+1 armor, +1 speed, +1 primary simultaneously!)
+  p1.shield = 2;
+  collectAtPlayer('SUPER_STAR');
+  assert.equal(p1.shield, 3);
+  assert.equal(p1.speedLevel, 2);
+  assert.equal(p1.primaryLevel, 2);
+
+  // SCORE_200 / 500 / 1000 / 2000 instant score tokens
+  const scoreBefore = engine.getSnapshot().score[1];
+  collectAtPlayer('SCORE_200');
+  collectAtPlayer('SCORE_500');
+  collectAtPlayer('SCORE_1000');
+  collectAtPlayer('SCORE_2000');
+  assert.equal(engine.getSnapshot().score[1], scoreBefore + 3700, 'Score tokens grant 200+500+1000+2000 = 3700 pts');
 
   // ARMOR_UP (3 -> 4 -> 5 -> capped at 5)
   assert.equal(p1.shield, 3);
@@ -656,4 +671,383 @@ test('M3.5: All 12 classic powerups, strict rarity weights (T1 > T2 > T3 > T4, G
     collectedEvents.some((e) => e.type === 'PICKUP_SPAWNED' && e.category === 'POWERUP'),
     'Killing a red-flashing elite MUST guarantee a rarity-weighted powerup drop',
   );
+});
+
+test('M3.6: AP_SHELL 5-layer armor-piercing over-penetration through multiple tanks & red/grey wall penetration distance', () => {
+  const combat = new CombatSystem();
+  const events = new EventQueue();
+  const base = new BaseEagle(0, 14);
+
+  // 1. Over-penetration through 3 lined-up enemy tanks: 2-armor -> 2-armor -> 4-armor!
+  //    Fresh AP_SHELL (5 pierce):
+  //    - Kills Tank 1 (2 armor) -> 3 pierce left, PIERCES THROUGH!
+  //    - Kills Tank 2 (2 armor) -> 1 pierce left, PIERCES THROUGH!
+  //    - Hits Tank 3 (4 armor > 1 left) -> strips 1 armor (4 -> 3), Tank 3 SURVIVES, shell stops!
+  const openMap = TileMap.fromGrid(Array.from({ length: 16 }, () => '.'.repeat(12)));
+  const t1 = new Tank({
+    id: 'ap_t1',
+    team: 'ENEMY',
+    enemyType: 'ASSAULT',
+    x: 4 * HALF_TILE_SIZE,
+    y: 8 * HALF_TILE_SIZE,
+    shield: 2,
+    maxShield: 5,
+    invulnerableTimer: 0,
+  });
+  const t2 = new Tank({
+    id: 'ap_t2',
+    team: 'ENEMY',
+    enemyType: 'MINELAYER',
+    x: 4 * HALF_TILE_SIZE,
+    y: 5 * HALF_TILE_SIZE,
+    shield: 2,
+    maxShield: 5,
+    invulnerableTimer: 0,
+  });
+  const t3 = new Tank({
+    id: 'ap_t3',
+    team: 'ENEMY',
+    enemyType: 'DEMOLITION',
+    x: 4 * HALF_TILE_SIZE,
+    y: 2 * HALF_TILE_SIZE,
+    shield: 4,
+    maxShield: 5,
+    invulnerableTimer: 0,
+  });
+
+  const apShot = [
+    new Projectile({
+      id: 'ap_skewer',
+      ownerId: 'p1',
+      ownerTeam: 'PLAYER',
+      ownerPlayerId: 1,
+      kind: 'AP_SHELL',
+      x: 4 * HALF_TILE_SIZE + 16,
+      y: 12 * HALF_TILE_SIZE,
+      direction: 'UP',
+      speed: 460,
+      damage: 5,
+      powerLevel: 0,
+    }),
+  ];
+
+  for (let i = 0; i < 40 && apShot.length > 0; i++) {
+    combat.stepProjectiles(FIXED_DT, apShot, openMap, base, [t1, t2, t3], events, {
+      friendlyFireBullets: false,
+    });
+  }
+
+  assert.equal(t1.alive, false, 'AP_SHELL destroys 1st tank (2 armor, 5->3 pierce left)');
+  assert.equal(t2.alive, false, 'AP_SHELL pierces through & destroys 2nd tank (2 armor, 3->1 pierce left)');
+  assert.equal(t3.alive, true, '3rd tank (4 armor) survives weakened AP_SHELL with 1 pierce left');
+  assert.equal(t3.shield, 3, 'Weakened AP_SHELL strips exact remaining 1 armor layer (4 -> 3)');
+  assert.equal(apShot.length, 0, 'AP_SHELL stops once remaining armor-pierce hits 0');
+
+  // 2. Fresh AP_SHELL vs 5-armor tank: kills it and STOPS (does not hit tank behind it)
+  const heavyFront = new Tank({
+    id: 'ap_heavy5',
+    team: 'ENEMY',
+    enemyType: 'ARMOR_PIERCING',
+    x: 4 * HALF_TILE_SIZE,
+    y: 8 * HALF_TILE_SIZE,
+    shield: 5,
+    maxShield: 5,
+    invulnerableTimer: 0,
+  });
+  const behindHeavy = new Tank({
+    id: 'ap_behind',
+    team: 'ENEMY',
+    enemyType: 'STANDARD',
+    x: 4 * HALF_TILE_SIZE,
+    y: 4 * HALF_TILE_SIZE,
+    shield: 0,
+    invulnerableTimer: 0,
+  });
+  const apVs5 = [
+    new Projectile({
+      id: 'ap_vs5',
+      ownerId: 'p1',
+      ownerTeam: 'PLAYER',
+      ownerPlayerId: 1,
+      kind: 'AP_SHELL',
+      x: 4 * HALF_TILE_SIZE + 16,
+      y: 12 * HALF_TILE_SIZE,
+      direction: 'UP',
+      speed: 460,
+      damage: 5,
+      powerLevel: 0,
+    }),
+  ];
+  for (let i = 0; i < 40 && apVs5.length > 0; i++) {
+    combat.stepProjectiles(FIXED_DT, apVs5, openMap, base, [heavyFront, behindHeavy], events, {
+      friendlyFireBullets: false,
+    });
+  }
+  assert.equal(heavyFront.alive, false, 'AP_SHELL 1-shots 5-armor tank');
+  assert.equal(behindHeavy.alive, true, 'Spending all 5 pierce on 5-armor tank stops AP_SHELL');
+
+  // 3. Red BRICK (up to 4 half-tiles) & Grey REINFORCED_BRICK (penetrates 2 half-tiles + breaches 3rd) wall penetration
+  const wallGrid = [
+    '............',
+    '..B...R.....',
+    '..B...R.....',
+    '..B...R.....',
+    '..B...R.....',
+    '..B.........',
+    '............',
+    '............',
+  ];
+  const wallMap = TileMap.fromGrid(wallGrid);
+  const fireWallAp = (col: number, tanksInWall: Tank[] = []) => {
+    const projs = [
+      new Projectile({
+        id: `ap_wall_${col}`,
+        ownerId: 'p1',
+        ownerTeam: 'PLAYER',
+        ownerPlayerId: 1,
+        kind: 'AP_SHELL',
+        x: col * HALF_TILE_SIZE + 8,
+        y: 7 * HALF_TILE_SIZE,
+        direction: 'UP',
+        speed: 460,
+        damage: 5,
+        powerLevel: 0,
+      }),
+    ];
+    for (let i = 0; i < 30 && projs.length > 0; i++) {
+      combat.stepProjectiles(FIXED_DT, projs, wallMap, base, tanksInWall, events, {
+        friendlyFireBullets: false,
+      });
+    }
+  };
+
+  // Red brick column (col 2, rows 5..1): punches through rows 5, 4, 3, 2 (4 half-tiles = 2 full blocks!) and stops before row 1
+  fireWallAp(2);
+  assert.equal(wallMap.getCell(2, 5)?.type, 'EMPTY', 'AP penetrates 1st red brick half-tile');
+  assert.equal(wallMap.getCell(2, 4)?.type, 'EMPTY', 'AP penetrates 2nd red brick half-tile');
+  assert.equal(wallMap.getCell(2, 3)?.type, 'EMPTY', 'AP penetrates 3rd red brick half-tile');
+  assert.equal(wallMap.getCell(2, 2)?.type, 'EMPTY', 'AP penetrates 4th red brick half-tile');
+  assert.equal(wallMap.getCell(2, 1)?.type, 'BRICK', 'AP stops after 4 red brick half-tiles');
+
+  // Grey reinforced brick column (col 6, rows 4..1): penetrates rows 4, 3, 2 (cost 1.5*3=4.5 >= 4) and stops before row 1!
+  fireWallAp(6);
+  assert.equal(wallMap.getCell(6, 4)?.type, 'EMPTY', 'AP penetrates 1st grey reinforced half-tile');
+  assert.equal(wallMap.getCell(6, 3)?.type, 'EMPTY', 'AP penetrates 2nd grey reinforced half-tile (full grey wall!)');
+  assert.equal(wallMap.getCell(6, 2)?.type, 'EMPTY', 'AP breaches 3rd grey reinforced half-tile');
+  assert.equal(wallMap.getCell(6, 1)?.type, 'REINFORCED_BRICK', 'AP stops after penetrating grey wall distance');
+});
+
+test('M3.7: FLAME_SHELL expands into a 3x3 burning fire area on obstacle/tank impact and deals continuous DoT damage', async () => {
+  const { FireSystem } = await import('../map/FireSystem.ts');
+  const grid = [
+    '............',
+    '............',
+    '....BBBB....',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+  ];
+  const map = TileMap.fromGrid(grid);
+  const base = new BaseEagle(0, 6);
+  const combat = new CombatSystem();
+  const fireSystem = new FireSystem();
+  const events = new EventQueue();
+
+  // Enemy tank standing right near the wall where the 3x3 flame zone blooms
+  const nearbyEnemy = new Tank({
+    id: 'flame_dot_enemy',
+    team: 'ENEMY',
+    enemyType: 'ASSAULT',
+    x: 4 * HALF_TILE_SIZE,
+    y: 3 * HALF_TILE_SIZE,
+    shield: 2,
+    maxShield: 5,
+    invulnerableTimer: 0,
+  });
+
+  const flameProj = [
+    new Projectile({
+      id: 'flame_area',
+      ownerId: 'p1',
+      ownerTeam: 'PLAYER',
+      ownerPlayerId: 1,
+      kind: 'FLAME_SHELL',
+      x: 5 * HALF_TILE_SIZE + 8,
+      y: 6 * HALF_TILE_SIZE,
+      direction: 'UP',
+      speed: 280,
+      damage: 1,
+      powerLevel: 0,
+      maxRangePx: 256,
+    }),
+  ];
+
+  // Fire straight up into BRICK wall at row 2 (or hits tank/wall)
+  for (let i = 0; i < 30 && flameProj.length > 0; i++) {
+    combat.stepProjectiles(FIXED_DT, flameProj, map, base, [], events, {
+      friendlyFireBullets: false,
+      fireSystem,
+    });
+  }
+
+  // Impact on wall at (5, 2) blooms a 3x3 fire zone centered at front cell (5, 3) -> cols 4..6, rows 2..4!
+  assert.ok(
+    fireSystem.getActiveCount() >= 6,
+    `FLAME_SHELL impact must expand into a multi-cell burning area (got ${fireSystem.getActiveCount()} cells)`,
+  );
+  assert.equal(fireSystem.hasFireAt(5, 3), true, 'Center cell in front of wall is burning');
+  assert.equal(fireSystem.hasFireAt(4, 3), true, 'Left cell of 3x3 fire area is burning');
+  assert.equal(fireSystem.hasFireAt(6, 3), true, 'Right cell of 3x3 fire area is burning');
+  assert.equal(fireSystem.hasFireAt(5, 4), true, 'South cell of 3x3 fire area is burning');
+
+  // Stand tank in the burning area -> takes repeated DoT damage every 0.4s until destroyed!
+  for (let i = 0; i < 90 && nearbyEnemy.alive; i++) {
+    fireSystem.step(FIXED_DT, map, base, [nearbyEnemy], events);
+  }
+  assert.equal(nearbyEnemy.alive, false, 'Continuous DoT from expanded fire area destroys tank standing inside');
+});
+
+test('M3.8: AP_SHELL slowest reload & slowest bullet speed, HE_SHELL second slowest, and HE_SHELL deals 3 armor dmg + chassis-damaged slow', async () => {
+  const { HE_SLOW_DURATION, HE_SLOW_SPEED_MULTIPLIER } = await import('../config/constants.ts');
+  const { PRIMARY_WEAPON_LEVELS } = await import('../config/weapons.ts');
+
+  const ap = SECONDARY_WEAPON_CONFIGS.AP_SHELL;
+  const he = SECONDARY_WEAPON_CONFIGS.HE_SHELL;
+  const flame = SECONDARY_WEAPON_CONFIGS.FLAME_SHELL;
+  const mg = SECONDARY_WEAPON_CONFIGS.MACHINE_GUN;
+
+  // 1. Strict reload ordering: AP slowest > HE second slowest > FLAME > MACHINE_GUN (and > all primary levels)
+  assert.ok(ap.cooldown > he.cooldown, 'AP_SHELL must have slower reload than HE_SHELL');
+  assert.ok(he.cooldown > flame.cooldown, 'HE_SHELL must have slower reload than FLAME_SHELL');
+  assert.ok(flame.cooldown > mg.cooldown, 'FLAME_SHELL must have slower reload than MACHINE_GUN');
+  for (const p of PRIMARY_WEAPON_LEVELS) {
+    assert.ok(ap.cooldown > p.cooldown, `AP_SHELL reload must be slower than PRIMARY Lv${p.level}`);
+    assert.ok(he.cooldown > p.cooldown, `HE_SHELL reload must be slower than PRIMARY Lv${p.level}`);
+  }
+
+  // 2. Strict bullet flight speed ordering: AP slowest < HE second slowest < PRIMARY Lv0 < FLAME < MACHINE_GUN
+  assert.ok(ap.bulletSpeed < he.bulletSpeed, 'AP_SHELL bullet speed must be slower than HE_SHELL');
+  assert.ok(he.bulletSpeed < PRIMARY_WEAPON_LEVELS[0].bulletSpeed, 'HE_SHELL bullet speed must be slower than PRIMARY');
+  assert.ok(he.bulletSpeed < flame.bulletSpeed, 'HE_SHELL bullet speed must be slower than FLAME_SHELL');
+  assert.ok(flame.bulletSpeed < mg.bulletSpeed, 'FLAME_SHELL bullet speed must be slower than MACHINE_GUN');
+
+  // 3. HE_SHELL deals 3 armor dmg AND inflicts chassis-damaged slow (55% speed for 5s), blocked by invulnerability
+  const combat = new CombatSystem();
+  const events = new EventQueue();
+  const map = TileMap.fromGrid(Array.from({ length: 10 }, () => '.'.repeat(10)));
+  const base = new BaseEagle(0, 8);
+
+  const heavyTank = new Tank({
+    id: 'he_slow_target',
+    team: 'ENEMY',
+    enemyType: 'ARMOR_PIERCING',
+    x: 4 * HALF_TILE_SIZE,
+    y: 2 * HALF_TILE_SIZE,
+    shield: 5,
+    maxShield: 5,
+    invulnerableTimer: 0,
+  });
+  const normalSpeed = heavyTank.getMoveSpeed();
+
+  const heProj = [
+    new Projectile({
+      id: 'he_slow_shot',
+      ownerId: 'p1',
+      ownerTeam: 'PLAYER',
+      ownerPlayerId: 1,
+      kind: 'HE_SHELL',
+      x: heavyTank.x + 16,
+      y: heavyTank.y + 42,
+      direction: 'UP',
+      speed: he.bulletSpeed,
+      damage: he.damage,
+      powerLevel: 0,
+    }),
+  ];
+  for (let i = 0; i < 30 && heProj.length > 0; i++) {
+    combat.stepProjectiles(FIXED_DT, heProj, map, base, [heavyTank], events, {
+      friendlyFireBullets: false,
+    });
+  }
+
+  assert.equal(heavyTank.alive, true);
+  assert.equal(heavyTank.shield, 1, 'HE_SHELL center direct hit strips 4 armor layers (5 -> 1)');
+  assert.equal(heavyTank.slowedTimer, HE_SLOW_DURATION, 'HE_SHELL inflicts chassis-damaged slow timer');
+  assert.ok(
+    Math.abs(heavyTank.getMoveSpeed() - normalSpeed * HE_SLOW_SPEED_MULTIPLIER) < 0.001,
+    'Chassis-damaged tank moves at reduced slow multiplier',
+  );
+  assert.ok(events.consume().some((e) => e.type === 'TANK_SLOWED' && e.tankId === 'he_slow_target'));
+
+  // Verify HE_SHELL outer splash deals 3 armor damage (NOT 4) AND still inflicts chassis slow!
+  const splashMap = TileMap.fromGrid([
+    '..........',
+    '....B.....',
+    '..........',
+    '..........',
+    '..........',
+    '..........',
+  ]);
+  const splashTank = new Tank({
+    id: 'he_splash_target',
+    team: 'ENEMY',
+    enemyType: 'ARMOR_PIERCING',
+    x: 5 * HALF_TILE_SIZE, // center at x=96, y=32 -> 24px (>20px center radius!) from impact at (4,1) center (72,24)
+    y: 1 * HALF_TILE_SIZE,
+    shield: 5,
+    maxShield: 5,
+    invulnerableTimer: 0,
+  });
+  const heSplashProj = [
+    new Projectile({
+      id: 'he_splash_shot',
+      ownerId: 'p1',
+      ownerTeam: 'PLAYER',
+      ownerPlayerId: 1,
+      kind: 'HE_SHELL',
+      x: 4 * HALF_TILE_SIZE + 8,
+      y: 3 * HALF_TILE_SIZE,
+      direction: 'UP',
+      speed: he.bulletSpeed,
+      damage: he.damage,
+      powerLevel: 0,
+    }),
+  ];
+  for (let i = 0; i < 30 && heSplashProj.length > 0; i++) {
+    combat.stepProjectiles(FIXED_DT, heSplashProj, splashMap, base, [splashTank], events, {
+      friendlyFireBullets: false,
+    });
+  }
+  assert.equal(splashTank.alive, true);
+  assert.equal(splashTank.shield, 2, 'HE_SHELL outer splash strips 3 armor layers (5 -> 2)');
+  assert.equal(splashTank.slowedTimer, HE_SLOW_DURATION, 'HE_SHELL outer splash also inflicts chassis slow');
+
+  // Verify sub-quadrant bullet gap pass-through: bullet flying horizontally through chipped empty half does NOT hit remaining half!
+  const gapMap = TileMap.fromGrid([
+    '......',
+    '..B...',
+    '......',
+  ]);
+  // Chip bottom half of (2, 1) -> only TOP 8px (y: 16..24) remains; bottom 8px (y: 24..32) is EMPTY!
+  gapMap.applyProjectileHitToCell(2, 1, 'PRIMARY', 1, { direction: 'UP' });
+  assert.equal(gapMap.getCell(2, 1)?.subMask, 0b0011);
+  // Small bullet flying horizontally along y = 29 (inside bottom empty 8px gap, radius 2 -> y:[27..31]) passes cleanly!
+  assert.equal(
+    gapMap.doesRectOverlapCellGeometry(2, 1, 34, 27, 38, 31),
+    false,
+    'Bullet in chipped empty bottom half must NOT collide with remaining top half',
+  );
+  // Bullet along y = 20 (inside intact top 8px half, y:[18..22]) DOES collide!
+  assert.equal(
+    gapMap.doesRectOverlapCellGeometry(2, 1, 34, 18, 38, 22),
+    true,
+    'Bullet overlapping remaining top 8px sub-brick MUST collide',
+  );
+
+  // Slow wears off cleanly after HE_SLOW_DURATION
+  heavyTank.tickTimers(HE_SLOW_DURATION + 0.1);
+  assert.equal(heavyTank.slowedTimer, 0);
+  assert.equal(heavyTank.getMoveSpeed(), normalSpeed, 'Speed restores cleanly after slow expires');
 });

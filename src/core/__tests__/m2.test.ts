@@ -284,12 +284,12 @@ test('MACHINE_GUN: 0.5 dmg rapid fire, breaks brick & chips reinforced, never br
     }
   };
 
-  // Breaks 1HP BRICK in 2 hits (0.5 dmg per shot)
+  // Fine-grained nibble: MACHINE_GUN chips 1 sub-quadrant (8x8) of BRICK per shot (4 shots clears all 4 quadrants)
   shootMgAtCol(2, 1);
   assert.equal(map.getCell(2, 1)?.type, 'BRICK');
-  assert.equal(map.getCell(2, 1)?.hp, 0.5);
-  shootMgAtCol(2, 1);
-  assert.equal(map.getCell(2, 1)?.type, 'EMPTY', 'MACHINE_GUN breaks 1HP BRICK in 2 shots (0.5 dmg each)');
+  assert.equal(map.getCell(2, 1)?.hp, 0.75);
+  shootMgAtCol(2, 3);
+  assert.equal(map.getCell(2, 1)?.type, 'EMPTY', 'MACHINE_GUN chews through all 4 BRICK quadrants in 4 shots');
 
   // Chips 3HP REINFORCED_BRICK in 6 hits (0.5 dmg each)
   shootMgAtCol(4, 4);
@@ -629,19 +629,22 @@ test('HE_SHELL: 3x3 AoE breaks brick/reinforced (NEVER steel or energy), deals 3
   const evs = events.consume();
   assert.ok(evs.some((e) => e.type === 'EXPLOSION' && e.kind === 'HE_SHELL'));
 
-  // Impact at (5, 3) -> 3x3 covers cols 4..6, rows 2..4
-  assert.equal(map.getCell(4, 2)?.type, 'EMPTY', 'HE_SHELL 3x3 destroys BRICK');
+  // Impact at (5, 3) -> compact crater: destroys center (5, 3), chips orthogonal (4, 3) inner right half,
+  // leaves diagonal corner (4, 2) untouched, and NEVER breaks STEEL or ENERGY_WALL!
+  assert.equal(map.getCell(4, 2)?.type, 'BRICK', 'Compact HE blast leaves diagonal corner BRICK intact');
+  assert.equal(map.getCell(4, 2)?.subMask, 15, 'Diagonal corner BRICK remains unchipped');
   assert.equal(map.getCell(5, 2)?.type, 'STEEL', 'HE_SHELL MUST NOT destroy STEEL (GDD v1.3)');
-  assert.equal(map.getCell(4, 3)?.type, 'EMPTY', 'HE_SHELL 3x3 destroys BRICK');
-  assert.equal(map.getCell(5, 3)?.type, 'EMPTY', 'HE_SHELL 3x3 destroys REINFORCED_BRICK');
+  assert.equal(map.getCell(4, 3)?.type, 'BRICK', 'Orthogonal neighbor BRICK gets chipped along facing half rather than fully erased');
+  assert.equal(map.getCell(4, 3)?.subMask, 0b0101, 'West neighbor (4, 3) loses its inner right half (leaves left half standing)');
+  assert.equal(map.getCell(5, 3)?.type, 'EMPTY', 'HE_SHELL center destroys REINFORCED_BRICK');
   assert.equal(map.getCell(6, 3)?.type, 'STEEL', 'HE_SHELL MUST NOT destroy STEEL (GDD v1.3)');
   assert.equal(map.getCell(6, 2)?.type, 'ENERGY_WALL', 'HE_SHELL must NEVER destroy ENERGY_WALL');
 
   // Both mines cleared cleanly
-  assert.equal(mines.length, 0, 'HE_SHELL 3x3 blast must detonate/clear mines');
+  assert.equal(mines.length, 0, 'HE_SHELL blast must detonate/clear nearby mines');
   assert.equal(evs.filter((e) => e.type === 'MINE_DETONATED').length, 2);
 
-  // Verify HE_SHELL direct hit deals 3 damage (5 -> 2)
+  // Verify HE_SHELL center direct hit deals 4 damage (5 -> 1)
   const openMap = TileMap.fromGrid(Array.from({ length: 10 }, () => '.'.repeat(10)));
   const heDirect = [
     new Projectile({
@@ -653,17 +656,17 @@ test('HE_SHELL: 3x3 AoE breaks brick/reinforced (NEVER steel or energy), deals 3
       x: targetEnemy.x + 16,
       y: targetEnemy.y + 42,
       direction: 'UP',
-      speed: 260,
-      damage: 3,
+      speed: 220,
+      damage: 4,
       powerLevel: 0,
     }),
   ];
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 20; i++) {
     combat.stepProjectiles(FIXED_DT, heDirect, openMap, base, [targetEnemy], events, {
       friendlyFireBullets: false,
     });
   }
-  assert.equal(targetEnemy.shield, 2, 'HE_SHELL deals 3.0 damage (5 -> 2)');
+  assert.equal(targetEnemy.shield, 1, 'HE_SHELL center direct hit deals 4.0 damage (5 -> 1)');
 });
 
 test('FLAME_SHELL + FireSystem: ignites forest, spreads after 0.55s (not instant), deals dual-team damage every 0.4s, scorches after 3.5s (non-reignitable, breaks inForest)', () => {
@@ -818,7 +821,7 @@ test('FLAME_SHELL + FireSystem: ignites forest, spreads after 0.55s (not instant
     });
   }
   assert.equal(rangeProjs.length, 0, 'FLAME_SHELL must terminate at FLAME_MAX_RANGE_PX');
-  assert.equal(openFire.getActiveCount(), 1, 'FLAME_SHELL must ignite burn zone at max range');
+  assert.equal(openFire.getActiveCount(), 9, 'FLAME_SHELL expands into 3x3 (9-cell) burn zone at max range');
 });
 
 test('Unified MINE: concealment & proximity reveal, zero friendly fire, SNOW_TREADS immunity, 2.0 damage, breaks NO walls, and chain detonation', () => {

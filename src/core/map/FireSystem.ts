@@ -171,6 +171,49 @@ export class FireSystem {
     return true;
   }
 
+  /**
+   * Expands a FLAME_SHELL impact into a burning area of fire (e.g. 3x3 half-tile zone)
+   * that burns for GROUND_FIRE_DURATION (4.0s) dealing continuous DoT damage to any tank
+   * inside, and ignites any FOREST tiles within or adjacent to the blazing area!
+   * Never ignites RIVER, SCORCHED_FOREST, or ENERGY_WALL; skips BASE_EAGLE unless allowBase.
+   */
+  igniteArea(
+    centerCol: number,
+    centerRow: number,
+    radiusHalfTiles: number,
+    map: TileMap,
+    events: EventQueue,
+    ownerPlayerId: PlayerId | null = null,
+    options?: { allowBase?: boolean },
+  ): number {
+    const r = Math.max(0, Math.floor(radiusHalfTiles));
+    const allowBase = options?.allowBase ?? false;
+    let count = 0;
+
+    for (let dr = -r; dr <= r; dr++) {
+      for (let dc = -r; dc <= r; dc++) {
+        const c = centerCol + dc;
+        const row = centerRow + dr;
+        const cell = map.getCell(c, row);
+        if (!cell) continue;
+        if (
+          cell.type === 'RIVER' ||
+          cell.type === 'SCORCHED_FOREST' ||
+          cell.type === 'ENERGY_WALL'
+        ) {
+          continue;
+        }
+        if (cell.type === 'BASE_EAGLE' && !allowBase) {
+          continue;
+        }
+        if (this.igniteAt(c, row, map, events, ownerPlayerId)) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
   private igniteForestCell(
     col: number,
     row: number,

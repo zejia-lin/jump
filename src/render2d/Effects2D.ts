@@ -318,6 +318,92 @@ export class Effects2D {
     }));
   }
 
+  /**
+   * Emits distinct live flight trails per special projectile so every ammo type
+   * has unmistakable visual identity in motion:
+   * - AP_SHELL: crackling electric-cyan plasma streaks & ionized sparks
+   * - HE_SHELL: billowing grey-white rocket smoke puffs & orange tail embers
+   * - FLAME_SHELL: swirling orange fire wisps & floating bright embers
+   */
+  emitProjectileTrails(snapshot: GameSnapshot, dt: number): void {
+    if (dt <= 0 || snapshot.projectiles.length === 0) return;
+
+    for (const p of snapshot.projectiles) {
+      if (p.kind === 'PRIMARY' || p.kind === 'MACHINE_GUN') continue;
+
+      const speed = Math.hypot(p.vx, p.vy) || 1;
+      const nx = p.vx / speed;
+      const ny = p.vy / speed;
+      const tailX = p.x - nx * 8;
+      const tailY = p.y - ny * 8;
+
+      if (p.kind === 'AP_SHELL') {
+        // Electric cyan ionized railgun sparks & short streak behind the lance
+        if (this.rand() < 0.78) {
+          const spread = (this.rand() - 0.5) * 60;
+          this.sparks.push({
+            x: tailX + (this.rand() - 0.5) * 3,
+            y: tailY + (this.rand() - 0.5) * 3,
+            vx: -nx * (30 + this.rand() * 35) - ny * spread,
+            vy: -ny * (30 + this.rand() * 35) + nx * spread,
+            length: 4 + this.rand() * 5,
+            width: 1.5,
+            color: this.rand() < 0.45 ? '#e0f2fe' : '#38bdf8',
+            age: 0,
+            lifetime: 0.12 + this.rand() * 0.08,
+            drag: 0.9,
+          });
+        }
+      } else if (p.kind === 'HE_SHELL') {
+        // Billowing grey-white rocket exhaust smoke puffs behind heavy mortar!
+        if (this.rand() < 0.72) {
+          this.smoke.push({
+            x: tailX + (this.rand() - 0.5) * 3,
+            y: tailY + (this.rand() - 0.5) * 3,
+            vx: -nx * (14 + this.rand() * 14) + (this.rand() - 0.5) * 14,
+            vy: -ny * (14 + this.rand() * 14) + (this.rand() - 0.5) * 14,
+            startRadius: 2.6,
+            endRadius: 7.4 + this.rand() * 2.5,
+            color: this.rand() < 0.5 ? '#64748b' : '#cbd5e1',
+            maxAlpha: 0.52,
+            age: 0,
+            lifetime: 0.28 + this.rand() * 0.14,
+            delay: 0,
+          });
+        }
+      } else if (p.kind === 'FLAME_SHELL') {
+        // Swirling fiery orange smoke wisp + bright trailing napalm embers!
+        if (this.rand() < 0.85) {
+          this.smoke.push({
+            x: tailX + (this.rand() - 0.5) * 5,
+            y: tailY + (this.rand() - 0.5) * 5,
+            vx: -nx * (16 + this.rand() * 16) + (this.rand() - 0.5) * 26,
+            vy: -ny * (16 + this.rand() * 16) + (this.rand() - 0.5) * 26,
+            startRadius: 3.4,
+            endRadius: 8.5,
+            color: this.rand() < 0.55 ? '#f97316' : '#dc2626',
+            maxAlpha: 0.58,
+            age: 0,
+            lifetime: 0.22 + this.rand() * 0.12,
+            delay: 0,
+          });
+          this.sparks.push({
+            x: tailX + (this.rand() - 0.5) * 6,
+            y: tailY + (this.rand() - 0.5) * 6,
+            vx: -nx * (18 + this.rand() * 28) + (this.rand() - 0.5) * 48,
+            vy: -ny * (18 + this.rand() * 28) + (this.rand() - 0.5) * 48,
+            length: 3 + this.rand() * 3,
+            width: 1.8,
+            color: this.rand() < 0.5 ? '#fef08a' : '#fb923c',
+            age: 0,
+            lifetime: 0.18 + this.rand() * 0.12,
+            drag: 0.92,
+          });
+        }
+      }
+    }
+  }
+
   update(dt: number): void {
     const clampedDt = Math.min(Math.max(dt, 0), 0.1);
     if (clampedDt <= 0) return;

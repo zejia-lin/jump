@@ -24,27 +24,36 @@ export interface PowerupRarityEntry {
 
 /**
  * Strict Rarity Gradient Table (GDD v1.3 Section 7, total weight = 100):
- * - T1 Common (54): AMMO_CRATE (18), ARMOR_UP (14), UPGRADE_PRIMARY (12), UPGRADE_SPEED (10)
- * - T2 Tactical (28): SHOVEL (8), HELMET (8), FIRE_EXTINGUISHER (6), MINE_SWEEPER (6)
- * - T3 Rare (15): SPIDER_WEB (6), GRENADE (5), EXTRA_LIFE (4)
- * - T4 Ultra-Rare / Legendary (3): GOLDEN_EAGLE (3)
+ * - T1 Common (56): AMMO_CRATE (14), ARMOR_UP (11), UPGRADE_PRIMARY (10), UPGRADE_SPEED (9), SCORE_200 (7), SCORE_500 (5)
+ * - T2 Tactical (27): SHOVEL (6), HELMET (6), FIRE_EXTINGUISHER (5), MINE_SWEEPER (5), SCORE_1000 (5)
+ * - T3 Rare (15): SPIDER_WEB (4), GRENADE (3), EXTRA_LIFE (3), SUPER_STAR (3), SCORE_2000 (2)
+ * - T4 Ultra-Rare / Legendary (2): GOLDEN_EAGLE (2)
  */
 export const POWERUP_RARITY_TABLE: readonly PowerupRarityEntry[] = [
-  { kind: 'AMMO_CRATE', tier: 'T1', weight: 18 },
-  { kind: 'ARMOR_UP', tier: 'T1', weight: 14 },
-  { kind: 'UPGRADE_PRIMARY', tier: 'T1', weight: 12 },
-  { kind: 'UPGRADE_SPEED', tier: 'T1', weight: 10 },
+  // T1 Common (total 56)
+  { kind: 'AMMO_CRATE', tier: 'T1', weight: 14 },
+  { kind: 'ARMOR_UP', tier: 'T1', weight: 11 },
+  { kind: 'UPGRADE_PRIMARY', tier: 'T1', weight: 10 },
+  { kind: 'UPGRADE_SPEED', tier: 'T1', weight: 9 },
+  { kind: 'SCORE_200', tier: 'T1', weight: 7 },
+  { kind: 'SCORE_500', tier: 'T1', weight: 5 },
 
-  { kind: 'SHOVEL', tier: 'T2', weight: 8 },
-  { kind: 'HELMET', tier: 'T2', weight: 8 },
-  { kind: 'FIRE_EXTINGUISHER', tier: 'T2', weight: 6 },
-  { kind: 'MINE_SWEEPER', tier: 'T2', weight: 6 },
+  // T2 Tactical (total 27)
+  { kind: 'SHOVEL', tier: 'T2', weight: 6 },
+  { kind: 'HELMET', tier: 'T2', weight: 6 },
+  { kind: 'FIRE_EXTINGUISHER', tier: 'T2', weight: 5 },
+  { kind: 'MINE_SWEEPER', tier: 'T2', weight: 5 },
+  { kind: 'SCORE_1000', tier: 'T2', weight: 5 },
 
-  { kind: 'SPIDER_WEB', tier: 'T3', weight: 6 },
-  { kind: 'GRENADE', tier: 'T3', weight: 5 },
-  { kind: 'EXTRA_LIFE', tier: 'T3', weight: 4 },
+  // T3 Rare (total 15)
+  { kind: 'SPIDER_WEB', tier: 'T3', weight: 4 },
+  { kind: 'GRENADE', tier: 'T3', weight: 3 },
+  { kind: 'EXTRA_LIFE', tier: 'T3', weight: 3 },
+  { kind: 'SUPER_STAR', tier: 'T3', weight: 3 },
+  { kind: 'SCORE_2000', tier: 'T3', weight: 2 },
 
-  { kind: 'GOLDEN_EAGLE', tier: 'T4', weight: 3 },
+  // T4 Ultra-Rare / Legendary (total 2)
+  { kind: 'GOLDEN_EAGLE', tier: 'T4', weight: 2 },
 ] as const;
 
 const TOTAL_POWERUP_WEIGHT = POWERUP_RARITY_TABLE.reduce(

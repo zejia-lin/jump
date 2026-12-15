@@ -775,6 +775,31 @@ export class GameEngine {
           Math.round((player.shield + 1) * 2) / 2,
         );
         break;
+      case 'SUPER_STAR':
+        player.shield = Math.min(
+          player.maxShield,
+          Math.round((player.shield + 1) * 2) / 2,
+        );
+        player.speedLevel = Math.min(3, player.speedLevel + 1);
+        player.primaryLevel = Math.min(3, player.primaryLevel + 1);
+        break;
+      case 'SCORE_200':
+      case 'SCORE_500':
+      case 'SCORE_1000':
+      case 'SCORE_2000': {
+        const pts =
+          kind === 'SCORE_200'
+            ? 200
+            : kind === 'SCORE_500'
+              ? 500
+              : kind === 'SCORE_1000'
+                ? 1000
+                : 2000;
+        if (player.playerId !== null) {
+          this.score[player.playerId] = (this.score[player.playerId] ?? 0) + pts;
+        }
+        break;
+      }
       case 'AMMO_CRATE':
         player.refillSecondaryAmmo(0.5);
         break;

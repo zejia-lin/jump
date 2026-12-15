@@ -389,7 +389,7 @@ const STAGE_1_DEMO_SHOWCASE: readonly InitialPickupSpec[] = [
   { kind: 'FRONTAL_ARMOR', col: 2, row: 40, ttl: null },
   { kind: 'CAMOUFLAGE', col: 6, row: 40, ttl: null },
 
-  // Right southern showcase — 12 classic powerups (T1/T2 along row 40, T3/T4 along upper shelf)
+  // Right southern showcase — 17 classic powerups (T1/T2 along row 40, T3/T4 & scores along upper shelf)
   { kind: 'UPGRADE_PRIMARY', col: 38, row: 40, ttl: null },
   { kind: 'UPGRADE_SPEED', col: 41, row: 40, ttl: null },
   { kind: 'ARMOR_UP', col: 44, row: 40, ttl: null },
@@ -400,6 +400,11 @@ const STAGE_1_DEMO_SHOWCASE: readonly InitialPickupSpec[] = [
   { kind: 'MINE_SWEEPER', col: 59, row: 40, ttl: null },
   { kind: 'SPIDER_WEB', col: 38, row: 37, ttl: null },
   { kind: 'GRENADE', col: 41, row: 37, ttl: null },
+  { kind: 'SUPER_STAR', col: 22, row: 37, ttl: null },
+  { kind: 'SCORE_200', col: 19, row: 37, ttl: null },
+  { kind: 'SCORE_500', col: 44, row: 37, ttl: null },
+  { kind: 'SCORE_1000', col: 52, row: 38, ttl: null },
+  { kind: 'SCORE_2000', col: 10, row: 40, ttl: null },
   { kind: 'EXTRA_LIFE', col: 55, row: 38, ttl: null },
   { kind: 'GOLDEN_EAGLE', col: 59, row: 38, ttl: null },
 ];

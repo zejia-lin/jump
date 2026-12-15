@@ -1,10 +1,23 @@
 import {
+  AP_ARMOR_PIERCE_POWER,
+  AP_BRICK_PIERCE_COST,
+  AP_REINFORCED_PIERCE_COST,
+  AP_WALL_PIERCE_BUDGET,
   BULLET_CANCEL_DISTANCE,
   FIRE_EXPOSE_DURATION,
+  FLAME_AREA_RADIUS_HALF_TILES,
   FLAME_MAX_RANGE_PX,
   HALF_TILE_SIZE,
+  HE_CENTER_DAMAGE,
+  HE_CENTER_RADIUS_PX,
+  HE_SLOW_DURATION,
+  HE_SPLASH_DAMAGE,
   MINE_DETECT_RADIUS_PX,
   MINE_TELEPORT_CHANCE,
+  SUB_BOTTOM,
+  SUB_LEFT,
+  SUB_RIGHT,
+  SUB_TOP,
 } from '../config/constants.ts';
 import {
   SECONDARY_WEAPON_CONFIGS,
@@ -208,7 +221,7 @@ export class CombatSystem {
         break;
       case 'AP_SHELL':
         radius = 4;
-        pierceRemaining = 1;
+        pierceRemaining = AP_WALL_PIERCE_BUDGET;
         break;
       case 'HE_SHELL':
         radius = 5;
@@ -294,9 +307,16 @@ export class CombatSystem {
             kind: 'FLAME_IMPACT',
             x: clampedX,
             y: clampedY,
-            radiusPx: HALF_TILE_SIZE * 1.2,
+            radiusPx: HALF_TILE_SIZE * 2.2,
           });
-          fireSystem?.igniteAt(col, row, map, events, p.ownerPlayerId);
+          fireSystem?.igniteArea(
+            col,
+            row,
+            FLAME_AREA_RADIUS_HALF_TILES,
+            map,
+            events,
+            p.ownerPlayerId,
+          );
         }
       }
 
@@ -367,9 +387,16 @@ export class CombatSystem {
               kind: 'FLAME_IMPACT',
               x: clampedX,
               y: clampedY,
-              radiusPx: HALF_TILE_SIZE * 1.2,
+              radiusPx: HALF_TILE_SIZE * 2.2,
             });
-            fireSystem?.igniteAt(col, row, map, events, p.ownerPlayerId);
+            fireSystem?.igniteArea(
+              col,
+              row,
+              FLAME_AREA_RADIUS_HALF_TILES,
+              map,
+              events,
+              p.ownerPlayerId,
+            );
           } else {
             events.emit({
               type: 'BULLET_BOUNCED',
@@ -445,34 +472,149 @@ export class CombatSystem {
             if (hitBase && base.alive) {
               this.hitBase(base, events, resultState);
             }
+            // Bloom the 3x3 fire zone centered right in front of solid walls so flames spill across the battlefield!
+            let fireCol = impactCell.col;
+            let fireRow = impactCell.row;
+            if (!hitBase) {
+              const { dx, dy } = directionToVector(p.direction);
+              const frontCol = impactCell.col - dx;
+              const frontRow = impactCell.row - dy;
+              if (map.inBounds(frontCol, frontRow)) {
+                fireCol = frontCol;
+                fireRow = frontRow;
+              }
+            }
+            const bloomCenter = map.cellCenterWorld(fireCol, fireRow);
             events.emit({
               type: 'EXPLOSION',
               kind: 'FLAME_IMPACT',
-              x: p.x,
-              y: p.y,
-              radiusPx: HALF_TILE_SIZE * 1.2,
+              x: bloomCenter.x,
+              y: bloomCenter.y,
+              radiusPx: HALF_TILE_SIZE * 2.2,
             });
-            fireSystem?.igniteAt(
-              impactCell.col,
-              impactCell.row,
+            fireSystem?.igniteArea(
+              fireCol,
+              fireRow,
+              FLAME_AREA_RADIUS_HALF_TILES,
               map,
               events,
               p.ownerPlayerId,
+              { allowBase: hitBase },
             );
             continue;
           }
 
-          // PRIMARY, MACHINE_GUN, AP_SHELL
+          if (p.kind === 'AP_SHELL') {
+            // AP_SHELL penetrates red BRICK (1.0/slice) and grey REINFORCED_BRICK (1.5/slice)
+            // for a distance (budget = 4), breaks STEEL & stops, bounces off ENERGY_WALL, and stops on BASE_EAGLE!
+            const vertical = p.direction === 'UP' || p.direction === 'DOWN';
+            const sliceMap = new Map<number, Array<{ col: number; row: number }>>();
+            for (const c of hitCells) {
+              const key = vertical ? c.row : c.col;
+              let list = sliceMap.get(key);
+              if (!list) {
+                list = [];
+                sliceMap.set(key, list);
+              }
+              list.push(c);
+            }
+            const orderedKeys = Array.from(sliceMap.keys()).sort((a, b) =>
+              p.direction === 'UP' || p.direction === 'LEFT' ? b - a : a - b,
+            );
+
+            let hitBaseThisBullet = false;
+            for (const depthKey of orderedKeys) {
+              if (!p.alive) break;
+              const slice = sliceMap.get(depthKey)!;
+              let sliceBlocked = false;
+              let sliceHasReinforced = false;
+              let sliceDestroyedAnyBrickOrReinforced = false;
+
+              for (const { col, row } of slice) {
+                const hit = map.applyProjectileHitToCell(col, row, p.kind, p.damage, {
+                  direction: p.direction,
+                  hitX: p.x,
+                  hitY: p.y,
+                });
+                const center = map.cellCenterWorld(col, row);
+
+                if (hit.outcome === 'BASE_HIT') {
+                  hitBaseThisBullet = true;
+                  sliceBlocked = true;
+                } else if (hit.outcome === 'DESTROYED') {
+                  events.emit({
+                    type: 'TILE_DESTROYED',
+                    col,
+                    row,
+                    tileType: hit.tileType,
+                    x: center.x,
+                    y: center.y,
+                  });
+                  if (hit.tileType === 'STEEL') {
+                    // AP_SHELL breaks steel in 1 hit and stops at the steel plate
+                    sliceBlocked = true;
+                  } else if (hit.tileType === 'REINFORCED_BRICK') {
+                    sliceHasReinforced = true;
+                    sliceDestroyedAnyBrickOrReinforced = true;
+                  } else if (hit.tileType === 'BRICK') {
+                    sliceDestroyedAnyBrickOrReinforced = true;
+                  }
+                } else if (hit.outcome === 'DAMAGED') {
+                  events.emit({
+                    type: 'TILE_DAMAGED',
+                    col,
+                    row,
+                    tileType: hit.tileType,
+                    remainingHp: hit.remainingHp,
+                    x: center.x,
+                    y: center.y,
+                  });
+                  sliceBlocked = true;
+                } else if (hit.outcome === 'BOUNCED') {
+                  events.emit({
+                    type: 'BULLET_BOUNCED',
+                    x: p.x,
+                    y: p.y,
+                    tileType: hit.tileType,
+                  });
+                  sliceBlocked = true;
+                }
+              }
+
+              if (sliceBlocked || !sliceDestroyedAnyBrickOrReinforced) {
+                p.alive = false;
+                break;
+              }
+
+              const cost = sliceHasReinforced
+                ? AP_REINFORCED_PIERCE_COST
+                : AP_BRICK_PIERCE_COST;
+              p.wallPierceRemaining = Math.max(
+                0,
+                Math.round((p.wallPierceRemaining - cost) * 10) / 10,
+              );
+              if (p.wallPierceRemaining <= 0) {
+                p.alive = false;
+                break;
+              }
+            }
+
+            if (hitBaseThisBullet && base.alive) {
+              this.hitBase(base, events, resultState);
+            }
+            continue;
+          }
+
+          // PRIMARY & MACHINE_GUN
           let hitBaseThisBullet = false;
-          let allBrickDestroyed = true;
 
           for (const { col, row } of hitCells) {
-            const hit = map.applyProjectileHitToCell(col, row, p.kind, p.damage);
+            const hit = map.applyProjectileHitToCell(col, row, p.kind, p.damage, {
+              direction: p.direction,
+              hitX: p.x,
+              hitY: p.y,
+            });
             const center = map.cellCenterWorld(col, row);
-
-            if (hit.outcome !== 'DESTROYED' || hit.tileType !== 'BRICK') {
-              allBrickDestroyed = false;
-            }
 
             if (hit.outcome === 'BASE_HIT') {
               hitBaseThisBullet = true;
@@ -509,23 +651,17 @@ export class CombatSystem {
             this.hitBase(base, events, resultState);
           }
 
-          // AP_SHELL penetrates thin normal brick walls (GDD 5.3), but stops on steel/reinforced/energy/base
-          if (
-            p.kind === 'AP_SHELL' &&
-            p.pierceRemaining > 0 &&
-            allBrickDestroyed &&
-            !hitBaseThisBullet
-          ) {
-            p.pierceRemaining -= 1;
-          } else {
-            p.alive = false;
-          }
+          p.alive = false;
           continue;
         }
 
         // 4. Bullet-vs-tank collision
         for (const tank of tanks) {
           if (!tank.alive || tank.id === p.ownerId) {
+            continue;
+          }
+          // Skip tanks already pierced by this exact AP_SHELL
+          if (p.hitTankIds.has(tank.id)) {
             continue;
           }
           // Friendly fire check (GDD 4.2: no 1P/2P bullet friendly fire by default; enemies never hurt enemies)
@@ -541,6 +677,73 @@ export class CombatSystem {
             p.y + p.radius >= tank.y &&
             p.y - p.radius <= tank.y + tank.height
           ) {
+            // AP_SHELL 5-layer armor-piercing & over-penetration logic:
+            // - Blocked ONLY by invulnerability (e.g. HELMET) -> stops shell
+            // - If target has <= remaining armor-pierce (fresh = 5): destroys target, decrements remaining pierce,
+            //   and if remaining > 0 the shell PIERCES STRAIGHT THROUGH to hit targets behind it!
+            // - If target has > remaining armor-pierce (weakened shell): strips exact remaining armor layers and stops!
+            if (p.kind === 'AP_SHELL') {
+              p.hitTankIds.add(tank.id);
+
+              if (tank.invulnerableTimer > 0) {
+                events.emit({
+                  type: 'BULLET_BOUNCED',
+                  x: p.x,
+                  y: p.y,
+                  tileType: 'ENERGY_WALL',
+                });
+                p.alive = false;
+                break;
+              }
+
+              const remaining = Math.max(
+                0,
+                p.armorPierceRemaining > 0 ? p.armorPierceRemaining : AP_ARMOR_PIERCE_POWER,
+              );
+              const tankArmor = tank.shield;
+
+              if (tankArmor <= remaining) {
+                this.applyDamageToTank(
+                  tank,
+                  remaining,
+                  true,
+                  p.ownerPlayerId,
+                  p.x,
+                  p.y,
+                  events,
+                  destroyedTanks,
+                  equipmentDrops,
+                );
+                const armorCost = Math.max(1, tankArmor);
+                p.armorPierceRemaining = Math.max(
+                  0,
+                  Math.round((remaining - armorCost) * 2) / 2,
+                );
+                if (p.armorPierceRemaining <= 0) {
+                  p.alive = false;
+                  break;
+                }
+                // Still has pierce budget left -> continue flying straight through!
+                continue;
+              } else {
+                this.applyDamageToTank(
+                  tank,
+                  remaining,
+                  false,
+                  p.ownerPlayerId,
+                  p.x,
+                  p.y,
+                  events,
+                  destroyedTanks,
+                  equipmentDrops,
+                  true,
+                );
+                p.armorPierceRemaining = 0;
+                p.alive = false;
+                break;
+              }
+            }
+
             p.alive = false;
 
             // Frontal Armor directional check BEFORE applyDamage (GDD v1.3 Section 5.3 & 5.4):
@@ -582,11 +785,10 @@ export class CombatSystem {
               break;
             }
 
-            const isInstantKill = p.kind === 'AP_SHELL';
             this.applyDamageToTank(
               tank,
               p.damage,
-              isInstantKill,
+              false,
               p.ownerPlayerId,
               p.x,
               p.y,
@@ -604,9 +806,16 @@ export class CombatSystem {
                 kind: 'FLAME_IMPACT',
                 x: tc.x,
                 y: tc.y,
-                radiusPx: HALF_TILE_SIZE * 1.2,
+                radiusPx: HALF_TILE_SIZE * 2.2,
               });
-              fireSystem?.igniteAt(col, row, map, events, p.ownerPlayerId);
+              fireSystem?.igniteArea(
+                col,
+                row,
+                FLAME_AREA_RADIUS_HALF_TILES,
+                map,
+                events,
+                p.ownerPlayerId,
+              );
             }
             break;
           }
@@ -765,7 +974,7 @@ export class CombatSystem {
     rng: () => number,
   ): void {
     const center = map.cellCenterWorld(impactCol, impactRow);
-    const blastRadiusPx = HALF_TILE_SIZE * 1.6;
+    const blastRadiusPx = HALF_TILE_SIZE * 1.45;
 
     events.emit({
       type: 'EXPLOSION',
@@ -775,45 +984,77 @@ export class CombatSystem {
       radiusPx: blastRadiusPx,
     });
 
-    // 1. Damage cells in 3x3 half-tiles: breaks BRICK & REINFORCED_BRICK; NEVER STEEL or ENERGY_WALL (GDD v1.3)!
+    // 1. Compact wall destruction (NEVER breaks STEEL or ENERGY_WALL!):
+    //    - Impact center half-tile: fully destroyed (BRICK & REINFORCED_BRICK)
+    //    - 4 orthogonal neighbors ONLY: chip ONLY their inner facing 8px half-slice,
+    //      carving a realistic compact jagged blast crater instead of wiping a huge 3x3 square!
     let hitBase = false;
-    for (let dr = -1; dr <= 1; dr++) {
-      for (let dc = -1; dc <= 1; dc++) {
-        const c = impactCol + dc;
-        const r = impactRow + dr;
-        const hit = map.applyExplosionDamageToCell(c, r, true, true, false);
-        if (hit.outcome === 'DESTROYED') {
-          const cc = map.cellCenterWorld(c, r);
-          events.emit({
-            type: 'TILE_DESTROYED',
-            col: c,
-            row: r,
-            tileType: hit.tileType,
-            x: cc.x,
-            y: cc.y,
-          });
-        } else if (hit.outcome === 'BASE_HIT') {
-          hitBase = true;
-        } else if (
-          hit.outcome === 'BOUNCED' &&
-          (hit.tileType === 'ENERGY_WALL' || hit.tileType === 'STEEL')
-        ) {
-          const cc = map.cellCenterWorld(c, r);
-          events.emit({
-            type: 'BULLET_BOUNCED',
-            x: cc.x,
-            y: cc.y,
-            tileType: hit.tileType,
-          });
-        }
+    const emitWallHit = (hit: ReturnType<TileMap['applyExplosionDamageToCell']>) => {
+      if (hit.outcome === 'DESTROYED') {
+        const cc = map.cellCenterWorld(hit.col, hit.row);
+        events.emit({
+          type: 'TILE_DESTROYED',
+          col: hit.col,
+          row: hit.row,
+          tileType: hit.tileType,
+          x: cc.x,
+          y: cc.y,
+        });
+      } else if (hit.outcome === 'DAMAGED') {
+        const cc = map.cellCenterWorld(hit.col, hit.row);
+        events.emit({
+          type: 'TILE_DAMAGED',
+          col: hit.col,
+          row: hit.row,
+          tileType: hit.tileType,
+          remainingHp: hit.remainingHp,
+          x: cc.x,
+          y: cc.y,
+        });
+      } else if (hit.outcome === 'BASE_HIT') {
+        hitBase = true;
+      } else if (
+        hit.outcome === 'BOUNCED' &&
+        (hit.tileType === 'ENERGY_WALL' || hit.tileType === 'STEEL')
+      ) {
+        const cc = map.cellCenterWorld(hit.col, hit.row);
+        events.emit({
+          type: 'BULLET_BOUNCED',
+          x: cc.x,
+          y: cc.y,
+          tileType: hit.tileType,
+        });
       }
+    };
+
+    emitWallHit(map.applyExplosionDamageToCell(impactCol, impactRow, true, true, false));
+    const orthogonalRim: ReadonlyArray<readonly [number, number, number]> = [
+      [0, -1, SUB_BOTTOM], // north neighbor -> chip its bottom face
+      [0, 1, SUB_TOP],     // south neighbor -> chip its top face
+      [-1, 0, SUB_RIGHT],  // west neighbor  -> chip its right face
+      [1, 0, SUB_LEFT],    // east neighbor  -> chip its left face
+    ];
+    for (const [dc, dr, chipMask] of orthogonalRim) {
+      emitWallHit(
+        map.applyExplosionChipToCell(
+          impactCol + dc,
+          impactRow + dr,
+          chipMask,
+          true,
+          true,
+          false,
+        ),
+      );
     }
 
     if (hitBase && base.alive) {
       this.hitBase(base, events, resultState);
     }
 
-    // 2. Damage opposing tanks overlapping the 3x3 blast box (3.0 damage, piercing frontal armor!)
+    // 2. Damage opposing tanks overlapping the blast area:
+    //    - Center direct hit / core (<= 20px): 4.0 armor damage (HE_CENTER_DAMAGE)
+    //    - Outer splash ring: 3.0 armor damage (HE_SPLASH_DAMAGE)
+    //    - Both pierce FRONTAL_ARMOR and inflict 5.0s chassis-damaged slow!
     const blastLeft = (impactCol - 1) * HALF_TILE_SIZE;
     const blastTop = (impactRow - 1) * HALF_TILE_SIZE;
     const blastSize = 3 * HALF_TILE_SIZE;
@@ -844,9 +1085,15 @@ export class CombatSystem {
         );
 
       if (isHit) {
-        this.applyDamageToTank(
+        const tc = tank.getCenter();
+        const isCenterHit =
+          tank === directHitTank ||
+          Math.hypot(tc.x - center.x, tc.y - center.y) <= HE_CENTER_RADIUS_PX;
+        const appliedDamage = isCenterHit ? HE_CENTER_DAMAGE : HE_SPLASH_DAMAGE;
+
+        const outcome = this.applyDamageToTank(
           tank,
-          p.damage,
+          appliedDamage,
           false,
           p.ownerPlayerId,
           center.x,
@@ -855,6 +1102,18 @@ export class CombatSystem {
           destroyedTanks,
           equipmentDrops,
         );
+        // HE_SHELL damages tracks/chassis of any surviving non-immune tank -> 5s mobility slow!
+        if (tank.alive && outcome !== 'IMMUNE') {
+          tank.slowedTimer = Math.max(tank.slowedTimer, HE_SLOW_DURATION);
+          events.emit({
+            type: 'TANK_SLOWED',
+            tankId: tank.id,
+            team: tank.team,
+            x: tc.x,
+            y: tc.y,
+            durationSec: HE_SLOW_DURATION,
+          });
+        }
       }
     }
 
@@ -1090,9 +1349,10 @@ export class CombatSystem {
     events: EventQueue,
     destroyedTanks: Array<{ tank: Tank; killerPlayerId: PlayerId | null }>,
     equipmentDrops: EquipmentDropInfo[],
+    bypassEquipment = false,
   ): TankDamageOutcome {
     const tc = tank.getCenter();
-    const result = tank.applyDamage(damage, { instantKill });
+    const result = tank.applyDamage(damage, { instantKill, bypassEquipment });
 
     if (result.outcome === 'IMMUNE') {
       events.emit({
@@ -1118,6 +1378,21 @@ export class CombatSystem {
         });
       }
     } else if (result.outcome === 'SHIELD_HIT') {
+      if (result.droppedEquipment) {
+        events.emit({
+          type: 'EQUIPMENT_DROPPED',
+          equipment: result.droppedEquipment,
+          fromTankId: tank.id,
+          x: tc.x,
+          y: tc.y,
+        });
+        equipmentDrops.push({
+          equipment: result.droppedEquipment,
+          fromTankId: tank.id,
+          x: tc.x,
+          y: tc.y,
+        });
+      }
       events.emit({
         type: 'TANK_SHIELD_HIT',
         tankId: tank.id,
@@ -1213,15 +1488,22 @@ export class CombatSystem {
     map: TileMap,
   ): Array<{ col: number; row: number }> {
     const r = p.radius;
-    const minCol = Math.floor((p.x - r) / HALF_TILE_SIZE);
-    const maxCol = Math.floor((p.x + r) / HALF_TILE_SIZE);
-    const minRow = Math.floor((p.y - r) / HALF_TILE_SIZE);
-    const maxRow = Math.floor((p.y + r) / HALF_TILE_SIZE);
+    const left = p.x - r;
+    const right = p.x + r;
+    const top = p.y - r;
+    const bottom = p.y + r;
+    const minCol = Math.floor(left / HALF_TILE_SIZE);
+    const maxCol = Math.floor(right / HALF_TILE_SIZE);
+    const minRow = Math.floor(top / HALF_TILE_SIZE);
+    const maxRow = Math.floor(bottom / HALF_TILE_SIZE);
 
     const hits: Array<{ col: number; row: number }> = [];
     for (let row = minRow; row <= maxRow; row++) {
       for (let col = minCol; col <= maxCol; col++) {
-        if (map.inBounds(col, row) && map.doesCellBlockBullet(col, row)) {
+        if (
+          map.inBounds(col, row) &&
+          map.doesRectOverlapCellGeometry(col, row, left, top, right, bottom)
+        ) {
           hits.push({ col, row });
         }
       }
