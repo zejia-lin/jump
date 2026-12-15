@@ -1,5 +1,6 @@
 import type {
   EquipmentType,
+  GameEvent,
   GameSnapshot,
   GameStatus,
   PlayerId,
@@ -8,17 +9,22 @@ import type {
 } from '../core/types.ts';
 import type { KeyBindingsManager } from '../input/KeyBindings.ts';
 import {
-  cannonStarSvg,
+  armorBarSvg,
+  armorHeartSvg,
   eagleSvg,
   enemyTankSvg,
   equipmentSvg,
+  firepowerShellsSvg,
   keyboardActionSvg,
+  levelRampSvg,
+  mineRadarSvg,
+  miniLifeTankSvg,
   pauseActionSvg,
-  playerTankSvg,
   secondaryWeaponSvg,
-  shieldPipSvg,
-  speedBoltSvg,
+  speedChevronsSvg,
+  spiderWebSvg,
   stageFlagSvg,
+  type ShieldPipState,
 } from './HudIcons.ts';
 
 export interface HudViewOptions {
@@ -27,19 +33,27 @@ export interface HudViewOptions {
 }
 
 interface PlayerHudRefs {
-  root: HTMLElement;
-  tankIconWrap: HTMLSpanElement;
-  livesNum: HTMLSpanElement;
-  shieldHost: HTMLDivElement;
-  cannonNum: HTMLSpanElement;
-  cannonPips: HTMLDivElement;
-  speedNum: HTMLSpanElement;
-  speedPips: HTMLDivElement;
+  topRoot: HTMLElement;
+  scoreNum: HTMLSpanElement;
+  livesRow: HTMLDivElement;
+  bottomRoot: HTMLElement;
+  heartWrap: HTMLSpanElement;
+  armorBarsHost: HTMLDivElement;
   secondaryGroup: HTMLDivElement;
   secondaryIconWrap: HTMLSpanElement;
   secondaryNum: HTMLSpanElement;
   equipmentIconWrap: HTMLSpanElement;
+  speedRampWrap: HTMLSpanElement;
+  speedNum: HTMLSpanElement;
+  cannonRampWrap: HTMLSpanElement;
+  cannonNum: HTMLSpanElement;
+  lastScore: number;
+  lastLives: number;
+  lastInvuln: boolean;
+  lastSpeedLevel: number;
+  lastCannonLevel: number;
   lastSecondaryType: SecondaryWeaponType | null | undefined;
+  lastSecondaryAmmo: number;
   lastEquipmentType: EquipmentType | null | undefined;
 }
 
@@ -54,7 +68,12 @@ export class HudView {
   private readonly stageNum: HTMLSpanElement;
   private readonly enemyNum: HTMLSpanElement;
   private readonly eagleIconWrap: HTMLSpanElement;
+  private readonly eagleLivesNum: HTMLSpanElement;
   private readonly eagleTimerNum: HTMLSpanElement;
+  private readonly spiderWebItem: HTMLDivElement;
+  private readonly spiderWebNum: HTMLSpanElement;
+  private readonly mineRevealItem: HTMLDivElement;
+  private readonly mineRevealNum: HTMLSpanElement;
   private readonly pauseBtn: HTMLButtonElement;
   private readonly playerHuds: Record<PlayerId, PlayerHudRefs>;
 
@@ -79,13 +98,13 @@ export class HudView {
     this.canvasHost = document.createElement('div');
     this.canvasHost.className = 't2004-canvas-host';
 
-    // 2. Game-native translucent icon-only HUD layer (ZERO boxes, ZERO text words)
+    // 2. Authentic Tank 2004 4-corner translucent floating HUD (ZERO boxes, ZERO text words)
     const hudLayer = document.createElement('div');
     hudLayer.className = 't2004-hud-layer';
 
-    // Top-center pure icon + number status strip
-    const topStatus = document.createElement('div');
-    topStatus.className = 't2004-top-status';
+    // Top-center compact translucent status strip + tiny key/pause controls
+    const topCenter = document.createElement('div');
+    topCenter.className = 't2004-top-status';
 
     const stageItem = document.createElement('div');
     stageItem.className = 't2004-hud-item';
@@ -111,15 +130,51 @@ export class HudView {
     eagleItem.className = 't2004-hud-item';
     this.eagleIconWrap = document.createElement('span');
     this.eagleIconWrap.className = 't2004-icon-wrap';
+    this.eagleIconWrap.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-eagle-alert') {
+        this.eagleIconWrap.classList.remove('t2004-eagle-alert');
+      } else if (event.animationName === 't2004-eagle-gain') {
+        this.eagleIconWrap.classList.remove('t2004-eagle-gain');
+      }
+    });
+    this.eagleLivesNum = document.createElement('span');
+    this.eagleLivesNum.className = 't2004-hud-num t2004-num-eagle';
+    this.eagleLivesNum.textContent = '3';
+    this.eagleLivesNum.addEventListener('animationend', (event) => {
+      if (
+        event.animationName === 't2004-eagle-gain' ||
+        event.animationName === 't2004-eagle-loss'
+      ) {
+        this.eagleLivesNum.classList.remove('t2004-eagle-gain', 't2004-eagle-loss');
+      }
+    });
     this.eagleTimerNum = document.createElement('span');
-    this.eagleTimerNum.className = 't2004-hud-num t2004-num-cyan t2004-hidden';
-    eagleItem.append(this.eagleIconWrap, this.eagleTimerNum);
+    this.eagleTimerNum.className =
+      't2004-hud-num t2004-hud-num-sm t2004-num-cyan t2004-eagle-timer t2004-hidden';
+    eagleItem.append(this.eagleIconWrap, this.eagleLivesNum, this.eagleTimerNum);
 
-    topStatus.append(stageItem, enemyItem, eagleItem);
+    this.spiderWebItem = document.createElement('div');
+    this.spiderWebItem.className = 't2004-hud-item t2004-buff-item t2004-hidden';
+    const spiderWebWrap = document.createElement('span');
+    spiderWebWrap.className = 't2004-icon-wrap';
+    spiderWebWrap.innerHTML = spiderWebSvg();
+    this.spiderWebNum = document.createElement('span');
+    this.spiderWebNum.className = 't2004-hud-num t2004-hud-num-sm t2004-num-web';
+    this.spiderWebNum.textContent = '0';
+    this.spiderWebItem.append(spiderWebWrap, this.spiderWebNum);
 
-    // Top-right pure SVG clickable icon buttons (pointer-events: auto, NO text)
+    this.mineRevealItem = document.createElement('div');
+    this.mineRevealItem.className = 't2004-hud-item t2004-buff-item t2004-hidden';
+    const mineRevealWrap = document.createElement('span');
+    mineRevealWrap.className = 't2004-icon-wrap';
+    mineRevealWrap.innerHTML = mineRadarSvg();
+    this.mineRevealNum = document.createElement('span');
+    this.mineRevealNum.className = 't2004-hud-num t2004-hud-num-sm t2004-num-radar';
+    this.mineRevealNum.textContent = '0';
+    this.mineRevealItem.append(mineRevealWrap, this.mineRevealNum);
+
     const topControls = document.createElement('div');
-    topControls.className = 't2004-top-controls';
+    topControls.className = 't2004-top-controls-inline';
 
     const keysBtn = document.createElement('button');
     keysBtn.type = 'button';
@@ -143,17 +198,29 @@ export class HudView {
 
     topControls.append(keysBtn, this.pauseBtn);
 
-    // Bottom-left (1P) & Bottom-right (2P) translucent icon-only HUD clusters
+    topCenter.append(
+      stageItem,
+      enemyItem,
+      eagleItem,
+      this.spiderWebItem,
+      this.mineRevealItem,
+      topControls,
+    );
+
+    // 4-corner authentic 2004 player HUDs:
+    // Top-left (1P score + lives row) & Bottom-left (1P armor/weapon/speed/cannon)
+    // Top-right (2P score + lives row) & Bottom-right (2P armor/weapon/speed/cannon)
     this.playerHuds = {
       1: this.createPlayerHud(1),
       2: this.createPlayerHud(2),
     };
 
     hudLayer.append(
-      topStatus,
-      topControls,
-      this.playerHuds[1].root,
-      this.playerHuds[2].root,
+      this.playerHuds[1].topRoot,
+      this.playerHuds[2].topRoot,
+      topCenter,
+      this.playerHuds[1].bottomRoot,
+      this.playerHuds[2].bottomRoot,
     );
 
     // 3. Fullscreen overlay host for Title, Pause/Result, and KeyBindingsModal
@@ -176,7 +243,7 @@ export class HudView {
     return this.shell;
   }
 
-  update(snapshot: GameSnapshot): void {
+  update(snapshot: GameSnapshot, events: readonly GameEvent[] = []): void {
     const stageText = String(snapshot.levelIndex + 1).padStart(2, '0');
     if (this.stageNum.textContent !== stageText) {
       this.stageNum.textContent = stageText;
@@ -199,6 +266,16 @@ export class HudView {
       this.enemyNum.textContent = enemyText;
     }
 
+    const eagleLives = Math.max(0, snapshot.base.lives);
+    const eagleLivesText = String(eagleLives);
+    if (this.eagleLivesNum.textContent !== eagleLivesText) {
+      this.eagleLivesNum.textContent = eagleLivesText;
+    }
+    this.eagleLivesNum.classList.toggle(
+      'is-critical',
+      !snapshot.base.alive || eagleLives <= 0,
+    );
+
     const eagleState: 'secure' | 'fortified' | 'destroyed' = !snapshot.base.alive
       ? 'destroyed'
       : snapshot.base.fortifiedTimer > 0
@@ -219,8 +296,26 @@ export class HudView {
       this.eagleTimerNum.classList.add('t2004-hidden');
     }
 
-    const canPause = snapshot.status === 'PLAYING' || snapshot.status === 'PAUSED';
-    this.pauseBtn.disabled = !canPause;
+    if (snapshot.spiderWebTimer > 0) {
+      const webSecs = String(Math.ceil(snapshot.spiderWebTimer));
+      if (this.spiderWebNum.textContent !== webSecs) {
+        this.spiderWebNum.textContent = webSecs;
+      }
+      this.spiderWebItem.classList.remove('t2004-hidden');
+    } else {
+      this.spiderWebItem.classList.add('t2004-hidden');
+    }
+
+    if (snapshot.mineRevealTimer > 0) {
+      const radarSecs = String(Math.ceil(snapshot.mineRevealTimer));
+      if (this.mineRevealNum.textContent !== radarSecs) {
+        this.mineRevealNum.textContent = radarSecs;
+      }
+      this.mineRevealItem.classList.remove('t2004-hidden');
+    } else {
+      this.mineRevealItem.classList.add('t2004-hidden');
+    }
+
     const isPaused = snapshot.status === 'PAUSED';
     if (this.lastPausedIcon !== isPaused) {
       this.lastPausedIcon = isPaused;
@@ -229,109 +324,160 @@ export class HudView {
       this.pauseBtn.setAttribute('aria-label', isPaused ? 'Resume' : 'Pause');
     }
 
-    const p1 = snapshot.players.find((t) => t.playerId === 1) ?? null;
-    const p2 = snapshot.players.find((t) => t.playerId === 2) ?? null;
+    if (snapshot.status === 'MENU' || !snapshot.base.alive) {
+      this.eagleIconWrap.classList.remove('t2004-eagle-alert', 't2004-eagle-gain');
+      this.eagleLivesNum.classList.remove('t2004-eagle-gain', 't2004-eagle-loss');
+    }
 
-    this.updatePlayerHud(1, p1, true);
-    this.updatePlayerHud(2, p2, snapshot.mode === '2P');
+    for (const ev of events) {
+      if (ev.type === 'BASE_UNDER_ATTACK' && snapshot.base.alive) {
+        this.triggerAnimation(this.eagleIconWrap, 't2004-eagle-alert');
+      } else if (ev.type === 'BASE_LIFE_LOST') {
+        this.triggerAnimation(this.eagleIconWrap, 't2004-eagle-alert');
+        this.triggerAnimation(this.eagleLivesNum, 't2004-eagle-loss');
+      } else if (ev.type === 'BASE_LIFE_GAINED') {
+        this.triggerAnimation(this.eagleIconWrap, 't2004-eagle-gain');
+        this.triggerAnimation(this.eagleLivesNum, 't2004-eagle-gain');
+      } else if (ev.type === 'PICKUP_COLLECTED' && (ev.playerId === 1 || ev.playerId === 2)) {
+        const ref = this.playerHuds[ev.playerId];
+        if (ev.category === 'WEAPON' || ev.kind === 'AMMO_CRATE') {
+          this.triggerAnimation(ref.secondaryGroup, 't2004-hud-pop');
+        } else if (ev.category === 'EQUIPMENT') {
+          this.triggerAnimation(ref.equipmentIconWrap, 't2004-hud-pop');
+        }
+      }
+    }
+
+    const p1 = snapshot.players.find((p) => p.playerId === 1) ?? null;
+    const p2 = snapshot.players.find((p) => p.playerId === 2) ?? null;
+
+    this.updatePlayerHud(1, p1, snapshot.score[1] ?? 0, true);
+    this.updatePlayerHud(2, p2, snapshot.score[2] ?? 0, snapshot.mode === '2P');
   }
 
-  destroy(): void {
+  dispose(): void {
     this.shell.remove();
   }
 
+  destroy(): void {
+    this.dispose();
+  }
+
   private createPlayerHud(playerId: PlayerId): PlayerHudRefs {
-    const root = document.createElement('aside');
-    root.className = `t2004-player-hud t2004-p${playerId}`;
+    // 1. Top corner: Score + row of mini tank lives (authentic Tank 2004!)
+    const topRoot = document.createElement('aside');
+    topRoot.className = `t2004-player-top-hud is-p${playerId}`;
+    topRoot.setAttribute('aria-label', `P${playerId} Score & Lives`);
 
-    // Row 1: [Player Tank SVG] ×3  +  [Shield SVG pips]
+    const scoreNum = document.createElement('span');
+    scoreNum.className = 't2004-hud-score';
+    scoreNum.textContent = '000000';
+
+    const livesRow = document.createElement('div');
+    livesRow.className = 't2004-lives-row';
+
+    topRoot.append(scoreNum, livesRow);
+
+    // 2. Bottom corner:
+    //    Row 1: Hollow Heart + 5 Vertical Armor Bars + Secondary Weapon & Ammo + Equipment
+    //    Row 2: >>> Speed Ramp + Triple-Shell Cannon Ramp
+    const bottomRoot = document.createElement('aside');
+    bottomRoot.className = `t2004-player-hud is-p${playerId}`;
+    bottomRoot.setAttribute('aria-label', `P${playerId} HUD`);
+
+    // Row 1
     const row1 = document.createElement('div');
-    row1.className = 't2004-hud-row';
+    row1.className = 't2004-hud-row t2004-hud-row-primary';
 
-    const livesGroup = document.createElement('div');
-    livesGroup.className = 't2004-hud-item';
-
-    const tankIconWrap = document.createElement('span');
-    tankIconWrap.className = 't2004-icon-wrap';
-    tankIconWrap.innerHTML = playerTankSvg(playerId);
-
-    const livesNum = document.createElement('span');
-    livesNum.className = `t2004-hud-num t2004-num-p${playerId}`;
-    livesNum.textContent = '×3';
-
-    livesGroup.append(tankIconWrap, livesNum);
-
-    const shieldHost = document.createElement('div');
-    shieldHost.className = 't2004-shield-strip';
-
-    row1.append(livesGroup, shieldHost);
-
-    // Row 2: [Cannon Star SVG] 0 + pips   [Speed Bolt SVG] 0 + pips
-    const row2 = document.createElement('div');
-    row2.className = 't2004-hud-row';
-
-    const cannonGroup = document.createElement('div');
-    cannonGroup.className = 't2004-hud-item t2004-upgrade-item';
-    const cannonWrap = document.createElement('span');
-    cannonWrap.className = 't2004-icon-wrap';
-    cannonWrap.innerHTML = cannonStarSvg();
-    const cannonNum = document.createElement('span');
-    cannonNum.className = 't2004-hud-num t2004-hud-num-sm';
-    cannonNum.textContent = '0';
-    const cannonPips = document.createElement('div');
-    cannonPips.className = 't2004-mini-pips t2004-pips-cannon';
-    cannonGroup.append(cannonWrap, cannonNum, cannonPips);
-
-    const speedGroup = document.createElement('div');
-    speedGroup.className = 't2004-hud-item t2004-upgrade-item';
-    const speedWrap = document.createElement('span');
-    speedWrap.className = 't2004-icon-wrap';
-    speedWrap.innerHTML = speedBoltSvg();
-    const speedNum = document.createElement('span');
-    speedNum.className = 't2004-hud-num t2004-hud-num-sm';
-    speedNum.textContent = '0';
-    const speedPips = document.createElement('div');
-    speedPips.className = 't2004-mini-pips t2004-pips-speed';
-    speedGroup.append(speedWrap, speedNum, speedPips);
-
-    row2.append(cannonGroup, speedGroup);
-
-    // Row 3: [Secondary Weapon SVG] ammo  +  [Equipment SVG]
-    const row3 = document.createElement('div');
-    row3.className = 't2004-hud-row';
+    const armorGroup = document.createElement('div');
+    armorGroup.className = 't2004-hud-group t2004-armor-group';
+    const heartWrap = document.createElement('span');
+    heartWrap.className = 't2004-icon-wrap';
+    heartWrap.innerHTML = armorHeartSvg(false);
+    const armorBarsHost = document.createElement('div');
+    armorBarsHost.className = 't2004-armor-bars';
+    armorGroup.append(heartWrap, armorBarsHost);
 
     const secondaryGroup = document.createElement('div');
-    secondaryGroup.className = 't2004-hud-item t2004-slot-item is-empty';
+    secondaryGroup.className = 't2004-hud-group t2004-secondary-group';
+    secondaryGroup.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-hud-pop') {
+        secondaryGroup.classList.remove('t2004-hud-pop');
+      }
+    });
     const secondaryIconWrap = document.createElement('span');
     secondaryIconWrap.className = 't2004-icon-wrap';
-    secondaryIconWrap.innerHTML = secondaryWeaponSvg(null);
     const secondaryNum = document.createElement('span');
-    secondaryNum.className = 't2004-hud-num t2004-hud-num-sm t2004-num-ammo';
-    secondaryNum.textContent = '0';
+    secondaryNum.className = 't2004-hud-num t2004-num-ammo';
+    secondaryNum.textContent = '250';
     secondaryGroup.append(secondaryIconWrap, secondaryNum);
 
     const equipmentIconWrap = document.createElement('span');
-    equipmentIconWrap.className = 't2004-icon-wrap t2004-equip-wrap is-empty';
-    equipmentIconWrap.innerHTML = equipmentSvg(null);
+    equipmentIconWrap.className = 't2004-icon-wrap t2004-equip-wrap t2004-hidden';
+    equipmentIconWrap.addEventListener('animationend', (event) => {
+      if (event.animationName === 't2004-hud-pop') {
+        equipmentIconWrap.classList.remove('t2004-hud-pop');
+      }
+    });
 
-    row3.append(secondaryGroup, equipmentIconWrap);
+    row1.append(armorGroup, secondaryGroup, equipmentIconWrap);
 
-    root.append(row1, row2, row3);
+    // Row 2: >>> Speed Ramp + Triple-Shell Cannon Ramp (exact 2004 bottom bar!)
+    const row2 = document.createElement('div');
+    row2.className = 't2004-hud-row t2004-hud-row-secondary';
+
+    const speedGroup = document.createElement('div');
+    speedGroup.className = 't2004-hud-group t2004-meter-group';
+    const speedIcon = document.createElement('span');
+    speedIcon.className = 't2004-icon-wrap';
+    speedIcon.innerHTML = speedChevronsSvg();
+    const speedRampWrap = document.createElement('span');
+    speedRampWrap.className = 't2004-ramp-wrap';
+    speedRampWrap.innerHTML = levelRampSvg(0);
+    const speedNum = document.createElement('span');
+    speedNum.className = 't2004-hud-num t2004-hud-num-xs';
+    speedNum.textContent = '0';
+    speedGroup.append(speedIcon, speedRampWrap, speedNum);
+
+    const cannonGroup = document.createElement('div');
+    cannonGroup.className = 't2004-hud-group t2004-meter-group';
+    const cannonIcon = document.createElement('span');
+    cannonIcon.className = 't2004-icon-wrap';
+    cannonIcon.innerHTML = firepowerShellsSvg();
+    const cannonRampWrap = document.createElement('span');
+    cannonRampWrap.className = 't2004-ramp-wrap';
+    cannonRampWrap.innerHTML = levelRampSvg(0);
+    const cannonNum = document.createElement('span');
+    cannonNum.className = 't2004-hud-num t2004-hud-num-xs';
+    cannonNum.textContent = '0';
+    cannonGroup.append(cannonIcon, cannonRampWrap, cannonNum);
+
+    row2.append(speedGroup, cannonGroup);
+
+    bottomRoot.append(row1, row2);
 
     return {
-      root,
-      tankIconWrap,
-      livesNum,
-      shieldHost,
-      cannonNum,
-      cannonPips,
-      speedNum,
-      speedPips,
+      topRoot,
+      scoreNum,
+      livesRow,
+      bottomRoot,
+      heartWrap,
+      armorBarsHost,
       secondaryGroup,
       secondaryIconWrap,
       secondaryNum,
       equipmentIconWrap,
+      speedRampWrap,
+      speedNum,
+      cannonRampWrap,
+      cannonNum,
+      lastScore: -1,
+      lastLives: -1,
+      lastInvuln: false,
+      lastSpeedLevel: -1,
+      lastCannonLevel: -1,
       lastSecondaryType: undefined,
+      lastSecondaryAmmo: -1,
       lastEquipmentType: undefined,
     };
   }
@@ -339,126 +485,139 @@ export class HudView {
   private updatePlayerHud(
     playerId: PlayerId,
     tank: TankState | null,
-    activeInMode: boolean,
+    score: number,
+    visible: boolean,
   ): void {
-    const refs = this.playerHuds[playerId];
-    const sig = activeInMode
-      ? tank
-        ? [
-            'A',
-            tank.alive ? 1 : 0,
-            tank.lives,
-            tank.respawnTimer > 0 ? Math.ceil(tank.respawnTimer * 2) : 0,
-            tank.shield,
-            tank.maxShield,
-            tank.invulnerableTimer > 0 ? 1 : 0,
-            tank.primaryLevel,
-            tank.speedLevel,
-            tank.secondary && tank.secondary.ammo > 0
-              ? `${tank.secondary.type}:${tank.secondary.ammo}`
-              : 'NONE',
-            tank.equipment ?? 'NONE',
-          ].join('|')
-        : 'EMPTY'
-      : 'HIDDEN';
-
-    if (this.lastSignature[playerId] === sig) {
-      return;
-    }
-    this.lastSignature[playerId] = sig;
-
-    if (!activeInMode) {
+    const ref = this.playerHuds[playerId];
+    ref.topRoot.classList.toggle('t2004-hidden', !visible);
+    ref.bottomRoot.classList.toggle('t2004-hidden', !visible);
+    if (!visible) {
       return;
     }
 
-    if (!tank) {
-      refs.root.classList.remove('is-dead', 'is-invuln');
-      refs.livesNum.textContent = '×0';
-      this.renderShieldIcons(refs.shieldHost, 0, 3, false);
-      refs.cannonNum.textContent = '0';
-      this.renderMiniPips(refs.cannonPips, 0, 3);
-      refs.speedNum.textContent = '0';
-      this.renderMiniPips(refs.speedPips, 0, 3);
-      this.updateWeaponSlot(refs, null, 0);
-      this.updateEquipmentSlot(refs, null);
+    if (ref.lastScore !== score) {
+      ref.lastScore = score;
+      ref.scoreNum.textContent = String(Math.max(0, Math.floor(score))).padStart(6, '0');
+    }
+
+    const lives = tank ? Math.max(0, tank.lives) : 0;
+    const invuln = tank ? tank.invulnerableTimer > 0 : false;
+    const shieldHalfSteps = tank ? Math.round(tank.shield * 2) : 0;
+    const maxShield = tank ? Math.max(1, Math.round(tank.maxShield)) : 5;
+    const speedLevel = tank ? tank.speedLevel : 0;
+    const cannonLevel = tank ? tank.primaryLevel : 0;
+    const secType = tank?.secondary?.type ?? null;
+    const secAmmo = tank?.secondary?.ammo ?? 0;
+    const secMaxAmmo = tank?.secondary?.maxAmmo ?? 0;
+    const equipType = tank?.equipment ?? null;
+    const dead = !tank || (!tank.alive && tank.lives <= 0);
+
+    const signature = [
+      lives,
+      invuln ? 1 : 0,
+      shieldHalfSteps,
+      maxShield,
+      speedLevel,
+      cannonLevel,
+      secType ?? '-',
+      secAmmo,
+      secMaxAmmo,
+      equipType ?? '-',
+      dead ? 1 : 0,
+    ].join('|');
+
+    if (this.lastSignature[playerId] === signature) {
       return;
     }
+    this.lastSignature[playerId] = signature;
 
-    const isDead = !tank.alive && tank.lives <= 0;
-    const isInvuln = tank.alive && tank.invulnerableTimer > 0;
-    refs.root.classList.toggle('is-dead', isDead);
-    refs.root.classList.toggle('is-invuln', isInvuln);
+    ref.topRoot.classList.toggle('is-eliminated', dead);
+    ref.bottomRoot.classList.toggle('is-eliminated', dead);
 
-    if (!tank.alive && tank.lives > 0 && tank.respawnTimer > 0) {
-      refs.livesNum.textContent = `×${tank.lives}`;
-      refs.tankIconWrap.classList.add('is-respawning');
-    } else {
-      refs.livesNum.textContent = `×${tank.lives}`;
-      refs.tankIconWrap.classList.remove('is-respawning');
+    // Update top-corner mini tank life icons
+    if (ref.lastLives !== lives) {
+      ref.lastLives = lives;
+      const shown = Math.min(5, lives);
+      let html = '';
+      for (let i = 0; i < shown; i++) {
+        html += miniLifeTankSvg(playerId);
+      }
+      if (lives > 5) {
+        html += `<span class="t2004-hud-num t2004-hud-num-xs">+${lives - 5}</span>`;
+      }
+      ref.livesRow.innerHTML = html;
     }
 
-    const maxShield = Math.max(1, tank.maxShield);
-    this.renderShieldIcons(refs.shieldHost, tank.shield, maxShield, isInvuln);
-
-    refs.cannonNum.textContent = String(tank.primaryLevel);
-    this.renderMiniPips(refs.cannonPips, tank.primaryLevel, 3);
-
-    refs.speedNum.textContent = String(tank.speedLevel);
-    this.renderMiniPips(refs.speedPips, tank.speedLevel, 3);
-
-    if (tank.secondary && tank.secondary.ammo > 0) {
-      this.updateWeaponSlot(refs, tank.secondary.type, tank.secondary.ammo);
-    } else {
-      this.updateWeaponSlot(refs, null, 0);
+    // Update bottom Row 1: heart + 5 vertical armor bars
+    if (ref.lastInvuln !== invuln) {
+      ref.lastInvuln = invuln;
+      ref.heartWrap.innerHTML = armorHeartSvg(invuln);
     }
 
-    this.updateEquipmentSlot(refs, tank.equipment);
+    let barsHtml = '';
+    for (let i = 0; i < maxShield; i++) {
+      const rem = shieldHalfSteps - i * 2;
+      const state: ShieldPipState = rem >= 2 ? 'full' : rem === 1 ? 'half' : 'empty';
+      barsHtml += armorBarSvg(state, invuln);
+    }
+    ref.armorBarsHost.innerHTML = barsHtml;
+
+    // Secondary weapon + ammo
+    const prevSecType = ref.lastSecondaryType;
+    const prevSecAmmo = ref.lastSecondaryAmmo;
+    if (prevSecType !== secType) {
+      ref.lastSecondaryType = secType;
+      ref.secondaryIconWrap.innerHTML = secondaryWeaponSvg(secType);
+    }
+    ref.lastSecondaryAmmo = secAmmo;
+
+    const hasWeapon = secType !== null;
+    const isDepleted = hasWeapon && secAmmo <= 0;
+    const isLowAmmo =
+      hasWeapon &&
+      secAmmo > 0 &&
+      secMaxAmmo > 0 &&
+      secAmmo <= Math.max(3, Math.floor(secMaxAmmo * 0.2));
+
+    ref.secondaryNum.textContent = hasWeapon ? String(secAmmo) : '';
+    ref.secondaryNum.classList.toggle('t2004-hidden', !hasWeapon);
+    ref.secondaryNum.classList.toggle('is-low-ammo', isLowAmmo);
+    ref.secondaryNum.classList.toggle('is-depleted', isDepleted);
+    ref.secondaryGroup.classList.toggle('is-empty', !hasWeapon);
+    ref.secondaryGroup.classList.toggle('is-depleted', isDepleted);
+    ref.secondaryGroup.classList.toggle('is-low-ammo', isLowAmmo);
+
+    if (
+      prevSecType !== undefined &&
+      hasWeapon &&
+      (secType !== prevSecType || secAmmo > prevSecAmmo)
+    ) {
+      this.triggerAnimation(ref.secondaryGroup, 't2004-hud-pop');
+    }
+
+    // Equipment icon (only shown when equipped!)
+    if (ref.lastEquipmentType !== equipType) {
+      ref.lastEquipmentType = equipType;
+      ref.equipmentIconWrap.innerHTML = equipmentSvg(equipType);
+      ref.equipmentIconWrap.classList.toggle('t2004-hidden', equipType === null);
+    }
+
+    // Row 2: stepped speed & cannon ramps
+    if (ref.lastSpeedLevel !== speedLevel) {
+      ref.lastSpeedLevel = speedLevel;
+      ref.speedRampWrap.innerHTML = levelRampSvg(speedLevel);
+      ref.speedNum.textContent = String(speedLevel);
+    }
+    if (ref.lastCannonLevel !== cannonLevel) {
+      ref.lastCannonLevel = cannonLevel;
+      ref.cannonRampWrap.innerHTML = levelRampSvg(cannonLevel);
+      ref.cannonNum.textContent = String(cannonLevel);
+    }
   }
 
-  private renderShieldIcons(
-    host: HTMLDivElement,
-    filled: number,
-    total: number,
-    invuln: boolean,
-  ): void {
-    let html = '';
-    for (let i = 0; i < total; i += 1) {
-      html += shieldPipSvg(i < filled || invuln, invuln);
-    }
-    host.innerHTML = html;
-  }
-
-  private renderMiniPips(host: HTMLDivElement, filled: number, total: number): void {
-    host.innerHTML = '';
-    for (let i = 0; i < total; i += 1) {
-      const pip = document.createElement('span');
-      pip.className = i < filled ? 't2004-mini-pip is-filled' : 't2004-mini-pip';
-      host.append(pip);
-    }
-  }
-
-  private updateWeaponSlot(
-    refs: PlayerHudRefs,
-    type: SecondaryWeaponType | null,
-    ammo: number,
-  ): void {
-    if (refs.lastSecondaryType !== type) {
-      refs.lastSecondaryType = type;
-      refs.secondaryIconWrap.innerHTML = secondaryWeaponSvg(type);
-    }
-    const empty = type === null || ammo <= 0;
-    refs.secondaryGroup.classList.toggle('is-empty', empty);
-    refs.secondaryNum.textContent = empty ? '0' : String(ammo);
-  }
-
-  private updateEquipmentSlot(
-    refs: PlayerHudRefs,
-    type: EquipmentType | null,
-  ): void {
-    if (refs.lastEquipmentType !== type) {
-      refs.lastEquipmentType = type;
-      refs.equipmentIconWrap.innerHTML = equipmentSvg(type);
-    }
-    refs.equipmentIconWrap.classList.toggle('is-empty', type === null);
+  private triggerAnimation(el: HTMLElement, className: string): void {
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
   }
 }

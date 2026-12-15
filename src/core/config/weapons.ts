@@ -1,5 +1,9 @@
 import type { SecondaryWeaponType } from '../types.ts';
 
+export function isMineWeapon(type: SecondaryWeaponType): type is 'MINE' {
+  return type === 'MINE';
+}
+
 export interface PrimaryWeaponLevelConfig {
   level: number;
   maxActiveBullets: number;
@@ -57,6 +61,9 @@ export interface SecondaryWeaponConfig {
   cooldown: number;
   bulletSpeed: number;
   damage: number;
+  /** AP_SHELL bypasses equipment shield, frontal armor, and all 5 armor bars for a 1-hit kill. */
+  instantKill: boolean;
+  canBreakBrick: boolean;
   canBreakSteel: boolean;
   canBreakEnergy: false;
   piercesFrontalArmor: boolean;
@@ -66,7 +73,7 @@ export interface SecondaryWeaponConfig {
   blastRadiusHalfTiles: number;
 }
 
-/** GDD v1.1 Section 5.3 secondary weapon matrix (caps & rules ready for M2). */
+/** GDD v1.3 Section 5.3 secondary weapon matrix (5 unified secondary weapons). */
 export const SECONDARY_WEAPON_CONFIGS: Record<SecondaryWeaponType, SecondaryWeaponConfig> = {
   MACHINE_GUN: {
     type: 'MACHINE_GUN',
@@ -74,7 +81,9 @@ export const SECONDARY_WEAPON_CONFIGS: Record<SecondaryWeaponType, SecondaryWeap
     maxAmmo: 250,
     cooldown: 0.08,
     bulletSpeed: 420,
-    damage: 1,
+    damage: 0.5,
+    instantKill: false,
+    canBreakBrick: true,
     canBreakSteel: false,
     canBreakEnergy: false,
     piercesFrontalArmor: false,
@@ -87,9 +96,11 @@ export const SECONDARY_WEAPON_CONFIGS: Record<SecondaryWeaponType, SecondaryWeap
     type: 'AP_SHELL',
     label: '穿甲弹',
     maxAmmo: 30,
-    cooldown: 0.45,
-    bulletSpeed: 440,
-    damage: 2,
+    cooldown: 1.15,
+    bulletSpeed: 175,
+    damage: 5,
+    instantKill: true,
+    canBreakBrick: true,
     canBreakSteel: true,
     canBreakEnergy: false,
     piercesFrontalArmor: true,
@@ -102,10 +113,12 @@ export const SECONDARY_WEAPON_CONFIGS: Record<SecondaryWeaponType, SecondaryWeap
     type: 'HE_SHELL',
     label: '爆破弹',
     maxAmmo: 60,
-    cooldown: 0.65,
-    bulletSpeed: 260,
-    damage: 2,
-    canBreakSteel: true,
+    cooldown: 0.72,
+    bulletSpeed: 220,
+    damage: 4,
+    instantKill: false,
+    canBreakBrick: true,
+    canBreakSteel: false,
     canBreakEnergy: false,
     piercesFrontalArmor: true,
     canInterceptBullets: false,
@@ -120,6 +133,8 @@ export const SECONDARY_WEAPON_CONFIGS: Record<SecondaryWeaponType, SecondaryWeap
     cooldown: 0.4,
     bulletSpeed: 280,
     damage: 1,
+    instantKill: false,
+    canBreakBrick: false,
     canBreakSteel: false,
     canBreakEnergy: false,
     piercesFrontalArmor: true,
@@ -128,13 +143,15 @@ export const SECONDARY_WEAPON_CONFIGS: Record<SecondaryWeaponType, SecondaryWeap
     ignitesForest: true,
     blastRadiusHalfTiles: 1,
   },
-  MINE_NORMAL: {
-    type: 'MINE_NORMAL',
-    label: '普通地雷',
-    maxAmmo: 90,
+  MINE: {
+    type: 'MINE',
+    label: '隐蔽地雷',
+    maxAmmo: 50,
     cooldown: 0.35,
     bulletSpeed: 0,
-    damage: 1,
+    damage: 2,
+    instantKill: false,
+    canBreakBrick: false,
     canBreakSteel: false,
     canBreakEnergy: false,
     piercesFrontalArmor: true,
@@ -142,35 +159,5 @@ export const SECONDARY_WEAPON_CONFIGS: Record<SecondaryWeaponType, SecondaryWeap
     canDestroyMines: false,
     ignitesForest: false,
     blastRadiusHalfTiles: 1,
-  },
-  MINE_HEAVY: {
-    type: 'MINE_HEAVY',
-    label: '高级地雷',
-    maxAmmo: 60,
-    cooldown: 0.4,
-    bulletSpeed: 0,
-    damage: 2,
-    canBreakSteel: false,
-    canBreakEnergy: false,
-    piercesFrontalArmor: true,
-    canInterceptBullets: false,
-    canDestroyMines: false,
-    ignitesForest: false,
-    blastRadiusHalfTiles: 2,
-  },
-  MINE_SUPER: {
-    type: 'MINE_SUPER',
-    label: '超级地雷',
-    maxAmmo: 30,
-    cooldown: 0.45,
-    bulletSpeed: 0,
-    damage: 3,
-    canBreakSteel: true,
-    canBreakEnergy: false,
-    piercesFrontalArmor: true,
-    canInterceptBullets: false,
-    canDestroyMines: false,
-    ignitesForest: false,
-    blastRadiusHalfTiles: 3,
   },
 };

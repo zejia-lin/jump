@@ -7,6 +7,10 @@ import {
   drawBaseEagleHD,
   drawBurningOverlayHD,
   drawEnergyWallHD,
+  drawFireZoneHD,
+  drawMineHD,
+  drawPickupCrateHD,
+  drawPickupForestBeaconHD,
   drawRiverHD,
   drawSnowHD,
 } from './TileSprites';
@@ -28,10 +32,85 @@ function isElevatedWall(type: TileType): boolean {
  *   1. Ground Earth / Snow / Scorched Forest / Neighbor-aware River / Forest Undergrowth Shadow
  *   2. 2.5D Directional SE Drop Shadows from elevated walls & Eagle HQ
  *   3. Solid Walls (Brick, 3-stage Reinforced Brick, Brushed Steel, Pulsing Energy) & Eagle HQ
- *   4. High-Detail Military Tanks & Projectiles
- *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Burning overlay
- *   6. Multi-stage 2D Military Effects (explosions, smoke, ricochet sparks, muzzle flashes)
+ *   3.2 Compact Single-Type Concealed Landmines (under tanks & forest canopy; hidden enemy mines omitted!)
+ *   3.6 All 21 Bright Sunlit Pickup Crates (AFTER walls so crates on brick/river tiles are visible!)
+ *   4. High-Detail Military Tanks (with enemy camo stealth, elite flash, spider web, 5-bar+half shield) & Projectiles
+ *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Hidden-in-Woods Pickup Glints + Active Fire Zones
+ *   6. Non-Shaking 2D Military Effects (explosions, warp streaks, HQ guardian waves, web/sonar/foam pulses)
  */
+function drawSubQuadrantWall(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | HTMLCanvasElement,
+  x: number,
+  y: number,
+  cellSize: number,
+  subMask: number,
+  isReinforced: boolean,
+): void {
+  const mask = subMask & 15;
+  if (mask === 0) return;
+  if (mask === 15) {
+    ctx.drawImage(img, x, y, cellSize, cellSize);
+    return;
+  }
+
+  const srcW = img instanceof HTMLImageElement ? img.naturalWidth || img.width : img.width;
+  const srcH = img instanceof HTMLImageElement ? img.naturalHeight || img.height : img.height;
+  const halfSrcW = srcW * 0.5;
+  const halfSrcH = srcH * 0.5;
+  const halfCell = cellSize * 0.5;
+
+  for (let q = 0; q < 4; q++) {
+    if ((mask & (1 << q)) === 0) continue;
+    const qx = q & 1;
+    const qy = (q >> 1) & 1;
+    const dx = x + qx * halfCell;
+    const dy = y + qy * halfCell;
+
+    ctx.drawImage(
+      img,
+      qx * halfSrcW,
+      qy * halfSrcH,
+      halfSrcW,
+      halfSrcH,
+      dx,
+      dy,
+      halfCell,
+      halfCell,
+    );
+
+    // Crisp jagged chipped-mortar fracture line along any exposed broken interior edge
+    ctx.strokeStyle = isReinforced
+      ? 'rgba(30, 41, 59, 0.78)'
+      : 'rgba(92, 28, 16, 0.8)';
+    ctx.lineWidth = 1.1;
+
+    const hNeighbor = q ^ 1;
+    if ((mask & (1 << hNeighbor)) === 0) {
+      const edgeX = qx === 0 ? dx + halfCell - 0.5 : dx + 0.5;
+      const dir = qx === 0 ? -1 : 1;
+      ctx.beginPath();
+      ctx.moveTo(edgeX, dy + 0.4);
+      ctx.lineTo(edgeX + dir * 1.1, dy + halfCell * 0.34);
+      ctx.lineTo(edgeX, dy + halfCell * 0.66);
+      ctx.lineTo(edgeX + dir * 0.9, dy + halfCell - 0.4);
+      ctx.stroke();
+    }
+
+    const vNeighbor = q ^ 2;
+    if ((mask & (1 << vNeighbor)) === 0) {
+      const edgeY = qy === 0 ? dy + halfCell - 0.5 : dy + 0.5;
+      const dir = qy === 0 ? -1 : 1;
+      ctx.beginPath();
+      ctx.moveTo(dx + 0.4, edgeY);
+      ctx.lineTo(dx + halfCell * 0.34, edgeY + dir * 1.1);
+      ctx.lineTo(dx + halfCell * 0.66, edgeY);
+      ctx.lineTo(dx + halfCell - 0.4, edgeY + dir * 0.9);
+      ctx.stroke();
+    }
+  }
+}
+
 export class CanvasRenderer implements IRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -122,8 +201,10 @@ export class CanvasRenderer implements IRenderer {
     if (snapshot.status !== 'PAUSED') {
       this.animTime += visualDt;
       if (events.length > 0) {
-        this.effects.ingestEvents(events);
+        this.effects.ingestEvents(events, snapshot);
       }
+      this.effects.syncFireZones(snapshot);
+      this.effects.emitProjectileTrails(snapshot, visualDt);
       this.effects.update(visualDt);
     }
 
@@ -139,7 +220,7 @@ export class CanvasRenderer implements IRenderer {
     ctx.fillStyle = '#e9e2ce';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Fill available full-viewport container maximally with minimal 2px warm bronze trim
+    // Fill available full-viewport container maximally with minimal 2px warm bronze trim (ZERO screen shake)
     const pad = 2;
     const availW = Math.max(32, cssW - pad * 2);
     const availH = Math.max(32, cssH - pad * 2);
@@ -147,9 +228,8 @@ export class CanvasRenderer implements IRenderer {
     const drawW = map.width * scale;
     const drawH = map.height * scale;
 
-    const shake = this.effects.getScreenShakeOffset();
-    const offsetX = (cssW - drawW) * 0.5 + shake.x;
-    const offsetY = (cssH - drawH) * 0.5 + shake.y;
+    const offsetX = (cssW - drawW) * 0.5;
+    const offsetY = (cssH - drawH) * 0.5;
 
     // Clean warm bronze & ivory daylight frame around battlefield
     ctx.fillStyle = '#9c8359';
@@ -266,43 +346,48 @@ export class CanvasRenderer implements IRenderer {
 
     // =========================================================================
     // PASS 2: Soft Cool-Tinted Daylight 2.5D SE Drop Shadows from Walls & Eagle HQ
+    //         Respects exact 4-bit subMask for chipped BRICK / REINFORCED_BRICK!
     // =========================================================================
     const shadowDx = 3.0;
     const shadowDy = 3.6;
+    const halfCell = cellSize * 0.5;
+
+    const fillWallShadows = (dxOff: number, dyOff: number) => {
+      for (let row = 0; row < rows; row++) {
+        const y = row * cellSize;
+        const rowOffset = row * cols;
+        for (let col = 0; col < cols; col++) {
+          const cell = cells[rowOffset + col];
+          if (!isElevatedWall(cell.type)) continue;
+          const x = col * cellSize;
+          const mask =
+            cell.type === 'BRICK' || cell.type === 'REINFORCED_BRICK'
+              ? (cell.subMask ?? 15)
+              : 15;
+          if (mask === 15) {
+            ctx.fillRect(x + dxOff, y + dyOff, cellSize, cellSize);
+          } else {
+            for (let q = 0; q < 4; q++) {
+              if ((mask & (1 << q)) === 0) continue;
+              ctx.fillRect(
+                x + (q & 1) * halfCell + dxOff,
+                y + ((q >> 1) & 1) * halfCell + dyOff,
+                halfCell,
+                halfCell,
+              );
+            }
+          }
+        }
+      }
+    };
 
     // Soft outer penumbra
     ctx.fillStyle = 'rgba(35, 50, 42, 0.1)';
-    for (let row = 0; row < rows; row++) {
-      const y = row * cellSize;
-      const rowOffset = row * cols;
-      for (let col = 0; col < cols; col++) {
-        if (isElevatedWall(cells[rowOffset + col].type)) {
-          ctx.fillRect(
-            col * cellSize + shadowDx + 1,
-            y + shadowDy + 1,
-            cellSize,
-            cellSize,
-          );
-        }
-      }
-    }
+    fillWallShadows(shadowDx + 1, shadowDy + 1);
 
     // Core crisp cool-tinted daylight shadow
     ctx.fillStyle = 'rgba(35, 50, 42, 0.22)';
-    for (let row = 0; row < rows; row++) {
-      const y = row * cellSize;
-      const rowOffset = row * cols;
-      for (let col = 0; col < cols; col++) {
-        if (isElevatedWall(cells[rowOffset + col].type)) {
-          ctx.fillRect(
-            col * cellSize + shadowDx,
-            y + shadowDy,
-            cellSize,
-            cellSize,
-          );
-        }
-      }
-    }
+    fillWallShadows(shadowDx, shadowDy);
 
     // Eagle HQ elevated daylight drop shadow
     const base = snapshot.base;
@@ -317,7 +402,7 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 3: Solid Walls (Brick, 3-Stage Reinforced, Steel, Energy) & Eagle HQ
+    // PASS 3: Solid Walls (Fine-Grained Chipped Brick & Reinforced, Steel, Energy) & Eagle HQ
     // =========================================================================
     const hdBrick = this.assets.get('brick');
     const hdReinforced3 = this.assets.get('reinforced_3');
@@ -334,27 +419,31 @@ export class CanvasRenderer implements IRenderer {
 
         switch (cell.type) {
           case 'BRICK':
-            ctx.drawImage(
+            drawSubQuadrantWall(
+              ctx,
               hdBrick ?? atlas.getBrick(col, row),
               x,
               y,
               cellSize,
-              cellSize,
+              cell.subMask ?? 15,
+              false,
             );
             break;
           case 'REINFORCED_BRICK': {
             const hdReinf =
               cell.hp >= 3
                 ? hdReinforced3
-                : cell.hp === 2
+                : cell.hp > 1
                   ? hdReinforced2
                   : hdReinforced1;
-            ctx.drawImage(
-              hdReinf ?? atlas.getReinforcedBrick(col, row, cell.hp),
+            drawSubQuadrantWall(
+              ctx,
+              hdReinf ?? atlas.getReinforcedBrick(col, row, Math.ceil(cell.hp)),
               x,
               y,
               cellSize,
-              cellSize,
+              cell.subMask ?? 15,
+              true,
             );
             break;
           }
@@ -386,20 +475,40 @@ export class CanvasRenderer implements IRenderer {
       t,
       this.effects.isBaseUnderAttack(),
       this.assets,
+      base.invulnerableTimer,
+      base.fortifiedTimer,
     );
+
+    // =========================================================================
+    // PASS 3.2: Compact Single-Type Concealed Landmines (under tanks & canopy)
+    // =========================================================================
+    if (snapshot.mines && snapshot.mines.length > 0) {
+      for (const mine of snapshot.mines) {
+        drawMineHD(ctx, mine, t);
+      }
+    }
+
+    // =========================================================================
+    // PASS 3.6: All 21 Bright Sunlit Pickup Crates (AFTER walls, BEFORE tanks)
+    // =========================================================================
+    if (snapshot.pickups && snapshot.pickups.length > 0) {
+      for (const pickup of snapshot.pickups) {
+        drawPickupCrateHD(ctx, pickup, t);
+      }
+    }
 
     // =========================================================================
     // PASS 4: High-Detail Military Tanks & Projectiles
     // =========================================================================
     for (const enemy of snapshot.enemies) {
       if (enemy.alive) {
-        drawTank(ctx, enemy, t, this.assets);
+        drawTank(ctx, enemy, t, this.assets, snapshot.players);
       }
     }
 
     for (const player of snapshot.players) {
       if (player.alive) {
-        drawTank(ctx, player, t, this.assets);
+        drawTank(ctx, player, t, this.assets, snapshot.players);
       }
     }
 
@@ -408,9 +517,17 @@ export class CanvasRenderer implements IRenderer {
     }
 
     // =========================================================================
-    // PASS 5: Dense Green Forest Canopy Mask (DRAWN OVER TANKS!) + Fire Overlay
+    // PASS 5: Dense Green Forest Canopy Mask (OVER TANKS!) + Active Fire Zones
     // =========================================================================
     const hdForestOverhang = cellSize * 0.04;
+    const coveredFireCells = new Set<number>();
+
+    if (snapshot.fireZones && snapshot.fireZones.length > 0) {
+      for (const fire of snapshot.fireZones) {
+        coveredFireCells.add(fire.row * cols + fire.col);
+      }
+    }
+
     for (let row = 0; row < rows; row++) {
       const y = row * cellSize;
       const rowOffset = row * cols;
@@ -442,9 +559,63 @@ export class CanvasRenderer implements IRenderer {
             );
           }
         }
-        if (cell.burning) {
+        // Keep `cell.burning` compatibility without double-drawing when FireZoneState covers (col, row)
+        if (cell.burning && !coveredFireCells.has(rowOffset + col)) {
           drawBurningOverlayHD(ctx, x, y, cellSize, t, col, row);
         }
+      }
+    }
+
+    // Subtle pulsing beacon glints ABOVE dense forest canopy for crates hidden in woods
+    if (snapshot.pickups && snapshot.pickups.length > 0) {
+      for (const pickup of snapshot.pickups) {
+        const minC = Math.max(0, Math.floor(pickup.x / cellSize));
+        const maxC = Math.min(cols - 1, Math.floor((pickup.x + pickup.width - 1) / cellSize));
+        const minR = Math.max(0, Math.floor(pickup.y / cellSize));
+        const maxR = Math.min(rows - 1, Math.floor((pickup.y + pickup.height - 1) / cellSize));
+        let underForest = false;
+        for (let r = minR; r <= maxR && !underForest; r++) {
+          const rOff = r * cols;
+          for (let c = minC; c <= maxC; c++) {
+            if (cells[rOff + c].type === 'FOREST') {
+              underForest = true;
+              break;
+            }
+          }
+        }
+        if (underForest) {
+          drawPickupForestBeaconHD(ctx, pickup, t);
+        }
+      }
+    }
+
+    // Render all active fire zones (burning forests + open-ground FLAME_SHELL zones) OVER canopy & tanks
+    if (snapshot.fireZones && snapshot.fireZones.length > 0) {
+      for (const fire of snapshot.fireZones) {
+        const fx = fire.col * cellSize;
+        const fy = fire.row * cellSize;
+        const fadeWindow = fire.duration > 0 ? Math.min(0.6, fire.duration) : 0.6;
+        const rawFade =
+          fire.remaining < fadeWindow
+            ? Math.max(0, Math.min(1, fire.remaining / Math.max(0.001, fadeWindow)))
+            : 1;
+        // Smooth ease-out right before transitioning to SCORCHED_FOREST
+        const easedOut = rawFade * rawFade * (3 - 2 * rawFade);
+        const elapsed = Math.max(0, fire.duration - fire.remaining);
+        const rampIn = elapsed < 0.14 ? Math.min(1, elapsed / 0.14) : 1;
+        const intensity = easedOut * rampIn;
+
+        drawFireZoneHD(
+          ctx,
+          fx,
+          fy,
+          cellSize,
+          t,
+          fire.col,
+          fire.row,
+          intensity,
+          fire.isForestFire,
+        );
       }
     }
 

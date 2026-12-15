@@ -163,6 +163,7 @@ export function drawTank(
   tank: TankState,
   timeSec: number,
   assets?: HDAssetStore,
+  players?: readonly TankState[],
 ): void {
   if (!tank.alive) return;
 
@@ -185,9 +186,30 @@ export function drawTank(
     tank.inForest &&
     tank.fireExposeTimer <= 0;
 
-  ctx.save();
+  let stealthAlpha = 1.0;
   if (isCamoStealth) {
-    ctx.globalAlpha = tank.team === 'PLAYER' ? 0.44 : 0.22;
+    if (tank.team === 'PLAYER') {
+      stealthAlpha = 0.44;
+    } else {
+      let playerNearby = false;
+      if (players) {
+        for (const p of players) {
+          if (!p.alive) continue;
+          const pcx = p.x + p.width * 0.5;
+          const pcy = p.y + p.height * 0.5;
+          if (Math.hypot(pcx - cx, pcy - cy) <= 80) {
+            playerNearby = true;
+            break;
+          }
+        }
+      }
+      stealthAlpha = playerNearby ? 0.42 : 0.08;
+    }
+  }
+
+  ctx.save();
+  if (stealthAlpha < 1.0) {
+    ctx.globalAlpha = stealthAlpha;
   }
 
   ctx.translate(cx, cy);
@@ -218,6 +240,11 @@ export function drawTank(
     ctx.beginPath();
     ctx.arc(0, 0, 38, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // Red-Flashing Elite Enemy crimson-gold glowing beacon aura (suppressed if deeply stealthed)
+  if (tank.isElite && tank.team === 'ENEMY' && stealthAlpha > 0.15) {
+    drawEliteBeaconUnderGlow(ctx, timeSec, spriteSpan * 0.54);
   }
 
   // 2. Oriented HD pre-rendered vehicle sprite + equipment attachments
@@ -325,7 +352,22 @@ export function drawTank(
 
   ctx.restore();
 
-  // 3. Shield outer energy ring (layers 1..3, sized cleanly to tank chassis)
+  // 2.5 Red-Flashing Elite Enemy crisp pulsing crimson-gold beacon rim
+  if (tank.isElite && tank.team === 'ENEMY' && stealthAlpha > 0.15) {
+    drawEliteBeaconRim(ctx, timeSec, spriteSpan * 0.49);
+  }
+
+  // 2.8 Spider Web Snare translucent radial web draped across webbed tanks
+  if (tank.webbedTimer > 0) {
+    drawSpiderWebOverlay(ctx, tank.webbedTimer, timeSec, spriteSpan * 0.52);
+  }
+
+  // 2.9 HE_SHELL Damaged Chassis Slow visual (sputtering dark smoke puffs + orange track sparks)
+  if (tank.slowedTimer > 0) {
+    drawChassisDamagedOverlay(ctx, tank.slowedTimer, timeSec, spriteSpan * 0.52);
+  }
+
+  // 3. Shield outer energy ring (up to 5 layers + 0.5 half-segments!)
   if (tank.shield > 0) {
     drawShieldRing(ctx, tank.shield, tank.maxShield, timeSec, spriteSpan * 0.5 + 3.5);
   }
@@ -333,6 +375,59 @@ export function drawTank(
   // 4. Invulnerability flashing hexagonal energy halo
   if (tank.invulnerableTimer > 0) {
     drawInvulnerabilityHalo(ctx, tank.invulnerableTimer, timeSec);
+  }
+
+  ctx.restore();
+}
+
+function drawChassisDamagedOverlay(
+  ctx: CanvasRenderingContext2D,
+  slowedTimer: number,
+  timeSec: number,
+  radius: number,
+): void {
+  const fade = slowedTimer < 0.8 ? Math.max(0.25, slowedTimer / 0.8) : 1;
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 12);
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+
+  // Dashed amber-orange damaged-chassis ring around crippled treads
+  ctx.strokeStyle = `rgba(249, 115, 22, ${(0.55 + pulse * 0.35).toFixed(2)})`;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([4, 3]);
+  ctx.lineDashOffset = -timeSec * 14;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius + 1.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 3 rising dark chassis-damage smoke puffs
+  for (let i = 0; i < 3; i++) {
+    const cycle = ((timeSec * 1.35 + i * 0.33) % 1 + 1) % 1;
+    const angle = i * 2.1 + 0.5;
+    const sx = Math.cos(angle) * (radius * 0.45) + Math.sin(timeSec * 5 + i) * 2;
+    const sy = Math.sin(angle) * (radius * 0.35) - cycle * 11;
+    const sr = 2.2 + cycle * 3.8;
+    const alpha = Math.sin(cycle * Math.PI) * 0.65 * fade;
+    if (alpha > 0.03) {
+      ctx.fillStyle = `rgba(45, 42, 40, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Flickering orange-yellow damaged-gear sparks at opposite corners of the treads
+  if (Math.sin(timeSec * 28) > -0.1) {
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-radius * 0.65, radius * 0.35);
+    ctx.lineTo(-radius * 0.92, radius * 0.52);
+    ctx.moveTo(radius * 0.65, -radius * 0.35);
+    ctx.lineTo(radius * 0.92, -radius * 0.52);
+    ctx.stroke();
   }
 
   ctx.restore();
@@ -1641,8 +1736,166 @@ function drawCamouflageNetting(ctx: CanvasRenderingContext2D): void {
 }
 
 /* ============================================================================
- * 4. SHIELD RINGS, INVULNERABILITY HALO & CEL-SHADED PROJECTILES
+ * 4. ELITE BEACON, SPIDER WEB, 5-BAR+HALF SHIELD RINGS, INVULN HALO & PROJECTILES
  * ============================================================================ */
+
+function drawEliteBeaconUnderGlow(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  radius: number,
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 11.5);
+  const r = Math.max(32, Math.min(46, radius));
+  const glow = ctx.createRadialGradient(0, 0, r * 0.35, 0, 0, r + 6);
+  glow.addColorStop(0, `rgba(239, 68, 68, ${(0.34 + pulse * 0.24).toFixed(3)})`);
+  glow.addColorStop(0.55, `rgba(250, 204, 21, ${(0.22 + pulse * 0.16).toFixed(3)})`);
+  glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawEliteBeaconRim(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  radius: number,
+): void {
+  const flash = 0.5 + 0.5 * Math.sin(timeSec * 12.5);
+  const isCrimsonPhase = Math.sin(timeSec * 12.5) >= 0;
+  const r = Math.max(29, Math.min(42, radius));
+  const rot = timeSec * 1.4;
+
+  ctx.save();
+  // Subtle flashing crimson-gold glint wash over chassis so classic red-flash reads immediately
+  const wash = ctx.createRadialGradient(0, 0, 4, 0, 0, r * 0.78);
+  wash.addColorStop(0, `rgba(239, 68, 68, ${(0.12 + flash * 0.22).toFixed(3)})`);
+  wash.addColorStop(0.7, `rgba(250, 204, 21, ${(0.05 + flash * 0.1).toFixed(3)})`);
+  wash.addColorStop(1, 'rgba(239, 68, 68, 0)');
+  ctx.fillStyle = wash;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp pulsing crimson-gold glowing beacon rim (4 sweeping arcs + diamond beacon pips)
+  for (let i = 0; i < 4; i++) {
+    const start = rot + (i * Math.PI) / 2 + 0.18;
+    const end = rot + ((i + 1) * Math.PI) / 2 - 0.18;
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r, start, end);
+    ctx.strokeStyle = 'rgba(28, 35, 49, 0.72)';
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r, start, end);
+    ctx.strokeStyle = isCrimsonPhase ? '#ef4444' : '#facc15';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+
+  // 4 gleaming diamond corner pips alternating gold & crimson
+  for (let i = 0; i < 4; i++) {
+    const a = rot + (i * Math.PI) / 2;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    const pr = 2.6 + flash * 0.8;
+    ctx.fillStyle = isCrimsonPhase ? '#fef08a' : '#ff4d4f';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(px, py - pr);
+    ctx.lineTo(px + pr, py);
+    ctx.lineTo(px, py + pr);
+    ctx.lineTo(px - pr, py);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSpiderWebOverlay(
+  ctx: CanvasRenderingContext2D,
+  remainingSec: number,
+  timeSec: number,
+  radius: number,
+): void {
+  // Smoothly fade in the final 1.2s
+  const fade = remainingSec < 1.2 ? Math.max(0, Math.min(1, remainingSec / 1.2)) : 1;
+  if (fade <= 0.01) return;
+
+  const r = Math.max(28, Math.min(41, radius));
+  const shimmer = 0.88 + 0.12 * Math.sin(timeSec * 5.5);
+  const spokes = 8;
+
+  ctx.save();
+  ctx.globalAlpha *= fade;
+
+  // Soft translucent web veil tint over tank
+  const veil = ctx.createRadialGradient(0, 0, 2, 0, 0, r);
+  veil.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+  veil.addColorStop(0.75, 'rgba(226, 232, 240, 0.14)');
+  veil.addColorStop(1, 'rgba(226, 232, 240, 0)');
+  ctx.fillStyle = veil;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  const traceWebPath = () => {
+    ctx.beginPath();
+    // 8 radial spokes
+    for (let i = 0; i < spokes; i++) {
+      const a = (i * Math.PI * 2) / spokes + 0.22;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+
+    // 3 concentric scalloped silk web rings
+    const ringFracs = [0.34, 0.64, 0.94];
+    for (const frac of ringFracs) {
+      const rr = r * frac;
+      const sag = rr * 0.8;
+      for (let i = 0; i < spokes; i++) {
+        const a0 = (i * Math.PI * 2) / spokes + 0.22;
+        const a1 = ((i + 1) * Math.PI * 2) / spokes + 0.22;
+        const aMid = (a0 + a1) * 0.5;
+        const x0 = Math.cos(a0) * rr;
+        const y0 = Math.sin(a0) * rr;
+        const x1 = Math.cos(a1) * rr;
+        const y1 = Math.sin(a1) * rr;
+        const cx = Math.cos(aMid) * sag;
+        const cy = Math.sin(aMid) * sag;
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(cx, cy, x1, y1);
+      }
+    }
+  };
+
+  // Subtle cool-indigo backing stroke so white silk pops vividly on sand & snow
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceWebPath();
+  ctx.strokeStyle = 'rgba(30, 41, 59, 0.42)';
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  // Crisp pure-white translucent silk threads
+  traceWebPath();
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.92 * shimmer).toFixed(3)})`;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  // Center silk knot
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
 
 function drawShieldRing(
   ctx: CanvasRenderingContext2D,
@@ -1651,46 +1904,90 @@ function drawShieldRing(
   timeSec: number,
   radius = 36.5,
 ): void {
-  const layers = Math.max(1, Math.min(3, shield));
-  const cap = Math.max(layers, maxShield, 3);
-  const pulse = 0.84 + 0.16 * Math.sin(timeSec * 4.5);
+  const clampedShield = Math.max(0, Math.min(5, shield));
+  if (clampedShield <= 0) return;
+
+  const cap = Math.max(1, Math.min(5, Math.ceil(Math.max(clampedShield, maxShield, 1))));
+  const pulse = 0.85 + 0.15 * Math.sin(timeSec * 4.5);
   const r = Math.max(30, Math.min(44, radius));
   const spin = timeSec * 1.05;
 
-  // Color-coded shield intensity: 3=Gold-Cyan, 2=Bright Electric Cyan, 1=Warm Sky-Amber warning
+  // Color-coded cleanly per GDD v1.3:
+  // 4-5 = radiant gold, 2.5-3.5 = bright electric cyan, 0.5-2 = crisp sky-amber
   const activeColor =
-    layers >= 3
+    clampedShield >= 4
       ? `rgba(250, 204, 21, ${pulse.toFixed(2)})`
-      : layers === 2
+      : clampedShield >= 2.5
         ? `rgba(56, 189, 248, ${pulse.toFixed(2)})`
-        : `rgba(125, 211, 252, ${(pulse * 0.92).toFixed(2)})`;
+        : clampedShield >= 1.5
+          ? `rgba(125, 211, 252, ${(pulse * 0.96).toFixed(2)})`
+          : `rgba(251, 146, 60, ${(pulse * 0.96).toFixed(2)})`;
+
+  const halfGlowColor =
+    clampedShield >= 4
+      ? '#fef9c3'
+      : clampedShield >= 2.5
+        ? '#e0f2fe'
+        : '#fed7aa';
 
   ctx.save();
   const span = (Math.PI * 2) / cap;
-  const gap = 0.28;
+  const gap = cap >= 4 ? 0.22 : 0.28;
 
   for (let i = 0; i < cap; i++) {
     const start = spin + i * span + gap * 0.5;
     const end = spin + (i + 1) * span - gap * 0.5;
+    const segLen = Math.max(0.08, end - start);
+    const fillFrac = Math.max(0, Math.min(1, clampedShield - i));
 
-    if (i < layers) {
+    if (fillFrac >= 0.99) {
+      // Full bright armor segment
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 6.4;
+      ctx.lineWidth = 6.2;
       ctx.lineCap = 'round';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
       ctx.strokeStyle = activeColor;
-      ctx.lineWidth = 3.8;
+      ctx.lineWidth = 3.6;
       ctx.stroke();
+    } else if (fillFrac > 0.01) {
+      // Fractional (e.g. 0.5) half-bar segment: show subtle empty remainder + crisp half-length bright arc!
+      ctx.beginPath();
+      ctx.arc(0, 0, r, start, end);
+      ctx.strokeStyle = 'rgba(28, 35, 49, 0.20)';
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      const partialEnd = start + segLen * fillFrac;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, start, partialEnd);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r, start, partialEnd);
+      ctx.strokeStyle = activeColor;
+      ctx.lineWidth = 3.6;
+      ctx.stroke();
+
+      // Bright crisp tip pip marking the half-bar cut
+      ctx.fillStyle = halfGlowColor;
+      ctx.beginPath();
+      ctx.arc(Math.cos(partialEnd) * r, Math.sin(partialEnd) * r, 1.8, 0, Math.PI * 2);
+      ctx.fill();
     } else {
+      // Empty segment slot
       ctx.beginPath();
       ctx.arc(0, 0, r, start, end);
       ctx.strokeStyle = 'rgba(28, 35, 49, 0.18)';
       ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
       ctx.stroke();
     }
   }
@@ -1736,7 +2033,14 @@ function drawInvulnerabilityHalo(
   ctx.restore();
 }
 
-/** Crisp cel-outlined arcade projectile rendering (100% readable on cream sand & white snow). */
+/**
+ * Highly distinct, unmistakable arcade projectile rendering for all 5 ammunition classes:
+ * - PRIMARY: Compact steel-silver classic cannon shell (clean baseline, no flashy aura)
+ * - MACHINE_GUN: Razor-thin blazing golden-white tracer needle with long amber light streak
+ * - AP_SHELL: Ultra-long electric cyan-blue railgun plasma lance + swept Mach shockwave cone + ionized contrail
+ * - HE_SHELL: Heavy chunky dark-steel & crimson/yellow finned rocket mortar + roaring thruster plume
+ * - FLAME_SHELL: Wide swirling turbulent molten fireball with 3 dancing flame tongues & glowing embers
+ */
 export function drawProjectile(
   ctx: CanvasRenderingContext2D,
   proj: ProjectileState,
@@ -1748,103 +2052,302 @@ export function drawProjectile(
 
   switch (proj.kind) {
     case 'MACHINE_GUN': {
-      ctx.fillStyle = INK;
-      ctx.fillRect(-2.0, -4.8, 4.0, 11);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(-1.1, -4.0, 2.2, 9.2);
+      // Razor-thin ultra-fast golden-yellow tracer needle + long glowing laser-like streak
+      const flick = 0.88 + 0.12 * Math.sin(timeSec * 52 + proj.x * 0.2);
+
+      // Long tapering golden-amber tracer streak (22px!)
+      const tailGrad = ctx.createLinearGradient(0, -2, 0, 22);
+      tailGrad.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+      tailGrad.addColorStop(0.35, 'rgba(250, 204, 21, 0.72)');
+      tailGrad.addColorStop(0.75, 'rgba(245, 158, 11, 0.28)');
+      tailGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = tailGrad;
+      ctx.beginPath();
+      ctx.moveTo(-1.7, 0);
+      ctx.lineTo(1.7, 0);
+      ctx.lineTo(0.6, 22);
+      ctx.lineTo(-0.6, 22);
+      ctx.closePath();
+      ctx.fill();
+
+      // Thin crisp dark outline around sharp needle slug
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.moveTo(0, -7.8 * flick);
+      ctx.lineTo(1.7, -2.5);
+      ctx.lineTo(1.4, 5.2);
+      ctx.lineTo(-1.4, 5.2);
+      ctx.lineTo(-1.7, -2.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Blazing bright yellow-gold needle core
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.5 * flick);
+      ctx.lineTo(1.05, -2.0);
+      ctx.lineTo(0.9, 4.4);
+      ctx.lineTo(-0.9, 4.4);
+      ctx.lineTo(-1.05, -2.0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Pure white incandescent nose tip
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-0.55, -5.8, 1.1, 4.6);
       break;
     }
+
     case 'AP_SHELL': {
-      ctx.fillStyle = INK;
+      // Blazing electric cyan-blue railgun sabot lance + Mach shockwave V-cone + ionized contrail
+      const pulse = 0.9 + 0.14 * Math.sin(timeSec * 42 + proj.x * 0.12);
+      const pierceRatio = Math.max(0.35, Math.min(1, (proj.armorPierceRemaining ?? 5) / 5));
+
+      // Long glowing electric-cyan ionized wake contrail (26px behind!)
+      const wake = ctx.createLinearGradient(0, 2, 0, 26);
+      wake.addColorStop(0, `rgba(224, 242, 254, ${(0.92 * pierceRatio).toFixed(2)})`);
+      wake.addColorStop(0.35, `rgba(56, 189, 248, ${(0.78 * pierceRatio).toFixed(2)})`);
+      wake.addColorStop(0.75, `rgba(2, 132, 199, ${(0.34 * pierceRatio).toFixed(2)})`);
+      wake.addColorStop(1, 'rgba(2, 132, 199, 0)');
+      ctx.fillStyle = wake;
       ctx.beginPath();
-      ctx.moveTo(0, -8.5);
-      ctx.lineTo(3.4, -1);
-      ctx.lineTo(2.4, 9.2);
-      ctx.lineTo(-2.4, 9.2);
-      ctx.lineTo(-3.4, -1);
+      ctx.moveTo(-2.6, 2);
+      ctx.lineTo(2.6, 2);
+      ctx.lineTo(0.8, 26);
+      ctx.lineTo(-0.8, 26);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#38bdf8';
+      // Electric-cyan plasma halo wrapping the spear
+      const aura = ctx.createRadialGradient(0, -2, 1, 0, 0, 12.5 * pulse);
+      aura.addColorStop(0, 'rgba(224, 242, 254, 0.85)');
+      aura.addColorStop(0.42, 'rgba(14, 165, 233, 0.52)');
+      aura.addColorStop(1, 'rgba(3, 105, 161, 0)');
+      ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.moveTo(0, -6.8);
-      ctx.lineTo(2.0, -1);
-      ctx.lineTo(1.2, 7.6);
-      ctx.lineTo(-1.2, 7.6);
-      ctx.lineTo(-2.0, -1);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    }
-    case 'HE_SHELL': {
-      ctx.fillStyle = INK;
-      ctx.beginPath();
-      ctx.moveTo(0, -7.2);
-      ctx.lineTo(4.0, -1);
-      ctx.lineTo(3.4, 5.8);
-      ctx.lineTo(-3.4, 5.8);
-      ctx.lineTo(-4.0, -1);
-      ctx.closePath();
+      ctx.ellipse(0, 0, 7.2 * pulse, 13.5 * pulse, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#ef4444';
+      // Supersonic Mach shockwave chevron V-cone around nose!
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.92)';
+      ctx.lineWidth = 1.65;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(0, -5.6);
-      ctx.lineTo(2.7, -1);
-      ctx.lineTo(2.3, 4.3);
-      ctx.lineTo(-2.3, 4.3);
-      ctx.lineTo(-2.7, -1);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#fef08a';
-      ctx.beginPath();
-      ctx.arc(0, -2.4, 1.5, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    }
-    case 'FLAME_SHELL': {
-      const flick = 0.88 + 0.22 * Math.sin(timeSec * 36);
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.arc(0, 0, 5.4 * flick, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.2;
+      ctx.moveTo(-7.2 * pulse, 1.5);
+      ctx.lineTo(0, -13.2);
+      ctx.lineTo(7.2 * pulse, 1.5);
       ctx.stroke();
 
-      ctx.fillStyle = '#fef08a';
+      ctx.strokeStyle = 'rgba(14, 165, 233, 0.72)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(0, -0.5, 3.0 * flick, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    }
-    case 'PRIMARY':
-    default: {
-      const isPlayer = proj.ownerTeam === 'PLAYER';
-      ctx.fillStyle = INK;
+      ctx.moveTo(-5.8 * pulse, 6.2);
+      ctx.lineTo(0, -7.2);
+      ctx.lineTo(5.8 * pulse, 6.2);
+      ctx.stroke();
+
+      // Crisp dark-navy railgun dart silhouette with swept tail fins
+      ctx.fillStyle = '#082f49';
       ctx.beginPath();
-      ctx.moveTo(0, -6.4);
-      ctx.lineTo(3.4, -1);
-      ctx.lineTo(2.6, 7.8);
-      ctx.lineTo(-2.6, 7.8);
-      ctx.lineTo(-3.4, -1);
+      ctx.moveTo(0, -13.4);
+      ctx.lineTo(3.2, -3.5);
+      ctx.lineTo(2.4, 5.8);
+      ctx.lineTo(5.2, 10.6);
+      ctx.lineTo(1.8, 9.2);
+      ctx.lineTo(0, 11.0);
+      ctx.lineTo(-1.8, 9.2);
+      ctx.lineTo(-5.2, 10.6);
+      ctx.lineTo(-2.4, 5.8);
+      ctx.lineTo(-3.2, -3.5);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = isPlayer ? '#f59e0b' : '#ef4444';
+      // Vivid electric-cyan sabot spear body
+      ctx.fillStyle = '#0ea5e9';
       ctx.beginPath();
-      ctx.moveTo(0, -4.8);
-      ctx.lineTo(2.1, -1);
-      ctx.lineTo(1.5, 6.2);
-      ctx.lineTo(-1.5, 6.2);
-      ctx.lineTo(-2.1, -1);
+      ctx.moveTo(0, -11.6);
+      ctx.lineTo(2.2, -3.0);
+      ctx.lineTo(1.6, 5.8);
+      ctx.lineTo(3.6, 9.0);
+      ctx.lineTo(0, 7.8);
+      ctx.lineTo(-3.6, 9.0);
+      ctx.lineTo(-1.6, 5.8);
+      ctx.lineTo(-2.2, -3.0);
       ctx.closePath();
+      ctx.fill();
+
+      // Blazing pure-white core lance rod
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, -10.2);
+      ctx.lineTo(1.15, -2.2);
+      ctx.lineTo(0.85, 7.2);
+      ctx.lineTo(-0.85, 7.2);
+      ctx.lineTo(-1.15, -2.2);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'HE_SHELL': {
+      // Huge, heavy chunky rocket-propelled mortar warhead (2.5x wider!) + roaring orange exhaust
+      const thrust = 0.84 + 0.24 * Math.sin(timeSec * 40 + proj.y * 0.2);
+
+      // Roaring bright rocket thruster flame plume behind fins
+      const exhaust = ctx.createRadialGradient(0, 9.2, 0.6, 0, 10.5, 7.5 * thrust);
+      exhaust.addColorStop(0, '#ffffff');
+      exhaust.addColorStop(0.28, '#fef08a');
+      exhaust.addColorStop(0.6, 'rgba(249, 115, 22, 0.92)');
+      exhaust.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = exhaust;
+      ctx.beginPath();
+      ctx.ellipse(0, 10.5, 4.4 * thrust, 7.6 * thrust, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Heavy wide dark-ink bomb/mortar casing + flared cruciform tail fins
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.moveTo(0, -9.8);
+      ctx.quadraticCurveTo(5.6, -6.2, 5.4, 2.8);
+      ctx.lineTo(7.4, 7.8);
+      ctx.lineTo(3.6, 7.8);
+      ctx.lineTo(3.0, 6.2);
+      ctx.lineTo(-3.0, 6.2);
+      ctx.lineTo(-3.6, 7.8);
+      ctx.lineTo(-7.4, 7.8);
+      ctx.lineTo(-5.4, 2.8);
+      ctx.quadraticCurveTo(-5.6, -6.2, 0, -9.8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Heavy dark military olive-slate lower body
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(-4.0, -1.2);
+      ctx.lineTo(4.0, -1.2);
+      ctx.lineTo(3.9, 5.2);
+      ctx.lineTo(-3.9, 5.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Flared steel fins
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.moveTo(3.8, 2.2);
+      ctx.lineTo(6.1, 6.8);
+      ctx.lineTo(3.5, 6.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-3.8, 2.2);
+      ctx.lineTo(-6.1, 6.8);
+      ctx.lineTo(-3.5, 6.6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bold hazard-crimson heavy explosive warhead dome
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(0, -8.4);
+      ctx.quadraticCurveTo(4.3, -5.4, 4.1, -0.8);
+      ctx.lineTo(-4.1, -0.8);
+      ctx.quadraticCurveTo(-4.3, -5.4, 0, -8.4);
+      ctx.closePath();
+      ctx.fill();
+
+      // High-contrast bright yellow explosive collar band
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-4.0, -1.6, 8.0, 2.5);
+
+      // Pulsing bright orange-white detonator fuse tip
+      ctx.fillStyle = thrust > 0.96 ? '#ffffff' : '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, -5.2, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'FLAME_SHELL': {
+      // Wide swirling molten napalm fireball with 3 dynamic dancing flame tongues (NOT a rigid bullet!)
+      const phase = timeSec * 42 + proj.x * 0.16 + proj.y * 0.16;
+      const flick = 0.88 + 0.18 * Math.sin(phase);
+      const sway1 = Math.sin(phase * 0.8) * 2.2;
+      const sway2 = Math.cos(phase * 0.95) * 2.0;
+
+      // Broad roaring crimson-orange thermal glow
+      const aura = ctx.createRadialGradient(0, 0, 2, 0, 2, 14.5 * flick);
+      aura.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+      aura.addColorStop(0.45, 'rgba(249, 115, 22, 0.65)');
+      aura.addColorStop(0.78, 'rgba(220, 38, 38, 0.34)');
+      aura.addColorStop(1, 'rgba(185, 28, 28, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.ellipse(0, 2.5, 9.5 * flick, 14.5 * flick, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Left & right licking outer flame tongues
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#7c1d12';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -8.2 * flick);
+      ctx.bezierCurveTo(7.4 * flick, -6.4 * flick, 9.2 * flick, 1.8, 4.8 + sway2 * 0.5, 12.2 * flick);
+      ctx.quadraticCurveTo(3.0, 7.6, sway1, 16.5 * flick);
+      ctx.quadraticCurveTo(-3.0, 7.6, -4.8 - sway2 * 0.5, 12.2 * flick);
+      ctx.bezierCurveTo(-9.2 * flick, 1.8, -7.4 * flick, -6.4 * flick, 0, -8.2 * flick);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Mid blazing fiery orange vortex body
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.4 * flick);
+      ctx.bezierCurveTo(5.6 * flick, -4.4 * flick, 6.2 * flick, 2.2, sway1 * 0.7, 11.4 * flick);
+      ctx.bezierCurveTo(-6.2 * flick, 2.2, -5.6 * flick, -4.4 * flick, 0, -6.4 * flick);
+      ctx.closePath();
+      ctx.fill();
+
+      // Incandescent yellow-white molten core
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, -1.2, 4.2 * flick, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(0, -2.2, 1.2, 0, Math.PI * 2);
+      ctx.arc(0, -1.8, 2.2 * flick, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'PRIMARY':
+    default: {
+      // Compact disciplined classic steel-silver cannon shell (clean baseline contrast vs special weapons!)
+      const isPlayer = proj.ownerTeam === 'PLAYER';
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(0, -5.4);
+      ctx.quadraticCurveTo(3.1, -2.5, 2.6, 5.2);
+      ctx.lineTo(-2.6, 5.2);
+      ctx.quadraticCurveTo(-3.1, -2.5, 0, -5.4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Matte silver-steel body
+      ctx.fillStyle = isPlayer ? '#e2e8f0' : '#fca5a5';
+      ctx.beginPath();
+      ctx.moveTo(0, -4.0);
+      ctx.quadraticCurveTo(1.9, -1.8, 1.6, 3.8);
+      ctx.lineTo(-1.6, 3.8);
+      ctx.quadraticCurveTo(-1.9, -1.8, 0, -4.0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle brass / crimson nose cap
+      ctx.fillStyle = isPlayer ? '#f59e0b' : '#dc2626';
+      ctx.beginPath();
+      ctx.arc(0, -2.2, 1.15, 0, Math.PI * 2);
       ctx.fill();
       break;
     }

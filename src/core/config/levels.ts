@@ -1,8 +1,23 @@
-import type { EnemyType, LevelSummary, TileType } from '../types.ts';
+import { ALL_EQUIPMENT_TYPES } from '../entities/Pickup.ts';
+import type {
+  EnemyType,
+  EquipmentType,
+  LevelSummary,
+  PickupKind,
+  TileType,
+} from '../types.ts';
 
 export interface GridPoint {
   col: number;
   row: number;
+}
+
+export interface InitialPickupSpec {
+  kind: PickupKind;
+  col: number;
+  row: number;
+  /** Remaining lifetime in seconds; defaults to null (persistent showcase crate). */
+  ttl?: number | null;
 }
 
 export interface EnemyWaveEntry {
@@ -11,6 +26,8 @@ export interface EnemyWaveEntry {
   speedLevel?: number;
   primaryLevel?: number;
   colorVariant?: number;
+  isElite?: boolean;
+  equipment?: EquipmentType | null;
 }
 
 export interface LevelDefinition {
@@ -25,6 +42,7 @@ export interface LevelDefinition {
   enemySpawns: readonly GridPoint[];
   maxActiveEnemies: number;
   enemyWave: readonly EnemyWaveEntry[];
+  initialPickups?: readonly InitialPickupSpec[];
 }
 
 export const TILE_CHAR_MAP: Record<string, TileType> = {
@@ -117,37 +135,40 @@ const ALL_ENEMY_CLASSES: readonly EnemyType[] = [
   'MINELAYER',
 ];
 
-function getDefaultEnemyStats(enemyType: EnemyType): {
+/**
+ * GDD v1.3 exact 7-class armor & speed tiers:
+ * - STANDARD: 0 armor, 1.00x speed
+ * - RAPID: 1 armor, 1.42x speed
+ * - ASSAULT: 2 armor, 1.20x speed
+ * - MINELAYER: 2 armor, 0.95x speed
+ * - FLAME: 3 armor, 0.76x speed
+ * - DEMOLITION: 4 armor, 0.62x speed
+ * - ARMOR_PIERCING: 5 armor (full 5 bars), 0.50x speed (slowest)
+ */
+export function getDefaultEnemyStats(enemyType: EnemyType): {
   shield: number;
   speedLevel: number;
   primaryLevel: number;
 } {
   switch (enemyType) {
     case 'STANDARD':
-      // Compact basic grunt: 1 shield (2 primary hits), baseline speed & fire rate
-      return { shield: 1, speedLevel: 0, primaryLevel: 0 };
+      return { shield: 0, speedLevel: 0, primaryLevel: 0 };
     case 'RAPID':
-      // Light high-speed blitz striker: 1 shield, fastest speed, rapid fire
-      return { shield: 1, speedLevel: 1, primaryLevel: 1 };
+      return { shield: 1, speedLevel: 0, primaryLevel: 1 };
     case 'ASSAULT':
-      // Armored dual-cannon assault striker: 2 shields, fast speed, highest sustained rapid fire (2 active shots)
       return { shield: 2, speedLevel: 0, primaryLevel: 2 };
-    case 'FLAME':
-      // Flamethrower: 2 shields, medium speed
-      return { shield: 2, speedLevel: 0, primaryLevel: 0 };
     case 'MINELAYER':
-      // Minelayer engineer: 2 shields, medium speed
       return { shield: 2, speedLevel: 0, primaryLevel: 0 };
-    case 'DEMOLITION':
-      // Heavy siege juggernaut: 3 shields (4 primary hits), slow heavy movement
+    case 'FLAME':
       return { shield: 3, speedLevel: 0, primaryLevel: 0 };
+    case 'DEMOLITION':
+      return { shield: 4, speedLevel: 0, primaryLevel: 0 };
     case 'ARMOR_PIERCING':
-      // Heavy railgun destroyer: 3 shields (4 primary hits), slow movement, high-velocity shots
-      return { shield: 3, speedLevel: 0, primaryLevel: 2 };
+      return { shield: 5, speedLevel: 0, primaryLevel: 2 };
   }
 }
 
-function makeWave(count: number, bonusShieldEvery = 7): EnemyWaveEntry[] {
+function makeWave(count: number): EnemyWaveEntry[] {
   const wave: EnemyWaveEntry[] = [];
   const classCounts: Record<EnemyType, number> = {
     STANDARD: 0,
@@ -158,17 +179,32 @@ function makeWave(count: number, bonusShieldEvery = 7): EnemyWaveEntry[] {
     ARMOR_PIERCING: 0,
     MINELAYER: 0,
   };
+  let eliteEquipmentIdx = 0;
+  let regularEquipmentIdx = 0;
+
   for (let i = 0; i < count; i++) {
     const enemyType = ALL_ENEMY_CLASSES[i % ALL_ENEMY_CLASSES.length];
     const base = getDefaultEnemyStats(enemyType);
     const seen = classCounts[enemyType]++;
-    const bonus = bonusShieldEvery > 0 && (i + 1) % bonusShieldEvery === 0 ? 1 : 0;
+
+    // Every 4th enemy is a red-flashing elite guaranteed to carry a cycled equipment
+    const isElite = (i + 1) % 4 === 0;
+    let equipment: EquipmentType | null = null;
+    if (isElite) {
+      equipment = ALL_EQUIPMENT_TYPES[eliteEquipmentIdx++ % ALL_EQUIPMENT_TYPES.length];
+    } else if (i % 4 === 1) {
+      // ~25% of non-elite enemies also carry a cycled equipment
+      equipment = ALL_EQUIPMENT_TYPES[regularEquipmentIdx++ % ALL_EQUIPMENT_TYPES.length];
+    }
+
     wave.push({
       enemyType,
-      shield: Math.min(3, base.shield + bonus),
+      shield: base.shield,
       speedLevel: base.speedLevel,
       primaryLevel: base.primaryLevel,
       colorVariant: seen % 3,
+      isElite,
+      equipment,
     });
   }
   return wave;
@@ -176,13 +212,7 @@ function makeWave(count: number, bonusShieldEvery = 7): EnemyWaveEntry[] {
 
 /**
  * Stage 1: "01 铁壁前哨" (Iron Bastion) — 64x42 half-tiles (32x21 full tiles).
- * Grand multi-front sunlit frontier battlefield:
- * - 5 enemy spawn points (top corners, top center, upper-left/right flanks)
- * - Sweeping 4-bridge river line across rows 13..16
- * - Sprawling connected upper & lower flank forests (ideal for M2 fire spread & camo)
- * - Broad central snowfields interlaced with steel corridors & 3HP reinforced citadels
- * - Unbreakable energy-wall central canyon & lower flank anchor gates
- * - Centered bottom Eagle HQ (30,40) with full brick enclosure & 1P (26,40) / 2P (34,40) spawns
+ * Includes neatly arranged unobstructed southern flank Demo Showcase (weapons, 4 equipment, 12 powerups).
  */
 function buildLevel1Grid(
   baseGrid: GridPoint,
@@ -252,13 +282,7 @@ function buildLevel1Grid(
 
 /**
  * Stage 2: "02 冰河峡谷" (Frozen River Valley) — 64x42 half-tiles (32x21 full tiles).
- * Grand glacial twin-river valley:
- * - 5 enemy spawn points (top corners, top center, mid-upper flanks at row 10)
- * - Expansive northern glacial snow plateau (rows 2..8) & southern snow corridors
- * - Twin-bay grand river system (rows 16..20) with 4 bridges & central armored island
- * - Massive connected pine forest valleys along both flanks (rows 11..15 & 23..32)
- * - Dramatic Energy Wall canyon gates & Steel defense bulkheads
- * - Centered bottom Eagle HQ (30,40) with full brick enclosure & 1P (26,40) / 2P (34,40) spawns
+ * Pure combat stage with no demo showcase — all weapons & powerups earned via enemy drops.
  */
 function buildLevel2Grid(
   baseGrid: GridPoint,
@@ -348,11 +372,48 @@ const STAGE_2_ENEMY_SPAWNS: readonly GridPoint[] = [
   { col: 62, row: 10 },
 ];
 
+/**
+ * Stage 1 Demo Showcase (ttl: null) neatly arranged along the open southern flanks
+ * so players can immediately test every special weapon, equipment gear, and classic powerup.
+ * Every 2x2 footprint sits on verified EMPTY cells away from Base HQ and player spawns.
+ */
+const STAGE_1_DEMO_SHOWCASE: readonly InitialPickupSpec[] = [
+  // Left southern showcase — 4 special secondary weapons (right beside 1P)
+  { kind: 'AP_SHELL', col: 22, row: 40, ttl: null },
+  { kind: 'HE_SHELL', col: 19, row: 40, ttl: null },
+  { kind: 'FLAME_SHELL', col: 16, row: 40, ttl: null },
+  { kind: 'MINE', col: 13, row: 40, ttl: null },
+  // Left southern showcase — 4 equipment crates
+  { kind: 'AMPHIBIOUS', col: 2, row: 38, ttl: null },
+  { kind: 'SNOW_TREADS', col: 6, row: 38, ttl: null },
+  { kind: 'FRONTAL_ARMOR', col: 2, row: 40, ttl: null },
+  { kind: 'CAMOUFLAGE', col: 6, row: 40, ttl: null },
+
+  // Right southern showcase — 17 classic powerups (T1/T2 along row 40, T3/T4 & scores along upper shelf)
+  { kind: 'UPGRADE_PRIMARY', col: 38, row: 40, ttl: null },
+  { kind: 'UPGRADE_SPEED', col: 41, row: 40, ttl: null },
+  { kind: 'ARMOR_UP', col: 44, row: 40, ttl: null },
+  { kind: 'AMMO_CRATE', col: 47, row: 40, ttl: null },
+  { kind: 'HELMET', col: 50, row: 40, ttl: null },
+  { kind: 'SHOVEL', col: 53, row: 40, ttl: null },
+  { kind: 'FIRE_EXTINGUISHER', col: 56, row: 40, ttl: null },
+  { kind: 'MINE_SWEEPER', col: 59, row: 40, ttl: null },
+  { kind: 'SPIDER_WEB', col: 38, row: 37, ttl: null },
+  { kind: 'GRENADE', col: 41, row: 37, ttl: null },
+  { kind: 'SUPER_STAR', col: 22, row: 37, ttl: null },
+  { kind: 'SCORE_200', col: 19, row: 37, ttl: null },
+  { kind: 'SCORE_500', col: 44, row: 37, ttl: null },
+  { kind: 'SCORE_1000', col: 52, row: 38, ttl: null },
+  { kind: 'SCORE_2000', col: 10, row: 40, ttl: null },
+  { kind: 'EXTRA_LIFE', col: 55, row: 38, ttl: null },
+  { kind: 'GOLDEN_EAGLE', col: 59, row: 38, ttl: null },
+];
+
 export const LEVELS: readonly LevelDefinition[] = [
   {
     id: 'stage-1',
     name: '01 铁壁前哨',
-    description: '超大型全屏综合战场（32×21）：四桥河道、连片密林、中央雪原、钢板与能量墙峡谷',
+    description: '超大型全屏综合战场（32×21）：四桥河道、连片密林、中央雪原、钢板与能量墙峡谷（含南部测试摆摊区）',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
     grid: buildLevel1Grid(STAGE_1_BASE, STAGE_1_PLAYER_SPAWNS, STAGE_1_ENEMY_SPAWNS),
@@ -360,12 +421,13 @@ export const LEVELS: readonly LevelDefinition[] = [
     playerSpawns: STAGE_1_PLAYER_SPAWNS,
     enemySpawns: STAGE_1_ENEMY_SPAWNS,
     maxActiveEnemies: 7,
-    enemyWave: makeWave(28, 7),
+    enemyWave: makeWave(28),
+    initialPickups: STAGE_1_DEMO_SHOWCASE,
   },
   {
     id: 'stage-2',
     name: '02 冰河峡谷',
-    description: '冰原高地与双湾河道（32×21）：五路多线突袭、江心加固堡垒、连片密林与能量墙隘口',
+    description: '冰原高地与双湾河道（32×21）：纯实战无摆摊，全凭击毁敌军与红闪精英获取特种副武器与稀有道具',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
     grid: buildLevel2Grid(STAGE_2_BASE, STAGE_2_PLAYER_SPAWNS, STAGE_2_ENEMY_SPAWNS),
@@ -373,7 +435,8 @@ export const LEVELS: readonly LevelDefinition[] = [
     playerSpawns: STAGE_2_PLAYER_SPAWNS,
     enemySpawns: STAGE_2_ENEMY_SPAWNS,
     maxActiveEnemies: 8,
-    enemyWave: makeWave(35, 6),
+    enemyWave: makeWave(35),
+    initialPickups: [],
   },
 ];
 

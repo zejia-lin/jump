@@ -1,4 +1,6 @@
+import type { MineState, PickupKind, PickupState } from '../core/types';
 import type { HDAssetStore } from './AssetLoader';
+import { getPickupColorFamily, getPickupIconTexture } from './PickupIcons';
 
 /**
  * High-resolution (64x64 px per half-tile, 128x128 px for Eagle HQ, 96x96 px overhanging canopy)
@@ -1355,7 +1357,7 @@ function traceEagleSilhouette(
   ctx.closePath();
 }
 
-/** Draws Royal Eagle HQ + pulsing emerald beacon (alive) or smoldering embers (dead). */
+/** Draws Royal Eagle HQ + pulsing beacon, golden invulnerability dome, & steel fortification warning flash. */
 export function drawBaseEagleHD(
   ctx: CanvasRenderingContext2D,
   atlas: TileTextureAtlas,
@@ -1366,6 +1368,8 @@ export function drawBaseEagleHD(
   timeSec: number,
   underAttack: boolean,
   assets?: HDAssetStore,
+  invulnerableTimer = 0,
+  fortifiedTimer = 0,
 ): void {
   const hdEagle = assets?.get(alive ? 'eagle_alive' : 'eagle_destroyed') ?? null;
   ctx.drawImage(
@@ -1408,6 +1412,76 @@ export function drawBaseEagleHD(
       ctx.lineWidth = Math.max(1.8, size * 0.06);
       ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
     }
+
+    // Classic flashing warning border around HQ in the final 3.0s before steel fortification reverts to brick
+    if (fortifiedTimer > 0 && fortifiedTimer < 3.0) {
+      const freq = fortifiedTimer < 1.2 ? 18 : 11;
+      const flashOn = Math.sin(timeSec * freq) > 0;
+      if (flashOn) {
+        ctx.save();
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = Math.max(2.0, size * 0.07);
+        ctx.strokeRect(x - 1.5, y - 1.5, size + 3, size + 3);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = Math.max(1.1, size * 0.036);
+        ctx.strokeRect(x - 1.5, y - 1.5, size + 3, size + 3);
+        ctx.restore();
+      }
+    }
+
+    // Radiant flashing golden protective hexagonal dome while HQ has multi-life grace invulnerability!
+    if (invulnerableTimer > 0) {
+      const cx = x + size * 0.5;
+      const cy = y + size * 0.5;
+      const freq = invulnerableTimer < 0.85 ? 22 : 11;
+      const blink = Math.sin(timeSec * freq) >= 0;
+      const domePulse = 0.5 + 0.5 * Math.sin(timeSec * 8);
+      const hexR = size * 0.62;
+      const rot = timeSec * 1.4;
+
+      ctx.save();
+      // Radiant golden translucent protective dome sheen
+      const domeGrad = ctx.createRadialGradient(cx, cy, size * 0.1, cx, cy, hexR * 1.05);
+      domeGrad.addColorStop(0, `rgba(254, 249, 195, ${(0.22 + domePulse * 0.14).toFixed(3)})`);
+      domeGrad.addColorStop(0.68, `rgba(250, 204, 21, ${(0.2 + domePulse * 0.14).toFixed(3)})`);
+      domeGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = domeGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, hexR * 1.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating golden protective hexagon
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = rot + (i * Math.PI) / 3;
+        const px = cx + Math.cos(a) * hexR;
+        const py = cy + Math.sin(a) * hexR;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+
+      ctx.fillStyle = `rgba(250, 204, 21, ${(blink ? 0.18 : 0.08).toFixed(3)})`;
+      ctx.fill();
+
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = Math.max(2.6, size * 0.095);
+      ctx.stroke();
+
+      ctx.strokeStyle = blink ? '#facc15' : '#fef9c3';
+      ctx.lineWidth = Math.max(1.6, size * 0.056);
+      ctx.stroke();
+
+      // Gleaming white-gold vertex energy nodes
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 6; i++) {
+        const a = rot + (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * hexR, cy + Math.sin(a) * hexR, Math.max(1.3, size * 0.045), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   } else {
     const glow = 0.45 + 0.55 * Math.sin(timeSec * 4.2);
     const ex = x + size * 0.48;
@@ -1422,7 +1496,183 @@ export function drawBaseEagleHD(
   }
 }
 
-/** Optional M2-ready stylized cel-shaded fire overlay for burning cells. */
+/* ============================================================================
+ * 11. M2 ACTIVE FIRE ZONES & SPREADING FOREST FIRES
+ *     Multi-layered vivid flames (deep red-orange glow, dancing jagged tongues,
+ *     yellow-white flickering core, rising heat embers) with smooth fade-out.
+ * ============================================================================ */
+
+/**
+ * Draws an animated multi-layered fire zone over a half-tile cell.
+ * Works for both burning forests (canopy blaze) and open-ground flame zones (FLAME_SHELL).
+ * `intensity` in [0, 1] smoothly eases flame height & opacity during ignition and final 0.6s fade-out.
+ */
+export function drawFireZoneHD(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  timeSec: number,
+  col: number,
+  row: number,
+  intensity = 1,
+  isForestFire = true,
+): void {
+  const clampedIntensity = Math.max(0, Math.min(1, intensity));
+  if (clampedIntensity <= 0.01) return;
+
+  const h1 = hash2D(col, row, 71);
+  const h2 = hash2D(col, row, 79);
+  const h3 = hash2D(col, row, 83);
+  const phase = h1 * Math.PI * 2 + col * 1.3 + row * 1.9;
+  const flicker = 0.86 + 0.14 * Math.sin(timeSec * 14 + phase);
+  const sway = Math.sin(timeSec * 9.5 + phase * 1.4) * size * 0.09;
+
+  const cx = x + size * 0.5;
+  const cy = y + size * (isForestFire ? 0.56 : 0.62);
+  const scale = 0.55 + 0.45 * clampedIntensity;
+
+  ctx.save();
+  ctx.globalAlpha = clampedIntensity;
+
+  // 1. Warm deep red-orange base glow (sits richly over canopy, sand, and snow)
+  const glowR = size * (isForestFire ? 0.72 : 0.64) * flicker * scale;
+  const glow = ctx.createRadialGradient(cx, cy, size * 0.05, cx, cy, glowR);
+  glow.addColorStop(0, 'rgba(255, 243, 176, 0.88)');
+  glow.addColorStop(0.38, 'rgba(249, 115, 22, 0.72)');
+  glow.addColorStop(0.72, 'rgba(220, 38, 38, 0.44)');
+  glow.addColorStop(1, 'rgba(185, 28, 28, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Open-ground napalm scorched ember pool beneath FLAME_SHELL ground fire
+  if (!isForestFire) {
+    ctx.fillStyle = 'rgba(124, 45, 18, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      y + size * 0.68,
+      size * 0.42 * scale,
+      size * 0.24 * scale,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+
+  // 2. Subtle rising heat smoke wisp for forest canopy fires
+  if (isForestFire) {
+    const smokeCycle = ((timeSec * 0.85 + h2) % 1 + 1) % 1;
+    const smX = cx + sway * 1.4 + (h3 - 0.5) * size * 0.28;
+    const smY = y + size * (0.28 - smokeCycle * 0.48);
+    const smR = size * (0.14 + smokeCycle * 0.2) * scale;
+    const smAlpha = Math.sin(smokeCycle * Math.PI) * 0.32 * clampedIntensity;
+    if (smAlpha > 0.02) {
+      ctx.fillStyle = `rgba(55, 48, 44, ${smAlpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(smX, smY, smR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 3. Dancing jagged flame tongues (3 staggered overlapping tongues per tile)
+  const tongues: Array<{ ox: number; oy: number; w: number; h: number; freq: number; p: number }> =
+    isForestFire
+      ? [
+          { ox: -0.22 + h2 * 0.08, oy: 0.74, w: 0.28, h: 0.68, freq: 13.5, p: phase + 0.8 },
+          { ox: 0.22 - h3 * 0.08, oy: 0.76, w: 0.27, h: 0.64, freq: 15.2, p: phase + 2.3 },
+          { ox: (h1 - 0.5) * 0.1, oy: 0.82, w: 0.34, h: 0.88, freq: 11.8, p: phase },
+        ]
+      : [
+          { ox: -0.2 + h2 * 0.06, oy: 0.76, w: 0.24, h: 0.56, freq: 15.0, p: phase + 1.1 },
+          { ox: 0.2 - h3 * 0.06, oy: 0.78, w: 0.24, h: 0.52, freq: 16.5, p: phase + 2.7 },
+          { ox: (h1 - 0.5) * 0.08, oy: 0.82, w: 0.3, h: 0.74, freq: 12.6, p: phase },
+        ];
+
+  for (const tg of tongues) {
+    const tf = 0.82 + 0.22 * Math.sin(timeSec * tg.freq + tg.p);
+    const ts = Math.sin(timeSec * (tg.freq * 0.65) + tg.p) * size * 0.1;
+    const bx = cx + tg.ox * size;
+    const by = y + tg.oy * size;
+    const tw = tg.w * size * scale;
+    const th = tg.h * size * tf * scale;
+
+    // Outer deep crimson-orange tongue with crisp dark-umber outline for daylight & snow contrast
+    traceFlameTongue(ctx, bx, by, tw, th, ts);
+    ctx.fillStyle = '#dc2626';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(124, 24, 14, 0.75)';
+    ctx.lineWidth = Math.max(0.75, size * 0.045);
+    ctx.stroke();
+
+    // Mid vibrant fiery orange tongue
+    traceFlameTongue(ctx, bx, by - th * 0.04, tw * 0.74, th * 0.78, ts * 0.85);
+    ctx.fillStyle = '#f97316';
+    ctx.fill();
+
+    // Bright yellow-white flickering inner core
+    traceFlameTongue(ctx, bx, by - th * 0.06, tw * 0.44, th * 0.5, ts * 0.55);
+    ctx.fillStyle = tf > 0.94 ? '#ffffff' : '#fef08a';
+    ctx.fill();
+  }
+
+  // 4. Rising translucent glowing heat embers
+  const emberCount = isForestFire ? 3 : 2;
+  for (let i = 0; i < emberCount; i++) {
+    const seed = hash2D(col, row, 91 + i * 7);
+    const cycle = ((timeSec * (1.1 + i * 0.35) + seed) % 1 + 1) % 1;
+    const ex = cx + (seed - 0.5) * size * 0.62 + Math.sin(timeSec * 8 + seed * 12) * size * 0.08;
+    const ey = y + size * (0.62 - cycle * 0.95);
+    const er = Math.max(0.8, size * (0.065 - cycle * 0.03)) * scale;
+    const ea = Math.sin(cycle * Math.PI) * 0.92 * clampedIntensity;
+
+    ctx.fillStyle =
+      i === 0
+        ? `rgba(254, 240, 138, ${ea.toFixed(3)})`
+        : `rgba(251, 146, 60, ${ea.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(ex, ey, er, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function traceFlameTongue(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  halfW: number,
+  height: number,
+  tipSway: number,
+): void {
+  const tipX = bx + tipSway;
+  const tipY = by - height;
+  ctx.beginPath();
+  ctx.moveTo(bx, by + halfW * 0.2);
+  ctx.bezierCurveTo(
+    bx - halfW * 1.15,
+    by - height * 0.12,
+    bx - halfW * 0.78,
+    by - height * 0.62,
+    tipX,
+    tipY,
+  );
+  ctx.bezierCurveTo(
+    bx + halfW * 0.78,
+    by - height * 0.62,
+    bx + halfW * 1.15,
+    by - height * 0.12,
+    bx,
+    by + halfW * 0.2,
+  );
+  ctx.closePath();
+}
+
+/** Compatibility helper for legacy `cell.burning` flag when no FireZoneState covers the tile. */
 export function drawBurningOverlayHD(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1432,18 +1682,228 @@ export function drawBurningOverlayHD(
   col: number,
   row: number,
 ): void {
-  const t = timeSec * 10 + col * 1.7 + row * 2.3;
-  const cx = x + size * 0.5;
-  const cy = y + size * 0.55;
-  const flicker = 0.84 + 0.16 * Math.sin(t);
+  drawFireZoneHD(ctx, x, y, size, timeSec, col, row, 1, true);
+}
 
-  const glow = ctx.createRadialGradient(cx, cy, size * 0.05, cx, cy, size * 0.58 * flicker);
-  glow.addColorStop(0, 'rgba(255, 251, 204, 0.96)');
-  glow.addColorStop(0.42, 'rgba(249, 115, 22, 0.86)');
-  glow.addColorStop(0.76, 'rgba(220, 38, 38, 0.58)');
-  glow.addColorStop(1, 'rgba(220, 38, 38, 0)');
+/* ============================================================================
+ * 12. COMPACT SINGLE-TYPE CONCEALED LANDMINE (GDD v1.3)
+ *     Strict concealment: hidden enemy mines are NEVER drawn until detected!
+ *     Compact dark steel pressure disc (r ~ 5.8px) with lug ring & center cap.
+ * ============================================================================ */
+
+export function drawMineHD(
+  ctx: CanvasRenderingContext2D,
+  mine: MineState,
+  timeSec: number,
+): void {
+  // Strict concealment rule: hidden enemy mines must NOT be rendered at all!
+  if (mine.ownerTeam === 'ENEMY' && !mine.detected) {
+    return;
+  }
+
+  const isEnemy = mine.ownerTeam === 'ENEMY';
+  // Compact single-size steel landmine (r = 5.8px in logical world units, ~36% of a half-tile)
+  const r = 5.8;
+  const cx = mine.x;
+  const cy = mine.y;
+  const pulse =
+    0.5 + 0.5 * Math.sin(timeSec * (isEnemy ? 9.0 : 6.0) + mine.col * 1.1 + mine.row * 1.7);
+
+  ctx.save();
+  ctx.globalAlpha = isEnemy ? 1.0 : mine.armTimer > 0 ? 0.62 + 0.16 * pulse : 0.78;
+  ctx.translate(cx, cy);
+
+  // 1. Tight subtle tactical / danger ring (r ~ 8.5px)
+  if (isEnemy) {
+    const warnR = 8.2 + pulse * 0.65;
+    const dangerGlow = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, warnR + 2.0);
+    dangerGlow.addColorStop(0, `rgba(239, 68, 68, ${(0.18 + pulse * 0.18).toFixed(3)})`);
+    dangerGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = dangerGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, warnR + 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(220, 38, 38, ${(0.58 + pulse * 0.34).toFixed(3)})`;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(0, 0, warnR, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    ctx.save();
+    ctx.rotate(timeSec * 0.7);
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash([2.5, 2.1]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 2. Soft tight SE contact shadow
+  ctx.fillStyle = 'rgba(28, 35, 49, 0.28)';
+  ctx.beginPath();
+  ctx.arc(0.9, 1.1, r * 1.03, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3. Compact dark steel pressure disc + tiny metallic lug ring
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Subtle sunlit top-left steel bevel
+  ctx.fillStyle = '#64748b';
+  ctx.beginPath();
+  ctx.arc(-r * 0.14, -r * 0.14, r * 0.68, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tiny metallic lug ring (6 neat perimeter studs)
+  ctx.fillStyle = '#cbd5e1';
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 + 0.25;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * (r * 0.74), Math.sin(a) * (r * 0.74), 0.85, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Recessed inner pressure plate rim
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 4. Small central detonator cap
+  const blink = pulse > 0.48;
+  ctx.fillStyle = isEnemy
+    ? blink
+      ? '#ef4444'
+      : '#991b1b'
+    : blink
+      ? '#34d399'
+      : '#059669';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.31, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+
+  // Tiny bright pinpoint glint on detonator cap when lit
+  if (blink) {
+    ctx.fillStyle = isEnemy ? '#fecaca' : '#d1fae5';
+    ctx.beginPath();
+    ctx.arc(-0.45, -0.45, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 13. ALL 26 AUTHENTIC TANK 2004 SEMI-TRANSPARENT SCULPTED PICKUPS
+ *     3-Color Monochrome Relief System baked into PickupIcons.ts:
+ *     - RED (bracket): Weapons & Ammo Refill
+ *     - YELLOW (bracket / solid): Self Upgrades & 4 Equipment
+ *     - SILVER-WHITE (bracket / solid): Tactical Powerups & Score Tokens
+ *     Zero background fill plates & zero duplicate frames!
+ * ============================================================================ */
+
+function getPickupBeaconColor(kind: PickupKind): string {
+  switch (getPickupColorFamily(kind)) {
+    case 'RED':
+      return '#f87171';
+    case 'YELLOW':
+      return '#fde047';
+    case 'WHITE':
+      return '#f1f5f9';
+  }
+}
+
+function getPickupBlinkAlpha(pickup: PickupState, timeSec: number): number {
+  if (pickup.ttl === null || pickup.ttl >= 4.0) return 1.0;
+  const freq = pickup.ttl < 1.5 ? 24 : 13;
+  return Math.sin(timeSec * freq) < -0.25 ? 0.24 : 1.0;
+}
+
+export function drawPickupCrateHD(
+  ctx: CanvasRenderingContext2D,
+  pickup: PickupState,
+  timeSec: number,
+): void {
+  const cx = pickup.x + pickup.width * 0.5;
+  const cy = pickup.y + pickup.height * 0.5;
+  const span = Math.min(pickup.width, pickup.height);
+  const scale = span / 32;
+  const phase = pickup.col * 0.9 + pickup.row * 1.3;
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3.2 + phase);
+  const blinkAlpha = getPickupBlinkAlpha(pickup, timeSec);
+  const isGoldenEagle = pickup.kind === 'GOLDEN_EAGLE';
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  // Authentic Tank 2004 style: semi-transparent floating sculpted relief + built-in thin frame.
+  // ZERO background fill color & ZERO double outer frame so ground/bricks/snow show straight through!
+  ctx.globalAlpha = blinkAlpha * (isGoldenEagle ? 0.92 : 0.85) * (0.92 + pulse * 0.08);
+  const tex = getPickupIconTexture(pickup.kind);
+  ctx.drawImage(tex, -15, -15, 30, 30);
+
+  ctx.restore();
+}
+
+/**
+ * Subtle pulsing beacon glint rendered ABOVE dense forest canopy (Pass 5.5)
+ * whenever a pickup sits on a FOREST tile so players can spot crates concealed in woods!
+ */
+export function drawPickupForestBeaconHD(
+  ctx: CanvasRenderingContext2D,
+  pickup: PickupState,
+  timeSec: number,
+): void {
+  const blinkAlpha = getPickupBlinkAlpha(pickup, timeSec);
+  const cx = pickup.x + pickup.width * 0.5;
+  const cy = pickup.y + pickup.height * 0.5;
+  const phase = pickup.col * 0.9 + pickup.row * 1.3;
+  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2 + phase);
+  const beaconColor = getPickupBeaconColor(pickup.kind);
+
+  ctx.save();
+  ctx.globalAlpha = blinkAlpha * (0.52 + pulse * 0.36);
+  ctx.translate(cx, cy);
+
+  const r = 6.5 + pulse * 3.5;
+  const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
+  glow.addColorStop(0, '#ffffff');
+  glow.addColorStop(0.45, beaconColor);
+  glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.58 * flicker, 0, Math.PI * 2);
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.fill();
+
+  // Crisp tiny 4-point canopy sparkle star
+  const arm = 3.2 + pulse * 2.4;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(0, -arm);
+  ctx.lineTo(1.2, -1.2);
+  ctx.lineTo(arm, 0);
+  ctx.lineTo(1.2, 1.2);
+  ctx.lineTo(0, arm);
+  ctx.lineTo(-1.2, 1.2);
+  ctx.lineTo(-arm, 0);
+  ctx.lineTo(-1.2, -1.2);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
 }
+

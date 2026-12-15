@@ -219,7 +219,7 @@ export function moveTank(
   map: TileMap,
   allTanks: readonly Tank[],
 ): MoveResult {
-  if (!tank.alive) {
+  if (!tank.alive || tank.webbedTimer > 0) {
     tank.moving = false;
     tank.sliding = false;
     return { movedDistance: 0, blocked: false };
@@ -317,13 +317,7 @@ export function moveTank(
     tank.treadFrame += movedDistance * 0.25;
   }
 
-  tank.inForest = map.isRectTouchingType(
-    tank.x,
-    tank.y,
-    tank.width,
-    tank.height,
-    'FOREST',
-  );
+  tank.inForest = map.isTankInForest(tank);
 
   return { movedDistance, blocked };
 }
