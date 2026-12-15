@@ -321,83 +321,29 @@ function buildStage02Grid(): readonly string[] {
 }
 
 /**
- * Stage 03: "03 威尼斯水迷宫" — Water maze! 60%+ river canals, Venetian islands & brick bridges
- * + 2 persistent AMPHIBIOUS crates near player spawns + heavy amphibious enemy fleet!
+ * Stage 03: "03 威尼斯水迷宫" — TRUE 1-tank-wide PURE WATER MAZE!
+ * Every 2-half-tile wall is pure river ('W'), every 2-half-tile corridor is dry land ('.'),
+ * with fortified R/S HQ at bottom center and 2 persistent AMPHIBIOUS crates on verified EMPTY
+ * mid-corridor cells so players can either thread the dry labyrinth or cross canals!
  */
 const STAGE_03_AMPHIBIOUS_CRATES: readonly InitialPickupSpec[] = [
-  { kind: 'AMPHIBIOUS', col: 22, row: 40, ttl: null },
-  { kind: 'AMPHIBIOUS', col: 40, row: 40, ttl: null },
+  { kind: 'AMPHIBIOUS', col: 18, row: 28, ttl: null },
+  { kind: 'AMPHIBIOUS', col: 46, row: 28, ttl: null },
 ];
 
 function buildStage03Grid(): readonly string[] {
   const g = new StageBuilder(GRAND_COLS, GRAND_ROWS);
-
-  // 1. Vast Venetian Lagoon covering nearly the entire battlefield
-  g.fill(0, 2, 64, 36, 'W');
-
-  // 2. Walkable Venetian dry-stone bridges & causeways (connects ALL spawns & HQ even on foot!)
-  // Top harbor promenade
-  g.clear(0, 0, 64, 2);
-  // 5 crisp 2-wide vertical marble canal causeways connecting north promenade straight to southern apron
-  g.fillMirror(2, 2, 2, 37, 'I');
-  g.fillMirror(16, 2, 2, 37, 'I');
-  g.fill(31, 2, 2, 36, 'I');
-  // 3 crisp 2-wide horizontal Venetian arch bridges
-  g.clear(2, 8, 60, 2);
-  g.clear(2, 19, 60, 2);
-  g.clear(2, 30, 60, 2);
-  // Southern waterfront promenade linking all 5 causeways cleanly to player spawns & HQ
-  g.clear(2, 37, 60, 2);
-
-  // 3. Compact fortified Venetian brick-and-grey-brick islands rising out of the wide blue canals
-  g.fillLayeredMirror(6, 3, 7, 4, 'B', 'R');
-  g.fillLayeredMirror(21, 3, 7, 4, 'B', 'R');
-
-  // Upper-mid canal islands with gardens (F) & marble snow plazas (I)
-  g.fillMirror(6, 12, 8, 5, 'F');
-  g.fillLayeredMirror(7, 13, 6, 3, 'B', 'R');
-  g.fillMirror(20, 11, 9, 7, 'I');
-  g.fillLayeredMirror(21, 12, 7, 5, 'B', 'R');
-
-  // Lower-mid canal islands
-  g.fillMirror(5, 22, 10, 7, 'I');
-  g.fillLayeredMirror(6, 23, 8, 5, 'B', 'R');
-  g.fillMirror(21, 23, 7, 5, 'F');
-  g.fillLayeredMirror(22, 24, 5, 3, 'B', 'R');
-
-  // 4. Breakable brick canal-bridge tollgates (plus keeps canals & bridges visually rich!)
-  g.fill(30, 12, 4, 2, 'B');
-  g.fill(30, 24, 4, 2, 'B');
-  g.fillMirror(16, 14, 2, 2, 'B');
-  g.fillMirror(16, 25, 2, 2, 'B');
-  g.fillMirror(8, 8, 4, 2, 'B');
-  g.fillMirror(22, 19, 4, 2, 'B');
-  g.fillMirror(8, 30, 4, 2, 'B');
-
-  // 5. Harbor Steel breakwaters & Energy lighthouse pylons
-  g.fillMirror(10, 14, 2, 2, 'S');
-  g.fillMirror(23, 4, 2, 2, 'S');
-  g.fill(30, 16, 4, 2, 'R');
-  g.fillMirror(11, 24, 2, 3, 'E');
-  g.fillMirror(26, 15, 2, 3, 'E');
-
-  // 6. Southern waterfront seawalls & fortified HQ (leaving (22,40) & (40,40) 100% EMPTY for AMPHIBIOUS!)
-  g.fillLayeredMirror(4, 33, 10, 3, 'B', 'R');
-  g.fillLayeredMirror(18, 33, 6, 3, 'B', 'R');
-  g.fillLayeredMirror(2, 38, 10, 3, 'B', 'R');
-  g.fillMirror(13, 38, 6, 3, 'F');
-  g.placeForwardHQDefense(STANDARD_BASE.col, STANDARD_BASE.row);
-
-  // Guarantee verified EMPTY cells for the 2 AMPHIBIOUS crates & flanking spawns
-  g.clear(21, 39, 4, 3);
-  g.clear(39, 39, 4, 3);
-  g.clearMirror(0, 8, 4, 3);
-  g.placeBaseHQ(STANDARD_BASE.col, STANDARD_BASE.row);
-  g.clearSpawns([
-    STANDARD_PLAYER_SPAWNS[1],
-    STANDARD_PLAYER_SPAWNS[2],
-    ...STANDARD_ENEMY_SPAWNS,
-  ]);
+  g.carveTankMaze({
+    seed: 200403,
+    wallChar: 'W',
+    floorChar: '.',
+    straightBias: 0.38,
+    braidRatio: 0.4,
+    maxWallRun: 3,
+    extraLoopRatio: 0.07,
+    openWalls: [{ mx1: 8, my1: 9, mx2: 9, my2: 9 }],
+    leftEdgeAlcoveRows: [4, 7, 9],
+  });
   return g.build();
 }
 
@@ -508,69 +454,43 @@ function buildStage05Grid(): readonly string[] {
 }
 
 /**
- * Stage 06: "06 螺旋蜗牛阵" — Dense concentric spiral labyrinth winding inward with breakable shortcuts.
+ * Stage 06: "06 经典灰砖迷宫" — Classic Tank 2004 TRUE 1-tank-wide Grey-Brick & Steel Labyrinth!
+ * Predominantly grey reinforced brick ('R') 2-tile-thick walls with ~7% subtle weathered red brick ('B'),
+ * an iconic central 2x4 steel bar, and a grey-brick mini-citadel with 4 steel corners centered above HQ!
  */
 function buildStage06Grid(): readonly string[] {
   const g = new StageBuilder(GRAND_COLS, GRAND_ROWS);
+  g.carveTankMaze({
+    seed: 200461,
+    wallChar: (_col, _row, rng) => (rng() < 0.08 ? 'B' : 'R'),
+    floorChar: '.',
+    straightBias: 0.34,
+    braidRatio: 0.2,
+    blockedCells: [{ mx: 7, my: 8 }],
+    closedWalls: [{ mx1: 7, my1: 4, mx2: 7, my2: 5 }],
+    openWalls: [
+      // Crisp 2x2 corridor ring framing the central grey+steel mini-citadel above HQ
+      { mx1: 6, my1: 7, mx2: 7, my2: 7 },
+      { mx1: 7, my1: 7, mx2: 8, my2: 7 },
+      { mx1: 6, my1: 7, mx2: 6, my2: 8 },
+      { mx1: 8, my1: 7, mx2: 8, my2: 8 },
+      { mx1: 6, my1: 8, mx2: 6, my2: 9 },
+      { mx1: 8, my1: 8, mx2: 8, my2: 9 },
+    ],
+    leftEdgeAlcoveRows: [4, 7, 9],
+  });
 
-  // 1. Alternating concentric biome rings (Forest outer -> Snow mid -> Forest inner -> River eye)
-  g.fill(2, 2, 60, 35, 'F');
-  g.fill(8, 6, 48, 27, 'I');
-  g.fill(14, 10, 36, 19, 'F');
-  g.fill(20, 14, 24, 11, 'I');
-  g.fill(26, 17, 12, 5, 'W');
-  g.clear(30, 17, 4, 5); // bridge straight through the snail eye
+  // Iconic central 2x4 Steel anchor bar aligned cleanly on wall row 18..19
+  g.fill(28, 18, 6, 2, 'R');
+  g.fill(29, 18, 4, 2, 'S');
 
-  // 2. Giant Snail Spiral Walls (layered B/R masonry with Steel corners & Energy sanctum ribs)
-  // Ring 1 (outermost coil) — open on top-left entry & bottom-center exit
-  g.fillLayered(4, 3, 56, 2, 'B', 'R');
-  g.fillLayered(58, 3, 3, 32, 'B', 'R');
-  g.fillLayered(4, 33, 56, 2, 'B', 'R');
-  g.fillLayered(4, 9, 3, 26, 'B', 'R');
-  // Spiral breakable shortcut notches in Ring 1
-  g.fill(30, 3, 4, 2, 'B');
-  g.clear(4, 3, 5, 5); // NW spiral mouth
-  g.clear(27, 33, 10, 2); // South HQ mouth
+  // Iconic Grey-Brick mini-citadel with 4 crisp 2x2 Steel corner blocks centered directly above HQ
+  g.fill(28, 30, 6, 6, 'R');
+  g.fill(28, 30, 2, 2, 'S');
+  g.fill(32, 30, 2, 2, 'S');
+  g.fill(28, 34, 2, 2, 'S');
+  g.fill(32, 34, 2, 2, 'S');
 
-  // Ring 2 (middle coil)
-  g.fillLayered(10, 8, 44, 2, 'B', 'R');
-  g.fillLayered(51, 8, 3, 21, 'B', 'R');
-  g.fillLayered(10, 27, 44, 2, 'B', 'R');
-  g.fillLayered(10, 13, 3, 16, 'B', 'R');
-  // Opening into Ring 2 on NE corner + breakable south shortcut
-  g.clear(48, 8, 6, 4);
-  g.fill(30, 27, 4, 2, 'B');
-
-  // Ring 3 (inner coil)
-  g.fillLayered(16, 13, 32, 2, 'B', 'R');
-  g.fillLayered(45, 13, 3, 11, 'B', 'R');
-  g.fillLayered(16, 22, 32, 2, 'B', 'R');
-  g.fillLayered(16, 16, 3, 8, 'B', 'R');
-  g.clear(16, 20, 4, 4); // SW inner spiral mouth
-
-  // Ring 4 (snail sanctum core — Steel + Energy + Grey-brick eye)
-  g.fill(23, 16, 2, 7, 'E');
-  g.fill(39, 16, 2, 7, 'E');
-  g.fill(29, 18, 6, 3, 'S');
-  g.clear(31, 19, 2, 1);
-
-  // Steel corner quoins anchoring the spiral bends
-  g.fillMirror(4, 33, 3, 2, 'S');
-  g.fillMirror(10, 8, 3, 2, 'S');
-  g.fillMirror(16, 13, 2, 2, 'S');
-
-  // Southern flank bastions & forward HQ defense
-  g.fillLayeredMirror(3, 37, 10, 3, 'B', 'R');
-  g.fillLayeredMirror(16, 37, 8, 3, 'B', 'R');
-  g.placeForwardHQDefense(STANDARD_BASE.col, STANDARD_BASE.row);
-
-  g.clearMirror(0, 8, 4, 3);
-  g.placeBaseHQ(STANDARD_BASE.col, STANDARD_BASE.row);
-  g.clearSpawns([
-    STANDARD_PLAYER_SPAWNS[1],
-    STANDARD_PLAYER_SPAWNS[2],
-    ...STANDARD_ENEMY_SPAWNS,
-  ]);
   return g.build();
 }
 
@@ -879,7 +799,7 @@ export const CHAPTER_1_STAGES: readonly LevelDefinition[] = [
     id: 'stage-03',
     name: '03 威尼斯水迷宫',
     description:
-      '纵横交错的水城运河与砖石岛链：基地两侧预置两套渡水装，与两栖敌军舰队展开水陆夺岛激战！',
+      '纯粹单车宽水城迷宫：碧蓝河道铸就蜿蜒迷阵，双半格石道曲折相通，左右中段预置渡水装，水陆奇袭任君抉择！',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
     grid: buildStage03Grid(),
@@ -900,7 +820,7 @@ export const CHAPTER_1_STAGES: readonly LevelDefinition[] = [
         'ASSAULT',
         'RAPID',
       ],
-      { amphibiousRatio: 0.65 },
+      { amphibiousRatio: 0.45 },
     ),
     initialPickups: STAGE_03_AMPHIBIOUS_CRATES,
   },
@@ -956,9 +876,9 @@ export const CHAPTER_1_STAGES: readonly LevelDefinition[] = [
   },
   {
     id: 'stage-06',
-    name: '06 螺旋蜗牛阵',
+    name: '06 经典灰砖迷宫',
     description:
-      '层层内卷的巨型螺旋迷宫：顺着林雪回廊迂回包抄，或强行炸穿红砖捷径直捣核心钢堡！',
+      '致敬 2004 经典单车宽灰砖迷宫：厚重灰砖与钢板锚点构筑蜿蜒巷道、T 字路口与核心小堡，寸土必争的纯粹迷宫对决！',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
     grid: buildStage06Grid(),

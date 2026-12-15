@@ -21,6 +21,7 @@ export type GroundPatternType =
   | 'venetian_paving'
   | 'pine_needles'
   | 'sand_ripples'
+  | 'limestone_ripples'
   | 'cracked_clay'
   | 'frozen_slate'
   | 'ceremonial_granite'
@@ -118,11 +119,11 @@ const STAGE_GROUND_LIST: readonly GroundThemeSpec[] = [
   },
   {
     id: 'stage-03',
-    label: '水城石岸',
-    baseColor: '#ddd7c5',
-    accentColor: '#e9e4d5',
-    grainColor: '#b0a994',
-    lineColor: '#96907c',
+    label: '水城石道',
+    baseColor: '#e6dec8',
+    accentColor: '#f1ebdb',
+    grainColor: '#bfb49a',
+    lineColor: '#9f947c',
     pattern: 'venetian_paving',
     seed: 1033,
   },
@@ -148,12 +149,12 @@ const STAGE_GROUND_LIST: readonly GroundThemeSpec[] = [
   },
   {
     id: 'stage-06',
-    label: '龟裂红土',
-    baseColor: '#cfa98e',
-    accentColor: '#debea6',
-    grainColor: '#9e7459',
-    lineColor: '#855c44',
-    pattern: 'cracked_clay',
+    label: '灰砖沙岩',
+    baseColor: '#dcc79c',
+    accentColor: '#ead9b3',
+    grainColor: '#b79e70',
+    lineColor: '#9c8357',
+    pattern: 'limestone_ripples',
     seed: 1069,
   },
   {
@@ -968,18 +969,43 @@ function renderPattern(
     }
 
     case 'venetian_paving': {
-      paintAmbientMottling(ctx, theme, rand, 14, 0.2);
-      paintStaggeredSlabs(ctx, theme, rand, 64, 64, 0.25, 0.35, 0.15, false);
-      // Subtle lagoon double-framed inset grooves
-      ctx.strokeStyle = rgba(theme.lineColor, 0.14);
-      ctx.lineWidth = 1;
-      for (let r = 0; r < 4; r++) {
-        const off = r % 2 === 1 ? 32 : 0;
-        for (let c = -1; c <= 4; c++) {
-          ctx.strokeRect(c * 64 + off + 6, r * 64 + 6, 52, 52);
+      paintAmbientMottling(ctx, theme, rand, 12, 0.16);
+      // Crisp 32x32 sunlit travertine walkway stones sized to 1-tank-wide (32px) dry causeways
+      const step = 32;
+      for (let r = 0; r < 8; r++) {
+        const y = r * step;
+        const off = (r & 1) === 1 ? 16 : 0;
+        for (let c = -1; c <= 8; c++) {
+          const x = c * step + off;
+          const wrapC = ((c % 8) + 8) % 8;
+          const tone = ((wrapC * 13 + r * 29 + theme.seed) % 7) / 6;
+          ctx.fillStyle = rgba(
+            tone > 0.5 ? theme.accentColor : theme.grainColor,
+            Math.abs(tone - 0.5) * 0.24,
+          );
+          ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
+
+          // Bright sunlit travertine bevel highlight
+          ctx.strokeStyle = rgba(theme.accentColor, 0.48);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x + 1.5, y + step - 1.5);
+          ctx.lineTo(x + 1.5, y + 1.5);
+          ctx.lineTo(x + step - 1.5, y + 1.5);
+          ctx.stroke();
+
+          // Clean warm sandstone mortar seam
+          ctx.strokeStyle = rgba(theme.lineColor, 0.28);
+          ctx.lineWidth = 1.15;
+          ctx.strokeRect(x + 0.5, y + 0.5, step - 1, step - 1);
+
+          // Subtle recessed Venetian stone inlay groove
+          ctx.strokeStyle = rgba(theme.lineColor, 0.12);
+          ctx.lineWidth = 0.85;
+          ctx.strokeRect(x + 4, y + 4, step - 8, step - 8);
         }
       }
-      paintMicroGrain(ctx, theme, rand, 340, 0.18);
+      paintMicroGrain(ctx, theme, rand, 360, 0.16);
       break;
     }
 
@@ -1048,6 +1074,59 @@ function renderPattern(
         ctx.stroke();
       }
       paintMicroGrain(ctx, theme, rand, 500, 0.2);
+      break;
+    }
+
+    case 'limestone_ripples': {
+      paintAmbientMottling(ctx, theme, rand, 14, 0.2);
+      // Subtle weathered desert-limestone bedding planes under windblown sand
+      paintStaggeredSlabs(ctx, theme, rand, 64, 32, 0.14, 0.18, 0.1, false);
+      // Fine crisp wind-rippled desert sand striations (classic Tank 2004 grey-brick maze ground)
+      const ripples = 24;
+      const rStep = S / ripples;
+      for (let i = 0; i < ripples; i++) {
+        const y0 = i * rStep;
+        const phase = i * 0.85;
+        ctx.strokeStyle = rgba(theme.grainColor, 0.22);
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let x = 0; x <= S; x += 4) {
+          const wy =
+            y0 +
+            Math.sin((x / S) * TWO_PI * 3 + phase) * 2.1 +
+            Math.cos((x / S) * TWO_PI * 2 - phase) * 1.1;
+          if (x === 0) ctx.moveTo(x, wy);
+          else ctx.lineTo(x, wy);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = rgba(theme.accentColor, 0.34);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let x = 0; x <= S; x += 4) {
+          const wy =
+            y0 -
+            1.6 +
+            Math.sin((x / S) * TWO_PI * 3 + phase) * 2.1 +
+            Math.cos((x / S) * TWO_PI * 2 - phase) * 1.1;
+          if (x === 0) ctx.moveTo(x, wy);
+          else ctx.lineTo(x, wy);
+        }
+        ctx.stroke();
+      }
+      // Subtle desert pebble flecks along sandy limestone corridors
+      for (let i = 0; i < 48; i++) {
+        const x = rand() * S;
+        const y = rand() * S;
+        const r = 1.1 + rand() * 1.8;
+        drawWrapped(x, y, 4, (wx, wy) => {
+          ctx.fillStyle = rgba(theme.lineColor, 0.2);
+          ctx.beginPath();
+          ctx.ellipse(wx, wy, r * 1.2, r * 0.75, rand() * Math.PI, 0, TWO_PI);
+          ctx.fill();
+        });
+      }
+      paintMicroGrain(ctx, theme, rand, 480, 0.2);
       break;
     }
 

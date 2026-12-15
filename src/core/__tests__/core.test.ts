@@ -59,6 +59,14 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
     'SNOW',
     'BASE_EAGLE',
   ];
+  const PURE_MAZE_STAGE_IDS = new Set([
+    'stage-03',
+    'stage-06',
+    'stage-15',
+    'stage-22',
+    'stage-29',
+    'stage-39',
+  ]);
 
   for (const level of LEVELS) {
     assert.equal(level.cols, 64, `Level ${level.id} must be 64 half-tiles wide`);
@@ -76,11 +84,17 @@ test('Built-in M1 levels are 64x42 grand widescreen, showcase all 7 terrains, an
     const snapshot = map.toSnapshot();
     const present = new Set(snapshot.cells.map((c) => c.type));
 
-    for (const terrain of requiredTerrains) {
-      assert.ok(
-        present.has(terrain),
-        `Level ${level.id} is missing terrain ${terrain}`,
-      );
+    if (!PURE_MAZE_STAGE_IDS.has(level.id)) {
+      for (const terrain of requiredTerrains) {
+        assert.ok(
+          present.has(terrain),
+          `Level ${level.id} is missing terrain ${terrain}`,
+        );
+      }
+    } else {
+      assert.ok(present.has('BASE_EAGLE'), `Pure maze ${level.id} must contain BASE_EAGLE`);
+      assert.ok(present.has('REINFORCED_BRICK'), `Pure maze ${level.id} must contain REINFORCED_BRICK`);
+      assert.ok(present.has('STEEL'), `Pure maze ${level.id} must contain STEEL`);
     }
 
     // Verify Eagle HQ 2x2 cells, grey reinforced enclosure (top, left, right), and reinforced top cap (R S S R)

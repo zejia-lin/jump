@@ -109,6 +109,7 @@ export class BasicEnemyAI {
   private spawnQueue: EnemyWaveEntry[];
   private spawnTimer = 0.2;
   private nextSpawnIdx = 0;
+  private lastSpawnCol: number | null = null;
   private nextEnemySeq = 1;
   private nearBaseCooldowns = new Map<string, number>();
 
@@ -133,13 +134,20 @@ export class BasicEnemyAI {
     combat: CombatSystem,
     events: EventQueue,
     mines: Mine[] = [],
+    spiderWebTimer = 0,
   ): void {
     // 1. Spawn enemies up to maxActiveEnemies
     const aliveCount = enemies.reduce((acc, e) => acc + (e.alive ? 1 : 0), 0);
     if (this.spawnQueue.length > 0 && aliveCount < this.maxActiveEnemies) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
-        const spawned = this.trySpawnNext(enemies, allTanks, map, events);
+        const spawned = this.trySpawnNext(
+          enemies,
+          allTanks,
+          map,
+          events,
+          spiderWebTimer,
+        );
         if (spawned) {
           this.spawnTimer = ENEMY_SPAWN_INTERVAL;
         } else {
@@ -310,67 +318,181 @@ export class BasicEnemyAI {
     }
   }
 
+  /**
+   * Ensures a spawn cell at (col, row) is not sealed inside an indestructible
+   * 2x2 pocket (STEEL / ENERGY_WALL / BASE_EAGLE / non-amphibious RIVER).
+   * At least one neighbor step (DOWN, LEFT, RIGHT) must be either directly
+   * occupiable or only blocked by destructible BRICK / REINFORCED_BRICK.
+   */
+  private hasEscapableExit(
+    col: number,
+    row: number,
+    candidate: Tank,
+    map: TileMap,
+  ): boolean {
+    const steps: ReadonlyArray<readonly [number, number]> = [
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+    ];
+    for (const [dc, dr] of steps) {
+      const nc = col + dc;
+      const nr = row + dr;
+      if (nc < 0 || nr < 0 || nc + 1 >= map.cols || nr + 1 >= map.rows) {
+        continue;
+      }
+      const nx = nc * HALF_TILE_SIZE;
+      const ny = nr * HALF_TILE_SIZE;
+      if (
+        map.canTankOccupy(
+          nx,
+          ny,
+          candidate.width,
+          candidate.height,
+          candidate.equipment,
+        )
+      ) {
+        return true;
+      }
+      let allTraversableOrBreakable = true;
+      for (let r = nr; r < nr + 2 && allTraversableOrBreakable; r++) {
+        for (let c = nc; c < nc + 2; c++) {
+          const cell = map.getCell(c, r);
+          if (!cell) {
+            allTraversableOrBreakable = false;
+            break;
+          }
+          const t = cell.type;
+          const ok =
+            t === 'EMPTY' ||
+            t === 'FOREST' ||
+            t === 'SCORCHED_FOREST' ||
+            t === 'SNOW' ||
+            t === 'BRICK' ||
+            t === 'REINFORCED_BRICK' ||
+            (t === 'RIVER' && candidate.equipment === 'AMPHIBIOUS');
+          if (!ok) {
+            allTraversableOrBreakable = false;
+            break;
+          }
+        }
+      }
+      if (allTraversableOrBreakable) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private trySpawnNext(
     enemies: Tank[],
     allTanks: readonly Tank[],
     map: TileMap,
     events: EventQueue,
+    spiderWebTimer = 0,
   ): boolean {
-    if (this.spawnQueue.length === 0 || this.spawnPoints.length === 0) {
+    if (this.spawnQueue.length === 0) {
       return false;
     }
 
-    for (let attempt = 0; attempt < this.spawnPoints.length; attempt++) {
-      const idx = (this.nextSpawnIdx + attempt) % this.spawnPoints.length;
-      const sp = this.spawnPoints[idx];
-      const x = sp.col * HALF_TILE_SIZE;
-      const y = sp.row * HALF_TILE_SIZE;
+    const entry = this.spawnQueue[0];
+    const colorVariant = entry.colorVariant ?? 0;
+    const signatureSecondary = getSignatureEnemySecondary(entry.enemyType);
 
-      const entry = this.spawnQueue[0];
-      const colorVariant = entry.colorVariant ?? 0;
-      const signatureSecondary = getSignatureEnemySecondary(entry.enemyType);
+    const candidate = new Tank({
+      id: `enemy_${this.nextEnemySeq}`,
+      team: 'ENEMY',
+      enemyType: entry.enemyType,
+      colorVariant,
+      isElite: entry.isElite ?? false,
+      x: 0,
+      y: 0,
+      direction: 'DOWN',
+      lives: 1,
+      shield: entry.shield ?? 0,
+      maxShield: PLAYER_MAX_SHIELD,
+      invulnerableTimer: 0.6,
+      primaryLevel: entry.primaryLevel ?? 0,
+      speedLevel: entry.speedLevel ?? 0,
+      secondary: signatureSecondary,
+      equipment: entry.equipment ?? null,
+    });
 
-      const candidate = new Tank({
-        id: `enemy_${this.nextEnemySeq}`,
-        team: 'ENEMY',
-        enemyType: entry.enemyType,
-        colorVariant,
-        isElite: entry.isElite ?? false,
-        x,
-        y,
-        direction: 'DOWN',
-        lives: 1,
-        shield: entry.shield ?? 0,
-        maxShield: PLAYER_MAX_SHIELD,
-        invulnerableTimer: 0.6,
-        primaryLevel: entry.primaryLevel ?? 0,
-        speedLevel: entry.speedLevel ?? 0,
-        secondary: signatureSecondary,
-        equipment: entry.equipment ?? null,
-      });
-
-      if (canTankPlaceAt(candidate, x, y, map, allTanks)) {
-        this.spawnQueue.shift();
-        this.nextEnemySeq++;
-        this.nextSpawnIdx = (idx + 1) % this.spawnPoints.length;
-        candidate.aiTurnTimer = this.rng.range(1.0, 2.2);
-        candidate.aiFireTimer = this.rng.range(0.8, 1.8);
-        candidate.aiSecondaryTimer = this.rng.range(2.2, 4.2);
-        enemies.push(candidate);
-
-        const c = candidate.getCenter();
-        events.emit({
-          type: 'TANK_SPAWNED',
-          tankId: candidate.id,
-          team: 'ENEMY',
-          x: c.x,
-          y: c.y,
-        });
-        return true;
+    // 1. Dynamic arbitrary top-row spawning: scan all even-aligned cols at row = 0
+    // (enabled for all standard levels with top-row spawns; preserves explicit mid-map test spawns)
+    const allowDynamicTopRow =
+      this.spawnPoints.length === 0 ||
+      this.spawnPoints.some((sp) => sp.row === 0);
+    const topCols: number[] = [];
+    if (allowDynamicTopRow) {
+      for (let col = 0; col <= map.cols - 2; col += 2) {
+        const x = col * HALF_TILE_SIZE;
+        if (
+          canTankPlaceAt(candidate, x, 0, map, allTanks) &&
+          this.hasEscapableExit(col, 0, candidate, map)
+        ) {
+          topCols.push(col);
+        }
       }
     }
 
-    return false;
+    let chosenX: number | null = null;
+    let chosenY: number | null = null;
+
+    if (topCols.length > 0) {
+      const pool =
+        topCols.length > 1 && this.lastSpawnCol !== null
+          ? topCols.filter((c) => c !== this.lastSpawnCol)
+          : topCols;
+      const chosenCol = pool[Math.floor(this.rng.next() * pool.length)];
+      chosenX = chosenCol * HALF_TILE_SIZE;
+      chosenY = 0;
+      this.lastSpawnCol = chosenCol;
+    } else if (this.spawnPoints.length > 0) {
+      // 2. Fallback to configured spawnPoints if every top-row slot is temporarily blocked
+      for (let attempt = 0; attempt < this.spawnPoints.length; attempt++) {
+        const idx = (this.nextSpawnIdx + attempt) % this.spawnPoints.length;
+        const sp = this.spawnPoints[idx];
+        const x = sp.col * HALF_TILE_SIZE;
+        const y = sp.row * HALF_TILE_SIZE;
+        if (canTankPlaceAt(candidate, x, y, map, allTanks)) {
+          chosenX = x;
+          chosenY = y;
+          this.nextSpawnIdx = (idx + 1) % this.spawnPoints.length;
+          this.lastSpawnCol = sp.col;
+          break;
+        }
+      }
+    }
+
+    if (chosenX === null || chosenY === null) {
+      return false;
+    }
+
+    candidate.x = chosenX;
+    candidate.y = chosenY;
+    this.spawnQueue.shift();
+    this.nextEnemySeq++;
+    candidate.aiTurnTimer = this.rng.range(1.0, 2.2);
+    candidate.aiFireTimer = this.rng.range(0.8, 1.8);
+    candidate.aiSecondaryTimer = this.rng.range(2.2, 4.2);
+
+    // SPIDER_WEB freezes newly spawned enemies for the remaining web duration
+    if (spiderWebTimer > 0) {
+      candidate.webbedTimer = spiderWebTimer;
+    }
+
+    enemies.push(candidate);
+
+    const c = candidate.getCenter();
+    events.emit({
+      type: 'TANK_SPAWNED',
+      tankId: candidate.id,
+      team: 'ENEMY',
+      x: c.x,
+      y: c.y,
+    });
+    return true;
   }
 
   private findCardinalPlayerDirection(

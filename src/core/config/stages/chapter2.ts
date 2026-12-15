@@ -6,6 +6,7 @@ import type {
   InitialPickupSpec,
   LevelDefinition,
 } from '../levels.ts';
+import { StageBuilder } from './stageBuilder.ts';
 
 const GRAND_COLS = 64;
 const GRAND_ROWS = 42;
@@ -553,70 +554,45 @@ function buildStage14Grid(): readonly string[] {
 }
 
 /**
- * Stage 15: "15 九曲回廊" — Ultra-dense meandering S-curve river & brick canyon maze
- * + 2 AMPHIBIOUS crates near HQ!
+ * Stage 15: "15 九曲红砖迷宫" — TRUE 1-tank-wide DESTRUCTIBLE RED-BRICK LABYRINTH!
+ * Predominantly red brick ('B', ~82%) 2x2 maze walls with grey reinforced brick ('R', ~14%)
+ * intersection pillars and strategic steel ('S', ~4%) spine barricades on clean '.' corridors.
  */
 function buildStage15Grid(): readonly string[] {
-  const g = new LocalGridBuilder();
+  const g = new StageBuilder(GRAND_COLS, GRAND_ROWS);
+  g.carveTankMaze({
+    seed: 200415,
+    wallChar: (col, row, rng) => {
+      // Concentrate grey reinforced brick ('R') on lattice intersection pillars (~14% of total walls)
+      const isIntersectionPillar = col % 4 === 0 && row % 4 === 2;
+      if (isIntersectionPillar && rng() < 0.28) {
+        return 'R';
+      }
+      return 'B';
+    },
+    floorChar: '.',
+    straightBias: 0.36,
+    braidRatio: 0.16,
+    closedWalls: [
+      // 3 central horizontal spine barricades blocking straight rush lanes to HQ
+      { mx1: 7, my1: 2, mx2: 7, my2: 3 },
+      { mx1: 7, my1: 5, mx2: 7, my2: 6 },
+      { mx1: 7, my1: 8, mx2: 7, my2: 9 },
+      // 2 symmetric mid-flank vertical steel ribs
+      { mx1: 3, my1: 4, mx2: 4, my2: 4 },
+      { mx1: 10, my1: 4, mx2: 11, my2: 4 },
+    ],
+    leftEdgeAlcoveRows: [4, 7, 9],
+    enemySpawns: ENEMY_SPAWNS_TOP_FLANK_8,
+  });
 
-  // Base dense canyon floor alternating snow and pine woods
-  g.fill(0, 2, 64, 34, 'I');
-  g.fill(0, 10, 64, 8, 'F');
-  g.fill(0, 24, 64, 8, 'F');
+  // Paint crisp 6x2 / 4x2 / 2x4 strategic Steel ('S', ~4%) spine barricades strictly onto closed walls
+  g.fill(28, 10, 6, 2, 'S');
+  g.fill(29, 22, 4, 2, 'S');
+  g.fill(28, 34, 6, 2, 'S');
+  g.fill(16, 15, 2, 4, 'S');
+  g.fill(44, 15, 2, 4, 'S');
 
-  // 4 sweeping S-curve River switchbacks across the entire map
-  // Bend 1 (rows 5..7, open on right)
-  g.fill(0, 5, 54, 3, 'W');
-  g.fillLayered(2, 3, 48, 2, 'B', 'R');
-  g.fillLayered(6, 8, 48, 2, 'B', 'R');
-
-  // Bend 2 (rows 13..15, open on left)
-  g.fill(10, 13, 54, 3, 'W');
-  g.fillLayered(10, 11, 50, 2, 'B', 'R');
-  g.fillLayered(10, 16, 48, 2, 'B', 'R');
-
-  // Bend 3 (rows 21..23, open on right)
-  g.fill(0, 21, 54, 3, 'W');
-  g.fillLayered(4, 19, 48, 2, 'B', 'R');
-  g.fillLayered(4, 24, 48, 2, 'B', 'R');
-
-  // Bend 4 (rows 29..31, open on left)
-  g.fill(10, 29, 54, 3, 'W');
-  g.fillLayered(12, 27, 48, 2, 'B', 'R');
-  g.fillLayered(10, 32, 50, 2, 'B', 'R');
-
-  // Narrow fortified bridges & shortcut gates piercing the bends (so land & amphibious both shine!)
-  g.clear(24, 5, 4, 3);
-  g.clear(38, 13, 4, 3);
-  g.clear(18, 21, 4, 3);
-  g.clear(30, 29, 4, 3);
-
-  // Carve brick breachable cross-cuts in the canyon walls
-  g.fill(24, 3, 4, 2, 'B');
-  g.fill(24, 8, 4, 2, 'B');
-  g.fill(38, 11, 4, 2, 'B');
-  g.fill(38, 16, 4, 2, 'B');
-  g.fill(18, 19, 4, 2, 'B');
-  g.fill(18, 24, 4, 2, 'B');
-  g.fill(30, 27, 4, 2, 'B');
-  g.fill(30, 32, 4, 2, 'B');
-
-  // Steel hairpin fortresses & Energy switchback posts
-  g.fill(56, 5, 4, 3, 'S');
-  g.fill(4, 13, 4, 3, 'S');
-  g.fill(56, 21, 4, 3, 'S');
-  g.fill(4, 29, 4, 3, 'S');
-  g.fillMirror(28, 10, 2, 2, 'E');
-  g.fillMirror(28, 26, 2, 2, 'E');
-
-  // Southern flanks
-  g.fillLayeredMirror(2, 36, 13, 4, 'B', 'R');
-  g.fillMirror(16, 36, 5, 4, 'F');
-
-  g.placeForwardHQScreen();
-  g.placeBaseHQ(BASE_HQ.col, BASE_HQ.row);
-  g.clearPickups(AMPHIBIOUS_DUAL_PICKUPS);
-  g.clearSpawnsWithExits(PLAYER_SPAWNS, ENEMY_SPAWNS_TOP_FLANK_10);
   return g.build();
 }
 
@@ -1022,21 +998,27 @@ export const CHAPTER_2_STAGES: readonly LevelDefinition[] = [
   },
   {
     id: 'stage-15',
-    name: '15 九曲回廊',
-    description: '九曲十八弯 S 形河道与砖石峡谷迷宫：正面迂回或穿戴基地渡水装横渡切弯奇袭（配双渡水装）',
+    name: '15 九曲红砖迷宫',
+    description: '单车宽九曲红砖大迷宫：红砖主墙、灰砖转角柱与中轴钢板屏障交错纵横，轰穿砖墙开辟奇袭捷径！',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
     grid: buildStage15Grid(),
     baseGrid: BASE_HQ,
     playerSpawns: PLAYER_SPAWNS,
-    enemySpawns: ENEMY_SPAWNS_TOP_FLANK_10,
+    enemySpawns: ENEMY_SPAWNS_TOP_FLANK_8,
     maxActiveEnemies: 8,
-    enemyWave: makeChapterWave(
-      33,
-      ['ASSAULT', 'MINELAYER', 'RAPID', 'FLAME', 'STANDARD', 'DEMOLITION', 'ARMOR_PIERCING', 'ASSAULT', 'MINELAYER'],
-      true,
-    ),
-    initialPickups: AMPHIBIOUS_DUAL_PICKUPS,
+    enemyWave: makeChapterWave(33, [
+      'DEMOLITION',
+      'ASSAULT',
+      'RAPID',
+      'FLAME',
+      'STANDARD',
+      'MINELAYER',
+      'ARMOR_PIERCING',
+      'DEMOLITION',
+      'ASSAULT',
+    ]),
+    initialPickups: [],
   },
   {
     id: 'stage-16',

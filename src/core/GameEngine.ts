@@ -338,6 +338,7 @@ export class GameEngine {
       this.combat,
       this.events,
       this.mines,
+      this.spiderWebTimer,
     );
 
     // Enemies can pick up EQUIPMENT crates on the map (symmetric multi-tank equipment circulation!)

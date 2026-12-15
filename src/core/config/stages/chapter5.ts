@@ -6,6 +6,7 @@ import type {
   InitialPickupSpec,
   LevelDefinition,
 } from '../levels.ts';
+import { StageBuilder } from './stageBuilder.ts';
 
 const GRAND_COLS = 64;
 const GRAND_ROWS = 42;
@@ -738,74 +739,80 @@ function buildStage47(enemySpawns: readonly GridPoint[]): readonly string[] {
 }
 
 /**
- * Stage 48: "48 迷宫之王" (Maximum-density 80-87%)
- * Classic multi-chamber Brick & Grey-Brick megamaze packed with tight 2-tile alleys,
- * breakable shortcuts, steel vault pillars, energy choke gates & hidden biome chambers!
+ * Stage 48: "48 迷宫之王" (GRAND 4-BIOME ULTIMATE 1-TANK-WIDE LABYRINTH!)
+ * Seamlessly divides the 64x42 1-tank-wide labyrinth into 4 iconic quadrant biomes
+ * converging on a central Energy ('E') + Steel ('S') sanctum ring:
+ * - NW (col < 32, row < 20): Pure Water ('W') canal maze walls on '.' stone walkways
+ * - NE (col >= 32, row < 20): Classic Grey-Brick ('R') & Steel ('S') fortress walls on '.'
+ * - SW (col < 32, row >= 20): Forest ('F') & Red-Brick ('B') burning hedge walls on '.'
+ * - SE (col >= 32, row >= 20): Steel ('S') & Grey-Brick ('R') walls with Ice ('I') snow corridors
+ * - Central sanctum ring (col 26..37, row 16..25): Energy ('E') & Steel ('S') core linking all 4 quadrants!
+ * Includes 1 verified EMPTY AMPHIBIOUS pickup inside the NW water quadrant (optional shortcut).
  */
+const STAGE_48_PICKUPS: readonly InitialPickupSpec[] = [
+  { kind: 'AMPHIBIOUS', col: 14, row: 12, ttl: null },
+];
+
 function buildStage48(enemySpawns: readonly GridPoint[]): readonly string[] {
-  const g = new LocalGridBuilder();
+  const g = new StageBuilder(GRAND_COLS, GRAND_ROWS);
+  const inCentralSanctum = (col: number, row: number) =>
+    col >= 26 && col <= 37 && row >= 16 && row <= 25;
 
-  // Base floor: rich mix of Snow vaults & Forest ambush chambers
-  g.fill(1, 2, 62, 35, 'I');
-  g.fillMirror(2, 4, 14, 14, 'F');
-  g.fillMirror(2, 22, 14, 12, 'F');
-  g.fill(22, 14, 20, 10, 'F');
-
-  // Underground moat vaults tucked inside the eastern/western wings
-  g.fillMirror(16, 17, 4, 5, 'W');
-
-  // Dense multi-chamber Megamaze walls (symmetrical 6-column x 5-row masonry chambers!)
-  const chamberXs = [3, 13, 23, 35, 45, 55];
-  const chamberYs = [3, 10, 17, 24, 31];
-  for (let rIdx = 0; rIdx < chamberYs.length; rIdx++) {
-    const cy = chamberYs[rIdx];
-    for (let cIdx = 0; cIdx < chamberXs.length; cIdx++) {
-      const cx = chamberXs[cIdx];
-      // Avoid overwriting the HQ zone at the bottom center
-      if (rIdx === 4 && (cIdx === 2 || cIdx === 3)) continue;
-      // Avoid overwriting the moat vaults
-      if (rIdx === 2 && (cIdx === 1 || cIdx === 4)) {
-        g.fillLayered(cx, cy, 6, 4, 'B', 'R');
-        continue;
+  g.carveTankMaze({
+    seed: 200448,
+    straightBias: 0.42,
+    braidRatio: 0.22,
+    enemySpawns,
+    // Central sanctum core pillar + surrounding ring (mx 6..8, my 4..5) linking all 4 quadrants
+    closedWalls: [
+      { mx1: 7, my1: 4, mx2: 7, my2: 5 },
+    ],
+    openWalls: [
+      { mx1: 6, my1: 4, mx2: 7, my2: 4 },
+      { mx1: 7, my1: 4, mx2: 8, my2: 4 },
+      { mx1: 6, my1: 5, mx2: 7, my2: 5 },
+      { mx1: 7, my1: 5, mx2: 8, my2: 5 },
+      { mx1: 6, my1: 4, mx2: 6, my2: 5 },
+      { mx1: 8, my1: 4, mx2: 8, my2: 5 },
+    ],
+    floorChar: (col, row) => {
+      // SE quadrant snow-paved icy corridors (keeping central sanctum & 2P spawn apron clean '.')
+      if (
+        col >= 32 &&
+        row >= 20 &&
+        !inCentralSanctum(col, row) &&
+        !(row >= 38 && col < 36)
+      ) {
+        return 'I';
       }
-
-      if ((rIdx + cIdx) % 3 === 0) {
-        g.fillLayered(cx, cy, 8, 5, 'B', 'R');
-        g.fill(cx + 3, cy + 2, 2, 1, 'S');
-      } else if ((rIdx + cIdx) % 3 === 1) {
-        g.fillLayered(cx, cy, 8, 5, 'B', 'R');
-      } else {
-        g.fillLayered(cx, cy, 8, 5, 'R', 'B');
-        g.fill(cx + 3, cy + 2, 2, 1, 'E');
+      return '.';
+    },
+    wallChar: (col, row, rng) => {
+      if (inCentralSanctum(col, row)) {
+        const isPillar = col % 4 === 0 && row % 4 === 2;
+        return isPillar || rng() < 0.48 ? 'E' : 'S';
       }
-    }
+      if (col < 32 && row < 20) {
+        // NW: Water canal maze walls
+        return 'W';
+      }
+      if (col >= 32 && row < 20) {
+        // NE: Classic Grey-Brick & Steel fortress walls
+        return rng() < 0.72 ? 'R' : 'S';
+      }
+      if (col < 32 && row >= 20) {
+        // SW: Forest & Red-Brick burning hedge walls
+        return rng() < 0.58 ? 'F' : 'B';
+      }
+      // SE: Steel & Grey-Brick walls over Ice corridors
+      return rng() < 0.38 ? 'S' : 'R';
+    },
+  });
+
+  // Ensure NW AMPHIBIOUS pickup cell (14, 12) sits strictly on verified EMPTY 2x2 floor
+  for (const p of STAGE_48_PICKUPS) {
+    g.clear(p.col, p.row, 2, 2);
   }
-
-  // Central megamaze sanctum walls (cols 30..33)
-  g.fillLayered(28, 4, 8, 4, 'B', 'R');
-  g.fill(30, 11, 4, 4, 'S');
-  g.fill(30, 18, 4, 4, 'E');
-  g.fillLayered(28, 25, 8, 5, 'B', 'R');
-
-  // Crisp 2-half-tile classic megamaze alleys (walkable Snow/Forest corridors!) connecting EVERY chamber!
-  g.fillMirror(11, 2, 2, 35, 'I');
-  g.fillMirror(21, 2, 2, 35, 'I');
-  g.fill(31, 8, 2, 26, 'I');
-  g.fill(2, 8, 60, 2, 'I');
-  g.fill(2, 15, 60, 2, 'F');
-  g.fill(2, 22, 60, 2, 'F');
-  g.fill(2, 29, 60, 2, 'I');
-  g.fillLayeredMirror(3, 37, 10, 3, 'B', 'R');
-  g.fillLayeredMirror(15, 37, 8, 3, 'B', 'R');
-
-  // Breakable red-brick shortcut plugs across alternating maze intersections!
-  g.fillMirror(11, 10, 2, 2, 'B');
-  g.fillMirror(21, 17, 2, 2, 'B');
-  g.fillMirror(11, 24, 2, 2, 'B');
-  g.fill(29, 22, 6, 2, 'B');
-
-  g.placeFortifiedHQ(STANDARD_BASE.col, STANDARD_BASE.row, true);
-  g.clearSpawnsWithExits(STANDARD_PLAYER_SPAWNS, enemySpawns);
   return g.build();
 }
 
@@ -1074,20 +1081,20 @@ export const CHAPTER_5_STAGES: readonly LevelDefinition[] = [
     id: 'stage-48',
     name: '48 迷宫之王',
     description:
-      '极限密度经典多室红灰砖超级迷宫：暗藏可爆破砖门捷径、钢柱宝库与密林伏击室，尽享巷战巅峰！',
+      '【终极四象限单坦迷宫】西北水渠、东北灰钢堡垒、西南烈火密林、东南冰道钢砖汇聚中央能量圣环，四生态合璧迷宫巅峰！',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
-    grid: buildStage48(MID_FLANK_ENEMY_SPAWNS),
+    grid: buildStage48(STANDARD_ENEMY_SPAWNS),
     baseGrid: STANDARD_BASE,
     playerSpawns: STANDARD_PLAYER_SPAWNS,
-    enemySpawns: MID_FLANK_ENEMY_SPAWNS,
+    enemySpawns: STANDARD_ENEMY_SPAWNS,
     maxActiveEnemies: 11,
     enemyWave: makeChapterWave(
       45,
       ['ASSAULT', 'FLAME', 'MINELAYER', 'DEMOLITION', 'ARMOR_PIERCING', 'RAPID', 'STANDARD', 'ASSAULT', 'DEMOLITION'],
       ['ASSAULT', 'FLAME', 'MINELAYER', 'DEMOLITION', 'ARMOR_PIERCING', 'RAPID', 'ASSAULT', 'STANDARD'],
     ),
-    initialPickups: [],
+    initialPickups: STAGE_48_PICKUPS,
   },
   {
     id: 'stage-49',

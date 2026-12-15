@@ -49,6 +49,93 @@ export interface ConnectivityResult {
   unreachableTargets: GridPoint[];
 }
 
+export interface MazeCoord {
+  mx: number;
+  my: number;
+}
+
+export interface MazeWallEdge {
+  mx1: number;
+  my1: number;
+  mx2: number;
+  my2: number;
+}
+
+export interface TankMazeOptions {
+  /** Deterministic seed for mulberry32 PRNG. */
+  seed: number;
+  /**
+   * Wall tile char or callback `(col, row, rng) => char`.
+   * Evaluated per aligned 2x2 wall block by default (or per cell if `perCellWall` is true).
+   */
+  wallChar: string | ((col: number, row: number, rng: () => number) => string);
+  /**
+   * Floor tile char or callback `(col, row, rng) => char` for carved 2x2 corridors.
+   * Defaults to `'.'`.
+   */
+  floorChar?:
+    | string
+    | ((col: number, row: number, rng: () => number) => string);
+  /**
+   * Probability [0..1] of continuing straight during recursive backtracker carving.
+   * Defaults to `0.42`.
+   */
+  straightBias?: number;
+  /**
+   * Fraction [0..1] of dead-ends knocked open into tactical loops (braiding).
+   * Never touches HQ walls or 1P/2P flank walls. Defaults to `0.18`.
+   */
+  braidRatio?: number;
+  /**
+   * Optional fraction [0..1] of remaining closed interior walls to open as extra tactical
+   * cross-bridges (e.g., for non-destructible water mazes). Refuses to isolate any 2x2 corner
+   * pillar (never opens all 4 walls around a pillar) so passages stay strictly 1-tank-wide.
+   * Defaults to `0` (disabled; consumes zero PRNG draws when 0).
+   */
+  extraLoopRatio?: number;
+  /**
+   * Optional maximum number of consecutive closed wall segments along any horizontal or vertical
+   * maze divider before forcing a 2x2 bridge crossing (e.g., `2` or `3` for water mazes).
+   * Respects `closedWalls`, HQ walls, and pillar non-isolation. Defaults to `0` (disabled).
+   */
+  maxWallRun?: number;
+  /**
+   * Optional maze lattice cells `{ mx, my }` (`mx: 0..15`, `my: 0..10`) excluded from carving
+   * (e.g. to preserve a central citadel). HQ `{ mx: 7, my: 10 }` is always excluded.
+   */
+  blockedCells?: readonly MazeCoord[];
+  /**
+   * Optional edges between adjacent maze cells forced to stay closed (walls),
+   * useful for anchoring guaranteed steel bars or symmetry dividers.
+   */
+  closedWalls?: readonly MazeWallEdge[];
+  /**
+   * Optional edges between adjacent maze cells forced open (corridors),
+   * useful for ringing a central citadel with clean 2x2 tank passages.
+   */
+  openWalls?: readonly MazeWallEdge[];
+  /**
+   * Optional extra left-edge `my` rows (beyond `my=0` and `my=2` for spawns) where `col 0..1`
+   * opens as a 2x2 alcove into `mx=0`. Defaults to 3 deterministic balanced rows.
+   */
+  leftEdgeAlcoveRows?: readonly number[];
+  /** If true, evaluates `wallChar` per individual half-tile instead of per 2x2 block. Defaults to false. */
+  perCellWall?: boolean;
+  /** Enemy spawns guaranteed to stay clear & connected. Defaults to `STANDARD_ENEMY_SPAWNS`. */
+  enemySpawns?: readonly GridPoint[];
+}
+
+/** Deterministic mulberry32 PRNG returning floats in [0, 1). */
+export function createSeededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /**
  * GDD v1.3 exact 7-class armor & speed tiers:
  * - STANDARD: 0 armor, 1.00x speed
@@ -405,6 +492,510 @@ export class StageBuilder {
     for (const p of points) {
       this.clear(p.col, p.row, 2, 2);
     }
+    return this;
+  }
+
+  /**
+   * Carves a true 1-tank-wide (2 half-tile corridors, 2 half-tile walls) deterministic seeded
+   * labyrinth on the exact 64x42 lattice:
+   * - 16 corridor columns: `col = 2 + mx * 4` (`mx = 0..15`, hitting 1P=26, HQ=30, 2P=34, right=62)
+   * - 11 corridor rows: `row = my * 4` (`my = 0..10`, hitting top=0, flank=8, above-HQ=36, base=40)
+   * Guarantees zero-break open-corridor reachability from 1P/2P spawns to all enemy spawns,
+   * crisp 2-tile flanking walls (`col 24..25`, `col 36..37`) beside 1P/2P, and fortified `R`+`RSSR` HQ.
+   */
+  carveTankMaze(opts: TankMazeOptions): this {
+    const MAZE_COLS = 16;
+    const MAZE_ROWS = 11;
+    const rng = createSeededRng(opts.seed);
+    const straightBias = Math.max(0, Math.min(1, opts.straightBias ?? 0.42));
+    const braidRatio = Math.max(0, Math.min(1, opts.braidRatio ?? 0.18));
+    const extraLoopRatio = Math.max(0, Math.min(1, opts.extraLoopRatio ?? 0));
+    const maxWallRun = Math.max(0, Math.floor(opts.maxWallRun ?? 0));
+    const enemySpawns = opts.enemySpawns ?? STANDARD_ENEMY_SPAWNS;
+
+    const wallSpec = opts.wallChar;
+    const wallFn =
+      typeof wallSpec === 'function' ? wallSpec : () => wallSpec;
+    const floorSpec = opts.floorChar ?? '.';
+    const floorFn =
+      typeof floorSpec === 'function' ? floorSpec : () => floorSpec;
+
+    const cellCol = (mx: number) => 2 + mx * 4;
+    const cellRow = (my: number) => my * 4;
+    const coordKey = (mx: number, my: number) => `${mx},${my}`;
+    const edgeKey = (ax: number, ay: number, bx: number, by: number) =>
+      ax < bx || (ax === bx && ay < by)
+        ? `${ax},${ay}-${bx},${by}`
+        : `${bx},${by}-${ax},${ay}`;
+
+    // 1. Fill entire 64x42 playfield with walls (2x2 block aligned by default)
+    if (opts.perCellWall) {
+      for (let r = 0; r < this.rows; r++) {
+        for (let c = 0; c < this.cols; c++) {
+          this.buf[r][c] = wallFn(c, r, rng);
+        }
+      }
+    } else {
+      for (let br = 0; br < this.rows; br += 2) {
+        for (let bc = 0; bc < this.cols; bc += 2) {
+          const ch = wallFn(bc, br, rng);
+          this.fill(bc, br, 2, 2, ch);
+        }
+      }
+    }
+
+    // Helper to paint a 2x2 floor block using floorFn
+    const paintFloor2x2 = (col: number, row: number) => {
+      const ch = floorFn(col, row, rng);
+      this.fill(col, row, 2, 2, ch);
+    };
+
+    // 2. Determine blocked cells & forced-closed edges
+    const protectedCells = new Set<string>([
+      coordKey(6, 10), // 1P
+      coordKey(8, 10), // 2P
+      coordKey(6, 9), // above 1P
+      coordKey(7, 9), // above HQ
+      coordKey(8, 9), // above 2P
+      coordKey(0, 0),
+      coordKey(7, 0),
+      coordKey(15, 0),
+      coordKey(0, 2),
+      coordKey(15, 2),
+    ]);
+    for (const sp of enemySpawns) {
+      const my = Math.floor(sp.row / 4);
+      const mx = sp.col === 0 ? 0 : Math.floor((sp.col - 2) / 4);
+      if (mx >= 0 && mx < MAZE_COLS && my >= 0 && my < MAZE_ROWS) {
+        protectedCells.add(coordKey(mx, my));
+      }
+    }
+
+    const blocked = new Set<string>([coordKey(7, 10)]); // HQ cell ALWAYS excluded
+    for (const bc of opts.blockedCells ?? []) {
+      const k = coordKey(bc.mx, bc.my);
+      if (!protectedCells.has(k)) {
+        blocked.add(k);
+      }
+    }
+
+    const closedEdges = new Set<string>([
+      // Keep col 24..25 & col 36..37 crisp flanking walls around 1P/2P spawns
+      edgeKey(5, 10, 6, 10),
+      edgeKey(8, 10, 9, 10),
+    ]);
+    for (const cw of opts.closedWalls ?? []) {
+      closedEdges.add(edgeKey(cw.mx1, cw.my1, cw.mx2, cw.my2));
+    }
+
+    const visited = Array.from({ length: MAZE_ROWS }, () =>
+      Array.from({ length: MAZE_COLS }, () => false),
+    );
+    const openEdges = new Set<string>();
+
+    const carveCell = (mx: number, my: number) => {
+      visited[my][mx] = true;
+      paintFloor2x2(cellCol(mx), cellRow(my));
+    };
+
+    const carveEdge = (mx1: number, my1: number, mx2: number, my2: number) => {
+      const k = edgeKey(mx1, my1, mx2, my2);
+      openEdges.add(k);
+      const midCol = (cellCol(mx1) + cellCol(mx2)) / 2;
+      const midRow = (cellRow(my1) + cellRow(my2)) / 2;
+      paintFloor2x2(midCol, midRow);
+    };
+
+    const canTraverse = (mx1: number, my1: number, mx2: number, my2: number) => {
+      if (mx2 < 0 || mx2 >= MAZE_COLS || my2 < 0 || my2 >= MAZE_ROWS) {
+        return false;
+      }
+      if (blocked.has(coordKey(mx2, my2))) return false;
+      if (closedEdges.has(edgeKey(mx1, my1, mx2, my2))) return false;
+      return true;
+    };
+
+    // 3. Pre-carve HQ vestibule: 1P (6,10) -> (6,9) <-> (7,9) <-> (8,9) <- 2P (8,10)
+    carveCell(6, 10);
+    carveCell(8, 10);
+    carveCell(6, 9);
+    carveCell(7, 9);
+    carveCell(8, 9);
+    carveEdge(6, 10, 6, 9);
+    carveEdge(8, 10, 8, 9);
+    carveEdge(6, 9, 7, 9);
+    carveEdge(7, 9, 8, 9);
+
+    const dirs: readonly [number, number][] = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    // 4. Iterative Recursive Backtracker with straightBias
+    const runBacktracker = (startX: number, startY: number) => {
+      const stack: Array<{ mx: number; my: number; dirIdx: number }> = [
+        { mx: startX, my: startY, dirIdx: -1 },
+      ];
+      while (stack.length > 0) {
+        const top = stack[stack.length - 1];
+        const candidates: Array<{ nx: number; ny: number; d: number }> = [];
+        for (let d = 0; d < dirs.length; d++) {
+          const nx = top.mx + dirs[d][0];
+          const ny = top.my + dirs[d][1];
+          if (!canTraverse(top.mx, top.my, nx, ny)) continue;
+          if (visited[ny][nx]) continue;
+          candidates.push({ nx, ny, d });
+        }
+
+        if (candidates.length === 0) {
+          stack.pop();
+          continue;
+        }
+
+        let chosen = candidates[Math.floor(rng() * candidates.length)];
+        if (top.dirIdx >= 0 && rng() < straightBias) {
+          const straight = candidates.find((c) => c.d === top.dirIdx);
+          if (straight) chosen = straight;
+        }
+
+        carveCell(chosen.nx, chosen.ny);
+        carveEdge(top.mx, top.my, chosen.nx, chosen.ny);
+        stack.push({ mx: chosen.nx, my: chosen.ny, dirIdx: chosen.d });
+      }
+    };
+
+    // Seed stack from all three cells above HQ in deterministic shuffled order
+    const seeds: Array<[number, number]> = [
+      [7, 9],
+      [6, 9],
+      [8, 9],
+    ];
+    for (let i = seeds.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [seeds[i], seeds[j]] = [seeds[j], seeds[i]];
+    }
+    for (const [sx, sy] of seeds) {
+      runBacktracker(sx, sy);
+    }
+
+    // Safety pass: connect any isolated non-blocked cells if closedWalls/blockedCells split them
+    let progress = true;
+    while (progress) {
+      progress = false;
+      for (let my = 0; my < MAZE_ROWS; my++) {
+        for (let mx = 0; mx < MAZE_COLS; mx++) {
+          if (visited[my][mx] || blocked.has(coordKey(mx, my))) continue;
+          // Find any visited neighbor
+          for (const [dx, dy] of dirs) {
+            const nx = mx + dx;
+            const ny = my + dy;
+            if (
+              nx >= 0 &&
+              nx < MAZE_COLS &&
+              ny >= 0 &&
+              ny < MAZE_ROWS &&
+              visited[ny][nx] &&
+              !closedEdges.has(edgeKey(mx, my, nx, ny))
+            ) {
+              carveCell(mx, my);
+              carveEdge(nx, ny, mx, my);
+              runBacktracker(mx, my);
+              progress = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Braiding: knock open a fraction of dead-ends into tactical loops
+    const deadEnds: Array<{ mx: number; my: number }> = [];
+    for (let my = 0; my < MAZE_ROWS; my++) {
+      for (let mx = 0; mx < MAZE_COLS; mx++) {
+        if (!visited[my][mx]) continue;
+        // Never braid directly from 1P/2P spawn cells or HQ-adjacent cells
+        if ((mx === 6 && my === 10) || (mx === 8 && my === 10)) continue;
+        let degree = 0;
+        for (const [dx, dy] of dirs) {
+          const nx = mx + dx;
+          const ny = my + dy;
+          if (
+            nx >= 0 &&
+            nx < MAZE_COLS &&
+            ny >= 0 &&
+            ny < MAZE_ROWS &&
+            openEdges.has(edgeKey(mx, my, nx, ny))
+          ) {
+            degree++;
+          }
+        }
+        if (degree === 1) {
+          deadEnds.push({ mx, my });
+        }
+      }
+    }
+
+    for (let i = deadEnds.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [deadEnds[i], deadEnds[j]] = [deadEnds[j], deadEnds[i]];
+    }
+
+    for (const de of deadEnds) {
+      if (rng() >= braidRatio) continue;
+      const wallNeighbors: Array<{ nx: number; ny: number }> = [];
+      for (const [dx, dy] of dirs) {
+        const nx = de.mx + dx;
+        const ny = de.my + dy;
+        if (!canTraverse(de.mx, de.my, nx, ny)) continue;
+        if (!visited[ny][nx]) continue;
+        if (openEdges.has(edgeKey(de.mx, de.my, nx, ny))) continue;
+        // Avoid adding extra openings into 1P/2P flank walls
+        if ((nx === 6 && ny === 10) || (nx === 8 && ny === 10)) continue;
+        wallNeighbors.push({ nx, ny });
+      }
+      if (wallNeighbors.length > 0) {
+        const pick =
+          wallNeighbors[Math.floor(rng() * wallNeighbors.length)];
+        carveEdge(de.mx, de.my, pick.nx, pick.ny);
+      }
+    }
+
+    // 5b. Optional high-connectivity passes (maxWallRun + extraLoopRatio) for non-destructible
+    //     mazes like water labyrinths. Skipped completely (0 PRNG calls) when both are 0!
+    if (maxWallRun > 0 || extraLoopRatio > 0) {
+      const countClosedAroundPillar = (px: number, py: number): number => {
+        let closed = 0;
+        if (!openEdges.has(edgeKey(px, py, px + 1, py))) closed++;
+        if (!openEdges.has(edgeKey(px, py + 1, px + 1, py + 1))) closed++;
+        if (!openEdges.has(edgeKey(px, py, px, py + 1))) closed++;
+        if (!openEdges.has(edgeKey(px + 1, py, px + 1, py + 1))) closed++;
+        return closed;
+      };
+
+      const wouldIsolatePillar = (
+        mx1: number,
+        my1: number,
+        mx2: number,
+        my2: number,
+      ): boolean => {
+        const pillars: Array<[number, number]> = [];
+        if (my1 === my2) {
+          const px = Math.min(mx1, mx2);
+          if (my1 > 0) pillars.push([px, my1 - 1]);
+          if (my1 < MAZE_ROWS - 1) pillars.push([px, my1]);
+        } else {
+          const py = Math.min(my1, my2);
+          if (mx1 > 0) pillars.push([mx1 - 1, py]);
+          if (mx1 < MAZE_COLS - 1) pillars.push([mx1, py]);
+        }
+        for (const [px, py] of pillars) {
+          if (countClosedAroundPillar(px, py) <= 1) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const canSafelyOpenBridge = (
+        mx1: number,
+        my1: number,
+        mx2: number,
+        my2: number,
+      ): boolean => {
+        if (!canTraverse(mx1, my1, mx2, my2)) return false;
+        if (!visited[my1][mx1] || !visited[my2][mx2]) return false;
+        if (openEdges.has(edgeKey(mx1, my1, mx2, my2))) return false;
+        // Never punch extra holes into 1P/2P flank pockets or directly adjacent to HQ cell
+        if (
+          (mx1 === 6 && my1 === 10) ||
+          (mx2 === 6 && my2 === 10) ||
+          (mx1 === 8 && my1 === 10) ||
+          (mx2 === 8 && my2 === 10)
+        ) {
+          return false;
+        }
+        if (wouldIsolatePillar(mx1, my1, mx2, my2)) return false;
+        return true;
+      };
+
+      // Break up long unbroken vertical & horizontal water/wall dividers
+      if (maxWallRun > 0) {
+        // Horizontal wall dividers (edges between my and my+1, running across mx=0..15)
+        for (let my = 0; my < MAZE_ROWS - 1; my++) {
+          let run: Array<[number, number, number, number]> = [];
+          const flushRun = () => {
+            if (run.length > maxWallRun) {
+              const step = maxWallRun + 1;
+              for (
+                let idx = Math.floor(maxWallRun / 2);
+                idx < run.length;
+                idx += step
+              ) {
+                // Pick the best index near idx that doesn't isolate a pillar
+                const offsets = [0, 1, -1, 2, -2];
+                for (const off of offsets) {
+                  const j = idx + off;
+                  if (j < 0 || j >= run.length) continue;
+                  const [a, b, c, d] = run[j];
+                  if (canSafelyOpenBridge(a, b, c, d)) {
+                    carveEdge(a, b, c, d);
+                    break;
+                  }
+                }
+              }
+            }
+            run = [];
+          };
+          for (let mx = 0; mx < MAZE_COLS; mx++) {
+            if (!openEdges.has(edgeKey(mx, my, mx, my + 1))) {
+              run.push([mx, my, mx, my + 1]);
+            } else {
+              flushRun();
+            }
+          }
+          flushRun();
+        }
+
+        // Vertical wall dividers (edges between mx and mx+1, running down my=0..10)
+        for (let mx = 0; mx < MAZE_COLS - 1; mx++) {
+          let run: Array<[number, number, number, number]> = [];
+          const flushRun = () => {
+            if (run.length > maxWallRun) {
+              const step = maxWallRun + 1;
+              for (
+                let idx = Math.floor(maxWallRun / 2);
+                idx < run.length;
+                idx += step
+              ) {
+                const offsets = [0, 1, -1, 2, -2];
+                for (const off of offsets) {
+                  const j = idx + off;
+                  if (j < 0 || j >= run.length) continue;
+                  const [a, b, c, d] = run[j];
+                  if (canSafelyOpenBridge(a, b, c, d)) {
+                    carveEdge(a, b, c, d);
+                    break;
+                  }
+                }
+              }
+            }
+            run = [];
+          };
+          for (let my = 0; my < MAZE_ROWS; my++) {
+            if (!openEdges.has(edgeKey(mx, my, mx + 1, my))) {
+              run.push([mx, my, mx + 1, my]);
+            } else {
+              flushRun();
+            }
+          }
+          flushRun();
+        }
+      }
+
+      // Open extra randomized cross-bridge loops without collapsing pillars
+      if (extraLoopRatio > 0) {
+        const closedList: Array<[number, number, number, number]> = [];
+        for (let my = 0; my < MAZE_ROWS; my++) {
+          for (let mx = 0; mx < MAZE_COLS; mx++) {
+            if (mx + 1 < MAZE_COLS && !openEdges.has(edgeKey(mx, my, mx + 1, my))) {
+              closedList.push([mx, my, mx + 1, my]);
+            }
+            if (my + 1 < MAZE_ROWS && !openEdges.has(edgeKey(mx, my, mx, my + 1))) {
+              closedList.push([mx, my, mx, my + 1]);
+            }
+          }
+        }
+        for (let i = closedList.length - 1; i > 0; i--) {
+          const j = Math.floor(rng() * (i + 1));
+          [closedList[i], closedList[j]] = [closedList[j], closedList[i]];
+        }
+        const targetExtra = Math.round(closedList.length * extraLoopRatio);
+        let opened = 0;
+        for (const [a, b, c, d] of closedList) {
+          if (opened >= targetExtra) break;
+          if (canSafelyOpenBridge(a, b, c, d)) {
+            carveEdge(a, b, c, d);
+            opened++;
+          }
+        }
+      }
+    }
+
+    // 6. Optional forced-open edges (e.g. ringing a central citadel with clean 2x2 corridors)
+    for (const ow of opts.openWalls ?? []) {
+      if (
+        ow.mx1 >= 0 &&
+        ow.mx1 < MAZE_COLS &&
+        ow.my1 >= 0 &&
+        ow.my1 < MAZE_ROWS &&
+        ow.mx2 >= 0 &&
+        ow.mx2 < MAZE_COLS &&
+        ow.my2 >= 0 &&
+        ow.my2 < MAZE_ROWS &&
+        !blocked.has(coordKey(ow.mx1, ow.my1)) &&
+        !blocked.has(coordKey(ow.mx2, ow.my2))
+      ) {
+        carveCell(ow.mx1, ow.my1);
+        carveCell(ow.mx2, ow.my2);
+        carveEdge(ow.mx1, ow.my1, ow.mx2, ow.my2);
+      }
+    }
+
+    // 7. Left-edge spawn integration & balanced organic alcoves at col 0..1
+    const leftOpenRows = new Set<number>([0, 2]); // (0,0) and (0,8)
+    for (const sp of enemySpawns) {
+      if (sp.col === 0 && sp.row % 4 === 0) {
+        leftOpenRows.add(sp.row / 4);
+      }
+    }
+    const alcoveRows =
+      opts.leftEdgeAlcoveRows ??
+      [
+        4 + Math.floor(rng() * 2), // row 16 or 20
+        6 + Math.floor(rng() * 2), // row 24 or 28
+        9 + Math.floor(rng() * 2), // row 36 or 40
+      ];
+    for (const my of alcoveRows) {
+      if (my >= 0 && my < MAZE_ROWS && visited[my][0]) {
+        leftOpenRows.add(my);
+      }
+    }
+    for (const my of leftOpenRows) {
+      if (my >= 0 && my < MAZE_ROWS) {
+        paintFloor2x2(0, my * 4);
+      }
+    }
+
+    // 8. Place fortified HQ strictly inside col 26..35, row 38..41
+    //    (preserves crisp col 24..25 & col 36..37 walls flanking 1P/2P spawns!)
+    const baseCol = STANDARD_BASE.col;
+    const baseRow = STANDARD_BASE.row;
+    // Open 1P & 2P exit chutes up into row 36..37
+    paintFloor2x2(26, 38);
+    paintFloor2x2(34, 38);
+    // Clear 1-col breathing gaps beside HQ walls (col 28 & col 33, rows 38..41)
+    this.clear(28, 38, 1, 4);
+    this.clear(33, 38, 1, 4);
+    // Inner grey reinforced brick ring ('R', 3HP)
+    this.fill(baseCol - 1, baseRow - 1, 4, 1, 'R');
+    this.fill(baseCol - 1, baseRow, 1, 2, 'R');
+    this.fill(baseCol + 2, baseRow, 1, 2, 'R');
+    // Top roof cap ('R S S R')
+    this.fill(baseCol - 1, baseRow - 2, 1, 1, 'R');
+    this.fill(baseCol, baseRow - 2, 2, 1, 'S');
+    this.fill(baseCol + 2, baseRow - 2, 1, 1, 'R');
+    // 2x2 Golden Eagle HQ
+    this.fill(baseCol, baseRow, 2, 2, 'Q');
+
+    // Clear 1P, 2P, and all enemy spawn 2x2 pads to EMPTY ('.')
+    this.clearSpawns([
+      STANDARD_PLAYER_SPAWNS[1],
+      STANDARD_PLAYER_SPAWNS[2],
+      ...enemySpawns,
+    ]);
+
     return this;
   }
 

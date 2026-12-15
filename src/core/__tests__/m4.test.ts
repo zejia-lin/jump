@@ -33,7 +33,28 @@ import { GameEngine } from '../GameEngine.ts';
 import { TileMap } from '../map/TileMap.ts';
 import { CombatSystem } from '../systems/CombatSystem.ts';
 
-test('M4.1: Complete 50+1 stage campaign (Stage 00..50), 64x42 widescreen, all 7 terrains, fortified HQ, unobstructed spawns & pure combat rules', () => {
+const PURE_MAZE_STAGE_IDS = new Set([
+  'stage-03',
+  'stage-06',
+  'stage-15',
+  'stage-22',
+  'stage-29',
+  'stage-39',
+]);
+
+const ALL_MAZE_STAGE_IDS = [
+  'stage-03',
+  'stage-06',
+  'stage-15',
+  'stage-22',
+  'stage-29',
+  'stage-39',
+  'stage-48',
+] as const;
+
+const ALL_MAZE_STAGE_SET = new Set<string>(ALL_MAZE_STAGE_IDS);
+
+test('M4.1: Complete 50+1 stage campaign (Stage 00..50), 64x42 widescreen, terrains, fortified HQ, unobstructed spawns & pure combat rules', () => {
   assert.equal(LEVELS.length, 51, 'Campaign must ship 51 stages (stage-00 + stage-01..stage-50)');
 
   const requiredTerrains: TileType[] = [
@@ -49,6 +70,7 @@ test('M4.1: Complete 50+1 stage campaign (Stage 00..50), 64x42 widescreen, all 7
 
   let denseCount = 0;
   let openFeaturedCount = 0;
+  let mazeCount = 0;
 
   for (let idx = 0; idx < LEVELS.length; idx++) {
     const level = LEVELS[idx];
@@ -63,8 +85,14 @@ test('M4.1: Complete 50+1 stage campaign (Stage 00..50), 64x42 widescreen, all 7
 
     const map = TileMap.fromLevel(level);
     const presentTerrains = new Set(map.toSnapshot().cells.map((c) => c.type));
-    for (const terrain of requiredTerrains) {
-      assert.ok(presentTerrains.has(terrain), `${level.id} is missing terrain ${terrain}`);
+    if (!PURE_MAZE_STAGE_IDS.has(level.id)) {
+      for (const terrain of requiredTerrains) {
+        assert.ok(presentTerrains.has(terrain), `${level.id} is missing terrain ${terrain}`);
+      }
+    } else {
+      assert.ok(presentTerrains.has('BASE_EAGLE'), `${level.id} must contain BASE_EAGLE`);
+      assert.ok(presentTerrains.has('REINFORCED_BRICK'), `${level.id} must contain REINFORCED_BRICK`);
+      assert.ok(presentTerrains.has('STEEL'), `${level.id} must contain STEEL`);
     }
 
     // Fortified HQ: 2x2 BASE_EAGLE + inner R ring + R S S R top roof cap
@@ -135,7 +163,7 @@ test('M4.1: Complete 50+1 stage campaign (Stage 00..50), 64x42 widescreen, all 7
       }
     }
 
-    // Coverage balance across dense stages and open-featured arenas
+    // Coverage balance across dense stages, open-featured arenas, and 1-tank-wide mazes
     let nonEmpty = 0;
     const total = level.cols * level.rows;
     for (let r = 0; r < level.rows; r++) {
@@ -144,17 +172,24 @@ test('M4.1: Complete 50+1 stage campaign (Stage 00..50), 64x42 widescreen, all 7
       }
     }
     const coverage = nonEmpty / total;
+    const maxCoverage = level.id === 'stage-22' ? 0.99 : 0.92;
     assert.ok(
-      coverage >= 0.25 && coverage <= 0.92,
+      coverage >= 0.25 && coverage <= maxCoverage,
       `${level.id} coverage out of playable range (got ${(coverage * 100).toFixed(1)}%)`,
     );
     if (idx > 0) {
+      if (ALL_MAZE_STAGE_SET.has(level.id)) {
+        mazeCount++;
+      }
       if (coverage >= 0.68) denseCount++;
-      else if (coverage >= 0.25 && coverage <= 0.45) openFeaturedCount++;
+      else if (!ALL_MAZE_STAGE_SET.has(level.id) && coverage >= 0.25 && coverage <= 0.45) {
+        openFeaturedCount++;
+      }
     }
   }
 
-  assert.ok(denseCount >= 40, `Expected >= 40 high-density stages (>=68%), got ${denseCount}`);
+  assert.equal(mazeCount, 7, `Expected exactly 7 true 1-tank-wide maze stages, got ${mazeCount}`);
+  assert.ok(denseCount >= 38, `Expected >= 38 high-density stages (>=68%), got ${denseCount}`);
   assert.ok(openFeaturedCount >= 4, `Expected >= 4 open-featured stages (25%-45%), got ${openFeaturedCount}`);
 });
 
@@ -327,6 +362,112 @@ test('M4.7: Zero soft-locked stages (2x2 BFS reachability from player spawns to 
 
   assert.equal(groundColors.size, 51, 'All 51 stages must have distinct base ground colors');
   assert.equal(themeSignatures.size, 51, 'All 51 stages must have distinct GroundTheme specs');
+});
+
+test('M4.8: True 1-Tank-Wide Maze Verification (strict zero-break .FI BFS connectivity + pure-material purity + 4-biome King of Mazes)', () => {
+  const byId = new Map(LEVELS.map((l) => [l.id, l]));
+  const forbiddenByPureMaze: Record<string, readonly string[]> = {
+    'stage-03': ['B', 'E', 'F', 'I'],
+    'stage-06': ['W', 'E', 'F', 'I'],
+    'stage-15': ['W', 'E', 'F', 'I'],
+    'stage-22': ['B', 'W', 'E', 'F'],
+    'stage-29': ['W', 'E', 'I'],
+    'stage-39': ['B', 'W', 'F', 'I'],
+  };
+
+  const passableOpenChars = new Set(['.', 'F', 'I']);
+
+  for (const id of ALL_MAZE_STAGE_IDS) {
+    const level = byId.get(id);
+    assert.ok(level, `Missing maze stage ${id}`);
+
+    // (a) Strict ZERO-BREAK 2x2 corridor BFS (.FI only — no breaking bricks, no Amphibious water crossing)
+    const canOccupyOpen = (c: number, r: number): boolean => {
+      for (let dr = 0; dr < 2; dr++) {
+        for (let dc = 0; dc < 2; dc++) {
+          const rowStr = level.grid[r + dr];
+          if (!rowStr) return false;
+          const ch = rowStr[c + dc];
+          if (!passableOpenChars.has(ch)) return false;
+        }
+      }
+      return true;
+    };
+
+    const runOpenBfs = (start: { col: number; row: number }): Set<string> => {
+      const visited = new Set<string>();
+      const queue: Array<[number, number]> = [[start.col, start.row]];
+      visited.add(`${start.col},${start.row}`);
+      while (queue.length > 0) {
+        const [c, r] = queue.shift()!;
+        for (const [dc, dr] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const nc = c + dc;
+          const nr = r + dr;
+          if (nc < 0 || nr < 0 || nc + 1 >= level.cols || nr + 1 >= level.rows) continue;
+          const key = `${nc},${nr}`;
+          if (visited.has(key) || !canOccupyOpen(nc, nr)) continue;
+          visited.add(key);
+          queue.push([nc, nr]);
+        }
+      }
+      return visited;
+    };
+
+    const reachP1 = runOpenBfs(level.playerSpawns[1]);
+    const reachP2 = runOpenBfs(level.playerSpawns[2]);
+
+    assert.ok(
+      reachP1.has(`${level.playerSpawns[2].col},${level.playerSpawns[2].row}`),
+      `${id}: P1 must reach P2 via zero-break .FI corridors`,
+    );
+    for (const [si, sp] of level.enemySpawns.entries()) {
+      assert.ok(
+        reachP1.has(`${sp.col},${sp.row}`),
+        `${id}: P1 must reach enemySpawn#${si} (${sp.col},${sp.row}) via zero-break .FI corridors`,
+      );
+      assert.ok(
+        reachP2.has(`${sp.col},${sp.row}`),
+        `${id}: P2 must reach enemySpawn#${si} (${sp.col},${sp.row}) via zero-break .FI corridors`,
+      );
+    }
+    for (const p of level.initialPickups ?? []) {
+      assert.ok(
+        reachP1.has(`${p.col},${p.row}`) && reachP2.has(`${p.col},${p.row}`),
+        `${id}: initial pickup ${p.kind} at (${p.col},${p.row}) must be reachable via zero-break .FI corridors`,
+      );
+    }
+
+    // (b) Pure-material purity on the 6 single-theme mazes
+    const counts = new Map<string, number>();
+    for (const rowStr of level.grid) {
+      for (const ch of rowStr) {
+        counts.set(ch, (counts.get(ch) ?? 0) + 1);
+      }
+    }
+    const forbidden = forbiddenByPureMaze[id];
+    if (forbidden) {
+      for (const ch of forbidden) {
+        assert.equal(
+          counts.get(ch) ?? 0,
+          0,
+          `Pure maze ${id} must have 0 '${ch}' tiles (got ${counts.get(ch) ?? 0})`,
+        );
+      }
+    } else if (id === 'stage-48') {
+      // (c) Stage 48 showcases all 7 terrains across its 4 quadrants + central Energy sanctum
+      for (const ch of ['B', 'R', 'S', 'E', 'F', 'W', 'I', 'Q']) {
+        assert.ok(
+          (counts.get(ch) ?? 0) > 0,
+          `Grand 4-biome maze stage-48 must contain '${ch}'`,
+        );
+      }
+    }
+  }
 });
 
 test('M4.2: Holding firePrimary continuously fires repeated shells across open battlefield without stalling', () => {
@@ -709,4 +850,179 @@ test('M4.5: RAINBOW_FRAME (5th equipment) boosts move speed, primary fire cooldo
     Math.abs(rainbowEnemy.fireCooldown - eCfg.cooldown * RAINBOW_FIRE_COOLDOWN_MULTIPLIER) < 1e-6,
     'RAINBOW_FRAME fire cooldown boost must apply symmetrically to enemy tanks',
   );
+});
+
+test('M4.9: Enemies spawn across arbitrary unobstructed top-row columns (row 0), never overlap tanks, and never spawn sealed in indestructible pockets', () => {
+  // Build a 64x42 arena with an indestructible 2x2 Steel pocket at cols 10..11, rows 0..1
+  // (surrounded on left=8..9, right=12..13, bottom=row 2..3 by STEEL), while other top cols are open.
+  const rows = Array.from({ length: 42 }, () => '.'.repeat(64).split(''));
+  // Sealed pocket at (col=10..11, row=0..1): walls at col 8..9 (rows 0..3), col 12..13 (rows 0..3), col 10..11 (rows 2..3)
+  for (let r = 0; r < 4; r++) {
+    rows[r][8] = 'S';
+    rows[r][9] = 'S';
+    rows[r][12] = 'S';
+    rows[r][13] = 'S';
+  }
+  for (let r = 2; r < 4; r++) {
+    rows[r][10] = 'S';
+    rows[r][11] = 'S';
+  }
+  // Protect P1 & Base Eagle behind an unbreakable energy bunker so the spawn test runs uninterrupted
+  for (let c = 24; c <= 37; c++) rows[38][c] = 'E';
+  for (let r = 38; r <= 41; r++) {
+    rows[r][24] = 'E';
+    rows[r][37] = 'E';
+  }
+  rows[40][30] = 'Q';
+  rows[40][31] = 'Q';
+  rows[41][30] = 'Q';
+  rows[41][31] = 'Q';
+
+  const level: LevelDefinition = {
+    id: 'm4-dynamic-top-spawn',
+    name: 'Dynamic Top Spawn Test',
+    description: 'Verifies arbitrary top-row enemy spawning & anti-pocket check',
+    cols: 64,
+    rows: 42,
+    grid: rows.map((r) => r.join('')),
+    baseGrid: { col: 30, row: 40 },
+    playerSpawns: { 1: { col: 26, row: 40 }, 2: { col: 34, row: 40 } },
+    enemySpawns: [
+      { col: 0, row: 0 },
+      { col: 30, row: 0 },
+      { col: 62, row: 0 },
+    ],
+    maxActiveEnemies: 14,
+    enemyWave: Array.from({ length: 14 }, () => ({ enemyType: 'STANDARD' as const })),
+  };
+
+  const engine = new GameEngine({ levels: [level], mode: '1P', autoStart: true, seed: 2004 });
+  const spawnedCols: number[] = [];
+
+  for (let tick = 0; tick < 60 * 35 && spawnedCols.length < 14; tick++) {
+    engine.stepFixed({});
+    for (const ev of engine.consumeEvents()) {
+      if (ev.type === 'TANK_SPAWNED' && ev.team === 'ENEMY') {
+        const topLeftX = ev.x - HALF_TILE_SIZE;
+        const topLeftY = ev.y - HALF_TILE_SIZE;
+        assert.equal(topLeftY, 0, 'Dynamic enemy spawn must be on top row (y === 0)');
+        const col = Math.round(topLeftX / HALF_TILE_SIZE);
+        assert.equal(col % 2, 0, `Dynamic spawn col ${col} must be even-aligned`);
+        assert.notEqual(
+          col,
+          10,
+          'Enemy must NEVER spawn inside sealed indestructible STEEL pocket at col 10',
+        );
+        spawnedCols.push(col);
+      }
+    }
+  }
+
+  assert.equal(spawnedCols.length, 14, 'All 14 enemies should spawn');
+  const uniqueCols = new Set(spawnedCols);
+  const nonFixedCols = [...uniqueCols].filter((c) => c !== 0 && c !== 30 && c !== 62);
+  assert.ok(
+    uniqueCols.size >= 6,
+    `Enemies should spread across many distinct top-row columns (got ${uniqueCols.size}: ${[...uniqueCols].join(',')})`,
+  );
+  assert.ok(
+    nonFixedCols.length >= 4,
+    `Enemies must spawn at arbitrary top-row columns beyond {0,30,62} (got ${nonFixedCols.join(',')})`,
+  );
+
+  // Verify no two alive tanks overlap
+  const allTanks = [...engine.getPlayers(), ...engine.getEnemies()].filter((t) => t.alive);
+  for (let i = 0; i < allTanks.length; i++) {
+    for (let j = i + 1; j < allTanks.length; j++) {
+      const a = allTanks[i];
+      const b = allTanks[j];
+      const overlaps =
+        a.x < b.x + b.width &&
+        a.x + a.width > b.x &&
+        a.y < b.y + b.height &&
+        a.y + a.height > b.y;
+      assert.equal(overlaps, false, `Tanks ${a.id} and ${b.id} must not overlap`);
+    }
+  }
+});
+
+test('M4.10: SPIDER_WEB freezes newly spawned enemies for the remaining spiderWebTimer (cannot move or shoot while webbed)', () => {
+  const rows = Array.from({ length: 24 }, () => '.'.repeat(32).split(''));
+  rows[22][14] = 'Q';
+  rows[22][15] = 'Q';
+  rows[23][14] = 'Q';
+  rows[23][15] = 'Q';
+
+  const level: LevelDefinition = {
+    id: 'm4-spider-web-spawn',
+    name: 'Spider Web Spawn Freeze Test',
+    description: 'Verifies SPIDER_WEB freezes enemies spawned while active',
+    cols: 32,
+    rows: 24,
+    grid: rows.map((r) => r.join('')),
+    baseGrid: { col: 14, row: 22 },
+    playerSpawns: { 1: { col: 10, row: 22 }, 2: { col: 18, row: 22 } },
+    enemySpawns: [{ col: 0, row: 0 }, { col: 14, row: 0 }, { col: 30, row: 0 }],
+    maxActiveEnemies: 4,
+    enemyWave: [
+      { enemyType: 'RAPID', shield: 1 },
+      { enemyType: 'ASSAULT', shield: 2 },
+      { enemyType: 'STANDARD', shield: 0 },
+    ],
+    initialPickups: [
+      // Placed right beside P1 (10,22) so moving LEFT immediately collects SPIDER_WEB
+      { kind: 'SPIDER_WEB', col: 8, row: 22, ttl: null },
+    ],
+  };
+
+  const engine = new GameEngine({ levels: [level], mode: '1P', autoStart: true, seed: 777 });
+
+  // Wait for first enemy to spawn
+  for (let i = 0; i < 60 && engine.getEnemies().length < 1; i++) {
+    engine.stepFixed({});
+  }
+  assert.equal(engine.getEnemies().length, 1, 'First enemy should spawn before SPIDER_WEB');
+
+  // Drive P1 left onto SPIDER_WEB pickup
+  for (let i = 0; i < 40 && engine.getSnapshot().spiderWebTimer <= 0; i++) {
+    engine.stepFixed({ 1: { direction: 'LEFT', firePrimary: false, fireSecondary: false } });
+  }
+  const webTimerAtPickup = engine.getSnapshot().spiderWebTimer;
+  assert.ok(webTimerAtPickup > 5, `SPIDER_WEB should be active (got ${webTimerAtPickup})`);
+  assert.ok(engine.getEnemies()[0].webbedTimer > 5, 'Existing enemy must be webbed');
+
+  // Advance until the 2nd enemy spawns while SPIDER_WEB is STILL active
+  let secondEnemySpawnWebTimer = 0;
+  for (let i = 0; i < 240 && engine.getEnemies().length < 2; i++) {
+    engine.stepFixed({});
+    if (engine.getEnemies().length === 2) {
+      secondEnemySpawnWebTimer = engine.getSnapshot().spiderWebTimer;
+    }
+  }
+  assert.equal(engine.getEnemies().length, 2, '2nd enemy should spawn while SPIDER_WEB is still active');
+  assert.ok(secondEnemySpawnWebTimer > 1, `SPIDER_WEB must still be active on 2nd spawn (got ${secondEnemySpawnWebTimer})`);
+
+  const newEnemy = engine.getEnemies()[1];
+  assert.ok(
+    newEnemy.webbedTimer > 0 && Math.abs(newEnemy.webbedTimer - secondEnemySpawnWebTimer) < 0.05,
+    `Newly spawned enemy must inherit remaining spiderWebTimer (webbedTimer=${newEnemy.webbedTimer}, spiderWebTimer=${secondEnemySpawnWebTimer})`,
+  );
+
+  // Step 60 frames (1 second) while still webbed: newEnemy must NOT move or fire!
+  const startX = newEnemy.x;
+  const startY = newEnemy.y;
+  engine.consumeEvents();
+  let newEnemyFiredWhileWebbed = false;
+  for (let i = 0; i < 60; i++) {
+    engine.stepFixed({});
+    for (const ev of engine.consumeEvents()) {
+      if (ev.type === 'TANK_FIRED' && ev.tankId === newEnemy.id) {
+        newEnemyFiredWhileWebbed = true;
+      }
+    }
+  }
+  assert.equal(newEnemy.x, startX, 'Webbed newly spawned enemy must not move in X');
+  assert.equal(newEnemy.y, startY, 'Webbed newly spawned enemy must not move in Y');
+  assert.equal(newEnemyFiredWhileWebbed, false, 'Webbed newly spawned enemy must not fire');
+  assert.ok(newEnemy.webbedTimer > 0, 'Enemy should still remain webbed until timer expires');
 });
