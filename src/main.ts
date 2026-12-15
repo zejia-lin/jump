@@ -174,7 +174,8 @@ function bootstrap(): void {
     const events = engine.consumeEvents();
     const snapshot = engine.getSnapshot();
 
-    soundEngine.playEvents(events);
+    soundEngine.playEvents(events, snapshot);
+    soundEngine.updateAmbient(snapshot, frameDt);
     renderer.render(snapshot, events, frameDt);
     hudView.update(snapshot, events);
 
