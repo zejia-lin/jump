@@ -861,19 +861,22 @@ export class GameEngine {
           if (enemy.equipment !== null) {
             const dropped = enemy.equipment;
             enemy.equipment = null;
-            this.events.emit({
-              type: 'EQUIPMENT_DROPPED',
-              equipment: dropped,
-              fromTankId: enemy.id,
-              x: ec.x,
-              y: ec.y,
-            });
-            equipmentToCirculate.push({
-              equipment: dropped,
-              fromTankId: enemy.id,
-              x: ec.x,
-              y: ec.y,
-            });
+            // Only drop equipment onto the map if the destroyed tank had armor (> 0)!
+            if (enemy.shield > 0) {
+              this.events.emit({
+                type: 'EQUIPMENT_DROPPED',
+                equipment: dropped,
+                fromTankId: enemy.id,
+                x: ec.x,
+                y: ec.y,
+              });
+              equipmentToCirculate.push({
+                equipment: dropped,
+                fromTankId: enemy.id,
+                x: ec.x,
+                y: ec.y,
+              });
+            }
           }
           enemy.alive = false;
           enemy.shield = 0;

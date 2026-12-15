@@ -3,7 +3,6 @@ import {
   AP_BRICK_PIERCE_COST,
   AP_REINFORCED_PIERCE_COST,
   AP_WALL_PIERCE_BUDGET,
-  BULLET_CANCEL_DISTANCE,
   FIRE_EXPOSE_DURATION,
   FLAME_AREA_RADIUS_HALF_TILES,
   FLAME_MAX_RANGE_PX,
@@ -14,6 +13,8 @@ import {
   HE_SPLASH_DAMAGE,
   MINE_DETECT_RADIUS_PX,
   MINE_TELEPORT_CHANCE,
+  RAINBOW_BULLET_SPEED_MULTIPLIER,
+  RAINBOW_FIRE_COOLDOWN_MULTIPLIER,
   SUB_BOTTOM,
   SUB_LEFT,
   SUB_RIGHT,
@@ -121,6 +122,14 @@ export class CombatSystem {
       return null;
     }
 
+    const hasRainbow = tank.equipment === 'RAINBOW_FRAME';
+    const bulletSpeed = hasRainbow
+      ? cfg.bulletSpeed * RAINBOW_BULLET_SPEED_MULTIPLIER
+      : cfg.bulletSpeed;
+    const fireCooldown = hasRainbow
+      ? cfg.cooldown * RAINBOW_FIRE_COOLDOWN_MULTIPLIER
+      : cfg.cooldown;
+
     const muzzle = tank.getMuzzlePosition();
     const projectile = new Projectile({
       id: `proj_${this.nextProjectileSeq++}`,
@@ -131,13 +140,13 @@ export class CombatSystem {
       x: muzzle.x,
       y: muzzle.y,
       direction: tank.direction,
-      speed: cfg.bulletSpeed,
+      speed: bulletSpeed,
       damage: cfg.damage,
       powerLevel: cfg.level,
     });
 
     projectiles.push(projectile);
-    tank.fireCooldown = cfg.cooldown;
+    tank.fireCooldown = fireCooldown;
     tank.fireExposeTimer = FIRE_EXPOSE_DURATION;
 
     events.emit({
@@ -320,37 +329,8 @@ export class CombatSystem {
         }
       }
 
-      // 2. Bullet-vs-bullet interception (GDD 5.3)
-      // MACHINE_GUN intercepts ALL opposing projectiles; PRIMARY vs PRIMARY cancels.
-      for (let i = 0; i < projectiles.length; i++) {
-        const a = projectiles[i];
-        if (!a.alive) continue;
-        for (let j = i + 1; j < projectiles.length; j++) {
-          const b = projectiles[j];
-          if (!b.alive) continue;
-          if (a.ownerTeam === b.ownerTeam) continue;
-
-          const canIntercept =
-            a.kind === 'MACHINE_GUN' ||
-            b.kind === 'MACHINE_GUN' ||
-            (a.kind === 'PRIMARY' && b.kind === 'PRIMARY');
-          if (!canIntercept) continue;
-
-          const dx = a.x - b.x;
-          const dy = a.y - b.y;
-          const cancelDist = Math.max(BULLET_CANCEL_DISTANCE, a.radius + b.radius + 2);
-          if (dx * dx + dy * dy <= cancelDist * cancelDist) {
-            a.alive = false;
-            b.alive = false;
-            events.emit({
-              type: 'BULLET_CANCELLED',
-              x: (a.x + b.x) / 2,
-              y: (a.y + b.y) / 2,
-            });
-            break;
-          }
-        }
-      }
+      // 2. Bullet-vs-bullet mid-air cancellation intentionally DISABLED (M4 spec):
+      //    Opposing shells fly cleanly past each other without destroying each other mid-flight.
 
       // 3. Bullet-vs-map / tile / forest / base collision
       for (const p of projectiles) {
@@ -607,12 +587,23 @@ export class CombatSystem {
 
           // PRIMARY & MACHINE_GUN
           let hitBaseThisBullet = false;
+          // If a centered PRIMARY shot hits a solid 2-cell seam across both front cells, carve full front slices
+          // so a squarely aligned tank can tunnel smoothly; if offset/grazing a single brick edge, carve ONLY the
+          // exact lateral 8x8 sub-quadrant(s) touched!
+          const isVertical = p.direction === 'UP' || p.direction === 'DOWN';
+          const lateralColsOrRows = new Set(
+            hitCells.map((c) => (isVertical ? c.col : c.row)),
+          );
+          const fullFrontSlice =
+            p.kind === 'PRIMARY' && lateralColsOrRows.size >= 2;
 
           for (const { col, row } of hitCells) {
             const hit = map.applyProjectileHitToCell(col, row, p.kind, p.damage, {
               direction: p.direction,
               hitX: p.x,
               hitY: p.y,
+              lateralHalf: p.kind === 'MACHINE_GUN' ? 3.5 : 7.0,
+              fullFrontSlice,
             });
             const center = map.cellCenterWorld(col, row);
 
@@ -747,9 +738,11 @@ export class CombatSystem {
             p.alive = false;
 
             // Frontal Armor directional check BEFORE applyDamage (GDD v1.3 Section 5.3 & 5.4):
-            // Blocks PRIMARY and MACHINE_GUN cleanly from front arc WITHOUT dropping FRONTAL_ARMOR!
+            // Blocks PRIMARY and MACHINE_GUN cleanly from front arc WITHOUT dropping FRONTAL_ARMOR,
+            // ONLY when tank.shield > 0 (0-armor tanks cannot block attacks with equipment!).
             // AP_SHELL, HE_SHELL, FLAME_SHELL pierce!
             if (
+              tank.shield > 0 &&
               tank.equipment === 'FRONTAL_ARMOR' &&
               (p.kind === 'PRIMARY' || p.kind === 'MACHINE_GUN') &&
               isOppositeDirection(p.direction, tank.direction)

@@ -1,6 +1,11 @@
 import type { GameEvent, GameSnapshot, IRenderer, TileType } from '../core/types';
 import { HDAssetStore } from './AssetLoader';
 import { Effects2D } from './Effects2D';
+import {
+  GROUND_TILE_SIZE,
+  getStageGroundColor,
+  getStageGroundTile,
+} from './GroundThemes';
 import { drawProjectile, drawTank } from './TankSprites';
 import {
   TileTextureAtlas,
@@ -13,6 +18,7 @@ import {
   drawPickupForestBeaconHD,
   drawRiverHD,
   drawSnowHD,
+  hash2D,
 } from './TileSprites';
 
 function isElevatedWall(type: TileType): boolean {
@@ -38,12 +44,21 @@ function isElevatedWall(type: TileType): boolean {
  *   5. Organic Overhanging Dense Forest Canopy (OVER tanks!) + Hidden-in-Woods Pickup Glints + Active Fire Zones
  *   6. Non-Shaking 2D Military Effects (explosions, warp streaks, HQ guardian waves, web/sonar/foam pulses)
  */
+/**
+ * Renders a chipped BRICK / REINFORCED_BRICK cell with authentic staggered missing-brick
+ * masonry silhouettes (NEVER straight laser-cut squares!) plus scattered fallen rubble chips.
+ * Uses deterministic per-cell `hash2D` offsets so each damaged wall shows organic jagged
+ * brick courses where individual bricks were blasted out while staying 100% seamless with
+ * neighboring intact wall cells.
+ */
 function drawSubQuadrantWall(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement | HTMLCanvasElement,
   x: number,
   y: number,
   cellSize: number,
+  col: number,
+  row: number,
   subMask: number,
   isReinforced: boolean,
 ): void {
@@ -54,61 +69,164 @@ function drawSubQuadrantWall(
     return;
   }
 
-  const srcW = img instanceof HTMLImageElement ? img.naturalWidth || img.width : img.width;
-  const srcH = img instanceof HTMLImageElement ? img.naturalHeight || img.height : img.height;
-  const halfSrcW = srcW * 0.5;
-  const halfSrcH = srcH * 0.5;
-  const halfCell = cellSize * 0.5;
+  const half = cellSize * 0.5;
+  const courseH = cellSize * 0.25; // 4 authentic brick courses per 16px half-tile
 
+  // 1. Scattered tiny fallen brick rubble crumbs & mortar dust inside blown-out quadrants
   for (let q = 0; q < 4; q++) {
-    if ((mask & (1 << q)) === 0) continue;
-    const qx = q & 1;
-    const qy = (q >> 1) & 1;
-    const dx = x + qx * halfCell;
-    const dy = y + qy * halfCell;
-
-    ctx.drawImage(
-      img,
-      qx * halfSrcW,
-      qy * halfSrcH,
-      halfSrcW,
-      halfSrcH,
-      dx,
-      dy,
-      halfCell,
-      halfCell,
-    );
-
-    // Crisp jagged chipped-mortar fracture line along any exposed broken interior edge
-    ctx.strokeStyle = isReinforced
-      ? 'rgba(30, 41, 59, 0.78)'
-      : 'rgba(92, 28, 16, 0.8)';
-    ctx.lineWidth = 1.1;
-
-    const hNeighbor = q ^ 1;
-    if ((mask & (1 << hNeighbor)) === 0) {
-      const edgeX = qx === 0 ? dx + halfCell - 0.5 : dx + 0.5;
-      const dir = qx === 0 ? -1 : 1;
-      ctx.beginPath();
-      ctx.moveTo(edgeX, dy + 0.4);
-      ctx.lineTo(edgeX + dir * 1.1, dy + halfCell * 0.34);
-      ctx.lineTo(edgeX, dy + halfCell * 0.66);
-      ctx.lineTo(edgeX + dir * 0.9, dy + halfCell - 0.4);
-      ctx.stroke();
-    }
-
-    const vNeighbor = q ^ 2;
-    if ((mask & (1 << vNeighbor)) === 0) {
-      const edgeY = qy === 0 ? dy + halfCell - 0.5 : dy + 0.5;
-      const dir = qy === 0 ? -1 : 1;
-      ctx.beginPath();
-      ctx.moveTo(dx + 0.4, edgeY);
-      ctx.lineTo(dx + halfCell * 0.34, edgeY + dir * 1.1);
-      ctx.lineTo(dx + halfCell * 0.66, edgeY);
-      ctx.lineTo(dx + halfCell - 0.4, edgeY + dir * 0.9);
-      ctx.stroke();
+    if ((mask & (1 << q)) !== 0) continue;
+    // Only scatter rubble if this empty quadrant borders an intact quadrant
+    const hasAdj = (mask & (1 << (q ^ 1))) !== 0 || (mask & (1 << (q ^ 2))) !== 0;
+    if (!hasAdj) continue;
+    const qx = x + (q & 1) * half;
+    const qy = y + ((q >> 1) & 1) * half;
+    for (let i = 0; i < 3; i++) {
+      const h1 = hash2D(col * 3 + q, row * 3 + i, 17);
+      const h2 = hash2D(col * 5 + i, row * 5 + q, 31);
+      const rx = qx + 1.2 + h1 * (half - 3.6);
+      const ry = qy + 1.2 + h2 * (half - 3.2);
+      const rw = 1.6 + (h1 * 1.4);
+      const rh = 1.1 + (h2 * 1.0);
+      ctx.fillStyle = 'rgba(35, 30, 24, 0.28)';
+      ctx.fillRect(rx + 0.6, ry + 0.7, rw, rh);
+      ctx.fillStyle = isReinforced
+        ? i === 0 ? '#64748b' : '#94a3b8'
+        : i === 0 ? '#9a3412' : '#c2410c';
+      ctx.fillRect(rx, ry, rw, rh);
     }
   }
+
+  // 2. Build organic staggered-brick masonry clipping rects (4 staggered courses!)
+  //    Each brick course snaps seamlessly at intact borders, while exposed broken edges
+  //    stagger organically in/out like real individual knocked-out bricks!
+  const rects: Array<[number, number, number, number]> = [];
+  const topL = (mask & 1) !== 0;
+  const topR = (mask & 2) !== 0;
+  const botL = (mask & 4) !== 0;
+  const botR = (mask & 8) !== 0;
+
+  for (let c = 0; c < 4; c++) {
+    const isTopHalf = c < 2;
+    const leftIntact = isTopHalf ? topL : botL;
+    const rightIntact = isTopHalf ? topR : botR;
+    if (!leftIntact && !rightIntact) continue;
+
+    const otherLeft = isTopHalf ? botL : topL;
+    const otherRight = isTopHalf ? botR : topR;
+    const isExposedHorizEdge =
+      (c === 1 && (!botL || !botR)) || (c === 2 && (!topL || !topR));
+
+    const cy = y + c * courseH;
+    const hSeed = hash2D(col, row, 41 + c * 13);
+    const hSeed2 = hash2D(col, row, 89 + c * 17);
+
+    // Horizontal staggered brick jut/recess along vertical broken boundary (left vs right missing)
+    // Odd courses naturally stagger by half a brick!
+    const oddStagger = c % 2 === 1 ? 1.8 : -1.2;
+    const jitter = (hSeed - 0.5) * 1.8;
+
+    if (leftIntact && rightIntact) {
+      // Full width course intact; check if horizontal neighbor course is broken to notch individual bricks!
+      if (isExposedHorizEdge) {
+        const leftOpen = !otherLeft;
+        const rightOpen = !otherRight;
+        // Split into 3 staggered brick segments across the width so individual bricks look knocked out!
+        const split1 = cellSize * (c % 2 === 0 ? 0.34 : 0.28);
+        const split2 = cellSize * (c % 2 === 0 ? 0.68 : 0.72);
+        const segs: Array<[number, number, boolean, number]> = [
+          [0, split1, leftOpen, (hSeed - 0.35) * 2.4],
+          [split1, split2, leftOpen || rightOpen, (hSeed2 - 0.62) * 2.6],
+          [split2, cellSize, rightOpen, (0.55 - hSeed) * 2.4],
+        ];
+        for (const [sx0, sx1, open, delta] of segs) {
+          if (!open) {
+            rects.push([x + sx0, cy, sx1 - sx0, courseH + 0.15]);
+          } else if (c === 1) {
+            // Bottom edge of top half exposed -> individual bricks jut down or are missing a bite upward!
+            const h = Math.max(1.2, courseH + delta);
+            rects.push([x + sx0, cy, sx1 - sx0, h]);
+          } else {
+            // Top edge of bottom half exposed -> individual bricks jut up or are recessed downward!
+            const shift = -delta;
+            const h = Math.max(1.2, courseH - shift);
+            rects.push([x + sx0, cy + shift, sx1 - sx0, h]);
+          }
+        }
+      } else {
+        rects.push([x, cy, cellSize, courseH + 0.15]);
+      }
+    } else if (leftIntact) {
+      // Only LEFT half intact -> ragged stepped right edge (protruding & missing bricks!)
+      const rw = Math.max(3.2, Math.min(cellSize - 1.4, half + oddStagger + jitter));
+      let ry = cy;
+      let rh = courseH + 0.15;
+      if (isExposedHorizEdge && !otherLeft) {
+        const vDelta = (hSeed2 - 0.45) * 2.2;
+        if (c === 1) {
+          rh = Math.max(1.4, courseH + vDelta);
+        } else {
+          ry = cy - vDelta;
+          rh = Math.max(1.4, courseH + vDelta);
+        }
+      }
+      // Corner crumble when isolated single quadrant!
+      if ((c === 0 && !botL) || (c === 3 && !topL)) {
+        const cornerBite = hSeed > 0.55 ? 1.5 : 0;
+        rects.push([x, ry, Math.max(3.0, rw - cornerBite), rh]);
+      } else {
+        rects.push([x, ry, rw, rh]);
+      }
+    } else if (rightIntact) {
+      // Only RIGHT half intact -> ragged stepped left edge!
+      const lw = Math.max(3.2, Math.min(cellSize - 1.4, half - oddStagger + jitter));
+      const rx = x + cellSize - lw;
+      let ry = cy;
+      let rh = courseH + 0.15;
+      if (isExposedHorizEdge && !otherRight) {
+        const vDelta = (hSeed2 - 0.45) * 2.2;
+        if (c === 1) {
+          rh = Math.max(1.4, courseH + vDelta);
+        } else {
+          ry = cy - vDelta;
+          rh = Math.max(1.4, courseH + vDelta);
+        }
+      }
+      if ((c === 0 && !botR) || (c === 3 && !topR)) {
+        const cornerBite = hSeed > 0.55 ? 1.5 : 0;
+        rects.push([rx + cornerBite, ry, Math.max(3.0, lw - cornerBite), rh]);
+      } else {
+        rects.push([rx, ry, lw, rh]);
+      }
+    }
+  }
+
+  if (rects.length === 0) return;
+
+  // 3. Draw dark stepped broken-masonry shadow under-lip for 3D depth on exposed fractures
+  ctx.save();
+  ctx.fillStyle = isReinforced
+    ? 'rgba(24, 34, 48, 0.72)'
+    : 'rgba(72, 22, 12, 0.76)';
+  for (const [rx, ry, rw, rh] of rects) {
+    ctx.fillRect(rx - 0.45, ry - 0.45, rw + 1.15, rh + 1.15);
+  }
+
+  // 4. Clip strictly to the staggered individual brick courses and blit the HD wall texture!
+  ctx.beginPath();
+  for (const [rx, ry, rw, rh] of rects) {
+    ctx.rect(rx, ry, rw, rh);
+  }
+  ctx.clip();
+  ctx.drawImage(img, x, y, cellSize, cellSize);
+
+  // Subtle sunlit chip highlight along freshly fractured brick tops
+  ctx.fillStyle = isReinforced
+    ? 'rgba(226, 232, 240, 0.28)'
+    : 'rgba(255, 222, 185, 0.26)';
+  for (const [rx, ry, rw] of rects) {
+    ctx.fillRect(rx, ry, rw, 0.85);
+  }
+  ctx.restore();
 }
 
 export class CanvasRenderer implements IRenderer {
@@ -253,11 +371,25 @@ export class CanvasRenderer implements IRenderer {
     const overhang = cellSize * 0.25; // Matches 96x96 canopy sprite over 64x64 cell
 
     // =========================================================================
-    // PASS 1: Terrain Ground (Warm Cream-Sandstone, Snow, Scorched, Azure River)
+    // PASS 1: Terrain Ground (Per-Stage Unique 256x256 Seamless Ground Theme,
+    //         Snow, Scorched, Azure River)
     // =========================================================================
-    // Seamless cream-sandstone base underfill prevents sub-pixel hairlines at fractional scales
-    ctx.fillStyle = '#e1d6b5';
+    const stageGroundColor = getStageGroundColor(snapshot.levelId);
+    const stageGroundTile = getStageGroundTile(snapshot.levelId);
+
+    // Seamless per-stage base underfill prevents sub-pixel hairlines at fractional scales
+    ctx.fillStyle = stageGroundColor;
     ctx.fillRect(0, 0, map.width, map.height);
+
+    // Tile the stage's unique 256x256 ground texture seamlessly across the 64x42 grid
+    // so patterns span smoothly across 16x16 half-tiles without repetitive tiny-square seams
+    for (let ty = 0; ty < map.height; ty += GROUND_TILE_SIZE) {
+      const th = Math.min(GROUND_TILE_SIZE, map.height - ty);
+      for (let tx = 0; tx < map.width; tx += GROUND_TILE_SIZE) {
+        const tw = Math.min(GROUND_TILE_SIZE, map.width - tx);
+        ctx.drawImage(stageGroundTile, 0, 0, tw, th, tx, ty, tw, th);
+      }
+    }
 
     const bleed = 0.35;
     for (let row = 0; row < rows; row++) {
@@ -289,26 +421,15 @@ export class CanvasRenderer implements IRenderer {
           );
         } else if (cell.type === 'SNOW') {
           drawSnowHD(ctx, atlas, x, y, cellSize + bleed, t, col, row, this.assets);
-        } else {
-          // Base sunlit battlefield earth under empty, walls, forest, scorched, and HQ
-          const hdGround = this.assets.getVariant('ground', variantIdx);
+        } else if (cell.type === 'SCORCHED_FOREST') {
+          const hdScorched = this.assets.getVariant('scorched', variantIdx);
           ctx.drawImage(
-            hdGround ?? atlas.getGround(col, row),
+            hdScorched ?? atlas.getScorched(col, row),
             x,
             y,
-            cellSize + bleed,
-            cellSize + bleed,
+            cellSize,
+            cellSize,
           );
-          if (cell.type === 'SCORCHED_FOREST') {
-            const hdScorched = this.assets.getVariant('scorched', variantIdx);
-            ctx.drawImage(
-              hdScorched ?? atlas.getScorched(col, row),
-              x,
-              y,
-              cellSize,
-              cellSize,
-            );
-          }
         }
       }
     }
@@ -425,6 +546,8 @@ export class CanvasRenderer implements IRenderer {
               x,
               y,
               cellSize,
+              col,
+              row,
               cell.subMask ?? 15,
               false,
             );
@@ -442,6 +565,8 @@ export class CanvasRenderer implements IRenderer {
               x,
               y,
               cellSize,
+              col,
+              row,
               cell.subMask ?? 15,
               true,
             );

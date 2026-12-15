@@ -289,6 +289,23 @@ export function equipmentSvg(type: EquipmentType | null): string {
         <polygon points="13,6.2 19.8,14.5 6.2,14.5" fill="#facc15" stroke="${Y_RIM}" stroke-width="1.25" stroke-linejoin="round"/>
         <polygon points="13,2.5 17.8,9.6 8.2,9.6" fill="${Y_HI}" stroke="${Y_RIM}" stroke-width="1.2" stroke-linejoin="round"/>
       </svg>`;
+    case 'RAINBOW_FRAME':
+      // Sculpted prismatic double-frame + central turbo star (彩框)
+      return `<svg viewBox="0 0 26 26" class="t2004-svg-icon t2004-svg-slot" aria-hidden="true">
+        <defs>
+          <linearGradient id="t2004-rainbow-eq" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#fb7185"/>
+            <stop offset="25%" stop-color="#facc15"/>
+            <stop offset="50%" stop-color="#34d399"/>
+            <stop offset="75%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#c084fc"/>
+          </linearGradient>
+        </defs>
+        <rect x="4" y="4" width="18" height="18" rx="3" fill="none" stroke="${Y_RIM}" stroke-width="4.4"/>
+        <rect x="4" y="4" width="18" height="18" rx="3" fill="none" stroke="url(#t2004-rainbow-eq)" stroke-width="2.6"/>
+        <rect x="7.5" y="7.5" width="11" height="11" rx="1.6" fill="none" stroke="${Y_HI}" stroke-width="1" opacity="0.85"/>
+        <polygon points="13,8.4 14.4,11.6 17.6,13 14.4,14.4 13,17.6 11.6,14.4 8.4,13 11.6,11.6" fill="${Y_HI}" stroke="${Y_RIM}" stroke-width="0.9" stroke-linejoin="round"/>
+      </svg>`;
   }
 }
 
@@ -314,5 +331,19 @@ export function pauseActionSvg(paused: boolean): string {
   return `<svg viewBox="0 0 24 24" class="t2004-svg-action" aria-hidden="true">
     <rect x="5.5" y="4.2" width="4.8" height="15.6" rx="1.4" fill="#f8fafc" stroke="${STROKE}" stroke-width="1.6"/>
     <rect x="13.7" y="4.2" width="4.8" height="15.6" rx="1.4" fill="#f8fafc" stroke="${STROKE}" stroke-width="1.6"/>
+  </svg>`;
+}
+
+export function soundActionSvg(muted: boolean): string {
+  if (muted) {
+    return `<svg viewBox="0 0 24 24" class="t2004-svg-action" aria-hidden="true">
+      <path d="M3.5 9.2 L7.8 9.2 L12.8 4.8 L12.8 19.2 L7.8 14.8 L3.5 14.8 Z" fill="#94a3b8" stroke="${STROKE}" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M16 9 L21 15 M21 9 L16 15" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" class="t2004-svg-action" aria-hidden="true">
+    <path d="M3.5 9.2 L7.8 9.2 L12.8 4.8 L12.8 19.2 L7.8 14.8 L3.5 14.8 Z" fill="#f8fafc" stroke="${STROKE}" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M15.8 8.8 C17.6 10.4, 17.6 13.6, 15.8 15.2" fill="none" stroke="#fde047" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M18.4 6.2 C21.4 9.2, 21.4 14.8, 18.4 17.8" fill="none" stroke="#fde047" stroke-width="1.8" stroke-linecap="round"/>
   </svg>`;
 }

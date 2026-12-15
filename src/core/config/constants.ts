@@ -96,3 +96,8 @@ export const MINE_TRIGGER_RADIUS_PX = 14;
 export const MINE_ARM_DELAY = 0.35;
 export const MINE_TELEPORT_CHANCE = 0.35;
 export const ENEMY_MAX_MINES = 12;
+
+// RAINBOW_FRAME (彩框) speed & primary firepower boost multipliers
+export const RAINBOW_SPEED_MULTIPLIER = 1.25;
+export const RAINBOW_FIRE_COOLDOWN_MULTIPLIER = 0.72;
+export const RAINBOW_BULLET_SPEED_MULTIPLIER = 1.2;

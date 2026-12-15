@@ -12,6 +12,7 @@ export const ALL_EQUIPMENT_TYPES: readonly EquipmentType[] = [
   'SNOW_TREADS',
   'FRONTAL_ARMOR',
   'CAMOUFLAGE',
+  'RAINBOW_FRAME',
 ] as const;
 
 export type PowerupRarityTier = 'T1' | 'T2' | 'T3' | 'T4';
@@ -85,6 +86,7 @@ export function getPickupCategory(kind: PickupKind): PickupCategory {
     case 'SNOW_TREADS':
     case 'FRONTAL_ARMOR':
     case 'CAMOUFLAGE':
+    case 'RAINBOW_FRAME':
       return 'EQUIPMENT';
     default:
       return 'POWERUP';

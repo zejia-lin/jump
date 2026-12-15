@@ -530,10 +530,10 @@ test('M3.5: All 17 classic powerups (incl. SUPER_STAR & SCORE_200..2000), strict
   assert.ok(shovelEvs.some((e) => e.type === 'BASE_FORTIFIED' && e.durationSec === SHOVEL_FORTIFY_DURATION));
   assert.equal(map.getCell(6, 13)?.type, 'STEEL');
   assert.equal(map.getCell(5, 14)?.type, 'STEEL');
-  // Expire fortify timer -> reverts to BRICK
+  // Expire fortify timer -> reverts inner enclosure to 3HP REINFORCED_BRICK
   engine.getBase().fortifiedTimer = FIXED_DT * 0.5;
   engine.stepFixed({});
-  assert.equal(map.getCell(6, 13)?.type, 'BRICK', 'SHOVEL enclosure reverts to BRICK when timer expires');
+  assert.equal(map.getCell(6, 13)?.type, 'REINFORCED_BRICK', 'SHOVEL enclosure reverts to REINFORCED_BRICK when timer expires');
 
   // FIRE_EXTINGUISHER: extinguishes burning forest WITHOUT scorching it!
   const tmpEv = new EventQueue();
@@ -575,22 +575,36 @@ test('M3.5: All 17 classic powerups (incl. SUPER_STAR & SCORE_200..2000), strict
   assert.equal(enemy0.x, frozenX, 'Webbed enemy must not move');
   assert.equal(enemy0.y, frozenY, 'Webbed enemy must not move');
 
-  // GOLDEN_EAGLE: +1 base life & repairs base enclosure
+  // GOLDEN_EAGLE: +1 base life & repairs base enclosure to 3HP REINFORCED_BRICK
   assert.equal(engine.getBase().lives, BASE_INITIAL_LIVES);
   map.setCell(6, 13, 'EMPTY');
   const eagleEvs = collectAtPlayer('GOLDEN_EAGLE');
   assert.equal(engine.getBase().lives, BASE_INITIAL_LIVES + 1);
-  assert.equal(map.getCell(6, 13)?.type, 'BRICK', 'GOLDEN_EAGLE repairs base enclosure');
+  assert.equal(map.getCell(6, 13)?.type, 'REINFORCED_BRICK', 'GOLDEN_EAGLE repairs base enclosure to REINFORCED_BRICK');
   assert.ok(eagleEvs.some((e) => e.type === 'BASE_LIFE_GAINED' && e.lives === BASE_INITIAL_LIVES + 1));
 
-  // GRENADE: wipes all alive enemies cleanly & circulates their worn equipment onto the map!
+  // GRENADE: wipes all alive enemies cleanly; drops equipment ONLY from armored enemies (shield > 0), NOT 0-armor grunts!
   const grenadeEvs = collectAtPlayer('GRENADE');
   assert.equal(engine.getEnemies().length, 0, 'GRENADE destroys all alive enemies');
   assert.ok(grenadeEvs.some((e) => e.type === 'GRENADE_BLAST' && e.destroyedCount === 2));
-  assert.ok(grenadeEvs.some((e) => e.type === 'EQUIPMENT_DROPPED' && e.equipment === 'CAMOUFLAGE'));
-  assert.ok(grenadeEvs.some((e) => e.type === 'EQUIPMENT_DROPPED' && e.equipment === 'FRONTAL_ARMOR'));
-  assert.ok(grenadeEvs.some((e) => e.type === 'PICKUP_SPAWNED' && e.kind === 'CAMOUFLAGE'));
-  assert.ok(grenadeEvs.some((e) => e.type === 'PICKUP_SPAWNED' && e.kind === 'FRONTAL_ARMOR'));
+  assert.equal(
+    grenadeEvs.some((e) => e.type === 'EQUIPMENT_DROPPED' && e.equipment === 'CAMOUFLAGE'),
+    false,
+    '0-armor enemy must NOT drop equipment on GRENADE kill',
+  );
+  assert.equal(
+    grenadeEvs.some((e) => e.type === 'PICKUP_SPAWNED' && e.kind === 'CAMOUFLAGE'),
+    false,
+    '0-armor enemy equipment must NOT re-spawn on map after GRENADE kill',
+  );
+  assert.ok(
+    grenadeEvs.some((e) => e.type === 'EQUIPMENT_DROPPED' && e.equipment === 'FRONTAL_ARMOR'),
+    'Armored (shield > 0) enemy MUST drop worn equipment on GRENADE kill',
+  );
+  assert.ok(
+    grenadeEvs.some((e) => e.type === 'PICKUP_SPAWNED' && e.kind === 'FRONTAL_ARMOR'),
+    'Armored (shield > 0) enemy equipment MUST re-spawn on map after GRENADE kill',
+  );
   assert.equal(engine.getStatus(), 'STAGE_CLEAR');
 
   // Persistent Golden Eagle lives across nextLevel()!

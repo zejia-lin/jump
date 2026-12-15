@@ -55,7 +55,7 @@ export function getPickupColorFamily(kind: PickupKind): IconColorFamily {
     case 'HE_SHELL':
     case 'MINE':
       return 'RED';
-    // YELLOW family: Self Upgrades & 4 Equipment
+    // YELLOW family: Self Upgrades & 5 Equipment
     case 'ARMOR_UP':
     case 'UPGRADE_SPEED':
     case 'UPGRADE_PRIMARY':
@@ -64,6 +64,7 @@ export function getPickupColorFamily(kind: PickupKind): IconColorFamily {
     case 'SNOW_TREADS':
     case 'FRONTAL_ARMOR':
     case 'CAMOUFLAGE':
+    case 'RAINBOW_FRAME':
       return 'YELLOW';
     // SILVER-WHITE family: Tactical Powerups & Score Tokens
     default:
@@ -77,6 +78,7 @@ export function getPickupFrameStyle(kind: PickupKind): IconFrameStyle {
     case 'SNOW_TREADS':
     case 'FRONTAL_ARMOR':
     case 'CAMOUFLAGE':
+    case 'RAINBOW_FRAME':
     case 'SCORE_200':
     case 'SCORE_500':
     case 'SCORE_1000':
@@ -771,6 +773,108 @@ function drawTreeYellow(ctx: CanvasRenderingContext2D, pal: MonochromePalette): 
   });
 }
 
+/** RAINBOW_FRAME ("彩框"): sculpted 3D metallic prismatic beveled double-frame + central turbo star (transparent interior!). */
+function drawRainbowFrameEmblem(ctx: CanvasRenderingContext2D, pal: MonochromePalette): void {
+  withEmbossedShadow(ctx, () => {
+    const traceHollowRect = (m: number, rad: number) => {
+      const w = ICON_TEX_SIZE - m * 2;
+      ctx.beginPath();
+      ctx.moveTo(m + rad, m);
+      ctx.lineTo(m + w - rad, m);
+      ctx.quadraticCurveTo(m + w, m, m + w, m + rad);
+      ctx.lineTo(m + w, m + w - rad);
+      ctx.quadraticCurveTo(m + w, m + w, m + w - rad, m + w);
+      ctx.lineTo(m + rad, m + w);
+      ctx.quadraticCurveTo(m, m + w, m, m + w - rad);
+      ctx.lineTo(m, m + rad);
+      ctx.quadraticCurveTo(m, m, m + rad, m);
+      ctx.closePath();
+    };
+
+    // Diagonal sculpted metallic spectrum gradient (rich iridescent sheen, never flat!)
+    const prismGrad = ctx.createLinearGradient(22, 22, 106, 106);
+    prismGrad.addColorStop(0.0, '#fb7185'); // metallic ruby-rose
+    prismGrad.addColorStop(0.22, '#facc15'); // sunlit gold
+    prismGrad.addColorStop(0.45, '#34d399'); // emerald chrome
+    prismGrad.addColorStop(0.68, '#38bdf8'); // electric azure
+    prismGrad.addColorStop(0.88, '#a855f7'); // royal violet
+    prismGrad.addColorStop(1.0, '#f43f5e'); // crimson edge
+
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // 1. Primary sculpted hollow prismatic outer frame (transparent interior!)
+    traceHollowRect(25, 11);
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = 17.5;
+    ctx.stroke();
+
+    traceHollowRect(25, 11);
+    ctx.strokeStyle = prismGrad;
+    ctx.lineWidth = 12.2;
+    ctx.stroke();
+
+    // Specular metallic highlight thread along outer bevel
+    traceHollowRect(23.5, 11);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // 2. Crisp recessed inner golden hairline double-frame
+    traceHollowRect(40, 7);
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = 5.4;
+    ctx.stroke();
+
+    traceHollowRect(40, 7);
+    ctx.strokeStyle = makeReliefGradient(ctx, pal, 40, 40, 88, 88);
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // 3. Sculpted central 4-point metallic turbo prism star
+    const cx = 64;
+    const cy = 64;
+    const outer = 19;
+    const inner = 6.5;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 4;
+      const r = i % 2 === 0 ? outer : inner;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = makeRadialRelief(ctx, pal, cx - 2, cy - 2, outer);
+    ctx.fill();
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // 4. Four gleaming beveled corner prism studs
+    const cornerStuds: Array<[number, number, string]> = [
+      [25, 25, '#fde047'],
+      [103, 25, '#34d399'],
+      [103, 103, '#38bdf8'],
+      [25, 103, '#e879f9'],
+    ];
+    for (const [sx, sy, col] of cornerStuds) {
+      ctx.fillStyle = col;
+      ctx.strokeStyle = pal.rim;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 7.5);
+      ctx.lineTo(sx + 7.5, sy);
+      ctx.lineTo(sx, sy + 7.5);
+      ctx.lineTo(sx - 7.5, sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  });
+}
+
 /* ============================================================================
  * 3. SILVER-WHITE FAMILY — TACTICAL POWERUPS & SCORE TOKENS
  * ============================================================================ */
@@ -1253,6 +1357,9 @@ function bakePickupIcon(kind: PickupKind): HTMLCanvasElement {
       break;
     case 'CAMOUFLAGE':
       drawTreeYellow(ctx, pal);
+      break;
+    case 'RAINBOW_FRAME':
+      drawRainbowFrameEmblem(ctx, pal);
       break;
 
     // SILVER-WHITE — Tactical Powerups & Score Tokens
