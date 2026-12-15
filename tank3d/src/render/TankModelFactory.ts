@@ -39,10 +39,16 @@ export interface TankRig3D {
   barrelSlideGroup: THREE.Group;
   muzzleFlash: THREE.Group;
   equipGroup: THREE.Group;
+  invulnDomeGroup: THREE.Group;
+  invulnWireMat: THREE.MeshBasicMaterial;
+  invulnGlowMat: THREE.MeshBasicMaterial;
+  webCageGroup: THREE.Group;
+  webCageMat: THREE.MeshBasicMaterial;
   shieldBarGroup: THREE.Group;
   shieldBarFill: THREE.Mesh;
   trackWheels: THREE.Mesh[];
   paintMaterials: THREE.MeshStandardMaterial[];
+  trackMaterials: THREE.MeshStandardMaterial[];
   fadeMaterials: THREE.MeshStandardMaterial[];
   rainbowMaterials: THREE.MeshStandardMaterial[];
   firstPersonHideNodes: THREE.Object3D[];
@@ -52,8 +58,11 @@ export interface TankRig3D {
   colorVariant: number;
   muzzleFlashTimer: number;
   wheelPhase: number;
+  airTiltX: number;
+  airTiltZ: number;
   basePrimaryHex: number;
   camoFaded: boolean;
+  slowedTinted: boolean;
 }
 
 function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
@@ -307,10 +316,12 @@ export function createTankRig(tank: TankSnapshot3D): TankRig3D {
   });
 
   const paintMaterials = [primaryMat];
+  const trackMaterials = [trackMat, wheelMat];
   const fadeMaterials = [primaryMat, trimMat, barrelMat, trackMat, wheelMat];
 
   const root = new THREE.Group();
   const hullGroup = new THREE.Group();
+  hullGroup.rotation.order = 'YXZ';
   const turretGroup = new THREE.Group();
   const barrelGroup = new THREE.Group();
   const barrelSlideGroup = new THREE.Group();
@@ -653,6 +664,77 @@ export function createTankRig(tank: TankSnapshot3D): TankRig3D {
   // Muzzle flash should not cast shadows
   setShadow(muzzleFlash, false, false);
 
+  // HELMET / Invulnerability Dome: shimmering cyan-gold geodesic energy shield bubble
+  const invulnDomeGroup = new THREE.Group();
+  invulnDomeGroup.position.set(0, 0.88, 0);
+  const invulnWireMat = new THREE.MeshBasicMaterial({
+    color: '#5ef2ff',
+    wireframe: true,
+    transparent: true,
+    opacity: 0.58,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const invulnGlowMat = new THREE.MeshBasicMaterial({
+    color: '#ffd966',
+    transparent: true,
+    opacity: 0.16,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const invulnWireMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1.56, 12, 8),
+    invulnWireMat,
+  );
+  const invulnGlowMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1.5, 16, 12),
+    invulnGlowMat,
+  );
+  invulnDomeGroup.add(invulnGlowMesh, invulnWireMesh);
+  invulnDomeGroup.visible = false;
+  root.add(invulnDomeGroup);
+
+  // SPIDER_WEB Freeze Cage: glowing white-silver 3D spider-web wireframe cage
+  const webCageGroup = new THREE.Group();
+  webCageGroup.position.set(0, 0.85, 0);
+  const webCageMat = new THREE.MeshBasicMaterial({
+    color: '#edf8ff',
+    wireframe: true,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const webRingMat = new THREE.MeshBasicMaterial({
+    color: '#dbeeff',
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const webShell = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(1.48, 1),
+    webCageMat,
+  );
+  webCageGroup.add(webShell);
+
+  const ringAngles: Array<[number, number, number]> = [
+    [Math.PI / 2, 0, 0],
+    [Math.PI / 3, Math.PI / 5, 0.25],
+    [-Math.PI / 3, -Math.PI / 5, -0.25],
+  ];
+  for (const [rx, ry, rz] of ringAngles) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.38, 0.028, 5, 10),
+      webRingMat,
+    );
+    ring.rotation.set(rx, ry, rz);
+    webCageGroup.add(ring);
+  }
+  webCageGroup.visible = false;
+  root.add(webCageGroup);
+
   // Floating shield bar (visible for enemies with shield > 0)
   const shieldBarGroup = new THREE.Group();
   shieldBarGroup.position.set(0, 2.25, 0);
@@ -686,10 +768,16 @@ export function createTankRig(tank: TankSnapshot3D): TankRig3D {
     barrelSlideGroup,
     muzzleFlash,
     equipGroup,
+    invulnDomeGroup,
+    invulnWireMat,
+    invulnGlowMat,
+    webCageGroup,
+    webCageMat,
     shieldBarGroup,
     shieldBarFill,
     trackWheels,
     paintMaterials,
+    trackMaterials,
     fadeMaterials,
     rainbowMaterials,
     firstPersonHideNodes,
@@ -699,8 +787,11 @@ export function createTankRig(tank: TankSnapshot3D): TankRig3D {
     colorVariant: tank.colorVariant,
     muzzleFlashTimer: 0,
     wheelPhase: 0,
+    airTiltX: 0,
+    airTiltZ: 0,
     basePrimaryHex: new THREE.Color(palette.primary).getHex(),
     camoFaded: false,
+    slowedTinted: false,
   };
 }
 
@@ -733,9 +824,17 @@ export function setTankFirstPersonHidden(rig: TankRig3D, hideHull: boolean): voi
   for (const node of rig.firstPersonHideNodes) {
     node.visible = !hideHull;
   }
+  if (hideHull) {
+    rig.invulnDomeGroup.visible = false;
+    rig.webCageGroup.visible = false;
+  }
 }
 
 const tmpRainbowColor = new THREE.Color();
+const tmpDomeCyan = new THREE.Color(0x4deeff);
+const tmpDomeGold = new THREE.Color(0xffd84d);
+const tmpCharredAmber = new THREE.Color(0x5c3614);
+const tmpBaseColor = new THREE.Color();
 
 export function syncTankRig(
   rig: TankRig3D,
@@ -756,18 +855,37 @@ export function syncTankRig(
   // Barrel recoil kickback along local +Z
   rig.barrelSlideGroup.position.z = Math.max(0, tank.recoil) * 0.3;
 
-  // Track wheel rotation & subtle suspension bob while moving
+  // Track wheel rotation, suspension bob & parabolic mine-launch air tumble
   const speed = Math.hypot(tank.vx, tank.vz);
-  if (tank.moving || speed > 0.2) {
-    rig.wheelPhase += dt * Math.max(4, speed * 2.2);
-    rig.hullGroup.position.y = Math.abs(Math.sin(rig.wheelPhase)) * 0.028;
-    rig.hullGroup.rotation.x = Math.sin(rig.wheelPhase * 0.5) * 0.012;
-    for (const wheel of rig.trackWheels) {
-      wheel.rotation.x = -rig.wheelPhase;
-    }
+  const inAirLaunch = tank.launching && tank.y > 0.2;
+
+  if (inAirLaunch) {
+    const altFactor = Math.min(1, tank.y / 3.2);
+    const targetTiltX = Math.sin(timeSec * 8.5) * 0.34 * altFactor + 0.14 * altFactor;
+    const targetTiltZ = Math.cos(timeSec * 7.2) * 0.28 * altFactor;
+    const blend = 1 - Math.exp(-10 * dt);
+    rig.airTiltX += (targetTiltX - rig.airTiltX) * blend;
+    rig.airTiltZ += (targetTiltZ - rig.airTiltZ) * blend;
+    rig.hullGroup.position.y = 0;
+    rig.hullGroup.rotation.x = rig.airTiltX;
+    rig.hullGroup.rotation.z = rig.airTiltZ;
   } else {
-    rig.hullGroup.position.y *= Math.max(0, 1 - dt * 10);
-    rig.hullGroup.rotation.x *= Math.max(0, 1 - dt * 10);
+    const levelBlend = Math.max(0, 1 - dt * 12);
+    rig.airTiltX *= levelBlend;
+    rig.airTiltZ *= levelBlend;
+
+    if (tank.moving || speed > 0.2) {
+      rig.wheelPhase += dt * Math.max(4, speed * 2.2);
+      rig.hullGroup.position.y = Math.abs(Math.sin(rig.wheelPhase)) * 0.028;
+      rig.hullGroup.rotation.x = rig.airTiltX + Math.sin(rig.wheelPhase * 0.5) * 0.012;
+      for (const wheel of rig.trackWheels) {
+        wheel.rotation.x = -rig.wheelPhase;
+      }
+    } else {
+      rig.hullGroup.position.y *= Math.max(0, 1 - dt * 10);
+      rig.hullGroup.rotation.x = rig.airTiltX;
+    }
+    rig.hullGroup.rotation.z = rig.airTiltZ;
   }
 
   // Dynamic equipment rebuild if equipment changed
@@ -806,16 +924,80 @@ export function syncTankRig(
     }
   }
 
-  // Elite pulsing red-crimson highlight & spawn invulnerability shimmer
+  // Slowed chassis damage: subtle charred dark-amber tint on tracks & hull
+  const isSlowed = tank.slowedTimer > 0;
+  if (isSlowed !== rig.slowedTinted) {
+    rig.slowedTinted = isSlowed;
+    tmpBaseColor.setHex(rig.basePrimaryHex);
+    for (const mat of rig.paintMaterials) {
+      if (isSlowed) {
+        mat.color.copy(tmpBaseColor).lerp(tmpCharredAmber, 0.36);
+      } else {
+        mat.color.copy(tmpBaseColor);
+      }
+    }
+    for (let i = 0; i < rig.trackMaterials.length; i++) {
+      const tMat = rig.trackMaterials[i];
+      if (isSlowed) {
+        tMat.color.setHex(i === 0 ? 0x3f2915 : 0x5c3c1e);
+        tMat.emissive.setHex(0x4a2208);
+        tMat.emissiveIntensity = 0.55;
+      } else {
+        tMat.color.setHex(i === 0 ? 0x2a2d33 : 0x454b54);
+        tMat.emissive.setHex(0x000000);
+        tMat.emissiveIntensity = 0;
+      }
+    }
+  }
+
+  // HELMET / Invulnerability Dome shimmer
+  const showInvuln = tank.invulnerableTimer > 0;
+  rig.invulnDomeGroup.visible = showInvuln;
+  if (showInvuln) {
+    rig.invulnDomeGroup.rotation.y = timeSec * 1.1;
+    rig.invulnDomeGroup.rotation.x = Math.sin(timeSec * 1.5) * 0.16;
+    const shimmer = 0.5 + 0.5 * Math.sin(timeSec * 6.5);
+    const expiryBlink =
+      tank.invulnerableTimer < 2.0
+        ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(timeSec * 22))
+        : 1.0;
+    rig.invulnWireMat.color.copy(tmpDomeCyan).lerp(tmpDomeGold, shimmer);
+    rig.invulnGlowMat.color.copy(tmpDomeGold).lerp(tmpDomeCyan, shimmer);
+    rig.invulnWireMat.opacity = (0.42 + shimmer * 0.28) * expiryBlink;
+    rig.invulnGlowMat.opacity = (0.11 + shimmer * 0.1) * expiryBlink;
+  }
+
+  // SPIDER_WEB Freeze Cage overlay
+  const showWeb = tank.webbedTimer > 0;
+  rig.webCageGroup.visible = showWeb;
+  if (showWeb) {
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
+    rig.webCageGroup.rotation.y = Math.sin(timeSec * 0.7) * 0.12;
+    const webFade =
+      tank.webbedTimer < 1.5
+        ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(timeSec * 18))
+        : 1.0;
+    rig.webCageMat.opacity = (0.68 + pulse * 0.24) * webFade;
+  }
+
+  // Paint emissive highlights: invulnerability / spider-web frost / elite / charred damage
   for (const mat of rig.paintMaterials) {
     if (tank.invulnerableTimer > 0) {
       const pulse = 0.5 + 0.5 * Math.sin(timeSec * 16);
-      mat.emissive.setRGB(0.55 * pulse, 0.5 * pulse, 0.25 * pulse);
-      mat.emissiveIntensity = 0.9;
+      mat.emissive.setRGB(0.32 * pulse, 0.52 * pulse, 0.48 * pulse);
+      mat.emissiveIntensity = 0.78;
+    } else if (tank.webbedTimer > 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 6);
+      mat.emissive.setRGB(0.45 + 0.15 * pulse, 0.55 + 0.15 * pulse, 0.65 + 0.15 * pulse);
+      mat.emissiveIntensity = 0.55;
     } else if (tank.isElite) {
       const pulse = 0.5 + 0.5 * Math.sin(timeSec * 10);
       mat.emissive.setRGB(0.85 * pulse, 0.08 * pulse, 0.06 * pulse);
       mat.emissiveIntensity = 0.85;
+    } else if (isSlowed) {
+      const smolder = 0.5 + 0.5 * Math.sin(timeSec * 7.5);
+      mat.emissive.setRGB(0.32 + 0.12 * smolder, 0.14 + 0.05 * smolder, 0.03);
+      mat.emissiveIntensity = 0.42;
     } else {
       mat.emissive.setHex(0x000000);
       mat.emissiveIntensity = 0;

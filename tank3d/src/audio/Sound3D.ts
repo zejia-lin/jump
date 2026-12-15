@@ -386,6 +386,18 @@ export class Sound3D {
               playbackRate: 1.0 * this.jitter(0.03),
               pan: spatial.pan,
             });
+          } else if (ev.kind === 'MINE' && this.allow('mine_boom', 95)) {
+            this.playExplosionSample('bom1', {
+              volume: 0.84 * spatial.gain,
+              playbackRate: 0.96 * this.jitter(0.04),
+              pan: spatial.pan,
+            });
+          } else if (ev.kind === 'GRENADE' && this.allow('grenade_boom', 160)) {
+            this.playExplosionSample('bom', {
+              volume: 0.92,
+              playbackRate: 0.9,
+              pan: 0,
+            });
           } else if (ev.kind === 'FLAME_IMPACT' && this.allow('flame_hit', 120)) {
             if (spatial.gain >= 0.14) {
               this.playFlameFlareUp(0.8 * spatial.gain, spatial.pan);
@@ -396,6 +408,159 @@ export class Sound3D {
               playbackRate: 0.86,
               pan: spatial.pan,
             });
+          }
+          break;
+        }
+        case 'MINE_PLACED': {
+          const isPlayer = ev.ownerTeam === 'PLAYER';
+          const spatial = isPlayer
+            ? { gain: 1, pan: 0, distance: 0 }
+            : this.computeSpatialMix(ev.x, ev.z, snapshot, cameraYaw, 10, 52, 0.08);
+          if (spatial.gain >= 0.14 && this.allow('mine_place', 85)) {
+            this.playSample('box', {
+              volume: (isPlayer ? 0.66 : 0.44) * spatial.gain,
+              playbackRate: (isPlayer ? 1.04 : 0.94) * this.jitter(0.03),
+              pan: spatial.pan,
+            });
+          }
+          break;
+        }
+        case 'MINE_DETECTED': {
+          const spatial = this.computeSpatialMix(
+            ev.x,
+            ev.z,
+            snapshot,
+            cameraYaw,
+            10,
+            56,
+            0.16,
+          );
+          if (this.allow('mine_detect', 150)) {
+            this.playSample('select', {
+              volume: 0.56 * spatial.gain,
+              playbackRate: 1.48 * this.jitter(0.03),
+              pan: spatial.pan,
+            });
+          }
+          break;
+        }
+        case 'MINE_DETONATED': {
+          const spatial = this.computeSpatialMix(
+            ev.x,
+            ev.z,
+            snapshot,
+            cameraYaw,
+            12,
+            76,
+            0.14,
+          );
+          if (this.allow('mine_boom', 95)) {
+            this.playExplosionSample('bom1', {
+              volume: 0.84 * spatial.gain,
+              playbackRate: 0.96 * this.jitter(0.04),
+              pan: spatial.pan,
+            });
+          }
+          break;
+        }
+        case 'PICKUP_COLLECTED': {
+          const isPlayer = ev.byTeam === 'PLAYER';
+          const spatial = isPlayer
+            ? { gain: 1, pan: 0, distance: 0 }
+            : this.computeSpatialMix(ev.x, ev.z, snapshot, cameraYaw, 10, 52, 0.08);
+          const isRare =
+            ev.rarity === 'T3' ||
+            ev.rarity === 'T4' ||
+            ev.category === 'EQUIPMENT';
+          if (isRare) {
+            if (this.allow('sfx_sam02', 120)) {
+              this.playSample('sam02', {
+                volume: (isPlayer ? 0.72 : 0.42) * spatial.gain,
+                playbackRate: ev.rarity === 'T4' ? 1.06 : 1.0,
+                pan: spatial.pan,
+              });
+            }
+          } else {
+            if (this.allow('sfx_sas12', 110)) {
+              this.playSample('sas12', {
+                volume: (isPlayer ? 0.64 : 0.36) * spatial.gain,
+                playbackRate: 1.05 * this.jitter(0.02),
+                pan: spatial.pan,
+              });
+            }
+          }
+          break;
+        }
+        case 'EQUIPMENT_DROPPED': {
+          const spatial = this.computeSpatialMix(
+            ev.x,
+            ev.z,
+            snapshot,
+            cameraYaw,
+            10,
+            56,
+            0.08,
+          );
+          if (spatial.gain >= 0.16 && this.allow('equip_drop', 120)) {
+            this.playSample('box', {
+              volume: 0.46 * spatial.gain,
+              playbackRate: 1.16,
+              pan: spatial.pan,
+            });
+          }
+          break;
+        }
+        case 'SPIDER_WEB_CAST':
+        case 'BASE_LIFE_GAINED': {
+          if (this.allow('sfx_sam02', 120)) {
+            this.playSample('sam02', {
+              volume: 0.74,
+              playbackRate: ev.type === 'BASE_LIFE_GAINED' ? 1.08 : 0.96,
+            });
+          }
+          break;
+        }
+        case 'BASE_FORTIFIED':
+        case 'FIRE_EXTINGUISHED':
+        case 'MINE_SWEEPER_ACTIVATED': {
+          if (this.allow('sfx_sas12', 110)) {
+            this.playSample('sas12', {
+              volume: 0.68,
+              playbackRate:
+                ev.type === 'MINE_SWEEPER_ACTIVATED'
+                  ? 1.14
+                  : ev.type === 'FIRE_EXTINGUISHED'
+                    ? 0.96
+                    : 1.02,
+            });
+          }
+          break;
+        }
+        case 'TANK_SLOWED': {
+          const isPlayer = ev.tankId === 'player';
+          const spatial = isPlayer
+            ? { gain: 1, pan: 0, distance: 0 }
+            : this.computeSpatialMix(ev.x, ev.z, snapshot, cameraYaw, 10, 52, 0.08);
+          if (spatial.gain >= 0.15 && this.allow('tank_slowed', 140)) {
+            this.playTankSlowedClatter((isPlayer ? 0.9 : 0.68) * spatial.gain, spatial.pan);
+          }
+          break;
+        }
+        case 'TANK_LAUNCHED': {
+          const isPlayer = ev.tankId === 'player';
+          const spatial = isPlayer
+            ? { gain: 1, pan: 0, distance: 0 }
+            : this.computeSpatialMix(
+                ev.fromX,
+                ev.fromZ,
+                snapshot,
+                cameraYaw,
+                12,
+                64,
+                0.12,
+              );
+          if (spatial.gain >= 0.15 && this.allow('tank_launched', 150)) {
+            this.playTankLaunchWhoosh((isPlayer ? 0.95 : 0.72) * spatial.gain, spatial.pan);
           }
           break;
         }
@@ -1034,6 +1199,81 @@ export class Sound3D {
       volume: vol * 0.78,
       pan,
     });
+  }
+
+  private playTankSlowedClatter(vol: number, pan: number): void {
+    if (vol <= 0.015) return;
+    this.playCutleryClink({
+      baseHz: 2440 * this.jitter(0.04),
+      duration: 0.09,
+      volume: vol * 0.82,
+      pan,
+      delaySec: 0,
+    });
+    this.playCutleryClink({
+      baseHz: 1860 * this.jitter(0.04),
+      duration: 0.115,
+      volume: vol * 0.76,
+      pan,
+      delaySec: 0.068,
+    });
+  }
+
+  private playTankLaunchWhoosh(vol: number, pan: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.masterBus || vol <= 0.015) return;
+
+    const now = ctx.currentTime;
+    const dur = 0.36;
+
+    // Rising arcade launch pitch sweep (sine + triangle through vintage synthBus)
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc2.type = 'triangle';
+
+    osc1.frequency.setValueAtTime(195 * this.jitter(0.03), now);
+    osc1.frequency.exponentialRampToValueAtTime(880, now + dur * 0.85);
+    osc1.frequency.exponentialRampToValueAtTime(640, now + dur);
+
+    osc2.frequency.setValueAtTime(290 * this.jitter(0.03), now);
+    osc2.frequency.exponentialRampToValueAtTime(1240, now + dur * 0.82);
+
+    const toneGain = ctx.createGain();
+    toneGain.gain.setValueAtTime(0.0001, now);
+    toneGain.gain.linearRampToValueAtTime(0.22 * vol, now + 0.025);
+    toneGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc1.connect(toneGain);
+    osc2.connect(toneGain);
+    this.connectSynth(toneGain, pan);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + dur + 0.02);
+    osc2.stop(now + dur + 0.02);
+
+    // Rising airy whoosh layer
+    if (this.whiteNoise) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteNoise;
+      const offset = Math.random() * Math.max(0.01, this.whiteNoise.duration - dur - 0.04);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.exponentialRampToValueAtTime(2400, now + dur * 0.9);
+      bp.Q.value = 1.6;
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.0001, now);
+      nGain.gain.linearRampToValueAtTime(0.18 * vol, now + 0.04);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(bp);
+      bp.connect(nGain);
+      this.connectSynth(nGain, pan);
+      src.start(now, offset, dur + 0.02);
+    }
   }
 
   private playRapidBiuGun(vol: number, pan: number): void {

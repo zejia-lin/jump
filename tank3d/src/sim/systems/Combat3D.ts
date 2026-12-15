@@ -2,6 +2,7 @@ import {
   AP_BULLET_SPEED,
   AP_COOLDOWN,
   CELL_SIZE,
+  ENEMY_MAX_MINES,
   FLAME_BULLET_SPEED,
   FLAME_COOLDOWN,
   FLAME_MAX_RANGE,
@@ -11,6 +12,15 @@ import {
   MG_BULLET_SPEED,
   MG_COOLDOWN,
   MG_DAMAGE,
+  MINE_ARM_DELAY,
+  MINE_CHAIN_RADIUS,
+  MINE_COOLDOWN,
+  MINE_DAMAGE,
+  MINE_DETECT_RADIUS,
+  MINE_LAUNCH_DURATION,
+  MINE_TELEPORT_CHANCE,
+  MINE_TRIGGER_RADIUS,
+  PICKUP_DEFAULT_TTL,
   PLAYER_RESPAWN_DELAY,
   PRIMARY_BULLET_SPEEDS,
   PRIMARY_COOLDOWNS,
@@ -24,23 +34,30 @@ import {
 import type {
   BaseEagleState3D,
   FireZoneState3D,
+  MineState3D,
+  PickupState3D,
   ProjectileState3D,
   TankState3D,
 } from '../state.ts';
-import type { Event3D, ProjectileKind3D, TankTeam } from '../types.ts';
+import type { Event3D, PickupKind3D, ProjectileKind3D, TankTeam } from '../types.ts';
 import type { VoxelMap3D } from '../world/VoxelMap3D.ts';
+import { rollEquipmentDrop, rollPowerupDrop, rollWeaponDrop } from './PickupSystem3D.ts';
 
 export interface CombatContext3D {
   map: VoxelMap3D;
   player: TankState3D;
   enemies: TankState3D[];
   projectiles: ProjectileState3D[];
+  mines: MineState3D[];
+  pickups: PickupState3D[];
   fireZones: FireZoneState3D[];
   base: BaseEagleState3D;
   events: Event3D[];
+  rng: () => number;
   nextId: (prefix: string) => string;
   addScore: (points: number) => void;
   onBaseDestroyed: () => void;
+  onSpawnRandomPickup: (kind: PickupKind3D, ttl: number | null) => void;
 }
 
 const TANK_HIT_HEIGHT = 1.85;
@@ -141,7 +158,68 @@ export function tryFireSecondary3D(tank: TankState3D, ctx: CombatContext3D): boo
     return false;
   }
   if (tank.secondaryType === 'MINE') {
-    return false;
+    if (tank.launching) {
+      return false;
+    }
+    if (tank.team === 'ENEMY') {
+      let activeEnemyMines = 0;
+      for (let i = 0; i < ctx.mines.length; i++) {
+        const m = ctx.mines[i];
+        if (m.alive && m.ownerTeam === 'ENEMY') {
+          activeEnemyMines += 1;
+        }
+      }
+      if (activeEnemyMines >= ENEMY_MAX_MINES) {
+        return false;
+      }
+    }
+
+    const fwd = yawToForward(tank.hullYaw);
+    let mx = tank.x - fwd.x * 0.55;
+    let mz = tank.z - fwd.z * 0.55;
+    if (!ctx.map.canCircleOccupy(mx, mz, 0.35, tank.equipment === 'AMPHIBIOUS')) {
+      mx = tank.x;
+      mz = tank.z;
+    }
+
+    // Avoid enemy minelayers stacking mines on the exact same spot
+    if (tank.team === 'ENEMY') {
+      for (let i = 0; i < ctx.mines.length; i++) {
+        const m = ctx.mines[i];
+        if (m.alive && m.ownerTeam === 'ENEMY' && Math.hypot(m.x - mx, m.z - mz) < 2.0) {
+          return false;
+        }
+      }
+    }
+
+    let cooldown = MINE_COOLDOWN;
+    if (tank.equipment === 'RAINBOW_FRAME') {
+      cooldown *= RAINBOW_FIRE_COOLDOWN_MULTIPLIER;
+    }
+
+    const mine: MineState3D = {
+      id: ctx.nextId('mine'),
+      ownerId: tank.id,
+      ownerTeam: tank.team,
+      x: mx,
+      z: mz,
+      armTimer: MINE_ARM_DELAY,
+      revealed: tank.team === 'PLAYER',
+      alive: true,
+    };
+    ctx.mines.push(mine);
+    tank.secondaryAmmo = Math.max(0, tank.secondaryAmmo - 1);
+    tank.secondaryCooldown = cooldown;
+    tank.secondaryCooldownMax = cooldown;
+
+    ctx.events.push({
+      type: 'MINE_PLACED',
+      mineId: mine.id,
+      ownerTeam: tank.team,
+      x: mine.x,
+      z: mine.z,
+    });
+    return true;
   }
 
   const kind: ProjectileKind3D = tank.secondaryType;
@@ -271,19 +349,56 @@ export function applyTankDamage3D(
 
   let killed = false;
   if (instantKill) {
+    if (target.equipment !== null) {
+      const dropped = target.equipment;
+      target.equipment = null;
+      if (target.shield >= 1) {
+        ctx.events.push({
+          type: 'EQUIPMENT_DROPPED',
+          equipment: dropped,
+          x: target.x,
+          z: target.z,
+        });
+        ctx.onSpawnRandomPickup(dropped, null);
+      }
+    }
     target.shield = 0;
     target.hullHp = 0;
     killed = true;
   } else if (target.shield <= 0) {
     // 0-armor rule: shield === 0 tank (even with equipment) dies immediately when hullHp depleted
-    // (1 primary hit >= 1 kills immediately without dropping equipment).
+    // with ZERO equipment drop.
     target.hullHp -= dmg;
     if (target.hullHp <= 0) {
       target.hullHp = 0;
+      target.equipment = null;
       killed = true;
     }
+  } else if (target.equipment !== null && target.shield >= 1) {
+    // Equipment absorbs hit when shield >= 1: pop equipment & respawn randomly on map (ttl: null)
+    const dropped = target.equipment;
+    target.equipment = null;
+    ctx.events.push({
+      type: 'EQUIPMENT_DROPPED',
+      equipment: dropped,
+      x: target.x,
+      z: target.z,
+    });
+    ctx.onSpawnRandomPickup(dropped, null);
+    ctx.events.push({
+      type: 'TANK_HIT',
+      tankId: target.id,
+      team: target.team,
+      fromX,
+      fromZ,
+      x: target.x,
+      y: impactY,
+      z: target.z,
+      remainingShield: target.shield,
+    });
+    return false;
   } else {
-    // shield >= 1 protects hull; overflow damage spills into hullHp
+    // shield protects hull; overflow damage spills into hullHp
     const totalHp = target.shield + target.hullHp - dmg;
     if (totalHp <= 0) {
       target.shield = 0;
@@ -303,11 +418,27 @@ export function applyTankDamage3D(
     target.vx = 0;
     target.vz = 0;
     target.moving = false;
+    target.launching = false;
+    target.y = 0;
     if (target.team === 'PLAYER') {
       target.lives = Math.max(0, target.lives - 1);
       target.respawnTimer = target.lives > 0 ? PLAYER_RESPAWN_DELAY : 0;
     } else {
       ctx.addScore(target.isElite ? 300 : 100);
+      // Enemy death drops: elite ALWAYS drops powerup/equipment; normal has 28% chance for weapon/powerup
+      if (target.isElite) {
+        if (ctx.rng() < 0.25) {
+          ctx.onSpawnRandomPickup(rollEquipmentDrop(ctx.rng), null);
+        } else {
+          ctx.onSpawnRandomPickup(rollPowerupDrop(ctx.rng), PICKUP_DEFAULT_TTL);
+        }
+      } else if (ctx.rng() < 0.28) {
+        if (ctx.rng() < 0.35) {
+          ctx.onSpawnRandomPickup(rollWeaponDrop(ctx.rng), PICKUP_DEFAULT_TTL);
+        } else {
+          ctx.onSpawnRandomPickup(rollPowerupDrop(ctx.rng), PICKUP_DEFAULT_TTL);
+        }
+      }
     }
 
     ctx.events.push({
@@ -459,6 +590,16 @@ function triggerHeExplosion3D(
     }
   }
 
+  // HE splash also clears/detonates any mines within HE_SPLASH_RADIUS
+  for (let i = 0; i < ctx.mines.length; i++) {
+    const m = ctx.mines[i];
+    if (!m.alive) continue;
+    if (Math.hypot(m.x - ix, m.z - iz) <= radius) {
+      detonateMine3D(m, ctx);
+    }
+  }
+  pruneDeadMines(ctx.mines);
+
   // Splash damage (3-4 dmg) + slow surviving opposing tanks
   const allTargets: TankState3D[] = ownerTeam === 'PLAYER' ? ctx.enemies : [ctx.player];
   for (let i = 0; i < allTargets.length; i++) {
@@ -470,9 +611,160 @@ function triggerHeExplosion3D(
       const killed = applyTankDamage3D(t, dmg, ix, iz, Math.max(0.5, iy), false, ctx);
       if (!killed && t.alive) {
         t.slowedTimer = Math.max(t.slowedTimer, 3.0);
+        ctx.events.push({
+          type: 'TANK_SLOWED',
+          tankId: t.id,
+          x: t.x,
+          z: t.z,
+        });
       }
     }
   }
+}
+
+function pruneDeadMines(mines: MineState3D[]): void {
+  let write = 0;
+  for (let i = 0; i < mines.length; i++) {
+    if (mines[i].alive) {
+      mines[write++] = mines[i];
+    }
+  }
+  mines.length = write;
+}
+
+export function detonateMine3D(startMine: MineState3D, ctx: CombatContext3D): void {
+  if (!startMine.alive) {
+    return;
+  }
+
+  const queue: MineState3D[] = [startMine];
+  while (queue.length > 0) {
+    const mine = queue.shift()!;
+    if (!mine.alive) continue;
+    mine.alive = false;
+
+    ctx.events.push({
+      type: 'MINE_DETONATED',
+      mineId: mine.id,
+      x: mine.x,
+      z: mine.z,
+    });
+    ctx.events.push({
+      type: 'EXPLOSION',
+      kind: 'MINE',
+      x: mine.x,
+      y: 0.4,
+      z: mine.z,
+      radius: MINE_CHAIN_RADIUS,
+    });
+
+    // Damage opposing grounded non-SNOW_TREADS tanks (mines break NO walls!)
+    const opposing: TankState3D[] =
+      mine.ownerTeam === 'PLAYER' ? ctx.enemies : [ctx.player];
+    for (let i = 0; i < opposing.length; i++) {
+      const t = opposing[i];
+      if (!t.alive || t.launching || t.equipment === 'SNOW_TREADS') continue;
+      const hitRadius = Math.max(MINE_TRIGGER_RADIUS, t.radius + 1.05);
+      if (Math.hypot(t.x - mine.x, t.z - mine.z) <= hitRadius) {
+        const wasInvuln = t.invulnerableTimer > 0;
+        const killed = applyTankDamage3D(t, MINE_DAMAGE, mine.x, mine.z, 0.5, false, ctx);
+        // 35% 3D parabolic launch if victim survives
+        if (!killed && t.alive && !t.launching && !wasInvuln && ctx.rng() < MINE_TELEPORT_CHANCE) {
+          const avoidPoints: Array<{ x: number; z: number; minDist?: number }> = [];
+          const allTanks: TankState3D[] = [ctx.player, ...ctx.enemies];
+          for (let k = 0; k < allTanks.length; k++) {
+            const other = allTanks[k];
+            if (other.alive && other.id !== t.id) {
+              avoidPoints.push({ x: other.x, z: other.z, minDist: other.radius * 2.4 });
+            }
+          }
+          const amphibious = t.equipment === 'AMPHIBIOUS';
+          const landing =
+            ctx.map.findSafePoint(ctx.rng, t.radius, amphibious, avoidPoints, {
+              originX: t.x,
+              originZ: t.z,
+              minDist: 5,
+              maxDist: 18,
+            }) ?? ctx.map.findSafePoint(ctx.rng, t.radius, amphibious, avoidPoints);
+
+          if (landing) {
+            t.launching = true;
+            t.launchTimer = 0;
+            t.launchDuration = MINE_LAUNCH_DURATION;
+            t.launchFromX = t.x;
+            t.launchFromZ = t.z;
+            t.launchToX = landing.x;
+            t.launchToZ = landing.z;
+            t.vx = 0;
+            t.vz = 0;
+            ctx.events.push({
+              type: 'TANK_LAUNCHED',
+              tankId: t.id,
+              fromX: t.launchFromX,
+              fromZ: t.launchFromZ,
+              toX: t.launchToX,
+              toZ: t.launchToZ,
+            });
+          }
+        }
+      }
+    }
+
+    // Chain-detonate neighboring mines within MINE_CHAIN_RADIUS
+    for (let i = 0; i < ctx.mines.length; i++) {
+      const other = ctx.mines[i];
+      if (!other.alive) continue;
+      if (Math.hypot(other.x - mine.x, other.z - mine.z) <= MINE_CHAIN_RADIUS) {
+        queue.push(other);
+      }
+    }
+  }
+}
+
+export function stepMines3D(dt: number, ctx: CombatContext3D): void {
+  const { mines, player, enemies } = ctx;
+  if (mines.length === 0) {
+    return;
+  }
+
+  for (let i = 0; i < mines.length; i++) {
+    const mine = mines[i];
+    if (!mine.alive) continue;
+
+    // 1. Arm delay countdown
+    if (mine.armTimer > 0) {
+      mine.armTimer = Math.max(0, mine.armTimer - dt);
+    }
+
+    // 2. Proximity detection of concealed enemy mines by player
+    if (mine.ownerTeam === 'ENEMY' && !mine.revealed && player.alive) {
+      const dist = Math.hypot(player.x - mine.x, player.z - mine.z);
+      if (dist <= MINE_DETECT_RADIUS) {
+        mine.revealed = true;
+        ctx.events.push({
+          type: 'MINE_DETECTED',
+          mineId: mine.id,
+          x: mine.x,
+          z: mine.z,
+        });
+      }
+    }
+
+    // 3. Trigger check once armed
+    if (mine.armTimer > 0) continue;
+
+    const opposing: TankState3D[] = mine.ownerTeam === 'PLAYER' ? enemies : [player];
+    for (let j = 0; j < opposing.length; j++) {
+      const t = opposing[j];
+      if (!t.alive || t.launching || t.equipment === 'SNOW_TREADS') continue;
+      if (Math.hypot(t.x - mine.x, t.z - mine.z) <= MINE_TRIGGER_RADIUS) {
+        detonateMine3D(mine, ctx);
+        break;
+      }
+    }
+  }
+
+  pruneDeadMines(mines);
 }
 
 function triggerFlameImpact3D(
@@ -535,7 +827,7 @@ export function intersectSegmentWithTank3D(
   const py = y0 + dy * t;
   const pz = z0 + dz * t;
 
-  if (py < 0 || py > TANK_HIT_HEIGHT) {
+  if (py < tank.y || py > tank.y + TANK_HIT_HEIGHT) {
     return null;
   }
 
@@ -890,7 +1182,7 @@ export function stepFireAndBurning3D(dt: number, ctx: CombatContext3D): void {
   const allTanks: TankState3D[] = [ctx.player, ...ctx.enemies];
   for (let i = 0; i < allTanks.length; i++) {
     const t = allTanks[i];
-    if (!t.alive) continue;
+    if (!t.alive || t.launching) continue;
     t.fireDotTimer = Math.max(0, t.fireDotTimer - dt);
     if (t.fireDotTimer > 0) continue;
 

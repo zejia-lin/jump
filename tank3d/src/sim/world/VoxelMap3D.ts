@@ -323,6 +323,153 @@ export class VoxelMap3D {
     return out;
   }
 
+  extinguishAllBurningForests(): number {
+    if (this.burningIndices.size === 0) {
+      return 0;
+    }
+    let cleared = 0;
+    for (const idx of Array.from(this.burningIndices)) {
+      const cell = this.cells[idx];
+      if (cell.burning) {
+        cell.burning = false;
+        cell.burnTimer = 0;
+        this.markDirty(cell.col, cell.row);
+        cleared += 1;
+      }
+    }
+    this.burningIndices.clear();
+    return cleared;
+  }
+
+  /**
+   * SHOVEL powerup: fortifies the 8-cell inner HQ enclosure (`dc=-1..2, dr=-1` and sides `dc=-1/+2, dr=0..1`)
+   * into indestructible STEEL while active, or restores them to full 3HP REINFORCED_BRICK on expiry.
+   */
+  fortifyBaseRing(baseCol: number, baseRow: number, fortify: boolean): void {
+    const ringOffsets: ReadonlyArray<readonly [number, number]> = [
+      [-1, -1],
+      [0, -1],
+      [1, -1],
+      [2, -1],
+      [-1, 0],
+      [2, 0],
+      [-1, 1],
+      [2, 1],
+    ];
+
+    for (let i = 0; i < ringOffsets.length; i++) {
+      const col = baseCol + ringOffsets[i][0];
+      const row = baseRow + ringOffsets[i][1];
+      const cell = this.getCell(col, row);
+      if (!cell || cell.type === 'BASE_EAGLE') {
+        continue;
+      }
+      if (cell.burning) {
+        this.burningIndices.delete(row * this.cols + col);
+      }
+      cell.burning = false;
+      cell.burnTimer = 0;
+      cell.scorched = false;
+
+      if (fortify) {
+        cell.type = 'STEEL';
+        cell.hp = 999;
+        cell.maxHp = 999;
+        cell.subMask = 0;
+        cell.subHp = [0, 0, 0, 0, 0, 0, 0, 0];
+      } else {
+        cell.type = 'REINFORCED_BRICK';
+        cell.hp = 24;
+        cell.maxHp = 24;
+        cell.subMask = SUB_ALL_8;
+        cell.subHp = [3, 3, 3, 3, 3, 3, 3, 3];
+      }
+      this.markDirty(col, row);
+    }
+  }
+
+  findSafePoint(
+    rng: () => number,
+    radius: number,
+    amphibious: boolean,
+    avoidPoints?: readonly { x: number; z: number; minDist?: number }[],
+    range?: { originX: number; originZ: number; minDist: number; maxDist: number },
+  ): { x: number; z: number } | null {
+    const defaultMinAvoid = Math.max(radius * 2.4, 2.2);
+
+    const isClearOfAvoid = (x: number, z: number): boolean => {
+      if (!avoidPoints || avoidPoints.length === 0) {
+        return true;
+      }
+      for (let i = 0; i < avoidPoints.length; i++) {
+        const pt = avoidPoints[i];
+        const minD = pt.minDist ?? defaultMinAvoid;
+        const dx = x - pt.x;
+        const dz = z - pt.z;
+        if (dx * dx + dz * dz < minD * minD) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const isValid = (x: number, z: number, checkAvoid: boolean): boolean => {
+      if (range) {
+        const d = Math.hypot(x - range.originX, z - range.originZ);
+        if (d < range.minDist || d > range.maxDist) {
+          return false;
+        }
+      }
+      if (!this.canCircleOccupy(x, z, radius, amphibious)) {
+        return false;
+      }
+      if (checkAvoid && !isClearOfAvoid(x, z)) {
+        return false;
+      }
+      return true;
+    };
+
+    // 1. Fast randomized sampling
+    const maxAttempts = 100;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      let x: number;
+      let z: number;
+      if (range) {
+        const angle = rng() * Math.PI * 2;
+        const dist = range.minDist + rng() * Math.max(0, range.maxDist - range.minDist);
+        x = range.originX + Math.cos(angle) * dist;
+        z = range.originZ + Math.sin(angle) * dist;
+      } else {
+        const col = Math.floor(rng() * this.cols);
+        const row = Math.floor(rng() * this.rows);
+        x = (col + 0.5) * CELL_SIZE;
+        z = (row + 0.5) * CELL_SIZE;
+      }
+      if (isValid(x, z, true)) {
+        return { x, z };
+      }
+    }
+
+    // 2. Deterministic fallback grid scan (with randomized starting offset)
+    const total = this.cols * this.rows;
+    const startIdx = Math.floor(rng() * total);
+    for (let pass = 0; pass < 2; pass++) {
+      const checkAvoid = pass === 0;
+      for (let step = 0; step < total; step++) {
+        const idx = (startIdx + step) % total;
+        const row = Math.floor(idx / this.cols);
+        const col = idx - row * this.cols;
+        const x = (col + 0.5) * CELL_SIZE;
+        const z = (row + 0.5) * CELL_SIZE;
+        if (isValid(x, z, checkAvoid)) {
+          return { x, z };
+        }
+      }
+    }
+
+    return null;
+  }
+
   private collectBlockingBoxes(
     cx: number,
     cz: number,

@@ -70,6 +70,26 @@ export const FLAME_BULLET_SPEED = 24;
 export const FLAME_MAX_RANGE = 14;
 export const FLAME_MAX_AMMO = 25;
 
+// M2: Unified concealed 3D mines, powerup durations & speed tiers
+export const MINE_COOLDOWN = 0.55;
+export const MINE_MAX_AMMO = 50;
+export const MINE_DAMAGE = 2.0;
+export const MINE_TRIGGER_RADIUS = 1.45;
+export const MINE_DETECT_RADIUS = 7.2;
+export const MINE_CHAIN_RADIUS = 3.6;
+export const MINE_ARM_DELAY = 0.45;
+export const MINE_TELEPORT_CHANCE = 0.35;
+export const MINE_LAUNCH_DURATION = 0.72;
+export const MINE_LAUNCH_PEAK_Y = 6.5;
+export const ENEMY_MAX_MINES = 8;
+
+export const PICKUP_RADIUS = 1.35;
+export const PICKUP_DEFAULT_TTL = 22.0;
+export const SPIDER_WEB_DURATION = 10.0;
+export const HELMET_DURATION = 10.0;
+export const SHOVEL_DURATION = 18.0;
+export const SPEED_LEVEL_MULTIPLIERS = [1.0, 1.14, 1.28, 1.42] as const;
+
 // 2x2x2 Sub-voxel bitmask constants (bits 0..3 = lower layer, bits 4..7 = upper layer)
 export const SUB_L_TL = 1 << 0; // dx=0, dz=0, lower
 export const SUB_L_TR = 1 << 1; // dx=1, dz=0, lower

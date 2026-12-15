@@ -1,9 +1,19 @@
-import { PLAYER_MAX_SHIELD } from '../sim/constants.ts';
+import {
+  AP_MAX_AMMO,
+  FLAME_MAX_AMMO,
+  HELMET_DURATION,
+  HE_MAX_AMMO,
+  PLAYER_MAX_SHIELD,
+  SHOVEL_DURATION,
+  SPIDER_WEB_DURATION,
+} from '../sim/constants.ts';
 import type {
   DrivingMode3D,
   EquipmentType3D,
+  Event3D,
   GameStatus3D,
   LevelDefinition3D,
+  PickupKind3D,
   SecondaryWeaponType3D,
   Snapshot3D,
 } from '../sim/types.ts';
@@ -24,6 +34,8 @@ export interface StatusOverlayCallbacks {
 
 export interface StatusOverlayFrameState {
   snapshot: Snapshot3D;
+  events: readonly Event3D[];
+  dt: number;
   pointerLocked: boolean;
   currentZoom: number;
   sniperZoom: boolean;
@@ -32,14 +44,37 @@ export interface StatusOverlayFrameState {
   muted: boolean;
   selectedMenuStageIndex: number;
   hasNextLevel: boolean;
+  clearedLevelIds: ReadonlySet<string>;
+  bestScore: number;
+  progressRevision: number;
 }
+
+interface ChapterGroup {
+  chapter: number;
+  label: string;
+  range: string;
+  indices: number[];
+}
+
+type ToastTone = 'gold' | 'purple' | 'cyan' | 'green' | 'danger';
+
+interface ToastSpec {
+  text: string;
+  tone: ToastTone;
+  priority: number;
+}
+
+const TOAST_DURATION_SEC = 2.2;
+const TOAST_FADE_SEC = 0.45;
+const THUMB_WIDTH = 192;
+const THUMB_HEIGHT = 126;
 
 const SECONDARY_LABELS: Record<SecondaryWeaponType3D, string> = {
   MACHINE_GUN: '同轴机枪',
   AP_SHELL: '穿甲弹 AP',
   HE_SHELL: '高爆弹 HE',
   FLAME_SHELL: '火焰弹',
-  MINE: '反坦克雷',
+  MINE: '地雷',
 };
 
 const EQUIPMENT_LABELS: Record<EquipmentType3D, string> = {
@@ -47,21 +82,105 @@ const EQUIPMENT_LABELS: Record<EquipmentType3D, string> = {
   SNOW_TREADS: '雪地履带',
   FRONTAL_ARMOR: '前置钢盾',
   CAMOUFLAGE: '迷彩涂装',
-  RAINBOW_FRAME: '彩虹车架',
+  RAINBOW_FRAME: '彩框',
 };
 
+const CHAPTER_RANGES: Record<number, string> = {
+  1: '01-10',
+  2: '11-20',
+  3: '21-30',
+  4: '31-40',
+  5: '41-50',
+};
+
+function describePickupToast(kind: PickupKind3D): ToastSpec {
+  switch (kind) {
+    case 'AP_SHELL':
+      return { text: `拾取 穿甲弹 +${AP_MAX_AMMO}`, tone: 'cyan', priority: 2 };
+    case 'HE_SHELL':
+      return { text: `拾取 高爆弹 +${HE_MAX_AMMO}`, tone: 'cyan', priority: 2 };
+    case 'FLAME_SHELL':
+      return { text: `拾取 火焰弹 +${FLAME_MAX_AMMO}`, tone: 'cyan', priority: 2 };
+    case 'MINE':
+      return { text: '拾取 地雷 +10', tone: 'cyan', priority: 2 };
+    case 'AMPHIBIOUS':
+      return { text: '装备 水陆气垫（可渡河）', tone: 'purple', priority: 3 };
+    case 'SNOW_TREADS':
+      return { text: '装备 雪地履带（雪地防滑）', tone: 'purple', priority: 3 };
+    case 'FRONTAL_ARMOR':
+      return { text: '装备 前置钢盾（正面格挡）', tone: 'purple', priority: 3 };
+    case 'CAMOUFLAGE':
+      return { text: '装备 迷彩涂装（林间隐身）', tone: 'purple', priority: 3 };
+    case 'RAINBOW_FRAME':
+      return { text: '装备 彩框（全属性强化）', tone: 'gold', priority: 4 };
+    case 'UPGRADE_PRIMARY':
+      return { text: '主炮升级！火力与射速提升', tone: 'green', priority: 2 };
+    case 'UPGRADE_SPEED':
+      return { text: '引擎升级！坦克移速提升', tone: 'green', priority: 2 };
+    case 'ARMOR_UP':
+      return { text: '装甲强化！护盾 +1', tone: 'green', priority: 2 };
+    case 'SUPER_STAR':
+      return { text: '全能星！火力移速护甲全满', tone: 'gold', priority: 4 };
+    case 'AMMO_CRATE':
+      return { text: '弹药补给箱！副武器全满', tone: 'cyan', priority: 2 };
+    case 'HELMET':
+      return {
+        text: `钢盔护盾！无敌 ${Math.round(HELMET_DURATION)}s`,
+        tone: 'gold',
+        priority: 3,
+      };
+    case 'SHOVEL':
+      return {
+        text: `铁铲！基地钢板加固 ${Math.round(SHOVEL_DURATION)}s`,
+        tone: 'cyan',
+        priority: 3,
+      };
+    case 'GOLDEN_EAGLE':
+      return { text: '金鹰！基地生命 +1', tone: 'gold', priority: 4 };
+    case 'SPIDER_WEB':
+      return {
+        text: `蜘蛛网！全敌定身 ${Math.round(SPIDER_WEB_DURATION)}s`,
+        tone: 'purple',
+        priority: 3,
+      };
+    case 'GRENADE':
+      return { text: '手雷引爆！全屏敌军清场', tone: 'gold', priority: 4 };
+    case 'EXTRA_LIFE':
+      return { text: '坦克增援！生命 +1', tone: 'gold', priority: 4 };
+    case 'FIRE_EXTINGUISHER':
+      return { text: '灭火器！全场火焰扑灭', tone: 'cyan', priority: 2 };
+    case 'MINE_SWEEPER':
+      return { text: '扫雷器！清除敌军地雷', tone: 'cyan', priority: 2 };
+    case 'SCORE_200':
+      return { text: '战利品！战绩 +200', tone: 'green', priority: 1 };
+    case 'SCORE_500':
+      return { text: '战利品！战绩 +500', tone: 'green', priority: 1 };
+    case 'SCORE_1000':
+      return { text: '稀世勋章！战绩 +1000', tone: 'purple', priority: 2 };
+    case 'SCORE_2000':
+      return { text: '传奇奖章！战绩 +2000', tone: 'gold', priority: 3 };
+  }
+}
+
 /**
- * Unified 3D HUD & Overlay Controller:
- * - Minimal translucent top-left & bottom-center tactical HUD during gameplay
- * - Click-to-lock pointer pill & stage-00 training range keybar
- * - Sleek 3D Title & Stage Selector over the live orbiting 3D battlefield
+ * Unified 3D HUD & Overlay Controller (M2 + M3):
+ * - 5-Chapter Tabbed 3D Stage Selector (all 51 stages + lazy cached minimap thumbnails)
+ * - Prominent 00 装备靶场 quick-launch pill & persisted cleared/bestScore badges
+ * - Minimal translucent tactical HUD with primary & speed levels, MINE weapon, timed status pills & toast banner
  * - Pause / Settings / Stage Clear / Game Over modal with live sensitivity & driving mode controls
  */
 export class StatusOverlay {
   private readonly levels: readonly LevelDefinition3D[];
   private readonly callbacks: StatusOverlayCallbacks;
+  private readonly trainingStageIndex: number;
+  private readonly chapters: ChapterGroup[];
+  private readonly campaignLevelCount: number;
 
   private readonly root: HTMLDivElement;
+
+  // Offscreen canvas + lazy thumbnail dataURL cache (instant title open for all 51 stages)
+  private readonly thumbCanvas: HTMLCanvasElement;
+  private readonly thumbnailCache = new Map<string, string>();
 
   // In-game HUD elements
   private readonly gameplayHud: HTMLDivElement;
@@ -69,9 +188,16 @@ export class StatusOverlay {
   private readonly enemiesValueEl: HTMLSpanElement;
   private readonly scoreValueEl: HTMLSpanElement;
   private readonly hudMuteBtn: HTMLButtonElement;
+  private readonly toastEl: HTMLDivElement;
+  private readonly statusPillsEl: HTMLDivElement;
+  private readonly helmetPillEl: HTMLSpanElement;
+  private readonly webPillEl: HTMLSpanElement;
+  private readonly shovelPillEl: HTMLSpanElement;
+  private readonly slowedPillEl: HTMLSpanElement;
   private readonly shieldSegments: HTMLSpanElement[] = [];
   private readonly livesValueEl: HTMLSpanElement;
   private readonly primaryLevelEl: HTMLSpanElement;
+  private readonly speedLevelEl: HTMLSpanElement;
   private readonly secondaryNameEl: HTMLSpanElement;
   private readonly secondaryAmmoEl: HTMLSpanElement;
   private readonly secondaryFillEl: HTMLDivElement;
@@ -81,11 +207,20 @@ export class StatusOverlay {
   private readonly lockPromptEl: HTMLDivElement;
   private readonly trainingHintEl: HTMLDivElement;
 
-  // Title / Stage Selector overlay
+  // Title / 5-Chapter Stage Selector overlay
   private readonly menuOverlay: HTMLDivElement;
-  private readonly stageCards: HTMLButtonElement[] = [];
-  private readonly menuStartBtn: HTMLButtonElement;
+  private readonly menuProgressEl: HTMLDivElement;
   private readonly menuMuteBtn: HTMLButtonElement;
+  private readonly trainingPillBtn: HTMLButtonElement | null = null;
+  private readonly trainingClearedBadge: HTMLSpanElement | null = null;
+  private readonly chapterTabBtns = new Map<number, HTMLButtonElement>();
+  private readonly chapterCountEls = new Map<number, HTMLSpanElement>();
+  private readonly stageGridEl: HTMLDivElement;
+  private readonly renderedCards = new Map<number, HTMLButtonElement>();
+  private readonly menuSelectedInfoEl: HTMLDivElement;
+  private readonly menuStartBtn: HTMLButtonElement;
+  private activeChapter = 1;
+  private activeClearedSet: ReadonlySet<string> = new Set();
 
   // Modal (PAUSED / STAGE_CLEAR / GAME_OVER)
   private readonly modalOverlay: HTMLDivElement;
@@ -103,6 +238,11 @@ export class StatusOverlay {
   private readonly btnRestart: HTMLButtonElement;
   private readonly btnMenu: HTMLButtonElement;
 
+  // Tactical toast state
+  private toastTimer = 0;
+  private toastPriority = 0;
+  private mineDetectToastCooldown = 0;
+
   // Diff cache to avoid redundant DOM writes at 60fps
   private lastStatus: GameStatus3D | null = null;
   private lastStageName = '';
@@ -111,6 +251,7 @@ export class StatusOverlay {
   private lastShield = -1;
   private lastLivesText = '';
   private lastPrimaryText = '';
+  private lastSpeedText = '';
   private lastSecName = '';
   private lastSecAmmo = '';
   private lastSecPct = -1;
@@ -121,7 +262,12 @@ export class StatusOverlay {
   private lastTrainingVisible: boolean | null = null;
   private lastMuted: boolean | null = null;
   private lastSelectedMenuStage = -1;
+  private lastProgressRevision = -1;
   private lastDriveModeModal: DrivingMode3D | null = null;
+  private lastHelmetSec = -1;
+  private lastWebSec = -1;
+  private lastShovelSec = -1;
+  private lastSlowedSec = -1;
 
   constructor(
     container: HTMLElement,
@@ -130,6 +276,41 @@ export class StatusOverlay {
   ) {
     this.levels = levels;
     this.callbacks = callbacks;
+
+    this.thumbCanvas = document.createElement('canvas');
+
+    // Partition levels into stage-00 (chapter 0) and Chapters 1..5
+    let trainIdx = -1;
+    const chapterMap = new Map<number, number[]>();
+    let campaignCount = 0;
+    levels.forEach((level, idx) => {
+      if (level.chapter === 0) {
+        if (trainIdx === -1) trainIdx = idx;
+      } else {
+        campaignCount++;
+        const bucket = chapterMap.get(level.chapter) ?? [];
+        bucket.push(idx);
+        chapterMap.set(level.chapter, bucket);
+      }
+    });
+    this.trainingStageIndex = trainIdx;
+    this.campaignLevelCount = campaignCount;
+    this.chapters = [...chapterMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([chap, indices]) => {
+        const firstIdx = indices[0];
+        const lastIdx = indices[indices.length - 1];
+        const range =
+          CHAPTER_RANGES[chap] ??
+          `${String(firstIdx).padStart(2, '0')}-${String(lastIdx).padStart(2, '0')}`;
+        return {
+          chapter: chap,
+          label: `第${chap}章`,
+          range,
+          indices,
+        };
+      });
+    this.activeChapter = this.chapters[0]?.chapter ?? 1;
 
     this.root = document.createElement('div');
     this.root.className = 'hud-status-root';
@@ -185,17 +366,47 @@ export class StatusOverlay {
     topLeft.appendChild(this.stageBadgeEl);
     topLeft.appendChild(counters);
 
+    // Top-Center Tactical Toast Banner (2.2s fade)
+    this.toastEl = document.createElement('div');
+    this.toastEl.className = 'hud-toast-banner';
+    this.toastEl.style.display = 'none';
+
     // Click-to-capture pointer lock prompt pill
     this.lockPromptEl = document.createElement('div');
     this.lockPromptEl.className = 'hud-lock-prompt';
     this.lockPromptEl.textContent =
       '点击画面锁定鼠标瞄准 · WASD 自由移动 · 左键主炮 · 右键副武器 · 滚轮/V 切视角';
 
-    // Stage-00 Training Range unobtrusive bottom-left keybar
+    // Stage-00 Training Range unobtrusive keybar
     this.trainingHintEl = document.createElement('div');
     this.trainingHintEl.className = 'hud-training-hint';
     this.trainingHintEl.innerHTML =
-      '<span class="key-pill">1-4</span> 切换测试副武器 (机枪/AP/HE/火焰) &nbsp;·&nbsp; <span class="key-pill">5-0</span> 切换3D装备';
+      '<span class="key-pill">1-5</span> 切换副武器(含地雷) · <span class="key-pill">6-0</span>/<span class="key-pill">-</span> 切换3D装备 · 直接驶过前方 26 座发光3D补给信标体验全道具！';
+
+    // Active timed status pills above bottom bar
+    this.statusPillsEl = document.createElement('div');
+    this.statusPillsEl.className = 'hud-status-pills';
+
+    this.helmetPillEl = document.createElement('span');
+    this.helmetPillEl.className = 'hud-status-pill is-helmet';
+    this.helmetPillEl.style.display = 'none';
+
+    this.webPillEl = document.createElement('span');
+    this.webPillEl.className = 'hud-status-pill is-web';
+    this.webPillEl.style.display = 'none';
+
+    this.shovelPillEl = document.createElement('span');
+    this.shovelPillEl.className = 'hud-status-pill is-shovel';
+    this.shovelPillEl.style.display = 'none';
+
+    this.slowedPillEl = document.createElement('span');
+    this.slowedPillEl.className = 'hud-status-pill is-slowed';
+    this.slowedPillEl.style.display = 'none';
+
+    this.statusPillsEl.appendChild(this.helmetPillEl);
+    this.statusPillsEl.appendChild(this.webPillEl);
+    this.statusPillsEl.appendChild(this.shovelPillEl);
+    this.statusPillsEl.appendChild(this.slowedPillEl);
 
     // Bottom-center compact glass tactical bar
     const bottomBar = document.createElement('div');
@@ -222,20 +433,32 @@ export class StatusOverlay {
     shieldBlock.appendChild(shieldHeader);
     shieldBlock.appendChild(shieldRow);
 
-    // Primary + Secondary weapon block
+    // Primary + Speed + Secondary weapon block
     const weaponBlock = document.createElement('div');
     weaponBlock.className = 'hud-bar-section hud-weapon-section';
     const weaponTop = document.createElement('div');
-    weaponTop.className = 'hud-bar-caption';
+    weaponTop.className = 'hud-bar-caption hud-weapon-caption';
+
+    const levelBadges = document.createElement('div');
+    levelBadges.className = 'hud-level-badges';
     this.primaryLevelEl = document.createElement('span');
     this.primaryLevelEl.className = 'hud-primary-tag';
+    this.speedLevelEl = document.createElement('span');
+    this.speedLevelEl.className = 'hud-speed-tag';
+    levelBadges.appendChild(this.primaryLevelEl);
+    levelBadges.appendChild(this.speedLevelEl);
+
+    const secWrap = document.createElement('div');
+    secWrap.className = 'hud-sec-wrap';
     this.secondaryNameEl = document.createElement('span');
     this.secondaryNameEl.className = 'hud-sec-name';
     this.secondaryAmmoEl = document.createElement('span');
     this.secondaryAmmoEl.className = 'hud-sec-ammo';
-    weaponTop.appendChild(this.primaryLevelEl);
-    weaponTop.appendChild(this.secondaryNameEl);
-    weaponTop.appendChild(this.secondaryAmmoEl);
+    secWrap.appendChild(this.secondaryNameEl);
+    secWrap.appendChild(this.secondaryAmmoEl);
+
+    weaponTop.appendChild(levelBadges);
+    weaponTop.appendChild(secWrap);
 
     const ammoTrack = document.createElement('div');
     ammoTrack.className = 'hud-ammo-track';
@@ -266,12 +489,14 @@ export class StatusOverlay {
     bottomBar.appendChild(metaBlock);
 
     this.gameplayHud.appendChild(topLeft);
+    this.gameplayHud.appendChild(this.toastEl);
     this.gameplayHud.appendChild(this.lockPromptEl);
     this.gameplayHud.appendChild(this.trainingHintEl);
+    this.gameplayHud.appendChild(this.statusPillsEl);
     this.gameplayHud.appendChild(bottomBar);
 
     // =========================================================================
-    // 2. SLEEK 3D TITLE & STAGE SELECTOR OVERLAY (MENU)
+    // 2. SLEEK 3D TITLE & 5-CHAPTER STAGE SELECTOR OVERLAY (MENU)
     // =========================================================================
     this.menuOverlay = document.createElement('div');
     this.menuOverlay.className = 'menu-overlay';
@@ -283,86 +508,137 @@ export class StatusOverlay {
     menuHeader.className = 'menu-header';
     menuHeader.innerHTML = `
       <div class="menu-title-block">
-        <div class="menu-eyebrow">TANK 2004 · 3D INDEPENDENT REMAKE · M1</div>
+        <div class="menu-eyebrow">TANK 2004 · 3D INDEPENDENT REMAKE · 5 CHAPTERS · 51 STAGES</div>
         <h1 class="menu-title">坦克大战 2004 <span>3D</span></h1>
-        <p class="menu-subtitle">立体体素掩体破坏 · 越肩/潜望镜双视角 · 经典原声空间混音</p>
+        <p class="menu-subtitle">立体体素掩体破坏 · 26件经典武器装备与道具 · 5大章节50战役全收录</p>
       </div>
     `;
+
+    const headerActions = document.createElement('div');
+    headerActions.className = 'menu-header-actions';
+
+    this.menuProgressEl = document.createElement('div');
+    this.menuProgressEl.className = 'menu-progress-pill';
+
     this.menuMuteBtn = document.createElement('button');
     this.menuMuteBtn.type = 'button';
     this.menuMuteBtn.className = 'btn-ghost menu-mute-btn';
     this.menuMuteBtn.addEventListener('click', () => {
       this.callbacks.onToggleMute();
     });
-    menuHeader.appendChild(this.menuMuteBtn);
 
-    const stageGrid = document.createElement('div');
-    stageGrid.className = 'stage-grid';
+    headerActions.appendChild(this.menuProgressEl);
+    headerActions.appendChild(this.menuMuteBtn);
+    menuHeader.appendChild(headerActions);
 
-    this.levels.forEach((level, idx) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'stage-card';
+    // Chapter Navigation Bar: Prominent 00 装备靶场 pill + 5 Chapter Tabs
+    const chapterBar = document.createElement('div');
+    chapterBar.className = 'chapter-nav-bar';
 
-      const thumbWrap = document.createElement('div');
-      thumbWrap.className = 'stage-thumb-wrap';
-      const canvas = document.createElement('canvas');
-      canvas.className = 'stage-thumb-canvas';
-      canvas.style.width = '100%';
-      canvas.style.height = '112px';
-      thumbWrap.appendChild(canvas);
+    if (this.trainingStageIndex >= 0) {
+      const trainingLevel = this.levels[this.trainingStageIndex];
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'training-quick-pill';
+      pill.title = `${trainingLevel.subtitle}（单击预览，双击直接出击）`;
 
-      const groundTag = document.createElement('span');
-      groundTag.className = 'stage-ground-badge';
-      groundTag.textContent = level.groundStyle.label;
-      thumbWrap.appendChild(groundTag);
-
-      const info = document.createElement('div');
-      info.className = 'stage-card-info';
-      info.innerHTML = `
-        <div class="stage-card-top">
-          <span class="stage-card-name">${level.name}</span>
-          <span class="stage-card-enemies">${level.enemyWave.length} 辆敌军</span>
-        </div>
-        <p class="stage-card-desc">${level.subtitle}</p>
+      const titleRow = document.createElement('div');
+      titleRow.className = 'training-pill-top';
+      titleRow.innerHTML = `
+        <span class="training-pill-badge">TARGET RANGE</span>
+        <span class="training-pill-name">00 装备靶场</span>
       `;
+      const clearedTag = document.createElement('span');
+      clearedTag.className = 'training-cleared-tag';
+      clearedTag.textContent = '✓';
+      clearedTag.style.display = 'none';
+      titleRow.appendChild(clearedTag);
 
-      card.appendChild(thumbWrap);
-      card.appendChild(info);
+      const subRow = document.createElement('div');
+      subRow.className = 'training-pill-sub';
+      subRow.textContent = '26 件全武器/装备/道具实弹靶场';
 
-      card.addEventListener('click', () => {
+      pill.appendChild(titleRow);
+      pill.appendChild(subRow);
+
+      pill.addEventListener('click', () => {
         this.callbacks.onUiClick?.();
-        this.callbacks.onSelectPreviewStage(idx);
+        this.callbacks.onSelectPreviewStage(this.trainingStageIndex);
       });
-      card.addEventListener('dblclick', () => {
+      pill.addEventListener('dblclick', () => {
         this.callbacks.onUiClick?.();
-        this.callbacks.onStartStage(idx);
+        this.callbacks.onStartStage(this.trainingStageIndex);
       });
 
-      this.stageCards.push(card);
-      stageGrid.appendChild(card);
+      this.trainingPillBtn = pill;
+      this.trainingClearedBadge = clearedTag;
+      chapterBar.appendChild(pill);
+    }
 
-      // Render crisp 2D radar thumbnail once card is created
-      requestAnimationFrame(() => renderLevelThumbnail(canvas, level));
-    });
+    const tabsWrap = document.createElement('div');
+    tabsWrap.className = 'chapter-tabs';
+
+    for (const group of this.chapters) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'chapter-tab-btn';
+
+      const mainSpan = document.createElement('span');
+      mainSpan.className = 'chapter-tab-title';
+      mainSpan.textContent = `${group.label} ${group.range}`;
+
+      const countSpan = document.createElement('span');
+      countSpan.className = 'chapter-tab-count';
+      countSpan.textContent = `0/${group.indices.length}`;
+
+      tab.appendChild(mainSpan);
+      tab.appendChild(countSpan);
+
+      tab.addEventListener('click', () => {
+        this.callbacks.onUiClick?.();
+        if (this.activeChapter !== group.chapter) {
+          this.activeChapter = group.chapter;
+          this.syncChapterTabStates();
+          this.renderActiveChapterGrid();
+        }
+      });
+
+      this.chapterTabBtns.set(group.chapter, tab);
+      this.chapterCountEls.set(group.chapter, countSpan);
+      tabsWrap.appendChild(tab);
+    }
+
+    chapterBar.appendChild(tabsWrap);
+
+    // Compact 5x2 Stage Grid for active chapter
+    this.stageGridEl = document.createElement('div');
+    this.stageGridEl.className = 'stage-grid stage-grid-5x2';
 
     const menuFooter = document.createElement('div');
     menuFooter.className = 'menu-footer';
 
+    const footerLeft = document.createElement('div');
+    footerLeft.className = 'menu-footer-left';
+
+    this.menuSelectedInfoEl = document.createElement('div');
+    this.menuSelectedInfoEl.className = 'menu-selected-info';
+
     const controlsLegend = document.createElement('div');
     controlsLegend.className = 'controls-legend';
     controlsLegend.innerHTML = `
-      <div class="legend-title">默认操控 · 组合1 + 模式2（镜头相对自由移动）</div>
       <div class="legend-items">
         <span><kbd>WASD</kbd> 自由移动</span>
-        <span><kbd>鼠标</kbd> 瞄准炮塔</span>
+        <span><kbd>鼠标</kbd> 炮塔瞄准</span>
         <span><kbd>左键</kbd> 连发主炮</span>
-        <span><kbd>右键</kbd>/<kbd>Space</kbd> 副武器</span>
+        <span><kbd>右键</kbd>/<kbd>Space</kbd> 副武器/埋雷</span>
         <span><kbd>滚轮</kbd>/<kbd>V</kbd> 越肩↔第一视角</span>
         <span><kbd>Shift</kbd> 狙击镜</span>
-        <span><kbd>ESC</kbd> 暂停与设置</span>
+        <span><kbd>ESC</kbd> 暂停设置</span>
       </div>
     `;
+
+    footerLeft.appendChild(this.menuSelectedInfoEl);
+    footerLeft.appendChild(controlsLegend);
 
     this.menuStartBtn = document.createElement('button');
     this.menuStartBtn.type = 'button';
@@ -373,11 +649,12 @@ export class StatusOverlay {
       this.callbacks.onStartStage(Math.max(0, this.lastSelectedMenuStage));
     });
 
-    menuFooter.appendChild(controlsLegend);
+    menuFooter.appendChild(footerLeft);
     menuFooter.appendChild(this.menuStartBtn);
 
     menuPanel.appendChild(menuHeader);
-    menuPanel.appendChild(stageGrid);
+    menuPanel.appendChild(chapterBar);
+    menuPanel.appendChild(this.stageGridEl);
     menuPanel.appendChild(menuFooter);
     this.menuOverlay.appendChild(menuPanel);
 
@@ -530,14 +807,36 @@ export class StatusOverlay {
     this.root.appendChild(this.menuOverlay);
     this.root.appendChild(this.modalOverlay);
     container.appendChild(this.root);
+
+    // Initial render of Chapter 1 only (lazy thumbnail generation < 10ms)
+    this.syncChapterTabStates();
+    this.renderActiveChapterGrid();
+  }
+
+  resetTransientUi(): void {
+    this.toastTimer = 0;
+    this.toastPriority = 0;
+    this.mineDetectToastCooldown = 0;
+    this.toastEl.style.display = 'none';
+    this.toastEl.style.opacity = '0';
   }
 
   update(state: StatusOverlayFrameState): void {
-    const { snapshot } = state;
+    const { snapshot, events, dt } = state;
 
     // 1. Update status-driven screen visibility
     if (snapshot.status !== this.lastStatus) {
+      const enteringMenu = snapshot.status === 'MENU';
       this.lastStatus = snapshot.status;
+      if (enteringMenu) {
+        this.resetTransientUi();
+        const selLevel = this.levels[state.selectedMenuStageIndex];
+        if (selLevel && selLevel.chapter > 0 && selLevel.chapter !== this.activeChapter) {
+          this.activeChapter = selLevel.chapter;
+          this.syncChapterTabStates();
+          this.renderActiveChapterGrid();
+        }
+      }
       this.syncOverlayVisibility(state);
     }
 
@@ -545,26 +844,28 @@ export class StatusOverlay {
     if (state.muted !== this.lastMuted) {
       this.lastMuted = state.muted;
       this.hudMuteBtn.textContent = state.muted ? '🔇' : '🔊';
-      this.menuMuteBtn.textContent = state.muted ? '🔇 音效已静音' : '🔊 音效开启';
-      this.modalMuteBtn.textContent = state.muted ? '🔇 已静音 (点击开启)' : '🔊 开启中 (点击静音)';
+      this.menuMuteBtn.textContent = state.muted ? '🔇 静音' : '🔊 音效';
+      this.modalMuteBtn.textContent = state.muted
+        ? '🔇 已静音 (点击开启)'
+        : '🔊 开启中 (点击静音)';
     }
 
-    // 3. Menu selected card sync
+    // 3. Menu progress & selected stage sync
     if (snapshot.status === 'MENU') {
+      if (state.progressRevision !== this.lastProgressRevision) {
+        this.lastProgressRevision = state.progressRevision;
+        this.activeClearedSet = state.clearedLevelIds;
+        this.syncMenuProgress(state.clearedLevelIds, state.bestScore);
+        this.renderActiveChapterGrid();
+      }
       if (state.selectedMenuStageIndex !== this.lastSelectedMenuStage) {
         this.lastSelectedMenuStage = state.selectedMenuStageIndex;
-        this.stageCards.forEach((card, i) => {
-          card.classList.toggle('is-selected', i === state.selectedMenuStageIndex);
-        });
-        const sel = this.levels[state.selectedMenuStageIndex];
-        if (sel) {
-          this.menuStartBtn.textContent = `出击：${sel.name}`;
-        }
+        this.syncSelectedStageVisuals(state.selectedMenuStageIndex);
       }
       return;
     }
 
-    // 4. Sync modal settings state while paused/end
+    // 4. Sync modal settings state while paused
     if (snapshot.status === 'PAUSED') {
       if (document.activeElement !== this.sensSlider) {
         const val = state.sensitivityMultiplier;
@@ -584,7 +885,13 @@ export class StatusOverlay {
       }
     }
 
-    // 5. Update in-game HUD elements (diffed)
+    // 5. Update tactical toast from M2 events
+    if (snapshot.status === 'PLAYING') {
+      this.ingestToastEvents(events);
+      this.tickToast(dt);
+    }
+
+    // 6. Update in-game HUD elements (diffed)
     if (snapshot.levelName !== this.lastStageName) {
       this.lastStageName = snapshot.levelName;
       this.stageBadgeEl.textContent = snapshot.levelName;
@@ -621,10 +928,18 @@ export class StatusOverlay {
       this.livesValueEl.textContent = livesText;
     }
 
-    const primaryText = `主炮 Lv.${player.primaryLevel + 1}`;
+    const primaryLv = Math.max(1, Math.min(4, player.primaryLevel + 1));
+    const primaryText = `主炮 Lv.${primaryLv}`;
     if (primaryText !== this.lastPrimaryText) {
       this.lastPrimaryText = primaryText;
       this.primaryLevelEl.textContent = primaryText;
+    }
+
+    const speedLv = Math.max(1, Math.min(4, player.speedLevel + 1));
+    const speedText = `移速 Lv.${speedLv}`;
+    if (speedText !== this.lastSpeedText) {
+      this.lastSpeedText = speedText;
+      this.speedLevelEl.textContent = speedText;
     }
 
     const secName = SECONDARY_LABELS[player.secondaryType];
@@ -658,6 +973,53 @@ export class StatusOverlay {
         'has-equipment',
         player.equipment !== null,
       );
+      this.equipmentBadgeEl.classList.toggle(
+        'is-rainbow',
+        player.equipment === 'RAINBOW_FRAME',
+      );
+    }
+
+    // Active timed status pills above bottom bar
+    const helmetSec =
+      player.invulnerableTimer > 0.05 ? Math.ceil(player.invulnerableTimer) : 0;
+    if (helmetSec !== this.lastHelmetSec) {
+      this.lastHelmetSec = helmetSec;
+      this.helmetPillEl.style.display = helmetSec > 0 ? 'inline-flex' : 'none';
+      if (helmetSec > 0) {
+        this.helmetPillEl.textContent = `无敌护盾 ${helmetSec}s`;
+      }
+    }
+
+    const webSec =
+      snapshot.spiderWebTimer > 0.05 ? Math.ceil(snapshot.spiderWebTimer) : 0;
+    if (webSec !== this.lastWebSec) {
+      this.lastWebSec = webSec;
+      this.webPillEl.style.display = webSec > 0 ? 'inline-flex' : 'none';
+      if (webSec > 0) {
+        this.webPillEl.textContent = `蛛网定身 ${webSec}s`;
+      }
+    }
+
+    const shovelSec =
+      snapshot.baseFortifiedTimer > 0.05
+        ? Math.ceil(snapshot.baseFortifiedTimer)
+        : 0;
+    if (shovelSec !== this.lastShovelSec) {
+      this.lastShovelSec = shovelSec;
+      this.shovelPillEl.style.display = shovelSec > 0 ? 'inline-flex' : 'none';
+      if (shovelSec > 0) {
+        this.shovelPillEl.textContent = `基地钢甲 ${shovelSec}s`;
+      }
+    }
+
+    const slowedSec =
+      player.slowedTimer > 0.05 ? Math.ceil(player.slowedTimer) : 0;
+    if (slowedSec !== this.lastSlowedSec) {
+      this.lastSlowedSec = slowedSec;
+      this.slowedPillEl.style.display = slowedSec > 0 ? 'inline-flex' : 'none';
+      if (slowedSec > 0) {
+        this.slowedPillEl.textContent = `底盘受损减速 ${slowedSec}s`;
+      }
     }
 
     const viewText = state.sniperZoom
@@ -689,6 +1051,294 @@ export class StatusOverlay {
     if (showTraining !== this.lastTrainingVisible) {
       this.lastTrainingVisible = showTraining;
       this.trainingHintEl.style.display = showTraining ? 'flex' : 'none';
+    }
+  }
+
+  private ingestToastEvents(events: readonly Event3D[]): void {
+    if (events.length === 0) return;
+
+    let best: ToastSpec | null = null;
+    const consider = (spec: ToastSpec): void => {
+      if (!best || spec.priority >= best.priority) {
+        best = spec;
+      }
+    };
+
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'PICKUP_COLLECTED': {
+          if (ev.byTeam === 'PLAYER') {
+            consider(describePickupToast(ev.kind));
+          }
+          break;
+        }
+        case 'SPIDER_WEB_CAST': {
+          consider({
+            text: `蜘蛛网！全敌定身 ${Math.round(ev.durationSec)}s`,
+            tone: 'purple',
+            priority: 4,
+          });
+          break;
+        }
+        case 'BASE_FORTIFIED': {
+          consider({
+            text: `铁铲！基地钢板加固 ${Math.round(ev.durationSec)}s`,
+            tone: 'cyan',
+            priority: 4,
+          });
+          break;
+        }
+        case 'BASE_LIFE_GAINED': {
+          consider({
+            text: `金鹰！基地生命 +1（耐久 ${ev.lives}）`,
+            tone: 'gold',
+            priority: 5,
+          });
+          break;
+        }
+        case 'FIRE_EXTINGUISHED': {
+          consider({
+            text: '灭火器！全场火海已扑灭',
+            tone: 'cyan',
+            priority: 3,
+          });
+          break;
+        }
+        case 'MINE_SWEEPER_ACTIVATED': {
+          consider({
+            text:
+              ev.clearedCount > 0
+                ? `扫雷器！清除 ${ev.clearedCount} 枚敌军地雷`
+                : '扫雷器！战场雷区扫描完毕',
+            tone: 'cyan',
+            priority: 3,
+          });
+          break;
+        }
+        case 'TANK_LAUNCHED': {
+          if (ev.tankId === 'player') {
+            consider({
+              text: '踩中地雷弹飞！',
+              tone: 'danger',
+              priority: 5,
+            });
+          }
+          break;
+        }
+        case 'TANK_SLOWED': {
+          if (ev.tankId === 'player') {
+            consider({
+              text: '底盘受损！短时减速',
+              tone: 'danger',
+              priority: 3,
+            });
+          }
+          break;
+        }
+        case 'MINE_DETECTED': {
+          if (this.mineDetectToastCooldown <= 0 && this.toastTimer <= 0.3) {
+            this.mineDetectToastCooldown = 2.6;
+            consider({
+              text: '雷达侦测到敌军埋设地雷！',
+              tone: 'danger',
+              priority: 1,
+            });
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
+    if (best !== null) {
+      const chosen: ToastSpec = best;
+      if (this.toastTimer <= 0.25 || chosen.priority >= this.toastPriority) {
+        this.showToast(chosen);
+      }
+    }
+  }
+
+  private showToast(spec: ToastSpec): void {
+    this.toastTimer = TOAST_DURATION_SEC;
+    this.toastPriority = spec.priority;
+    this.toastEl.textContent = spec.text;
+    this.toastEl.className = `hud-toast-banner tone-${spec.tone}`;
+    this.toastEl.style.display = 'block';
+    this.toastEl.style.opacity = '1';
+  }
+
+  private tickToast(dt: number): void {
+    if (this.mineDetectToastCooldown > 0) {
+      this.mineDetectToastCooldown = Math.max(0, this.mineDetectToastCooldown - dt);
+    }
+    if (this.toastTimer <= 0) return;
+
+    this.toastTimer = Math.max(0, this.toastTimer - dt);
+    if (this.toastTimer <= 0) {
+      this.toastPriority = 0;
+      this.toastEl.style.display = 'none';
+      this.toastEl.style.opacity = '0';
+      return;
+    }
+
+    if (this.toastTimer < TOAST_FADE_SEC) {
+      const alpha = this.toastTimer / TOAST_FADE_SEC;
+      this.toastEl.style.opacity = alpha.toFixed(3);
+    } else if (this.toastEl.style.opacity !== '1') {
+      this.toastEl.style.opacity = '1';
+    }
+  }
+
+  private getThumbnailDataUrl(level: LevelDefinition3D): string {
+    const cached = this.thumbnailCache.get(level.id);
+    if (cached) return cached;
+
+    renderLevelThumbnail(this.thumbCanvas, level, THUMB_WIDTH, THUMB_HEIGHT);
+    const dataUrl = this.thumbCanvas.toDataURL('image/png');
+    this.thumbnailCache.set(level.id, dataUrl);
+    return dataUrl;
+  }
+
+  private syncChapterTabStates(): void {
+    for (const [chap, btn] of this.chapterTabBtns) {
+      btn.classList.toggle('is-active', chap === this.activeChapter);
+    }
+  }
+
+  private syncMenuProgress(
+    clearedIds: ReadonlySet<string>,
+    bestScore: number,
+  ): void {
+    let campaignCleared = 0;
+    for (const group of this.chapters) {
+      let count = 0;
+      for (const idx of group.indices) {
+        const lv = this.levels[idx];
+        if (lv && clearedIds.has(lv.id)) {
+          count++;
+        }
+      }
+      campaignCleared += count;
+      const countEl = this.chapterCountEls.get(group.chapter);
+      if (countEl) {
+        const complete = count === group.indices.length && count > 0;
+        countEl.textContent = complete
+          ? `✓ ${count}/${group.indices.length}`
+          : `${count}/${group.indices.length}`;
+        countEl.classList.toggle('is-complete', complete);
+      }
+    }
+
+    if (this.trainingClearedBadge && this.trainingStageIndex >= 0) {
+      const trainId = this.levels[this.trainingStageIndex]?.id ?? '';
+      this.trainingClearedBadge.style.display = clearedIds.has(trainId)
+        ? 'inline-flex'
+        : 'none';
+    }
+
+    this.menuProgressEl.innerHTML = `
+      <span>战役进度 <strong>${campaignCleared}/${this.campaignLevelCount}</strong></span>
+      <span class="progress-divider">·</span>
+      <span>最高战绩 <strong>${bestScore}</strong></span>
+    `;
+  }
+
+  private renderActiveChapterGrid(): void {
+    const group = this.chapters.find((c) => c.chapter === this.activeChapter);
+    this.stageGridEl.textContent = '';
+    this.renderedCards.clear();
+
+    if (!group) return;
+
+    const frag = document.createDocumentFragment();
+    for (const idx of group.indices) {
+      const level = this.levels[idx];
+      if (!level) continue;
+
+      const isCleared = this.activeClearedSet.has(level.id);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'stage-card';
+      if (idx === this.lastSelectedMenuStage) {
+        card.classList.add('is-selected');
+      }
+      if (isCleared) {
+        card.classList.add('is-cleared');
+      }
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'stage-thumb-wrap';
+
+      const img = document.createElement('img');
+      img.className = 'stage-thumb-img';
+      img.alt = level.name;
+      img.draggable = false;
+      img.src = this.getThumbnailDataUrl(level);
+      thumbWrap.appendChild(img);
+
+      if (isCleared) {
+        const clearBadge = document.createElement('span');
+        clearBadge.className = 'stage-cleared-badge';
+        clearBadge.textContent = '✓ 已通关';
+        thumbWrap.appendChild(clearBadge);
+      }
+
+      const groundTag = document.createElement('span');
+      groundTag.className = 'stage-ground-badge';
+      groundTag.textContent = level.groundStyle.label;
+      thumbWrap.appendChild(groundTag);
+
+      const info = document.createElement('div');
+      info.className = 'stage-card-info';
+      info.innerHTML = `
+        <div class="stage-card-top">
+          <span class="stage-card-name">${level.name}</span>
+          <span class="stage-card-enemies">${level.enemyWave.length} 敌</span>
+        </div>
+        <p class="stage-card-desc">${level.subtitle}</p>
+      `;
+
+      card.appendChild(thumbWrap);
+      card.appendChild(info);
+
+      card.addEventListener('click', () => {
+        this.callbacks.onUiClick?.();
+        this.callbacks.onSelectPreviewStage(idx);
+      });
+      card.addEventListener('dblclick', () => {
+        this.callbacks.onUiClick?.();
+        this.callbacks.onStartStage(idx);
+      });
+
+      this.renderedCards.set(idx, card);
+      frag.appendChild(card);
+    }
+
+    this.stageGridEl.appendChild(frag);
+  }
+
+  private syncSelectedStageVisuals(selectedIdx: number): void {
+    const sel = this.levels[selectedIdx];
+    if (this.trainingPillBtn) {
+      this.trainingPillBtn.classList.toggle(
+        'is-selected',
+        selectedIdx === this.trainingStageIndex,
+      );
+    }
+
+    for (const [idx, card] of this.renderedCards) {
+      card.classList.toggle('is-selected', idx === selectedIdx);
+    }
+
+    if (sel) {
+      this.menuStartBtn.textContent = `出击：${sel.name}`;
+      const chapText = sel.chapter === 0 ? '实弹训练靶场' : `第${sel.chapter}章`;
+      this.menuSelectedInfoEl.innerHTML = `
+        <span class="selected-stage-tag">${chapText}</span>
+        <strong class="selected-stage-name">${sel.name}</strong>
+        <span class="selected-stage-sub">${sel.subtitle}</span>
+      `;
     }
   }
 
@@ -724,6 +1374,7 @@ export class StatusOverlay {
       this.modalStatsEl.style.display = 'flex';
       this.modalStatsEl.innerHTML = `
         <div class="stat-box"><span>战绩得分</span><strong>${snapshot.score}</strong></div>
+        <div class="stat-box"><span>历史最高</span><strong>${Math.max(state.bestScore, snapshot.score)}</strong></div>
         <div class="stat-box"><span>剩余生命</span><strong>${snapshot.player.lives}</strong></div>
         <div class="stat-box"><span>金鹰耐久</span><strong>${snapshot.base.lives}/${snapshot.base.maxLives}</strong></div>
       `;
@@ -740,6 +1391,7 @@ export class StatusOverlay {
       this.modalStatsEl.style.display = 'flex';
       this.modalStatsEl.innerHTML = `
         <div class="stat-box"><span>本局得分</span><strong>${snapshot.score}</strong></div>
+        <div class="stat-box"><span>历史最高</span><strong>${Math.max(state.bestScore, snapshot.score)}</strong></div>
         <div class="stat-box"><span>击毁敌军</span><strong>${snapshot.totalEnemies - snapshot.enemiesAlive - snapshot.remainingEnemySpawns}/${snapshot.totalEnemies}</strong></div>
       `;
       this.modalSettingsBlock.style.display = 'none';
@@ -750,6 +1402,7 @@ export class StatusOverlay {
   }
 
   dispose(): void {
+    this.thumbnailCache.clear();
     this.root.remove();
   }
 }

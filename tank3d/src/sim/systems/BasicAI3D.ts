@@ -13,6 +13,7 @@ import {
 } from '../constants.ts';
 import type { TankState3D } from '../state.ts';
 import type { EnemyType3D, EnemyWaveEntry3D, LevelDefinition3D } from '../types.ts';
+import type { FlowField3D } from '../world/FlowField3D.ts';
 import type { VoxelMap3D } from '../world/VoxelMap3D.ts';
 import {
   type CombatContext3D,
@@ -137,13 +138,18 @@ export function createEnemyTankState3D(
   x: number,
   z: number,
   map: VoxelMap3D,
+  initialWebbedTimer = 0,
 ): TankState3D {
   const stats = getEnemyBaseStats(entry.enemyType);
   let secondaryType: TankState3D['secondaryType'] = 'MACHINE_GUN';
   let secondaryAmmo = 0;
   let secondaryMaxAmmo = 0;
 
-  if (entry.enemyType === 'FLAME') {
+  if (entry.enemyType === 'ASSAULT') {
+    secondaryType = 'MACHINE_GUN';
+    secondaryAmmo = 999;
+    secondaryMaxAmmo = 999;
+  } else if (entry.enemyType === 'FLAME') {
     secondaryType = 'FLAME_SHELL';
     secondaryAmmo = 999;
     secondaryMaxAmmo = 999;
@@ -153,6 +159,10 @@ export function createEnemyTankState3D(
     secondaryMaxAmmo = 999;
   } else if (entry.enemyType === 'ARMOR_PIERCING') {
     secondaryType = 'AP_SHELL';
+    secondaryAmmo = 999;
+    secondaryMaxAmmo = 999;
+  } else if (entry.enemyType === 'MINELAYER') {
+    secondaryType = 'MINE';
     secondaryAmmo = 999;
     secondaryMaxAmmo = 999;
   }
@@ -179,16 +189,24 @@ export function createEnemyTankState3D(
     hullHp: 1,
     invulnerableTimer: 0.8,
     slowedTimer: 0,
-    webbedTimer: 0,
+    webbedTimer: Math.max(0, initialWebbedTimer),
     recoil: 0,
     primaryLevel: stats.primaryLevel,
+    speedLevel: 0,
+    launching: false,
+    launchTimer: 0,
+    launchDuration: 0,
+    launchFromX: x,
+    launchFromZ: z,
+    launchToX: x,
+    launchToZ: z,
     primaryCooldown: 0.6,
     primaryCooldownMax: 0.6,
     secondaryType,
     secondaryAmmo,
     secondaryMaxAmmo,
-    secondaryCooldown: 0.9,
-    secondaryCooldownMax: 0.9,
+    secondaryCooldown: entry.enemyType === 'MINELAYER' ? 1.8 : 0.9,
+    secondaryCooldownMax: entry.enemyType === 'MINELAYER' ? 1.8 : 0.9,
     equipment: entry.equipment,
     inForest: map.isPointInForest(x, z),
     onSnow: map.isPointOnSnow(x, z),
@@ -199,7 +217,7 @@ export function createEnemyTankState3D(
     respawnTimer: 0,
     fireDotTimer: 0,
     aiMoveYaw: Math.PI,
-    aiDecisionTimer: 0.2,
+    aiDecisionTimer: 0.15,
     aiFireCooldown: stats.fireInterval * 0.6,
     aiStuckTimer: 0,
     aiNearBaseWarnTimer: 0,
@@ -233,10 +251,20 @@ export function stepEnemyAI3D(
   dt: number,
   ctx: CombatContext3D,
   rng: () => number,
+  flowField?: FlowField3D,
 ): void {
-  if (!enemy.alive) return;
+  if (!enemy.alive || enemy.launching) return;
+
+  // Completely frozen while trapped by SPIDER_WEB
+  if (enemy.webbedTimer > 0) {
+    enemy.vx = 0;
+    enemy.vz = 0;
+    enemy.moving = false;
+    return;
+  }
 
   const { map, player, base } = ctx;
+  const amphibious = enemy.equipment === 'AMPHIBIOUS';
   enemy.aiDecisionTimer -= dt;
   enemy.aiFireCooldown = Math.max(0, enemy.aiFireCooldown - dt);
   enemy.aiNearBaseWarnTimer = Math.max(0, enemy.aiNearBaseWarnTimer - dt);
@@ -259,14 +287,31 @@ export function stepEnemyAI3D(
     });
   }
 
-  // Decide steering direction periodically or when blocked
+  // Decide steering direction using FlowField3D (around water, steel & through blasted brick gaps)
   if (enemy.aiDecisionTimer <= 0) {
-    const chasePlayer = playerVisible && (distToPlayer < 18 || rng() < 0.35);
+    const chasePlayer = playerVisible && (distToPlayer < 18 || rng() < 0.3);
     const goalX = chasePlayer ? player.x : base.x;
     const goalZ = chasePlayer ? player.z : base.z;
-    const desiredYaw = forwardToYaw(goalX - enemy.x, goalZ - enemy.z);
+    const goalCell = chasePlayer
+      ? map.worldToCell(player.x, player.z)
+      : { col: base.col, row: base.row };
+
+    let desiredYaw = forwardToYaw(goalX - enemy.x, goalZ - enemy.z);
+    if (flowField) {
+      const dir = flowField.sampleDirection(
+        enemy.x,
+        enemy.z,
+        amphibious,
+        goalCell.col,
+        goalCell.row,
+      );
+      if (dir) {
+        desiredYaw = forwardToYaw(dir.dx, dir.dz);
+      }
+    }
+
     enemy.aiMoveYaw = chooseBestSteeringYaw(enemy, desiredYaw, map, rng);
-    enemy.aiDecisionTimer = 0.75 + rng() * 0.9;
+    enemy.aiDecisionTimer = 0.25 + rng() * 0.28;
   }
 
   // Smooth hull turn + circular collision movement
@@ -284,19 +329,42 @@ export function stepEnemyAI3D(
     false,
   );
 
+  // MINELAYER drops concealed mines periodically while patrolling
+  if (
+    enemy.enemyType === 'MINELAYER' &&
+    enemy.secondaryType === 'MINE' &&
+    enemy.secondaryCooldown <= 0 &&
+    enemy.secondaryAmmo > 0
+  ) {
+    const placed = tryFireSecondary3D(enemy, ctx);
+    if (placed) {
+      const pacing = 3.4 + rng() * 2.6;
+      enemy.secondaryCooldown = pacing;
+      enemy.secondaryCooldownMax = pacing;
+    } else {
+      enemy.secondaryCooldown = 1.2;
+    }
+  }
+
   const movedDist = Math.hypot(enemy.x - prevX, enemy.z - prevZ);
   if (collided || movedDist < maxSpeed * dt * 0.2) {
     enemy.aiStuckTimer += dt;
     if (enemy.aiStuckTimer > 0.45) {
       enemy.aiStuckTimer = 0;
-      const goalYaw = forwardToYaw(base.x - enemy.x, base.z - enemy.z);
+      let fallbackYaw = forwardToYaw(base.x - enemy.x, base.z - enemy.z);
+      if (flowField) {
+        const dir = flowField.sampleDirection(enemy.x, enemy.z, amphibious, base.col, base.row);
+        if (dir) {
+          fallbackYaw = forwardToYaw(dir.dx, dir.dz);
+        }
+      }
       enemy.aiMoveYaw = chooseBestSteeringYaw(
         enemy,
-        normalizeAngle(goalYaw + (rng() - 0.5) * 2.2),
+        normalizeAngle(fallbackYaw + (rng() - 0.5) * 1.8),
         map,
         rng,
       );
-      enemy.aiDecisionTimer = 0.65;
+      enemy.aiDecisionTimer = 0.45;
     }
   } else {
     enemy.aiStuckTimer = Math.max(0, enemy.aiStuckTimer - dt);
@@ -324,6 +392,7 @@ export function stepEnemyAI3D(
       aimTargetZ = player.z;
       wantFire = true;
       if (
+        enemy.enemyType === 'ASSAULT' ||
         (enemy.enemyType === 'FLAME' && distToPlayer <= FLAME_MAX_RANGE) ||
         enemy.enemyType === 'DEMOLITION' ||
         enemy.enemyType === 'ARMOR_PIERCING'
@@ -342,18 +411,28 @@ export function stepEnemyAI3D(
       1.1,
       base.z,
     );
-    if (!los || los.tileType === 'BASE_EAGLE' || los.tileType === 'BRICK' || los.tileType === 'REINFORCED_BRICK') {
+    if (
+      !los ||
+      los.tileType === 'BASE_EAGLE' ||
+      los.tileType === 'BRICK' ||
+      los.tileType === 'REINFORCED_BRICK' ||
+      (enemy.enemyType === 'ARMOR_PIERCING' && los.tileType === 'STEEL')
+    ) {
       aimTargetX = base.x;
       aimTargetY = 1.1;
       aimTargetZ = base.z;
       wantFire = true;
-      if (enemy.enemyType === 'DEMOLITION' || enemy.enemyType === 'ARMOR_PIERCING') {
+      if (
+        enemy.enemyType === 'ASSAULT' ||
+        enemy.enemyType === 'DEMOLITION' ||
+        enemy.enemyType === 'ARMOR_PIERCING'
+      ) {
         preferSecondary = true;
       }
     }
   }
 
-  // If blocked ahead by a destructible brick wall, aim and breach it
+  // If blocked ahead by a destructible brick wall (or steel for AP), aim and breach it
   if (aimTargetX === null && collided) {
     const probe = map.raycastSegment(
       enemy.x,
@@ -363,11 +442,19 @@ export function stepEnemyAI3D(
       TANK_TURRET_Y,
       enemy.z + moveFwd.z * 3.5,
     );
-    if (probe && (probe.tileType === 'BRICK' || probe.tileType === 'REINFORCED_BRICK')) {
+    if (
+      probe &&
+      (probe.tileType === 'BRICK' ||
+        probe.tileType === 'REINFORCED_BRICK' ||
+        (enemy.enemyType === 'ARMOR_PIERCING' && probe.tileType === 'STEEL'))
+    ) {
       aimTargetX = probe.x;
       aimTargetY = probe.y;
       aimTargetZ = probe.z;
       wantFire = true;
+      if (enemy.enemyType === 'DEMOLITION' || enemy.enemyType === 'ARMOR_PIERCING') {
+        preferSecondary = true;
+      }
     }
   }
 
@@ -391,7 +478,7 @@ export function stepEnemyAI3D(
     const yawErr = Math.abs(normalizeAngle(desiredTurretYaw - enemy.turretYaw));
     if (yawErr <= 0.18) {
       let fired = false;
-      if (preferSecondary && enemy.secondaryAmmo > 0) {
+      if (preferSecondary && enemy.secondaryType !== 'MINE' && enemy.secondaryAmmo > 0) {
         fired = tryFireSecondary3D(enemy, ctx);
       }
       if (!fired) {
@@ -399,7 +486,10 @@ export function stepEnemyAI3D(
       }
       if (fired) {
         const stats = getEnemyBaseStats(enemy.enemyType ?? 'STANDARD');
-        enemy.aiFireCooldown = stats.fireInterval * (0.85 + rng() * 0.35);
+        enemy.aiFireCooldown =
+          enemy.enemyType === 'ASSAULT' && preferSecondary
+            ? 0.22 + rng() * 0.12
+            : stats.fireInterval * (0.85 + rng() * 0.35);
       }
     }
   }

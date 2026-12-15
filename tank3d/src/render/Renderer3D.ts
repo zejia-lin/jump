@@ -10,6 +10,7 @@ import {
   createTerrainTextures,
   type TerrainTextureSet,
 } from './GroundTextures3D.ts';
+import { PickupsAndMines3D } from './PickupsAndMines3D.ts';
 import { SceneManager } from './SceneManager.ts';
 import {
   createTankRig,
@@ -27,6 +28,7 @@ export class Renderer3D {
   private readonly sceneManager: SceneManager;
   private readonly textures: TerrainTextureSet;
   private readonly terrainPool: TerrainMeshPool;
+  private readonly pickupsAndMines: PickupsAndMines3D;
   private readonly cameraRig: CameraRig;
   private readonly effects: Effects3D;
 
@@ -47,10 +49,12 @@ export class Renderer3D {
       this.textures,
       this.sceneManager.maxAnisotropy,
     );
+    this.pickupsAndMines = new PickupsAndMines3D();
     this.cameraRig = new CameraRig(width / Math.max(1, height));
     this.effects = new Effects3D();
 
     this.sceneManager.scene.add(this.terrainPool.group);
+    this.sceneManager.scene.add(this.pickupsAndMines.group);
     this.sceneManager.scene.add(this.tanksGroup);
     this.sceneManager.scene.add(this.effects.group);
   }
@@ -66,7 +70,13 @@ export class Renderer3D {
 
     // 1. Process combat events for VFX, dynamic lights, recoil kick & camera shake
     if (events.length > 0) {
-      this.effects.processEvents(events, this.sceneManager);
+      this.effects.processEvents(events, this.sceneManager, {
+        playerX: snapshot.player.x,
+        playerZ: snapshot.player.z,
+        baseX: snapshot.base.x,
+        baseZ: snapshot.base.z,
+        fireZones: snapshot.fireZones,
+      });
 
       for (const ev of events) {
         switch (ev.type) {
@@ -108,6 +118,23 @@ export class Renderer3D {
             if (dist < 22) {
               const falloff = 1 - dist / 22;
               this.cameraRig.triggerShake(0.4 * falloff, 0.3);
+            }
+            break;
+          }
+          case 'MINE_DETONATED': {
+            const dist = Math.hypot(
+              ev.x - snapshot.player.x,
+              ev.z - snapshot.player.z,
+            );
+            if (dist < 24) {
+              const falloff = 1 - dist / 24;
+              this.cameraRig.triggerShake(0.48 * falloff, 0.34);
+            }
+            break;
+          }
+          case 'TANK_LAUNCHED': {
+            if (ev.tankId === snapshot.player.id) {
+              this.cameraRig.triggerShake(0.42, 0.32);
             }
             break;
           }
@@ -153,6 +180,14 @@ export class Renderer3D {
       snapshot.player.z,
       camPos.x,
       camPos.z,
+    );
+
+    // 4b. Sync glowing 3D supply pickup beacons & concealed landmines
+    this.pickupsAndMines.sync(
+      snapshot.pickups,
+      snapshot.mines,
+      snapshot.timeSec,
+      safeDt,
     );
 
     // 5. Sync Player & Enemy 3D Tank Rigs
@@ -208,8 +243,9 @@ export class Renderer3D {
       }
     }
 
-    // 6. Sync active projectiles, bouncing debris, sparks, fireballs, spawn beams & fire plumes
-    this.effects.sync(snapshot.projectiles, snapshot.fireZones, safeDt);
+    // 6. Sync active projectiles, bouncing debris, sparks, smoke, wave rings, fireballs, spawn beams & fire plumes
+    const allTanks = [snapshot.player, ...snapshot.enemies];
+    this.effects.sync(snapshot.projectiles, snapshot.fireZones, allTanks, safeDt);
 
     // 7. Render frame
     this.sceneManager.renderer.render(
@@ -240,6 +276,7 @@ export class Renderer3D {
     this.enemyRigs.clear();
 
     this.effects.dispose();
+    this.pickupsAndMines.dispose();
     this.terrainPool.dispose();
     this.textures.dispose();
     this.sceneManager.dispose();

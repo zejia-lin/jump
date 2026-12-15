@@ -1,11 +1,8 @@
 import {
-  AP_MAX_AMMO,
   BASE_START_LIVES,
   CELL_SIZE,
   ENEMY_SPAWN_INTERVAL,
   FIXED_DT,
-  FLAME_MAX_AMMO,
-  HE_MAX_AMMO,
   MG_MAX_AMMO,
   PLAYER_BASE_SPEED,
   PLAYER_HULL_TURN_RATE,
@@ -20,10 +17,14 @@ import { LEVELS_3D } from './levels.ts';
 import {
   type BaseEagleState3D,
   type FireZoneState3D,
+  type MineState3D,
+  type PickupState3D,
   type ProjectileState3D,
   type TankState3D,
   baseToSnapshot,
   fireZoneToSnapshot,
+  mineToSnapshot,
+  pickupToSnapshot,
   projectileToSnapshot,
   tankToSnapshot,
 } from './state.ts';
@@ -37,37 +38,36 @@ import {
   getTankMuzzlePosition,
   intersectSegmentWithTank3D,
   stepFireAndBurning3D,
+  stepMines3D,
   stepProjectiles3D,
   tryFirePrimary3D,
   tryFireSecondary3D,
 } from './systems/Combat3D.ts';
-import { resolveTankPairCollisions3D, stepPlayerMovement3D } from './systems/Movement3D.ts';
+import {
+  resolveTankPairCollisions3D,
+  stepLaunchArcs,
+  stepPlayerMovement3D,
+} from './systems/Movement3D.ts';
+import {
+  type PickupContext3D,
+  createPickupFromInitial,
+  secondaryMaxAmmoFor,
+  spawnRandomPickup3D,
+  stepPickups3D,
+} from './systems/PickupSystem3D.ts';
 import type {
   EnemyWaveEntry3D,
   EquipmentType3D,
   Event3D,
   GameStatus3D,
   LevelDefinition3D,
+  PickupKind3D,
   PlayerIntent3D,
   SecondaryWeaponType3D,
   Snapshot3D,
 } from './types.ts';
+import { FlowField3D } from './world/FlowField3D.ts';
 import { VoxelMap3D } from './world/VoxelMap3D.ts';
-
-function secondaryMaxAmmoFor(kind: SecondaryWeaponType3D): number {
-  switch (kind) {
-    case 'MACHINE_GUN':
-      return MG_MAX_AMMO;
-    case 'AP_SHELL':
-      return AP_MAX_AMMO;
-    case 'HE_SHELL':
-      return HE_MAX_AMMO;
-    case 'FLAME_SHELL':
-      return FLAME_MAX_AMMO;
-    case 'MINE':
-      return 10;
-  }
-}
 
 export class GameSim3D {
   private readonly levels: readonly LevelDefinition3D[];
@@ -79,11 +79,16 @@ export class GameSim3D {
   private gameOverReason: 'BASE_DESTROYED' | 'PLAYER_ELIMINATED' | null = null;
 
   private map!: VoxelMap3D;
+  private flowField!: FlowField3D;
   private player!: TankState3D;
   private base!: BaseEagleState3D;
   private enemies: TankState3D[] = [];
   private projectiles: ProjectileState3D[] = [];
+  private mines: MineState3D[] = [];
+  private pickups: PickupState3D[] = [];
   private fireZones: FireZoneState3D[] = [];
+  private spiderWebTimer = 0;
+  private baseFortifiedTimer = 0;
   private waveQueue: EnemyWaveEntry3D[] = [];
   private totalEnemies = 0;
   private spawnTimer = 0;
@@ -141,6 +146,14 @@ export class GameSim3D {
       webbedTimer: 0,
       recoil: 0,
       primaryLevel: 0,
+      speedLevel: 0,
+      launching: false,
+      launchTimer: 0,
+      launchDuration: 0,
+      launchFromX: px,
+      launchFromZ: pz,
+      launchToX: px,
+      launchToZ: pz,
       primaryCooldown: 0,
       primaryCooldownMax: PRIMARY_COOLDOWNS[0],
       secondaryType: 'MACHINE_GUN',
@@ -178,6 +191,7 @@ export class GameSim3D {
     this.rngState = (0x9e3779b9 ^ Math.imul(clamped + 1, 0x85ebca6b)) >>> 0;
 
     this.map = new VoxelMap3D(level);
+    this.flowField = new FlowField3D(this.map, level.baseGrid.col, level.baseGrid.row);
     this.player = this.createPlayerState(level, PLAYER_START_LIVES);
     this.base = {
       col: level.baseGrid.col,
@@ -192,11 +206,23 @@ export class GameSim3D {
 
     this.enemies = [];
     this.projectiles = [];
+    this.mines = [];
+    this.pickups = [];
     this.fireZones = [];
+    this.spiderWebTimer = 0;
+    this.baseFortifiedTimer = 0;
     this.waveQueue = level.enemyWave.slice();
     this.totalEnemies = level.enemyWave.length;
     this.spawnTimer = 0.2;
     this.events = [];
+
+    if (level.initialPickups && level.initialPickups.length > 0) {
+      for (let i = 0; i < level.initialPickups.length; i++) {
+        this.pickups.push(
+          createPickupFromInitial(level.initialPickups[i], this.map, (p) => this.nextId(p)),
+        );
+      }
+    }
   }
 
   getLevels(): readonly LevelDefinition3D[] {
@@ -255,15 +281,44 @@ export class GameSim3D {
     this.player.equipment = eq;
   }
 
+  private createPickupContext(): PickupContext3D {
+    return {
+      map: this.map,
+      player: this.player,
+      enemies: this.enemies,
+      mines: this.mines,
+      pickups: this.pickups,
+      fireZones: this.fireZones,
+      base: this.base,
+      events: this.events,
+      rng: () => this.nextRandom(),
+      nextId: (prefix: string) => this.nextId(prefix),
+      addScore: (pts: number) => {
+        this.score += pts;
+      },
+      getSpiderWebTimer: () => this.spiderWebTimer,
+      setSpiderWebTimer: (sec: number) => {
+        this.spiderWebTimer = sec;
+      },
+      getBaseFortifiedTimer: () => this.baseFortifiedTimer,
+      setBaseFortifiedTimer: (sec: number) => {
+        this.baseFortifiedTimer = sec;
+      },
+    };
+  }
+
   private createCombatContext(): CombatContext3D {
     return {
       map: this.map,
       player: this.player,
       enemies: this.enemies,
       projectiles: this.projectiles,
+      mines: this.mines,
+      pickups: this.pickups,
       fireZones: this.fireZones,
       base: this.base,
       events: this.events,
+      rng: () => this.nextRandom(),
       nextId: (prefix: string) => this.nextId(prefix),
       addScore: (pts: number) => {
         this.score += pts;
@@ -277,6 +332,9 @@ export class GameSim3D {
             reason: 'BASE_DESTROYED',
           });
         }
+      },
+      onSpawnRandomPickup: (kind: PickupKind3D, ttl: number | null) => {
+        spawnRandomPickup3D(kind, ttl, this.createPickupContext());
       },
     };
   }
@@ -302,6 +360,16 @@ export class GameSim3D {
     this.tick += 1;
     this.timeSec += dt;
 
+    // Update global powerup timers (SPIDER_WEB, SHOVEL fortification)
+    this.spiderWebTimer = Math.max(0, this.spiderWebTimer - dt);
+    if (this.baseFortifiedTimer > 0) {
+      this.baseFortifiedTimer -= dt;
+      if (this.baseFortifiedTimer <= 0) {
+        this.baseFortifiedTimer = 0;
+        this.map.fortifyBaseRing(this.base.col, this.base.row, false);
+      }
+    }
+
     // Update base & tank timers
     this.base.invulnerableTimer = Math.max(0, this.base.invulnerableTimer - dt);
     this.tickTankTimers(this.player, dt);
@@ -309,7 +377,7 @@ export class GameSim3D {
       this.tickTankTimers(this.enemies[i], dt);
     }
 
-    // Handle player respawn
+    // Handle player respawn (full respawn penalty: primaryLevel-1, speedLevel-1, secondaryAmmo halved)
     if (!this.player.alive && this.player.lives > 0) {
       this.player.respawnTimer -= dt;
       if (this.player.respawnTimer <= 0) {
@@ -317,13 +385,14 @@ export class GameSim3D {
         const prevSecAmmo = this.player.secondaryAmmo;
         const prevSecMax = this.player.secondaryMaxAmmo;
         const prevPrimaryLevel = this.player.primaryLevel;
-        const prevEquip = this.player.equipment;
+        const prevSpeedLevel = this.player.speedLevel;
         this.player = this.createPlayerState(level, this.player.lives);
         this.player.secondaryType = prevSecType;
-        this.player.secondaryAmmo = prevSecAmmo;
+        this.player.secondaryAmmo = Math.floor(prevSecAmmo / 2);
         this.player.secondaryMaxAmmo = prevSecMax;
-        this.player.primaryLevel = prevPrimaryLevel;
-        this.player.equipment = prevEquip;
+        this.player.primaryLevel = Math.max(0, prevPrimaryLevel - 1);
+        this.player.speedLevel = Math.max(0, prevSpeedLevel - 1);
+        this.player.equipment = null;
         ctx.player = this.player;
         this.events.push({
           type: 'TANK_SPAWNED',
@@ -335,6 +404,9 @@ export class GameSim3D {
       }
     }
 
+    // Advance active 3D parabolic mine-launch arcs before ground movement
+    stepLaunchArcs([this.player, ...this.enemies], dt, this.map);
+
     // Player movement & continuous weapons
     stepPlayerMovement3D(this.player, intent, dt, this.map);
     if (intent.firePrimary) {
@@ -344,7 +416,7 @@ export class GameSim3D {
       tryFireSecondary3D(this.player, ctx);
     }
 
-    // Spawn enemies from wave queue
+    // Spawn enemies from wave queue (inherits spiderWebTimer if SPIDER_WEB is active!)
     if (this.waveQueue.length > 0 && this.enemies.length < level.maxActiveEnemies) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
@@ -361,6 +433,7 @@ export class GameSim3D {
             pt.x,
             pt.z,
             this.map,
+            this.spiderWebTimer,
           );
           this.enemies.push(enemy);
           this.spawnTimer = ENEMY_SPAWN_INTERVAL;
@@ -377,14 +450,20 @@ export class GameSim3D {
       }
     }
 
-    // Step enemy AI
+    // Step enemy AI with FlowField3D navigation
     const rng = () => this.nextRandom();
     for (let i = 0; i < this.enemies.length; i++) {
-      stepEnemyAI3D(this.enemies[i], dt, ctx, rng);
+      stepEnemyAI3D(this.enemies[i], dt, ctx, rng, this.flowField);
     }
 
-    // Tank-vs-tank circular separation
+    // Tank-vs-tank circular separation (skips airborne launching tanks)
     resolveTankPairCollisions3D([this.player, ...this.enemies], this.map);
+
+    // Concealed 3D mines: arming, proximity detection, trigger, chain blast & 35% launch
+    stepMines3D(dt, ctx);
+
+    // Pickups: player powerups/weapons & symmetric equipment collection + TTL expiry
+    stepPickups3D(dt, this.createPickupContext());
 
     // Projectiles, 3D raycasts, voxel damage, frontal armor, HE/AP/Flame/MG
     stepProjectiles3D(dt, ctx);
@@ -438,8 +517,12 @@ export class GameSim3D {
       player: tankToSnapshot(this.player),
       enemies: this.enemies.map(tankToSnapshot),
       projectiles: this.projectiles.map(projectileToSnapshot),
+      mines: this.mines.map(mineToSnapshot),
+      pickups: this.pickups.map(pickupToSnapshot),
       base: baseToSnapshot(this.base),
       fireZones: this.fireZones.map(fireZoneToSnapshot),
+      spiderWebTimer: this.spiderWebTimer,
+      baseFortifiedTimer: this.baseFortifiedTimer,
       remainingEnemySpawns: this.waveQueue.length,
       enemiesAlive: this.enemies.length,
       totalEnemies: this.totalEnemies,

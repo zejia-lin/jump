@@ -3,6 +3,11 @@ import type {
   EnemyType3D,
   EquipmentType3D,
   FireZoneSnapshot3D,
+  MineSnapshot3D,
+  PickupCategory3D,
+  PickupKind3D,
+  PickupRarity3D,
+  PickupSnapshot3D,
   ProjectileKind3D,
   ProjectileSnapshot3D,
   SecondaryWeaponType3D,
@@ -35,6 +40,14 @@ export interface TankState3D {
   webbedTimer: number;
   recoil: number;
   primaryLevel: number;
+  speedLevel: number;
+  launching: boolean;
+  launchTimer: number;
+  launchDuration: number;
+  launchFromX: number;
+  launchFromZ: number;
+  launchToX: number;
+  launchToZ: number;
   primaryCooldown: number;
   primaryCooldownMax: number;
   secondaryType: SecondaryWeaponType3D;
@@ -102,6 +115,29 @@ export interface FireZoneState3D {
   ownerTeam: TankTeam;
 }
 
+export interface MineState3D {
+  id: string;
+  ownerId: string;
+  ownerTeam: TankTeam;
+  x: number;
+  z: number;
+  armTimer: number;
+  revealed: boolean;
+  alive: boolean;
+}
+
+export interface PickupState3D {
+  id: string;
+  kind: PickupKind3D;
+  category: PickupCategory3D;
+  rarity: PickupRarity3D;
+  x: number;
+  z: number;
+  ttl: number | null;
+  maxTtl: number | null;
+  alive: boolean;
+}
+
 export function tankToSnapshot(t: TankState3D): TankSnapshot3D {
   return {
     id: t.id,
@@ -127,6 +163,8 @@ export function tankToSnapshot(t: TankState3D): TankSnapshot3D {
     webbedTimer: t.webbedTimer,
     recoil: t.recoil,
     primaryLevel: t.primaryLevel,
+    speedLevel: t.speedLevel,
+    launching: t.launching,
     primaryCooldown: t.primaryCooldown,
     primaryCooldownMax: t.primaryCooldownMax,
     secondaryType: t.secondaryType,
@@ -178,5 +216,30 @@ export function fireZoneToSnapshot(f: FireZoneState3D): FireZoneSnapshot3D {
     x: f.x,
     z: f.z,
     intensity: Math.max(0, Math.min(1, f.timer / Math.max(0.01, f.maxTimer))),
+  };
+}
+
+export function mineToSnapshot(m: MineState3D): MineSnapshot3D {
+  return {
+    id: m.id,
+    ownerId: m.ownerId,
+    ownerTeam: m.ownerTeam,
+    x: m.x,
+    z: m.z,
+    revealed: m.revealed,
+    armed: m.armTimer <= 0,
+  };
+}
+
+export function pickupToSnapshot(p: PickupState3D): PickupSnapshot3D {
+  return {
+    id: p.id,
+    kind: p.kind,
+    category: p.category,
+    rarity: p.rarity,
+    x: p.x,
+    z: p.z,
+    ttl: p.ttl,
+    maxTtl: p.maxTtl,
   };
 }
