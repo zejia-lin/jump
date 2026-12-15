@@ -6,6 +6,7 @@ import type {
   InitialPickupSpec,
   LevelDefinition,
 } from '../levels.ts';
+import { StageBuilder, createSeededRng } from './stageBuilder.ts';
 
 const GRAND_COLS = 64;
 const GRAND_ROWS = 42;
@@ -353,75 +354,60 @@ function buildStage21Grid(): readonly string[] {
 }
 
 /**
- * Stage 22: "22 冰面推箱迷阵" — Dense sliding snow puzzle arena!
- * Glistening ice field studded with precision Energy-wall stoppers & frosted brick rooms.
+ * Stage 22: "22 冰道钢砖迷宫" — TRUE 1-tank-wide ICE-CORRIDOR BRICK/STEEL MAZE!
+ * Every 2x2 corridor is paved with glistening snow/ice ('I'), bounded by 2x2 grey reinforced brick
+ * ('R', ~72%) & brushed steel ('S', ~28%, concentrated along long straightaway walls & center junctions).
  */
 function buildStage22Grid(): readonly string[] {
-  const g = new LocalGridBuilder();
+  const g = new StageBuilder(GRAND_COLS, GRAND_ROWS);
+  g.carveTankMaze({
+    seed: 200422,
+    wallChar: 'R',
+    floorChar: 'I',
+    straightBias: 0.56,
+    braidRatio: 0.2,
+    leftEdgeAlcoveRows: [4, 7, 9],
+    enemySpawns: ENEMY_SPAWNS_TOP_FLANK_8,
+  });
 
-  // Vast glistening Snow puzzle rink filling the arena
-  g.fill(1, 2, 62, 36, 'I');
-  // Frosted evergreen border woods
-  g.fillMirror(0, 12, 4, 24, 'F');
-  g.fillMirror(4, 34, 15, 6, 'F');
+  // Upgrade ~28% of maze wall 2x2 blocks (outside HQ enclosure) from 'R' to 'S',
+  // concentrating Steel along long straightaway walls and central junctions.
+  const rng = createSeededRng(20042201);
+  const isWall2x2 = (bc: number, br: number): boolean => {
+    if (bc < 0 || br < 0 || bc + 1 >= GRAND_COLS || br + 1 >= GRAND_ROWS) return false;
+    return g.getCell(bc, br) === 'R' && g.getCell(bc + 1, br) === 'R' &&
+      g.getCell(bc, br + 1) === 'R' && g.getCell(bc + 1, br + 1) === 'R';
+  };
+  const isInHQZone = (bc: number, br: number): boolean =>
+    bc >= 28 && bc <= 33 && br >= 38;
 
-  // Precision Energy-wall sliding stoppers arranged at offset puzzle grid coordinates
-  const stoppers: readonly [number, number][] = [
-    [9, 5],
-    [21, 7],
-    [31, 4],
-    [41, 7],
-    [53, 5],
-    [13, 12],
-    [25, 11],
-    [37, 11],
-    [49, 12],
-    [7, 18],
-    [19, 17],
-    [31, 18],
-    [43, 17],
-    [55, 18],
-    [13, 24],
-    [25, 23],
-    [37, 23],
-    [49, 24],
-    [9, 30],
-    [21, 29],
-    [41, 29],
-    [53, 30],
-  ];
-  for (const [c, r] of stoppers) {
-    g.fill(c, r, 2, 2, 'E');
+  const candidates: Array<{ bc: number; br: number; score: number }> = [];
+  for (let br = 0; br < GRAND_ROWS; br += 2) {
+    for (let bc = 0; bc < GRAND_COLS; bc += 2) {
+      if (isInHQZone(bc, br) || !isWall2x2(bc, br)) continue;
+      const wallL = isWall2x2(bc - 2, br);
+      const wallR = isWall2x2(bc + 2, br);
+      const wallU = isWall2x2(bc, br - 2);
+      const wallD = isWall2x2(bc, br + 2);
+      const isStraightWall = (wallL && wallR) || (wallU && wallD);
+      const isCenter = bc >= 18 && bc <= 44 && br >= 8 && br <= 30;
+      const degree = (wallL ? 1 : 0) + (wallR ? 1 : 0) + (wallU ? 1 : 0) + (wallD ? 1 : 0);
+      const isJunction = degree >= 3;
+      const score =
+        (isStraightWall ? 2.0 : 0) +
+        (isCenter ? 1.5 : 0) +
+        (isJunction ? 1.0 : 0) +
+        rng() * 1.6;
+      candidates.push({ bc, br, score });
+    }
   }
 
-  // Interlocking frosted brick/grey-brick ice boxes & frozen ice-hole hazards (W)
-  g.fillLayeredMirror(5, 3, 6, 3, 'B', 'R');
-  g.fillLayeredMirror(14, 4, 5, 3, 'B', 'R');
-  g.fillLayered(27, 8, 10, 2, 'B', 'R');
-  g.fillLayeredMirror(5, 12, 6, 4, 'B', 'R');
-  g.fillLayeredMirror(15, 14, 5, 3, 'B', 'R');
-  g.fillLayered(28, 14, 8, 3, 'B', 'R');
-  g.fillLayeredMirror(10, 20, 6, 3, 'B', 'R');
-  g.fillLayered(26, 21, 12, 2, 'B', 'R');
-  g.fillLayeredMirror(5, 25, 6, 4, 'B', 'R');
-  g.fillLayeredMirror(16, 26, 6, 3, 'B', 'R');
-  g.fillLayered(28, 28, 8, 4, 'B', 'R');
-  g.fillLayeredMirror(5, 35, 11, 3, 'B', 'R');
+  candidates.sort((a, b) => b.score - a.score);
+  const targetSteelBlocks = Math.round(candidates.length * 0.28);
+  for (let i = 0; i < targetSteelBlocks && i < candidates.length; i++) {
+    g.fill(candidates[i].bc, candidates[i].br, 2, 2, 'S');
+  }
 
-  // Frozen glacial meltwater ice-holes & steel anchor bumpers
-  g.fillMirror(21, 13, 3, 3, 'W');
-  g.fillMirror(21, 25, 3, 3, 'W');
-  g.fillMirror(11, 17, 2, 2, 'S');
-  g.fill(30, 25, 4, 2, 'S');
-
-  // Crisp dry-rock braking pads (.) at key puzzle junctions
-  g.clearMirror(16, 10, 3, 2);
-  g.clearMirror(16, 22, 3, 2);
-  g.clear(30, 11, 4, 2);
-
-  g.placeForwardHQScreen();
-  g.placeBaseHQ(BASE_HQ.col, BASE_HQ.row);
-  g.clearSpawnsWithExits(PLAYER_SPAWNS, ENEMY_SPAWNS_TOP_FLANK_8);
   return g.build();
 }
 
@@ -827,56 +813,42 @@ function buildStage28Grid(): readonly string[] {
 }
 
 /**
- * Stage 29: "29 火焰迷宫" — Interlocking brick/grey-brick corridors stuffed with
- * ONE continuous connected wildfire forest ribbon — one flame shot lights the whole maze!
+ * Stage 29: "29 火焰密林迷宫" — TRUE 1-tank-wide BURNING FOREST & BRICK HEDGE MAZE!
+ * 2x2 maze walls built from dense forest hedges ('F', ~60%) interleaved with red brick ('B', ~28%)
+ * and grey reinforced brick ('R', ~12%) stone-hedge spines + central Steel ('S') fire-break anchor,
+ * on open '.' 2x2 corridors with subtle forest ambush alcoves (~8%).
  */
 function buildStage29Grid(): readonly string[] {
-  const g = new LocalGridBuilder();
+  const g = new StageBuilder(GRAND_COLS, GRAND_ROWS);
+  g.carveTankMaze({
+    seed: 200429,
+    wallChar: (col, row, rng) => {
+      const isPillar = col % 4 === 0 && row % 4 === 2;
+      const roll = rng();
+      if (isPillar) {
+        if (roll < 0.24) return 'R';
+        if (roll < 0.52) return 'B';
+        return 'F';
+      }
+      if (roll < 0.28) return 'B';
+      return 'F';
+    },
+    floorChar: (_col, row, rng) => (row < 36 && rng() < 0.08 ? 'F' : '.'),
+    straightBias: 0.4,
+    braidRatio: 0.18,
+    closedWalls: [
+      // Central steel fire-break spine anchor so wildfire never wipes all cover
+      { mx1: 7, my1: 4, mx2: 7, my2: 5 },
+      { mx1: 7, my1: 5, mx2: 7, my2: 6 },
+    ],
+    leftEdgeAlcoveRows: [4, 7, 9],
+    enemySpawns: ENEMY_SPAWNS_TOP_FLANK_8,
+  });
 
-  // Fill entire maze corridor network with continuous connected Forest ('F')!
-  g.fill(1, 2, 62, 35, 'F');
+  // Paint crisp central Steel ('S') fire-break anchors onto the guaranteed closed central walls
+  g.fill(28, 18, 6, 2, 'S');
+  g.fill(29, 22, 4, 2, 'S');
 
-  // Interlocking symmetrical masonry labyrinth walls (2-3 cell wide burning corridors between every wall!)
-  // Row band 1 (rows 4..6)
-  g.fillLayeredMirror(4, 4, 12, 3, 'B', 'R');
-  g.fillLayeredMirror(19, 4, 9, 3, 'B', 'R');
-  g.fill(31, 4, 2, 8, 'S');
-
-  // Row band 2 (rows 10..12)
-  g.fillLayeredMirror(3, 10, 8, 3, 'B', 'R');
-  g.fillLayeredMirror(14, 9, 3, 9, 'B', 'R');
-  g.fillLayeredMirror(20, 10, 8, 3, 'B', 'R');
-
-  // Row band 3 (rows 16..18)
-  g.fillLayeredMirror(4, 16, 7, 3, 'B', 'R');
-  g.fillLayeredMirror(20, 16, 9, 3, 'B', 'R');
-  g.fill(29, 15, 6, 5, 'S');
-  g.fill(30, 16, 4, 3, 'F'); // burning center heart!
-
-  // Row band 4 (rows 22..24)
-  g.fillLayeredMirror(3, 22, 10, 3, 'B', 'R');
-  g.fillLayeredMirror(16, 21, 3, 8, 'B', 'R');
-  g.fillLayeredMirror(22, 22, 8, 3, 'B', 'R');
-
-  // Row band 5 (rows 28..30)
-  g.fillLayeredMirror(4, 28, 9, 3, 'B', 'R');
-  g.fillLayeredMirror(21, 28, 10, 3, 'B', 'R');
-
-  // Strategic Energy fire-gates, small firebreak water basins & cool snow pockets
-  g.fillMirror(11, 13, 2, 3, 'E');
-  g.fillMirror(11, 25, 2, 3, 'E');
-  g.fillMirror(27, 25, 2, 3, 'E');
-  g.fillMirror(5, 19, 4, 2, 'W');
-  g.fillMirror(24, 13, 4, 2, 'I');
-  g.fillMirror(14, 32, 5, 3, 'I');
-
-  // Southern timber ramparts
-  g.fillLayeredMirror(3, 34, 10, 4, 'B', 'R');
-  g.fillLayeredMirror(16, 35, 7, 3, 'B', 'R');
-
-  g.placeForwardHQScreen();
-  g.placeBaseHQ(BASE_HQ.col, BASE_HQ.row);
-  g.clearSpawnsWithExits(PLAYER_SPAWNS, ENEMY_SPAWNS_TOP_FLANK_8);
   return g.build();
 }
 
@@ -992,8 +964,8 @@ export const CHAPTER_3_STAGES: readonly LevelDefinition[] = [
   },
   {
     id: 'stage-22',
-    name: '22 冰面推箱迷阵',
-    description: '高密度冰雪滑行益智迷阵：蓝晶能量阻挡柱构成错位滑行折返道，极速漂移与精准卡位试炼',
+    name: '22 冰道钢砖迷宫',
+    description: '单车宽极寒冰道钢砖迷宫：全线打滑雪道直通 90° 急弯，灰砖与重钢直壁交织，防滑履带大显神威！',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
     grid: buildStage22Grid(),
@@ -1148,8 +1120,8 @@ export const CHAPTER_3_STAGES: readonly LevelDefinition[] = [
   },
   {
     id: 'stage-29',
-    name: '29 火焰迷宫',
-    description: '纵横交错的砖石走廊塞满连绵通林火道：一发烈焰弹即可点燃整座迷宫上演多米诺火海！',
+    name: '29 火焰密林迷宫',
+    description: '单车宽烈焰密林砖篱迷宫：浓密林篱墙与红灰砖脊交错，一发烈焰弹即可引燃漫天火墙，中枢钢板守住防线！',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
     grid: buildStage29Grid(),

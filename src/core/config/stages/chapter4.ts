@@ -6,6 +6,7 @@ import type {
   InitialPickupSpec,
   LevelDefinition,
 } from '../levels.ts';
+import { StageBuilder } from './stageBuilder.ts';
 
 const GRAND_COLS = 64;
 const GRAND_ROWS = 42;
@@ -825,79 +826,41 @@ function buildStage38(enemySpawns: readonly GridPoint[]): readonly string[] {
 }
 
 /**
- * Stage 39: "39 钢铁迷阵" (Ultra-dense 78-86%)
- * Interlocking L-block Steel & Grey-Brick urban labyrinth with tight alleys,
- * breakable red-brick alley barricades, energy barriers & urban park groves!
+ * Stage 39: "39 钢铁能量迷宫" (TRUE 1-tank-wide Steel & Energy Vault Labyrinth!)
+ * Pure claustrophobic Tank 2004 corridor warfare: 2x2 brushed steel ('S' ~68%) and
+ * indestructible energy crystal pillars/junctions ('E' ~20%) with strategic grey-brick
+ * destructible breach gates ('R' ~12%) on clean '.' 1-tank corridors.
  */
 function buildStage39(enemySpawns: readonly GridPoint[]): readonly string[] {
-  const g = new LocalGridBuilder();
-
-  // Urban snow avenues & hidden forest parks
-  g.fill(1, 2, 62, 34, 'I');
-  g.fillMirror(2, 13, 10, 10, 'F');
-  g.fill(24, 15, 16, 10, 'F');
-  g.fillMirror(3, 28, 9, 6, 'F');
-
-  // Urban flank canals
-  g.fillMirror(14, 17, 4, 6, 'W');
-
-  // Interlocking L-blocks of Steel ('S') & Grey Reinforced Brick ('R') across the grid
-  const drawLBlockMirror = (
-    col: number,
-    row: number,
-    w: number,
-    h: number,
-    core: string,
-    arm: string,
-  ) => {
-    g.fillMirror(col, row, w, 2, core);
-    g.fillMirror(col, row, 2, h, arm);
-  };
-
-  // Row band 1 (rows 3..10)
-  drawLBlockMirror(4, 3, 8, 6, 'S', 'R');
-  drawLBlockMirror(15, 3, 9, 6, 'R', 'S');
-  g.fill(27, 3, 10, 2, 'S');
-  g.fill(27, 5, 2, 5, 'R');
-  g.fill(35, 5, 2, 5, 'R');
-  g.fill(29, 7, 6, 2, 'E');
-
-  // Row band 2 (rows 11..19)
-  drawLBlockMirror(3, 11, 9, 6, 'R', 'S');
-  drawLBlockMirror(19, 11, 8, 6, 'S', 'R');
-  g.fill(29, 12, 6, 4, 'R');
-  g.fill(30, 13, 4, 2, 'S');
-
-  // Row band 3 (rows 20..27)
-  drawLBlockMirror(5, 20, 9, 6, 'S', 'R');
-  drawLBlockMirror(17, 21, 9, 5, 'R', 'S');
-  g.fill(27, 20, 10, 2, 'E');
-  g.fillLayered(28, 23, 8, 4, 'B', 'R');
-
-  // Row band 4 (rows 28..35)
-  drawLBlockMirror(3, 29, 9, 5, 'R', 'S');
-  drawLBlockMirror(15, 29, 9, 5, 'S', 'R');
-
-  // Dense breakable red-brick barricades plugging interior pockets
-  g.fillLayeredMirror(8, 6, 5, 3, 'B', 'R');
-  g.fillLayeredMirror(19, 6, 6, 3, 'B', 'R');
-  g.fillLayeredMirror(7, 14, 5, 3, 'B', 'R');
-  g.fillLayeredMirror(22, 15, 5, 3, 'B', 'R');
-  g.fillLayeredMirror(9, 23, 6, 3, 'B', 'R');
-  g.fillLayeredMirror(20, 26, 5, 3, 'B', 'R');
-  g.fillLayeredMirror(4, 36, 10, 3, 'B', 'R');
-  g.fillLayeredMirror(16, 36, 7, 3, 'B', 'R');
-
-  // Guarantee crisp 2-half-tile walkable Snow urban avenues linking all sectors
-  g.fillMirror(12, 2, 2, 34, 'I');
-  g.fillMirror(25, 2, 2, 32, 'I');
-  g.fill(2, 9, 60, 2, 'I');
-  g.fill(2, 18, 60, 2, 'I');
-  g.fill(2, 27, 60, 2, 'I');
-  g.fillMirror(3, 39, 14, 2, 'F');
-
-  g.placeFortifiedHQ(STANDARD_BASE.col, STANDARD_BASE.row, true);
-  g.clearSpawnsWithExits(STANDARD_PLAYER_SPAWNS, enemySpawns);
+  const g = new StageBuilder(GRAND_COLS, GRAND_ROWS);
+  g.carveTankMaze({
+    seed: 200439,
+    straightBias: 0.44,
+    braidRatio: 0.22,
+    enemySpawns,
+    floorChar: '.',
+    closedWalls: [
+      // Central vault steel/energy spine anchor
+      { mx1: 7, my1: 4, mx2: 7, my2: 5 },
+      { mx1: 8, my1: 4, mx2: 8, my2: 5 },
+    ],
+    wallChar: (col, row, rng) => {
+      const isPillar = col % 4 === 0 && row % 4 === 2;
+      const inCore = col >= 24 && col <= 38 && row >= 14 && row <= 24;
+      if (inCore) {
+        if (isPillar) return 'E';
+        return rng() < 0.22 ? 'E' : 'S';
+      }
+      if (isPillar) {
+        return rng() < 0.32 ? 'E' : 'S';
+      }
+      // Wall segments separating corridors: strategic grey-brick breach gates (~12% total) + steel/energy walls
+      const roll = rng();
+      if (roll < 0.30) return 'R';
+      if (roll < 0.36) return 'E';
+      return 'S';
+    },
+  });
   return g.build();
 }
 
@@ -1122,15 +1085,15 @@ export const CHAPTER_4_STAGES: readonly LevelDefinition[] = [
   },
   {
     id: 'stage-39',
-    name: '39 钢铁迷阵',
+    name: '39 钢铁能量迷宫',
     description:
-      '超高密度 L 型钢板与灰砖交错都市迷阵：步步皆为窄巷拐角，重炮爆破与地雷伏击考验极致走位！',
+      '【单坦精雕迷宫】1 坦克宽钢铁与蓝晶能量地库：坚不可摧的钢壁与能量节点间暗藏灰砖破口，穿甲破钢与巷道包抄定胜负！',
     cols: GRAND_COLS,
     rows: GRAND_ROWS,
-    grid: buildStage39(MID_FLANK_ENEMY_SPAWNS),
+    grid: buildStage39(STANDARD_ENEMY_SPAWNS),
     baseGrid: STANDARD_BASE,
     playerSpawns: STANDARD_PLAYER_SPAWNS,
-    enemySpawns: MID_FLANK_ENEMY_SPAWNS,
+    enemySpawns: STANDARD_ENEMY_SPAWNS,
     maxActiveEnemies: 10,
     enemyWave: makeChapterWave(
       43,
